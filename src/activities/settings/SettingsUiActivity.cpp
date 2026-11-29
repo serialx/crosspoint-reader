@@ -4,6 +4,7 @@
 #include <Memory.h>
 
 #include "CrossPointSettings.h"
+#include "components/SimpleScreenPresentation.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -30,6 +31,10 @@ bool SettingsUiActivity::reserveCommands(uint16_t count) {
 }
 
 void SettingsUiActivity::onEnter() {
+  if (initializeUi() && kind != XP_UI_SETTINGS_SYNC) requestUpdate();
+}
+
+bool SettingsUiActivity::initializeUi() {
   Activity::onEnter();
   publication.ready = false;
   xp_ui_settings_list_init(&state, 0);
@@ -60,9 +65,9 @@ void SettingsUiActivity::onEnter() {
   }
   if (!reserveCommands(initialCommands)) {
     onBackButton();
-    return;
+    return false;
   }
-  if (kind != XP_UI_SETTINGS_SYNC) requestUpdate();
+  return true;
 }
 
 void SettingsUiActivity::onExit() {
@@ -172,8 +177,12 @@ void SettingsUiActivity::applyRustEffect(const XpUiEffect& effect) {
 }
 void SettingsUiActivity::onBackButton() { finish(); }
 void SettingsUiActivity::drawFooter() {
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const auto labels = footerLabels();
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+}
+
+MappedInputManager::Labels SettingsUiActivity::footerLabels() const {
+  return mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
 }
 
 const char* SettingsUiActivity::text(uint32_t handle) const {
@@ -218,6 +227,79 @@ XpUiSettingsResources SettingsUiActivity::resources() {
           },
           static_cast<uint16_t>(listCount()),
           0};
+}
+
+void SettingsUiActivity::render(RenderLock&& lock) {
+#if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
+    return;
+  }
+  using Result = SimpleScreenPresentation::Result;
+  // Release capture scratch before entering the ordinary header on fallback.
+  const auto compare = [&]() __attribute__((noinline)) {
+    if (display.getController() != HalDisplay::Controller::UC8253) return Result::Unavailable;
+    struct TextRows {
+      XpUiPaint source;
+      GfxRenderer& renderer;
+      const char* labels[4];
+      const char* values[4];
+
+      const char* text(uint32_t id) const {
+        const auto slot = (id - 1) % 4;
+        if (slot == 0) return labels[(id - 1) / 4];
+        if (slot == 2) return values[(id - 1) / 4];
+        return nullptr;
+      }
+    } rows{rustResources(), renderer, {}, {}};
+    auto bindings = rows.source;
+    // Remap and clock sync synthesize each lookup in a reusable row. Keep their four
+    // label/value pairs with the scene so validation and repaint never touch that scratch.
+    if (kind == XP_UI_SETTINGS_REMAP || kind == XP_UI_SETTINGS_SYNC) {
+      for (int i = 0; i < 4; ++i) {
+        const auto* row = rowAt(i);
+        rows.labels[i] = row->label;
+        rows.values[i] = row->value;
+      }
+      bindings.context = &rows;
+      bindings.resource_valid = [](void* p, uint32_t id, uint32_t gen) -> uint8_t {
+        const auto& r = *static_cast<TextRows*>(p);
+        if (id > 0 && id <= 16) return gen == 1 && r.text(id);
+        return r.source.resource_valid(r.source.context, id, gen);
+      };
+      bindings.resource = [](void* p, const XpGlyphTarget* target, const XpUiCommand* c, XpUiRect clip) {
+        const auto& r = *static_cast<TextRows*>(p);
+        if (c->resource > 0 && c->resource <= 16) {
+          r.renderer.drawUiText(*c, clip, r.text(c->resource));
+        } else {
+          r.source.resource(r.source.context, target, c, clip);
+        }
+      };
+    }
+
+    SimpleScreenPresentation frame(
+        renderer, scene, bindings, 0x80000001u, 0x80000002u,
+        {this, [](const void* owner) { return static_cast<const SettingsUiActivity*>(owner)->footerLabels(); }});
+    if (!frame.prepareHeader(headerTitle(), headerTrailing(), true)) return Result::Unavailable;
+    return frame.paintBuffered() ? Result::Painted : Result::Rejected;
+  };
+  switch (compare()) {
+    case Result::Unavailable:
+      paintRustScene(scene);
+      break;
+    case Result::Painted:
+      finishPaintedScene(scene, true);
+      break;
+    case Result::Rejected:
+      rejectRustScene();
+      LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
+      break;
+  }
+#else
+  RustActivityAdapter::render(std::move(lock));
+#endif
 }
 
 bool SettingsUiActivity::buildRustScene(XpUiScene& scene) {

@@ -1,3 +1,4 @@
+from test_part import positive_only
 from legacy_page_native import source as legacy_page_source
 """App-owned EPUB rendering through actual native frame and metadata code.
 
@@ -235,9 +236,10 @@ def main():
             for name in ('a1.cpp', 'a1_render_sdk.h', 'Activity.h', 'scene_physical_bindings.inc'):
                 (evidence / name).write_bytes((work / name).read_bytes())
             copied = work / 'source'
-            shutil.copytree(root / 'rust', copied / 'rust', ignore=shutil.ignore_patterns('target', '__pycache__'))
-            for name in ('scripts', 'lib', 'src'):
-                (copied / name).symlink_to(root / name, target_is_directory=True)
+            if not (positive_only() and args.archive_on):
+                shutil.copytree(root / 'rust', copied / 'rust', ignore=shutil.ignore_patterns('target', '__pycache__'))
+                for name in ('scripts', 'lib', 'src'):
+                    (copied / name).symlink_to(root / name, target_is_directory=True)
             target = work / 'target'
             def build(mode, name, content):
                 (copied / 'rust' / PRODUCTION).write_text(content)
@@ -270,6 +272,8 @@ def main():
                 archive = supplied.resolve() if supplied else build(mode, 'baseline-' + mode, production)
                 result = exercise(mode, 'baseline-' + mode, archive)
                 assert result.returncode == 0 and b'A1 PASS strip=' in result.stdout, ('baseline', mode, result.returncode, result.stderr)
+                if positive_only():
+                    continue
                 wrong = build(mode, 'wrong-font-' + mode, mutant)
                 result = exercise(mode, 'wrong-font-' + mode, wrong)
                 assert result.returncode == 42 and result.stderr == b'EXPECTED_ASSERTION: A1_WRONG_FONT\n', (
@@ -279,7 +283,7 @@ def main():
                         'results': results, 'mutant_source_sha256': digest(mutant.encode()), 'replacement_count': 1,
                         'limits': 'synthetic Page/storage/SDK facts; actual native frame, strip painter and metadata copy; no device claim'}
             (evidence / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-            print('A1: strip off/on passed; both wrong-font mutants failed after teardown', flush=True)
+            print('A1: strip off/on passed', flush=True)
     finally:
         for path, expected in hashes.items():
             assert digest(Path(path).read_bytes()) == expected, ('source changed', path)

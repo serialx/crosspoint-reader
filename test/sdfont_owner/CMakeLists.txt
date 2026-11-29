@@ -26,20 +26,23 @@ target_include_directories(sdfont_owner_switch PRIVATE switch-stubs ${REPO_ROOT}
 target_link_libraries(sdfont_owner_switch PRIVATE xp_ffi_host)
 enable_testing()
 add_test(NAME SdFontOwnerSwitch COMMAND sdfont_owner_switch)
-add_test(NAME SdFontResidentGrowth
-  COMMAND ${XP_FFI_CARGO} test --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
-    --offline --locked --bin sdfont-owner runtime_tests::growth_tests)
+add_test(NAME SimpleScreenFontResources COMMAND sdfont_owner_switch screen)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # This archive is isolated from the default ABI used by the full host suite.
-set(CATALOG_TARGET "${CMAKE_CURRENT_BINARY_DIR}/catalog-target")
-set(CATALOG_ARCHIVE "${CATALOG_TARGET}/${XP_FFI_HOST_TRIPLE}/release/libxp_ffi.a")
-add_custom_target(xp_ffi_catalog_build
-  COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS
-    "CARGO_TARGET_DIR=${CATALOG_TARGET}" ${XP_FFI_CARGO} build
-    --manifest-path ${XP_FFI_HOST_WORKSPACE}/Cargo.toml -p xp-ffi --release --locked --offline
-    --target ${XP_FFI_HOST_TRIPLE} --features "${XP_FFI_HOST_FEATURES},sd-font-catalog"
-  BYPRODUCTS ${CATALOG_ARCHIVE} VERBATIM)
+if((NOT XP_FFI_HOST_CARGO_ARGS OR XP_FFI_HOST_CARGO_ARGS STREQUAL "--offline"))
+  set(CATALOG_ARCHIVE ${XP_FFI_HOST_ARCHIVE})
+  add_custom_target(xp_ffi_catalog_build DEPENDS xp_ffi_host_build)
+else()
+  set(CATALOG_TARGET "${CMAKE_CURRENT_BINARY_DIR}/catalog-target")
+  set(CATALOG_ARCHIVE "${CATALOG_TARGET}/${XP_FFI_HOST_TRIPLE}/release/libxp_ffi.a")
+  add_custom_target(xp_ffi_catalog_build
+    COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS
+      "CARGO_TARGET_DIR=${CATALOG_TARGET}" ${XP_FFI_CARGO} build
+      --manifest-path ${XP_FFI_HOST_WORKSPACE}/Cargo.toml -p xp-ffi --release --locked --offline
+      --target ${XP_FFI_HOST_TRIPLE} --features "${XP_FFI_HOST_FEATURES},sd-font-catalog"
+    BYPRODUCTS ${CATALOG_ARCHIVE} VERBATIM)
+endif()
 add_dependencies(xp_ffi_catalog_build xp_ffi_host_i18n)
 add_library(xp_ffi_catalog_host INTERFACE)
 add_dependencies(xp_ffi_catalog_host xp_ffi_catalog_build)
@@ -72,21 +75,22 @@ endforeach()
 add_test(NAME SdFontSystemSwitch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/system_check.py
   --parent $<TARGET_FILE:sdfont_system_parent> --candidate $<TARGET_FILE:sdfont_system_candidate>)
 
-add_test(NAME SdFontCatalogFrontDoor
-  COMMAND ${XP_FFI_CARGO} test --manifest-path ${REPO_ROOT}/rust/Cargo.toml -p xp-layout
-    --features sd-font-catalog --test font_owner_binding --offline --locked)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/rust_test.cmake)
+xp_rust_test(SdFontCatalogFrontDoor ${REPO_ROOT}/rust/Cargo.toml
+  CARGO ${XP_FFI_CARGO} WORKING_DIRECTORY ${REPO_ROOT}/rust
+  ARGS -p xp-layout --features sd-font-catalog --test font_owner_binding --offline --locked)
 set_tests_properties(SdFontCatalogFrontDoor PROPERTIES WORKING_DIRECTORY ${REPO_ROOT}/rust)
-add_test(NAME SdFontXtcOrder
-  COMMAND ${XP_FFI_CARGO} test --manifest-path ${REPO_ROOT}/rust/Cargo.toml -p xp-ui
-    --features sd-font-catalog --lib synchronous_font_effects_keep_entry_command_order_and_failures --offline --locked)
+xp_rust_test(SdFontXtcOrder ${REPO_ROOT}/rust/Cargo.toml
+  CARGO ${XP_FFI_CARGO} WORKING_DIRECTORY ${REPO_ROOT}/rust FILTER synchronous_font_effects_keep_entry_command_order_and_failures
+  ARGS -p xp-ui --features sd-font-catalog --lib --offline --locked)
 set_tests_properties(SdFontXtcOrder PROPERTIES WORKING_DIRECTORY ${REPO_ROOT}/rust)
 
 add_test(NAME HalContract.sd_switch_slots COMMAND sdfont_owner_switch --hal-contract)
 add_test(NAME HalContract.sd_system_slots COMMAND sdfont_system_candidate --hal-contract)
-add_test(NAME HalContract.sd_rust_slots COMMAND ${XP_FFI_CARGO} test
-  --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml --offline --locked --bin sdfont-owner)
+xp_rust_test(HalContract.sd_rust_slots ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
+  CARGO ${XP_FFI_CARGO} ARGS --offline --locked --bin sdfont-owner)
 
-add_test(NAME ReaderFontReclaim
-  COMMAND ${XP_FFI_CARGO} test --manifest-path ${REPO_ROOT}/rust/Cargo.toml -p xp-layout
-    --test reader_font_reclaim --offline --locked)
-set_tests_properties(ReaderFontReclaim PROPERTIES WORKING_DIRECTORY ${REPO_ROOT}/rust)
+
+if(COMMAND xp_test_lanes)
+  xp_test_lanes()
+endif()

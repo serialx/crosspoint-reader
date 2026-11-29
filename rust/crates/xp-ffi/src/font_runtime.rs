@@ -154,6 +154,125 @@ fn physical() -> &'static Physical {
         diagnostic: Some(diagnostic),
     }
 }
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+pub(crate) mod screen {
+    use super::*;
+
+    /// Observe the original draw, including measurement and visual-order text.
+    /// Return true only while replay borrows the already resident glyph tables.
+    pub(crate) unsafe fn observe(owner: *const Owner, font: i32, style: u8, text: &[u8]) -> bool {
+        let cache = &*(*owner).cache.get();
+        if cache.collecting_screen() {
+            let data = Owner::data(owner, font, style);
+            // A clipped label can measure a vector fallback but draw only a bitmap prefix.
+            #[cfg(any(feature = "vector-fonts", feature = "app-test"))]
+            if !data.is_null() && (*data).vector_bitmap_handler.is_some() {
+                cache.decline_screen();
+                return false;
+            }
+            if !data.is_null()
+                && !(*data).glyph_miss_ctx.is_null()
+                && (*data).vector_bitmap_handler.is_none()
+            {
+                let mut compat = Compat(owner);
+                let resolved = compat.resolve_style(font, style & 3);
+                cache.record_resolved(font, text, resolved | (style & 128), physical());
+                if (*data).ligature_pair_count != 0 {
+                    let table = xp_core::font::Font::new(&*data);
+                    let mut pos = 0;
+                    while let Some(cp) = xp_core::utf8::next(text, &mut pos) {
+                        let joined = table.apply_ligatures(cp, text, &mut pos);
+                        if joined != cp {
+                            let mut bytes = [0; 4];
+                            let n = xp_core::utf8::encode(joined, &mut bytes);
+                            cache.record_resolved(font, &bytes[..n], resolved, physical());
+                        }
+                    }
+                }
+                // Metrics fall back to M and replacement. U+02BB can alias U+2018.
+                cache.record_resolved(font, "M�‘".as_bytes(), resolved, physical());
+            }
+        }
+        cache.screen_resident()
+    }
+
+    /// # Safety
+    /// The host lends the initialized, serialized registry and a terminated visual-order string.
+    #[cfg(feature = "app-test")]
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_observe(
+        owner: *const Owner,
+        font: i32,
+        style: u8,
+        text: *const c_char,
+    ) -> bool {
+        let cache = &*(*owner).cache.get();
+        if !cache.collecting_screen() {
+            return cache.screen_resident();
+        }
+        observe(owner, font, style, CStr::from_ptr(text).to_bytes())
+    }
+
+    /// # Safety
+    /// The caller owns the serialized render operation until the matching end.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_begin(owner: *const Owner) -> bool {
+        (*(*owner).cache.get()).begin_screen()
+    }
+
+    /// # Safety
+    /// Capture is active and no glyph or source loan outlives the buffered draw.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_seal(owner: *const Owner) -> bool {
+        let sealed = (*(*owner).cache.get()).seal_screen(|font, request| {
+            let style = request.styles.trailing_zeros() as u8;
+            if Compat(owner).prewarm(font, Backend::Sd, request) < 0 {
+                return false;
+            }
+            let data = Owner::data(owner, font, style);
+            if data.is_null() {
+                return false;
+            }
+            let mut pos = 0;
+            while let Some(cp) = xp_core::utf8::next(request.text.to_bytes(), &mut pos) {
+                if crate::font::xp_font_coverage(data, cp) {
+                    let glyph = crate::font::xp_font_resident_glyph(data, cp);
+                    if glyph.is_null() || ((*glyph).data_length > 0 && (*data).bitmap.is_null()) {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if sealed {
+            guard_sd_misses(owner, true);
+        }
+        sealed
+    }
+
+    unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
+        let registry = &(*owner).registry;
+        let mut valid = true;
+        for index in 0..registry.len() {
+            let id = registry.at(index).unwrap().id;
+            if let Some(face) = crate::font_sd::control(owner).face(id) {
+                valid &= face.set_screen_replay(active);
+            }
+        }
+        valid
+    }
+
+    /// # Safety
+    /// The caller is ending its own capture and has finished using every band.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_end(owner: *const Owner) -> bool {
+        let cache = &*(*owner).cache.get();
+        let valid = !cache.screen_resident() || guard_sd_misses(owner, false);
+        cache.end_screen();
+        valid
+    }
+}
+
 /// # Safety
 /// The initialized owner is serialized; source/bitmap loans have ended.
 pub(crate) unsafe fn begin(owner: *const Owner) {
@@ -181,9 +300,127 @@ pub(crate) unsafe fn end(owner: *const Owner) {
         &mut Compat(owner),
     );
 }
+#[cfg(any(test, feature = "display-uc8253"))]
+mod presentation {
+    use super::{release_now, Owner};
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    const PIN: u32 = 1 << 31;
+    const WRITER: u32 = 1 << 5;
+
+    fn update(state: &AtomicU32, f: impl Fn(u32) -> u32) -> u32 {
+        let mut old = state.load(Ordering::Acquire);
+        loop {
+            let new = f(old);
+            if new == old {
+                return old;
+            }
+            #[cfg(target_has_atomic = "32")]
+            let result = state.compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire);
+            #[cfg(not(target_has_atomic = "32"))]
+            let result = {
+                extern "C" {
+                    fn __atomic_compare_exchange_4(
+                        p: *mut u32,
+                        expected: *mut u32,
+                        value: u32,
+                        success: i32,
+                        failure: i32,
+                    ) -> bool;
+                }
+                let mut expected = old;
+                if unsafe { __atomic_compare_exchange_4(state.as_ptr(), &mut expected, new, 4, 2) }
+                {
+                    Ok(old)
+                } else {
+                    Err(expected)
+                }
+            };
+            match result {
+                Ok(_) => return old,
+                Err(next) => old = next,
+            }
+        }
+    }
+
+    pub(crate) struct PresentationFonts(*const Owner);
+    pub(crate) struct FontReadLease(PresentationFonts);
+    impl FontReadLease {
+        pub(crate) unsafe fn acquire(owner: *const Owner) -> Option<Self> {
+            PresentationFonts::acquire(owner).map(Self)
+        }
+        // Both scopes exclude the same writers. Moving the guard preserves queued releases.
+        pub(crate) fn into_presentation(self) -> PresentationFonts {
+            self.0
+        }
+    }
+    impl PresentationFonts {
+        // The render lock owns the face registrations. Reserve the backing caches
+        // before validating their glyphs, excluding even an in-progress eviction.
+        pub(crate) unsafe fn acquire(owner: *const Owner) -> Option<Self> {
+            let cache = &*owner.as_ref()?.cache.get();
+            (update(&cache.presentation.bits, |s| if s == 0 { PIN } else { s }) == 0)
+                .then(|| Self(owner))
+        }
+        #[cfg(test)]
+        pub(crate) fn pending(&self) -> u32 {
+            unsafe {
+                (&*(*self.0).cache.get())
+                    .presentation
+                    .bits
+                    .load(Ordering::Acquire)
+                    & (WRITER - 1)
+            }
+        }
+    }
+    impl Drop for PresentationFonts {
+        fn drop(&mut self) {
+            unsafe {
+                let state = &(&*(*self.0).cache.get()).presentation.bits;
+                // Keep admission closed while delivering deferred frees.
+                let pending = update(state, |_| WRITER) & (WRITER - 1);
+                for operation in 0..=4 {
+                    if pending & (1 << operation) != 0 {
+                        release_now(self.0, operation);
+                    }
+                }
+                update(state, |s| s - WRITER);
+            }
+        }
+    }
+    pub(super) unsafe fn release(owner: *const Owner, op: u8) -> usize {
+        if op > 4 {
+            return 0;
+        }
+        let state = &(&*(*owner).cache.get()).presentation.bits;
+        let old = update(state, |s| {
+            if s & PIN != 0 {
+                s | (1 << op)
+            } else {
+                s + WRITER
+            }
+        });
+        if old & PIN != 0 {
+            return 0;
+        }
+        let freed = release_now(owner, op);
+        update(state, |s| s - WRITER);
+        freed
+    }
+}
+#[cfg(any(test, feature = "display-uc8253"))]
+pub(crate) use presentation::{FontReadLease, PresentationFonts};
+
 /// # Safety
-/// Serialized cache mutation; every glyph/source loan has ended.
+/// Owner and its registered faces remain live. Cache mutations outside a
+/// resident presentation retain the caller's existing serialization contract.
 pub(crate) unsafe fn release(owner: *const Owner, operation: u8) -> usize {
+    #[cfg(any(test, feature = "display-uc8253"))]
+    return presentation::release(owner, operation);
+    #[cfg(not(any(test, feature = "display-uc8253")))]
+    release_now(owner, operation)
+}
+unsafe fn release_now(owner: *const Owner, operation: u8) -> usize {
     let cache = &*(*owner).cache.get();
     let registry = ptr::addr_of!((*owner).registry);
     if operation <= 1 {

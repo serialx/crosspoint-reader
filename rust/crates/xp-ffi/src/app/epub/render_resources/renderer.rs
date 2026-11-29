@@ -5,9 +5,79 @@ use core::ffi::c_void;
 use core::pin::Pin;
 use xp_ui::reader::render::{self, Buffer, Command, Plane, Query, Renderer};
 
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+mod bands;
+#[cfg(feature = "display-uc8253")]
+pub(crate) type StatusPainter<'a> = dyn Fn(&mut crate::page_render::direct::Target) -> bool + 'a;
+
+#[cfg(feature = "display-uc8253")]
+#[derive(Clone, Copy)]
+pub(crate) enum Refusal {
+    Inverted,
+    Images,
+    Clippings,
+    Mirror,
+    StatusSample,
+    Scratch,
+    StatusTarget,
+    StatusPaint,
+    FontWriter,
+    Generation,
+    Heap,
+    PlanAllocation,
+    PlanCapacity,
+    UnsupportedPlan,
+    FooterOverlap,
+    FirstBand,
+    Install,
+}
+#[cfg(feature = "display-uc8253")]
+impl Refusal {
+    #[inline(never)]
+    pub(crate) fn log(self, context: &impl Context) {
+        if !context.log_enabled(0) {
+            return;
+        }
+        context.log(
+            0,
+            match self {
+                Self::Inverted => b"Band refusal: inverted",
+                Self::Images => b"Band refusal: images",
+                Self::Clippings => b"Band refusal: clippings",
+                Self::Mirror => b"Band refusal: mirror",
+                Self::StatusSample => b"Band refusal: status-sample",
+                Self::Scratch => b"Band refusal: scratch-allocation",
+                Self::StatusTarget => b"Band refusal: status-target",
+                Self::StatusPaint => b"Band refusal: status-paint",
+                Self::FontWriter => b"Band refusal: font-writer",
+                Self::Generation => b"Band refusal: font-generation",
+                Self::Heap => b"Band refusal: heap-reserve",
+                Self::PlanAllocation => b"Band refusal: plan-allocation",
+                Self::PlanCapacity => b"Band refusal: plan-capacity",
+                Self::UnsupportedPlan => b"Band refusal: unsupported-plan",
+                Self::FooterOverlap => b"Band refusal: footer-overlap",
+                Self::FirstBand => b"Band refusal: first-band",
+                Self::Install => b"Band refusal: source-install",
+            },
+        );
+    }
+}
+
 pub(crate) trait Context {
+    #[cfg(feature = "display-uc8253")]
+    fn with_status_painter(
+        &self,
+        _attempt: bool,
+        use_status: impl FnOnce(&StatusPainter<'_>) -> bool,
+    ) -> bool {
+        use_status(&|_| true)
+    }
     fn now(&self) -> u32;
     fn has_images(&self) -> bool;
+    #[cfg(feature = "display-uc8253")]
+    fn text_only(&self) -> bool {
+        !self.has_images()
+    }
     fn images_need_decode(&self) -> bool;
     fn elements(&self) -> u16;
     fn take_forced(&self) -> bool;
@@ -33,11 +103,15 @@ struct Replay<'a, P, C> {
 }
 
 struct Call<'a, P, C> {
+    #[cfg(feature = "display-uc8253")]
+    gray: core::cell::RefCell<Option<crate::page_render::gray::GrayPlan>>,
     frame: FrameLease<'a>,
     replay: &'a Replay<'a, P, C>,
     resources: &'static abi::Resources,
 }
 
+// Keep the reader and renderer in one stack frame during SD font error reporting.
+#[inline(always)]
 pub(crate) fn run<P: physical::Physical, C: Context>(
     owner: Pin<&PageResources>,
     arena: &[u8],
@@ -46,7 +120,7 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
     resources: &'static abi::Resources,
     geometry: PageGeometry,
     strips: bool,
-) {
+) -> bool {
     let replay = core::pin::pin!(Replay {
         owner,
         physical,
@@ -55,13 +129,42 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
     let frame = owner.begin_frame(arena, physical);
     frame.configure(geometry);
     let call = Call {
+        #[cfg(feature = "display-uc8253")]
+        gray: core::cell::RefCell::new(None),
         frame,
         replay: &replay,
         resources,
     };
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    if strips {
+        render::prewarm(&call, || prewarm_status(&call));
+        match bands::render(&call) {
+            Ok(committed) => return committed,
+            Err(reason) => reason.log(context),
+        }
+        render::render_buffered(&call, false);
+        return true;
+    }
     render::render(&call, strips);
     // The pinned callback context outlives the lease's final detach callback.
     drop(call);
+    true
+}
+
+// Keep the temporary prewarm target out of both the ordinary and resident paint stacks.
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[inline(never)]
+fn prewarm_status<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) {
+    if let Some(mut target) = unsafe { crate::page_render::gray::snapshot() } {
+        target.glyphs.buffer = core::ptr::NonNull::<u8>::dangling().as_ptr();
+        target.glyphs.buffer_len = 0;
+        target.glyphs.rows = 0;
+        call.replay
+            .context
+            .with_status_painter(false, |paint| paint(&mut target));
+    } else {
+        call.replay.context.status();
+    }
 }
 
 fn buffer(value: Buffer) -> PlaneBuffer {
@@ -96,6 +199,42 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
             || replay.context.highlights(),
             || replay.context.paint(replay.owner, 0),
         )
+    }
+}
+
+#[cfg(feature = "display-uc8253")]
+impl<P: physical::Physical, C: Context> Call<'_, P, C> {
+    #[inline(never)]
+    fn prepare_gray(&self, frozen: bool) -> Result<(), Refusal> {
+        use crate::page_render::gray::{self, GrayPlan, PLAN_BYTES};
+        // Buffered gray still needs a strip. A frozen plan already owns its scratch.
+        let required = PLAN_BYTES as u32 + 7920;
+        if !frozen
+            && (self.replay.physical.query(physical::Query::FreeHeap) < required + 50 * 1024
+                || self.replay.physical.query(physical::Query::MaxBlock) < required + 1024)
+        {
+            return Err(Refusal::Heap);
+        }
+        let Some(mut plan) = GrayPlan::new(self.resources) else {
+            return Err(Refusal::PlanAllocation);
+        };
+        if frozen {
+            plan.freeze_bitmaps();
+        }
+        let page = self.frame.owner.frame.page.get();
+        unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };
+        if plan.retry_packed() {
+            unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };
+        }
+        if !plan.valid() {
+            return Err(if plan.capacity_exceeded() {
+                Refusal::PlanCapacity
+            } else {
+                Refusal::UnsupportedPlan
+            });
+        }
+        self.gray.replace(Some(plan));
+        Ok(())
     }
 }
 
@@ -153,6 +292,16 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 return 0;
             }
             Command::Page => {
+                #[cfg(feature = "display-uc8253")]
+                {
+                    let mut current = self.gray.borrow_mut();
+                    if let Some(plan) = current.as_mut() {
+                        if unsafe { plan.replay() } {
+                            return 0;
+                        }
+                        current.take();
+                    }
+                }
                 context.paint(self.frame.owner, 0);
                 return 0;
             }
@@ -177,10 +326,21 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 return 0;
             }
             Command::Allocate { buffer: id, bytes } => {
-                return u32::from(
-                    self.frame
-                        .allocate(self.resources, buffer(id), bytes as usize),
-                );
+                if self
+                    .frame
+                    .allocate(self.resources, buffer(id), bytes as usize)
+                {
+                    return 1;
+                }
+                #[cfg(feature = "display-uc8253")]
+                if matches!(id, Buffer::Scratch) && self.gray.take().is_some() {
+                    return u32::from(self.frame.allocate(
+                        self.resources,
+                        buffer(id),
+                        bytes as usize,
+                    ));
+                }
+                return 0;
             }
             Command::BorrowScratch => {
                 #[cfg(feature = "reader-strips")]
@@ -303,6 +463,18 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
             }
             Command::GrayBase(mode) => {
                 op.mode = mode as u8;
+                #[cfg(feature = "display-uc8253")]
+                if !cfg!(feature = "reader-strips")
+                    && physical.query(physical::Query::IsUc8253) != 0
+                    && context.text_aa()
+                    && !self.frame.owner.frame.page.get().inverted
+                    && context.text_only()
+                {
+                    op.kind = physical::Kind::GrayBase as u8;
+                    let result = physical.operation(&op);
+                    let _ = self.prepare_gray(false);
+                    return result;
+                }
                 physical::Kind::GrayBase
             }
             Command::AbsoluteBase(mode) => {

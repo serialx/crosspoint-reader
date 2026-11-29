@@ -315,14 +315,8 @@ impl Engine<'_> {
             }
         }
     }
-    fn run(mut self, strip_enabled: bool) {
-        self.mark();
-        self.command(Command::ImageReset);
-        self.command(Command::PrewarmBegin);
-        self.command(Command::Page);
-        self.command(Command::Status);
-        self.command(Command::PrewarmEnd);
-        self.mark();
+    #[inline(always)]
+    fn run<const RESIDENT: bool>(mut self, strip_enabled: bool) {
         let images = self.query(Query::HasImages) != 0;
         let decode = images && self.query(Query::ImagesNeedDecode) != 0;
         let manual = self.query(Query::TakeForced) != 0;
@@ -347,7 +341,7 @@ impl Engine<'_> {
             self.command(Command::Display(Refresh::Fast));
             self.command(Command::Clear(255));
         }
-        let mut active = false;
+        let mut active = RESIDENT;
         if strip_enabled {
             if self.query(Query::StripBoard) != 0 && self.query(Query::Elements) <= 512 {
                 let scratch_bytes = self.query(Query::WidthBytes).wrapping_mul(80);
@@ -368,11 +362,13 @@ impl Engine<'_> {
                 self.command(Command::ReleaseStrips);
             }
         }
-        if !active || images {
-            self.command(Command::Highlights);
-            self.command(Command::Page);
+        if !RESIDENT {
+            if !active || images {
+                self.command(Command::Highlights);
+                self.command(Command::Page);
+            }
+            self.command(Command::Status);
         }
-        self.command(Command::Status);
         self.mark();
         if absolute {
             if self.command(Command::AbsoluteBase(if clean {
@@ -447,12 +443,39 @@ impl Engine<'_> {
         }
     }
 }
-pub fn render(renderer: &dyn Renderer, strip_enabled: bool) {
-    Engine {
+pub fn prewarm(renderer: &dyn Renderer, status: impl FnOnce()) {
+    let mut engine = Engine {
         renderer,
         next_mark: 0,
+    };
+    engine.mark();
+    engine.command(Command::ImageReset);
+    engine.command(Command::PrewarmBegin);
+    engine.command(Command::Page);
+    status();
+    engine.command(Command::PrewarmEnd);
+    engine.mark();
+}
+pub fn render(renderer: &dyn Renderer, strip_enabled: bool) {
+    prewarm(renderer, || {
+        renderer.execute(Command::Status);
+    });
+    render_buffered(renderer, strip_enabled);
+}
+#[inline(always)]
+pub fn render_buffered(renderer: &dyn Renderer, strip_enabled: bool) {
+    Engine {
+        renderer,
+        next_mark: 2,
     }
-    .run(strip_enabled);
+    .run::<false>(strip_enabled);
+}
+pub fn render_resident(renderer: &dyn Renderer) {
+    Engine {
+        renderer,
+        next_mark: 2,
+    }
+    .run::<true>(false);
 }
 const _: () = {
     assert!(Query::Now as u8 == 0);

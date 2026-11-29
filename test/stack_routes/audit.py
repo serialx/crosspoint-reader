@@ -12,7 +12,9 @@ import gzip
 import hashlib
 
 import linked
+from simple_screens import qualify as qualify_simple_screens
 from dictionary_rebind import rebind
+from gray_routes import qualify as qualify_gray_routes
 from plugin_bindings import bind_file_get
 
 HERE = Path(__file__).resolve().parent
@@ -37,8 +39,12 @@ if not __debug__:
     raise SystemExit("Run the audit with Python assertions enabled")
 args = argparse.ArgumentParser(description="Audit the linked X3 default ELF")
 args.add_argument("--elf", required=True, type=Path)
+args.add_argument("--baseline-without-gray-plan", action="store_true",
+                  help="audit a reference ELF built before X3 placement replay")
 args.add_argument("--out", required=True, type=Path)
 args.add_argument("--tool-prefix", default="riscv32-esp-elf-")
+args.add_argument("--screen-mode", choices=("release", "compare"), help="qualify FBF-3 on this image")
+args.add_argument("--unit-base-audit", type=Path, help="audit output for the pinned 5caf54ee9 ELF")
 options = args.parse_args()
 side = "candidate"
 elf = options.elf.resolve()
@@ -67,6 +73,13 @@ inspection = json.loads(inspection_file.read_text())
 leaves = linked.map_leaves(cfg, work, 141)
 calls = linked.resolved_calls(work)
 by_name = {row["name"]: row for row in calls}
+if "xp_ffi::font_runtime::screen::observe" in by_name:
+    mode = "compare" if "xp_ffi::app::scene::simple::try_paint" in by_name else "release"
+    if options.screen_mode and options.screen_mode != mode:
+        args.error(f"expected --screen-mode {mode} for this FBF-3 ELF")
+    options.screen_mode = mode
+elif options.screen_mode or options.unit_base_audit:
+    args.error("this ELF has no FBF-3 screen observer")
 spec = json.loads(source.read_text())
 font_old = "xp_core::font::loaded::ensure::<<xp_ffi::font_registry::Owner>::ensure::{closure#0}>"
 font_new = "<xp_ffi::font_registry::Owner>::ensure"
@@ -104,12 +117,20 @@ inflate = (
 scratch_drop = "core::ptr::drop_glue::<xp_core::epub::cache::Scratch>"
 vec_drop = "core::ptr::drop_glue::<alloc::vec::Vec<u8>>"
 proof["scratch drop"] = {}
-if scratch_drop not in by_name:
+@cache
+def free_tail(target):
     body = (
-        (work / "all-disassembly.txt").read_text().split("<" + vec_drop + ">:\n", 1)[1].split("\n\n", 1)[0]
+        (work / "all-disassembly.txt").read_text().split("<" + target + ">:\n", 1)[1].split("\n\n", 1)[0]
     )
     (tail,) = [line for line in body.splitlines() if "<heap_caps_free>" in line]
     assert "jr\t" in tail and "addi\tsp,sp,16" in body
+    return tail
+
+
+if scratch_drop not in by_name:
+    if vec_drop not in by_name:
+        vec_drop = "<alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop"
+    tail = free_tail(vec_drop)
     for name, row in spec["routes"].items():
         steps = row["segments"]
         if scratch_drop in steps:
@@ -121,8 +142,23 @@ if scratch_drop not in by_name:
                 target_frame=by_name["heap_caps_free"]["frame"],
             )
             steps[i] = vec_drop
+compat_prewarm = "<xp_ffi::font_runtime::Compat as xp_core::font::runtime::SdFontCacheCompat>::prewarm"
+sd_prewarm = "xp_ffi::font_sd::prewarm"
+proof["sd prewarm"] = {}
+
+
+def rebind_sd_prewarm(name, steps):
+    if compat_prewarm in by_name or compat_prewarm not in steps:
+        return
+    i = steps.index(compat_prewarm)
+    assert steps[i + 1] == "<xp_core::sdfont::pool::Cache>::prewarm_span"
+    proof["sd prewarm"][name] = [call_edge(steps[i - 1], sd_prewarm), call_edge(sd_prewarm, steps[i + 1])]
+    steps[i] = sd_prewarm
+
+
 for name, row in spec["routes"].items():
     steps = row["segments"]
+    rebind_sd_prewarm(name, steps)
     if inflate in steps and inflate not in by_name:
         i = steps.index(inflate)
         caller, callee = steps[i - 1], steps[i + 1]
@@ -480,8 +516,134 @@ for original, checked, patch in (
     (canonical_attestations, work / "attestations-dictionary.json", "x3-default-attestations.patch"),
 ):
     result = subprocess.check_output(["patch", "-s", "-o", "-", str(original), str(HERE / patch)])
-    assert json.loads(result) == json.loads(checked.read_text()), patch
+    expected = json.loads(result)
+    # The compiler may fold BookCache's destructor or outline Protection::stream.
+    # Verify each altered edge before normalizing these two reference differences.
+    if old_stream not in by_name:
+        body = blocks[new_stream]
+        assert re.search(r"lw\s+s0,40\(s1\)", body)
+        assert len(re.findall(r"jalr\s+s0\n", body)) == 2
+        stream_leaf = next(l for l in leaves if l["field"] == "protection_stream")
+        assert stream_leaf["index"] == 10
+    if patch == "x3-default.patch":
+        bookmark = expected["routes"][outline_route]["segments"]
+        assert bookmark[-1] == before["helper"]["name"]
+        bookmark[-1] = after["helper"]["name"]
+        if proof["teardown"]:
+            expected["routes"][route]["segments"].remove(dtor)
+        original_routes = json.loads(source.read_text())["routes"]
+        for label, row in expected["routes"].items():
+            chain = row["segments"]
+            original = original_routes[label]["segments"]
+            if label in proof["font"] and font_old in chain:
+                i = chain.index(font_old)
+                assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
+                chain[i] = font_new
+            rebind_sd_prewarm(label, chain)
+            if inflate in by_name and inflate in original and inflate not in chain:
+                i = original.index(inflate)
+                caller, callee = original[i - 1], original[i + 1]
+                proof["inlined inflate"][label] = [call_edge(caller, inflate), call_edge(inflate, callee)]
+                chain.insert(chain.index(callee), inflate)
+            canonical_drop = "core::ptr::drop_glue::<alloc::vec::Vec<u8>>"
+            if canonical_drop in chain:
+                i = chain.index(canonical_drop)
+                target = scratch_drop if scratch_drop in original and scratch_drop in by_name else vec_drop
+                if target != canonical_drop:
+                    assert chain[i + 1] == "heap_caps_free"
+                    incoming = call_edge(chain[i - 1], target)
+                    proof["scratch drop"][label] = dict(
+                        incoming=incoming, tail=free_tail(target), target_frame=by_name["heap_caps_free"]["frame"]
+                    )
+                    chain[i] = target
+            if old_stream not in by_name and old_stream in chain:
+                i = chain.index(old_stream)
+                call_edge(chain[i-1], new_stream)
+                assert chain[i+1] == stream_leaf["function"]
+                chain[i] = new_stream
+    else:
+        actual = json.loads(checked.read_text())
+        if proof["teardown"]:
+            edge = next(r for r in actual["edges"] if r["caller"] == proof["teardown"][route]["caller"]
+                        and r["callee"] == proof["teardown"][route]["only_target"]["function"])
+            actual["edges"].remove(edge)
+        if old_stream not in by_name:
+            stream_edge = next(r for r in actual["edges"] if r["caller"] == new_stream and
+                            r["callee"] == stream_leaf["function"] and r["kind"] == "current typed callback")
+            actual["edges"].remove(stream_edge)
+        assert expected == actual, patch
+        continue
+    assert expected == json.loads(checked.read_text()), patch
+# This qualification starts from the checked route table and only selects physical edges from this ELF.
+simple_proof = qualify_simple_screens(spec["routes"], by_name, blocks, call_edge)
+(work / "simple-screens.json").write_text(json.dumps(simple_proof, indent=2) + "\n")
+attestations.write_text(json.dumps(att, indent=2) + "\n")
+# These monomorphizations can fold into their caller or a sibling closure.
+text_read = "<xp_ffi::app::resources::Text>::read::<<xp_ffi::app::epub::book_owner::cache::Cursor>::text::{closure#0}>"
+proof["folded_render"] = {}
+for name, row in spec["routes"].items():
+    steps = row["segments"]
+    runner = "xp_ffi::app::epub::render_resources::renderer::run::<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>"
+    if runner not in by_name and runner in steps:
+        i = steps.index(runner)
+        caller, callee = steps[i - 1], steps[i + 1]
+        assert caller == "<xp_ffi::app::epub::EpubSession>::render"
+        if callee.startswith("core::ptr::drop_glue::<"):
+            proof["folded_render"].setdefault(name, []).append(instruction_edge(caller, callee))
+            steps.pop(i)
+        else:
+            helper = "xp_ui::reader::render::render"
+            proof["folded_render"].setdefault(name, []).extend(
+                [instruction_edge(caller, helper), instruction_edge(helper, callee)]
+            )
+            steps[i] = helper
+    paint = "xp_ffi::page_render::direct::paint"
+    render = "xp_ffi::page_render::render::<xp_ffi::page_render::direct::Direct>"
+    if render in by_name and paint in steps:
+        i = steps.index(paint)
+        advance = "<xp_core::textm::native::Engine>::advance"
+        if steps[i+1:i+2] == [advance] and not any(c["name"] == advance for c in by_name[render]["calls"]):
+            canvas = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct> as xp_core::page::render::Canvas>::advance"
+            tail = instruction_edge(canvas, advance)
+            assert any("jr\t" in line for line in tail["instructions"])
+            proof["folded_render"].setdefault(name, []).append(tail)
+            steps.insert(i+1, canvas)
+        if i + 1 < len(steps) and any(c["name"] == steps[i+1] for c in by_name[render]["calls"]):
+            proof["folded_render"].setdefault(name, []).extend([call_edge(paint, render), call_edge(render, steps[i+1])])
+            steps.insert(i+1, render)
+    text = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct> as xp_core::page::render::Canvas>::text::{closure#0}"
+    emit = text + "::{closure#0}"
+    if text in steps:
+        i = steps.index(text)
+        ordinary = text + "::{closure#1}"
+        if ordinary in by_name and steps[i+1:i+2] == [emit]:
+            assert any(c["name"] == "xp_ffi::page_render::direct::miss"
+                       for c in by_name[ordinary]["calls"])
+            proof["folded_render"].setdefault(name, []).extend(
+                [call_edge(text, ordinary), instruction_edge(ordinary, steps[i+2])]
+            )
+            steps[i+1] = ordinary
+        if steps[i+1:i+2] == [emit] and not any(c["name"] == emit for c in by_name[text]["calls"]):
+            (via,) = {c["name"] for c in by_name[text]["calls"]
+                      if c["name"].startswith("xp_core::textm::draw::walk::<") and
+                      any(t["name"] == emit for t in by_name[c["name"]]["calls"])}
+            proof["folded_render"].setdefault(name, []).extend([call_edge(text, via), call_edge(via, emit)])
+            steps.insert(i+1, via)
+    if text_read not in by_name and text_read in steps:
+        i = steps.index(text_read)
+        # Cursor::text is folded into toc. Cursor::string also reaches both
+        # allocation leaves, so charge the deeper of the two physical paths.
+        helper = "<xp_ffi::app::epub::book_owner::cache::Cursor>::string"
+        proof["folded_render"].setdefault(name, []).extend([call_edge(steps[i-1], steps[i+1]),
+                                        call_edge(steps[i-1], helper), call_edge(helper, steps[i+1])])
+        steps[i] = helper
+routes_file.write_text(json.dumps(spec, indent=2) + "\n")
+(work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)
+if options.baseline_without_gray_plan:
+    assert "xp_ffi::page_render::gray::prepare" not in by_name
+else:
+    qualify_gray_routes(work, routes, by_name, blocks, call_edge)
 print(side, len(routes), "routes,", len(edges), "edges,", len(leaves), "leaf slots")
 
 
@@ -503,4 +665,8 @@ for mode in ("sleep", "metadata"):
     )
 run("branches.py", work, out / "sleep/RESULT.json", out / "sleep-continuations.json")
 run("metadata.py", out)
+if options.screen_mode:
+    run("screen_stack.py", "--audit", out,
+        *(["--base-audit", options.unit_base_audit] if options.unit_base_audit else []),
+        "--mode", options.screen_mode, "--output", out / "simple-screen-stack.json")
 run("report.py", out)

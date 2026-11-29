@@ -16,6 +16,7 @@ struct SettingsUiRow {
   bool toggleChecked = false;
   bool enabled = true;
   int16_t actionValue = 0;
+  bool opensPicker = false;
 };
 
 class SettingsUiActivity : public RustActivityAdapter {
@@ -24,8 +25,10 @@ class SettingsUiActivity : public RustActivityAdapter {
   void onEnter() override;
   void onExit() override;
   void loop() override;
+  void render(RenderLock&& lock) override;
 
  protected:
+  bool initializeUi();
   bool hasUiStorage() const { return commands != nullptr; }
   virtual int listCount() const = 0;
   virtual void prepareRows() {}
@@ -34,6 +37,7 @@ class SettingsUiActivity : public RustActivityAdapter {
   virtual const char* headerTitle() const { return nullptr; }
   virtual const char* headerTrailing() const { return nullptr; }
   virtual void drawFooter();
+  virtual MappedInputManager::Labels footerLabels() const;
   virtual void drawPreview() {}
   virtual uint8_t screenFlags() const { return 0; }
   virtual bool smallLabelsOnTouch() const { return false; }
@@ -47,6 +51,7 @@ class SettingsUiActivity : public RustActivityAdapter {
   bool routingReady() const;
   void resetUi();
   static void setCheckboxRow(SettingsUiRow&, bool);
+  bool buildRustScene(XpUiScene&) override;
 
  private:
   friend class KOReaderSettingsActivity;
@@ -69,7 +74,6 @@ class SettingsUiActivity : public RustActivityAdapter {
   const char* text(uint32_t) const;
   XpUiSettingsResources resources();
   Publication* rustPublication() override { return &publication; }
-  bool buildRustScene(XpUiScene&) override;
   bool rustSceneCurrent() const override;
   void rustPublished() override;
   XpUiPaint rustResources() override;

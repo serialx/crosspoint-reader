@@ -91,6 +91,10 @@ uint32_t physicalRenderQuery(GfxRenderer& renderer, uint8_t query) {
   switch (query) {
     case XP_EPUB_RENDER_IS_BW:
       return renderer.getRenderMode() == GfxRenderer::BW;
+    case XP_EPUB_RENDER_ASYNC_REFRESH:
+      return renderer.supportsAsyncRefresh();
+    case XP_EPUB_RENDER_IS_UC8253:
+      return display.getController() == HalDisplay::Controller::UC8253;
     case XP_EPUB_RENDER_IS_X3:
       return gpio.deviceIsX3();
     case XP_EPUB_RENDER_IS_UC8279:
@@ -217,6 +221,8 @@ void physicalImageWindow(uint8_t* bytes, uint32_t length) {
 uint8_t physicalDisplaySource(XpDisplaySource* source) {
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   return display.setFrameSource(source);
+#elif FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  return display.setResidentTextSource(source);
 #else
   (void)source;
   return 0;
@@ -445,7 +451,6 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->ui_font_12 = UI_12_FONT_ID;
             out->title_mode = SETTINGS.statusBarSpec().titleMode;
             out->has_framebuffer = target->hasFrameBuffer();
-            out->async_refresh = target->supportsAsyncRefresh();
             out->xteink_panel = gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() ||
                                 BoardConfig::isEegoA4();
             out->a4 = BoardConfig::isEegoA4();
@@ -510,7 +515,7 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
           },
 #else
       .status_facts =
-          [](XpEpubStatusFacts* out) {
+          [](XpEpubStatusFacts* out, bool cachedOnly) {
             *out = {};
             const auto sb = SETTINGS.statusBarSpec();
             const auto& theme = UITheme::getInstance();
@@ -545,12 +550,18 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->clock_available = halClock.isAvailable();
             out->clock_valid =
                 sb.showsClock() && out->clock_available &&
-                halClock.formatTime(reinterpret_cast<char*>(out->clock), sizeof(out->clock), sb.clock12h);
+                halClock.formatTime(reinterpret_cast<char*>(out->clock), sizeof(out->clock), sb.clock12h, cachedOnly);
+            if (cachedOnly && sb.showsClock() && out->clock_available && !out->clock_valid) return false;
             if (sb.showBattery) {
-              out->battery_percent = powerManager.getBatteryPercentage();
+              if (cachedOnly) {
+                if (!powerManager.cachedGaugePercentage(out->battery_percent)) return false;
+              } else {
+                out->battery_percent = powerManager.getBatteryPercentage();
+              }
               out->charging = gpio.isUsbConnected();
             }
             out->battery_style = GUI.batteryFillStyle();
+            return true;
           },
 #endif
 #if defined(XP_SD_FONT_CATALOG) && !defined(XP_APP_TEST)

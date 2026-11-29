@@ -4,6 +4,7 @@
 
 #include <cstddef>
 
+#include "components/SimpleScreenPresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -147,7 +148,39 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
         return static_cast<int32_t>(text ? self.renderer.getTextWidth(f, text, static_cast<EpdFontFamily::Style>(s))
                                          : -1);
       }};
-  const bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene) && paintRustScene(scene, !deferPublication);
+  bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene);
+  if (result) {
+#if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+    if (view == XP_UI_BOOT_CRASH && display.getController() == HalDisplay::Controller::UC8253) {
+      using Result = SimpleScreenPresentation::Result;
+      // A refused capture must release its stack before the ordinary header draws.
+      const auto compare = [&]() __attribute__((noinline)) {
+        SimpleScreenPresentation frame(renderer, scene, rustResources(), XP_UI_BOOT_HEADER, XP_UI_BOOT_HINTS,
+                                       {&mappedInput, [](const void* owner) {
+                                          return static_cast<const MappedInputManager*>(owner)->mapLabels(tr(STR_BACK),
+                                                                                                          "", "", "");
+                                        }});
+        frame.useSceneChromeClip();
+        if (!frame.prepareHeader(tr(STR_CRASH_TITLE), nullptr, false)) return Result::Unavailable;
+        return frame.paintBuffered() ? Result::Painted : Result::Rejected;
+      };
+      switch (compare()) {
+        case Result::Unavailable:
+          result = paintRustScene(scene);
+          break;
+        case Result::Painted:
+          finishPaintedScene(scene, true);
+          break;
+        case Result::Rejected:
+          result = false;
+          break;
+      }
+    } else
+#endif
+    {
+      result = paintRustScene(scene, !deferPublication);
+    }
+  }
   activeView = nullptr;
   if (!result) {
     viewsValid = false;

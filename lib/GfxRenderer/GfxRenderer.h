@@ -16,6 +16,7 @@ enum class BidiBaseDir : signed char { AUTO = -1, LTR = 0, RTL = 1 };
 }  // namespace BidiUtils
 
 class FontCacheManager;
+class PreparedScreenText;
 class SdCardFont;
 class TtfEpdFont;
 
@@ -36,7 +37,12 @@ class TtfEpdFont;
 enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 0x0A, Black = 0x10 };
 
 class GfxRenderer {
+  friend class PreparedUiLabel;
   friend uint8_t xp_native_sd_font_load(void*, int32_t);
+#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+  friend class PreparedScreenText;
+  mutable PreparedScreenText* preparedText = nullptr;
+#endif
 
  public:
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
@@ -155,6 +161,12 @@ class GfxRenderer {
   void glyphSource(const EpdFontData* font, XpGlyphSource& source) const;
   void drawGlyphRun(int fontId, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                     BidiUtils::BidiBaseDir baseDir, int8_t tracking, bool rotated) const;
+#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+  int glyphBaseline(int fontId, int resolvedFontId, bool rotated) const;
+  void drawPositionedGlyphRun(int resolvedFontId, bool fallback, int x, int baselineY, const char* text, bool black,
+                              EpdFontFamily::Style style, BidiUtils::BidiBaseDir baseDir, int8_t tracking,
+                              bool rotated) const;
+#endif
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
 
   // Batch-load `text`'s glyphs into an SD-card font's resident mini tables
@@ -190,6 +202,10 @@ class GfxRenderer {
   // Borrows the current framebuffer/strip target and Rust font owner for a synchronous paint.
   void pageTarget(XpPageTarget& out, bool includeScanning = true) const;
   bool drawUiScene(const XpUiScene& scene, const XpUiPaint* resources = nullptr) const;
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  static constexpr int comparisonBandRows = 17;
+  bool compareUiBands(const XpUiScene& scene, const XpUiPaint* resources, PreparedScreenText& text) const;
+#endif
   XpUiPaint uiPaint() const;
   // Shared text/resource services follow this target for the whole synchronous call.
   bool drawUiScene(const XpUiScene& scene, const XpGlyphTarget& target, const XpUiPaint* resources) const;

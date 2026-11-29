@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdio>
 
 #include "Arduino.h"
 #ifndef TEST_DISPLAY_WIDTH
@@ -14,6 +15,11 @@ class HalDisplay {
   static constexpr uint16_t DISPLAY_WIDTH = TEST_DISPLAY_WIDTH, DISPLAY_HEIGHT = TEST_DISPLAY_HEIGHT,
                             DISPLAY_WIDTH_BYTES = TEST_DISPLAY_WIDTH / 8;
   static constexpr uint32_t BUFFER_SIZE = DISPLAY_WIDTH_BYTES * DISPLAY_HEIGHT;
+  enum class Controller { UC8253, Other };
+  Controller controller = Controller::UC8253;
+  Controller getController() const { return controller; }
+  unsigned refreshes = 0;
+  const uint8_t* expectedAtRefresh = nullptr;
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   enum class GrayscaleMode { Overlay, Absolute };
   enum class GrayscaleBase { Combined };
@@ -24,10 +30,19 @@ class HalDisplay {
   };
   std::array<uint8_t, BUFFER_SIZE> pixels{};
   uint8_t* getFrameBuffer() { return pixels.data(); }
+#ifdef TEST_THEME_PROFILES
+  uint8_t* capturedAtRefresh = nullptr;
+  uint16_t profileWidth = DISPLAY_WIDTH, profileHeight = DISPLAY_HEIGHT;
+  uint16_t getDisplayWidth() const { return profileWidth; }
+  uint16_t getDisplayHeight() const { return profileHeight; }
+  uint16_t getDisplayWidthBytes() const { return (profileWidth + 7) / 8; }
+  uint32_t getBufferSize() const { return getDisplayWidthBytes() * profileHeight; }
+#else
   uint16_t getDisplayWidth() const { return DISPLAY_WIDTH; }
   uint16_t getDisplayHeight() const { return DISPLAY_HEIGHT; }
   uint16_t getDisplayWidthBytes() const { return DISPLAY_WIDTH_BYTES; }
   uint32_t getBufferSize() const { return BUFFER_SIZE; }
+#endif
   void clearScreen(uint8_t value) { pixels.fill(value); }
   uint8_t* lendFrameBufferStorage(uint32_t* size) {
     *size = BUFFER_SIZE;
@@ -39,13 +54,31 @@ class HalDisplay {
   bool supportsAsyncRefresh() const { return false; }
   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode) const { return {}; }
   void displayBuffer(RefreshMode, bool = false) {
+    if (expectedAtRefresh && std::memcmp(expectedAtRefresh, pixels.data(), pixels.size())) {
+      std::fputs("owner differential failed: displayed frame bytes\n", stderr);
+      std::exit(1);
+    }
+#ifdef TEST_THEME_PROFILES
+    if (capturedAtRefresh) std::memcpy(capturedAtRefresh, pixels.data(), getBufferSize());
+#endif
+    ++refreshes;
 #ifdef TEST_DISPLAY_CALLBACK
     testDisplayCallback();
 #endif
   }
   void displayBufferAsync(RefreshMode) {}
   void waitRefreshComplete() {}
-  void drawImage(const uint8_t*, int, int, int, int) {}
+  void drawImage(const uint8_t* bitmap, uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+    for (int row = 0; row < height && y + row < DISPLAY_HEIGHT; ++row) {
+      for (int col = 0; col < width && x + col < DISPLAY_WIDTH; ++col) {
+        const bool white = bitmap[row * ((width + 7) / 8) + col / 8] & (0x80 >> (col % 8));
+        const int bit = (y + row) * DISPLAY_WIDTH + x + col;
+        auto& value = pixels[bit / 8];
+        const uint8_t mask = 0x80 >> (bit % 8);
+        value = white ? value | mask : value & ~mask;
+      }
+    }
+  }
   void displayGrayscaleBase(RefreshMode, bool) {}
   bool displayGrayscaleBase(GrayscaleMode mode, RefreshMode, bool) { return mode == GrayscaleMode::Absolute; }
   void preconditionGrayscale() {}

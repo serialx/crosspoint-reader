@@ -1,4 +1,7 @@
 #include "GfxRenderer.h"
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#include "PreparedScreenText.h"
+#endif
 
 #include <BidiUtils.h>
 #include <BoardConfig.h>
@@ -280,6 +283,7 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
 #ifdef XP_APP_TEST
   if (sdIt != sdCardFonts_.end()) {
+    if (xp_font_screen_observe(fontMap.raw(), fontId, style, text)) return;
     sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
     return;
   }
@@ -426,6 +430,9 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
 
 void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* text, const bool black,
                                    const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir) const {
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  if (baseDir == BidiUtils::BidiBaseDir::AUTO && PreparedScreenText::replayNext(*this)) return;
+#endif
   const int x = (getScreenWidth() - getTextWidth(fontId, text, style, baseDir)) / 2;
   drawText(fontId, x, y, text, black, style, baseDir);
 }
@@ -433,6 +440,12 @@ void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* te
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  if (preparedText && baseDir == BidiUtils::BidiBaseDir::AUTO && !tracking) {
+    preparedText->plain(fontId, x, y, text, black, style, false);
+    return;
+  }
+#endif
   drawGlyphRun(fontId, x, y, text, black, style, baseDir, tracking, false);
 }
 
@@ -440,6 +453,28 @@ void GfxRenderer::drawGlyphRun(const int fontId, const int x, const int y, const
                                const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                                const int8_t tracking, const bool rotated) const {
   if (!text || !*text) return;
+#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+  const int resolved = resolveTextFontId(fontId, text, style);
+  drawPositionedGlyphRun(resolved, resolved != fontId, x, y + glyphBaseline(fontId, resolved, rotated), text, black,
+                         style, baseDir, tracking, rotated);
+}
+
+int GfxRenderer::glyphBaseline(int fontId, int resolvedFontId, bool rotated) const {
+  if (rotated) return 0;
+  const auto* font = fontMap.data(resolvedFontId);
+  int baseline = font ? font->ascender : 0;
+  if (resolvedFontId != fontId) baseline += (getLineHeight(fontId) - getLineHeight(resolvedFontId)) / 2;
+  return baseline;
+}
+
+void GfxRenderer::drawPositionedGlyphRun(int resolvedFontId, bool fallback, int x, int baselineY, const char* text,
+                                         bool black, EpdFontFamily::Style style, BidiUtils::BidiBaseDir baseDir,
+                                         int8_t tracking, bool rotated) const {
+  const auto provider = textProvider();
+  XpGlyphPaint paint{glyphTarget(), {}, x, baselineY, static_cast<uint8_t>(black)};
+  GlyphContext context{{fontMap.raw(), nullptr}, this, resolvedFontId, style, rotated, fallback, &paint};
+#else
+  // Keep the buffered glyph setup in its original frame on release builds.
   const auto provider = textProvider();
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
   int baseline = 0;
@@ -451,6 +486,7 @@ void GfxRenderer::drawGlyphRun(const int fontId, const int x, const int y, const
   XpGlyphPaint paint{glyphTarget(), {}, x, y + baseline, static_cast<uint8_t>(black)};
   GlyphContext context{{fontMap.raw(), nullptr}, this,  resolvedFontId, style, rotated,
                        resolvedFontId != fontId, &paint};
+#endif
   xp_native_draw_pixels(
       &provider, resolvedFontId, reinterpret_cast<const uint8_t*>(text), strlen(text), style, tracking,
       static_cast<int32_t>(baseDir), rotated, &context,
@@ -1017,7 +1053,26 @@ void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, co
     case LandscapeCounterClockwise:
       break;
   }
-  // TODO: Rotate bits
+  // The SDK rotates the placement only. The bitmap itself stays in physical row order.
+  if (_stripActive) {
+    if (rotatedX < 0 || rotatedY < 0) return;
+    const int first = std::max(rotatedY, _stripY0);
+    const int end = std::min(rotatedY + height, _stripY0 + _stripRows);
+    const int columns = std::min(width, static_cast<int>(panelWidth) - rotatedX);
+    for (int row = first; row < end; ++row) {
+      const auto* src = bitmap + (row - rotatedY) * ((width + 7) / 8);
+      auto* dst = _stripBuf + (row - _stripY0) * panelWidthBytes;
+      for (int col = 0; col < columns; ++col) {
+        const int xPhysical = rotatedX + col;
+        const auto mask = static_cast<uint8_t>(0x80u >> (xPhysical & 7));
+        if (src[col / 8] & (0x80u >> (col & 7)))
+          dst[xPhysical / 8] |= mask;
+        else
+          dst[xPhysical / 8] &= static_cast<uint8_t>(~mask);
+      }
+    }
+    return;
+  }
   display.drawImage(bitmap, rotatedX, rotatedY, width, height);
 }
 
@@ -1788,6 +1843,12 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
                                       const EpdFontFamily::Style style) const {
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  if (preparedText) {
+    preparedText->plain(fontId, x, y, text, black, style, true);
+    return;
+  }
+#endif
   drawGlyphRun(fontId, x, y, text, black, style, BidiUtils::BidiBaseDir::LTR, 0, true);
 }
 

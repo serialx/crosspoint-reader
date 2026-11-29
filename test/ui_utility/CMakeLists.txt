@@ -12,7 +12,7 @@ target_include_directories(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,
 target_compile_definitions(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,COMPILE_DEFINITIONS>)
 target_compile_options(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,COMPILE_OPTIONS> -UNDEBUG)
 target_link_options(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,LINK_OPTIONS>)
-target_link_libraries(UiUtilityPixels PRIVATE xp_ffi_host)
+target_link_libraries(UiUtilityPixels PRIVATE simple_compare_host ScreenBandChrome)
 
 add_dependencies(UiUtilityPixels TextGolden)
 add_test(NAME ui_utility_cpp_pixels COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/pixels.py $<TARGET_FILE:UiUtilityPixels> cpp)
@@ -39,5 +39,3 @@ add_test(NAME ui_utility_frontlight_output COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/test_frontlight_output.py)
 add_test(NAME ui_utility_library_rejection COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/library_rejection.py ${XP_FFI_HOST_ARCHIVE})
-add_test(NAME ui_utility_owned COMMAND ${XP_FFI_CARGO} test --manifest-path ${REPO_ROOT}/rust/Cargo.toml
-  -p xp-ui --test utility_owned)

@@ -16,6 +16,26 @@ struct RenderContext<'a, 'b> {
     dither_images: bool,
 }
 impl RenderContext<'_, '_> {
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    #[inline(never)]
+    fn resident_text(&self, inverted: bool) -> bool {
+        use renderer::Refusal;
+        let session = self.access.owner;
+        if session.leaves.query(PhysicalQuery::IsUc8253) == 0 {
+            return false;
+        }
+        let reason = if inverted {
+            Refusal::Inverted
+        } else if !self.text_only() {
+            Refusal::Images
+        } else if session.has_clippings() {
+            Refusal::Clippings
+        } else {
+            return true;
+        };
+        reason.log(self);
+        false
+    }
     fn geometry(&self) -> PageGeometry {
         self.access.owner.page_resources(self.access).geometry()
     }
@@ -26,6 +46,50 @@ impl Context for RenderContext<'_, '_> {
     }
     fn has_images(&self) -> bool {
         !self.dither_images && self.page.has_images()
+    }
+    #[cfg(feature = "display-uc8253")]
+    fn text_only(&self) -> bool {
+        !self.page.has_images()
+    }
+    #[cfg(feature = "display-uc8253")]
+    #[inline(never)]
+    fn with_status_painter(
+        &self,
+        attempt: bool,
+        use_status: impl FnOnce(&renderer::StatusPainter<'_>) -> bool,
+    ) -> bool {
+        let session = self.access.owner;
+        let mut use_status = Some(use_status);
+        let mut publication = None;
+        let mut accepted = false;
+        let sampled = session.sample_status(
+            self.access,
+            attempt,
+            |p, shown, note| {
+                if attempt {
+                    publication = Some((p, shown, note));
+                } else {
+                    session.publish_status(p, shown, note);
+                }
+            },
+            &mut |facts, value| {
+                accepted = use_status.take().expect("one footer sample")(&|target| unsafe {
+                    super::status_paint::paint_target(facts, value, target, true)
+                });
+            },
+        );
+        if !sampled {
+            return false;
+        }
+        if let Some(use_status) = use_status {
+            accepted = use_status(&|_| true);
+        }
+        if accepted {
+            if let Some((p, shown, note)) = publication {
+                session.publish_status(p, shown, note);
+            }
+        }
+        accepted
     }
     fn images_need_decode(&self) -> bool {
         self.page.info(self.access.owner.leaves).images_need_decode != 0
@@ -140,11 +204,11 @@ impl EpubSession {
         dither_images: bool,
         margins: [i32; 4],
         strip_enabled: bool,
-    ) {
+    ) -> bool {
         #[cfg(feature = "app-test")]
         if matches!(page.borrow(), View::Legacy(..)) {
             self.render_legacy_contents(access, page, font, margins, strip_enabled);
-            return;
+            return true;
         }
         #[cfg(feature = "app-test")]
         assert!(self.legacy_pages.get().is_none() && self.render_hooks.is_none());
@@ -162,7 +226,12 @@ impl EpubSession {
             inverted: self.leaves.query(PhysicalQuery::Inverted) != 0,
             ..PageGeometry::EMPTY
         };
-        renderer::run(
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        let strip_enabled = {
+            let _ = strip_enabled;
+            context.resident_text(geometry.inverted)
+        };
+        let committed = renderer::run(
             self.page_resources(access),
             view.arena(),
             self.leaves,
@@ -173,6 +242,7 @@ impl EpubSession {
         );
         // The run's frame lease detaches all Page/source loans before Page release.
         drop(page);
+        committed
     }
 }
 

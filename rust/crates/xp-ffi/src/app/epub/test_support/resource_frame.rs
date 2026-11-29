@@ -23,6 +23,7 @@ pub struct Callbacks {
     page_query: unsafe extern "C" fn(*mut c_void, u8) -> u32,
     page_command: unsafe extern "C" fn(*mut c_void, u8, u32),
     log: unsafe extern "C" fn(*mut c_void, u8, *const u8, usize),
+    paint_footer: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
 }
 impl render_resources::PhysicalResources for Callbacks {
     unsafe fn prewarm_begin(&self, p: *mut FontScan, _: abi::FontOwner) -> bool {
@@ -63,11 +64,11 @@ impl physical::Physical for Callbacks {
             (self.window)(self.context, bytes, length);
         }
     }
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn source(&self, source: *mut crate::display_source::DisplaySource) -> bool {
         unsafe { (self.source)(self.context, source.cast()) != 0 }
     }
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn framebuffer(&self) -> (*mut u8, usize) {
         let mut length = 0;
         let bytes = unsafe { (self.framebuffer)(self.context, &mut length) };
@@ -85,6 +86,26 @@ impl Callbacks {
     }
 }
 impl renderer::Context for Callbacks {
+    #[cfg(feature = "display-uc8253")]
+    fn with_status_painter(
+        &self,
+        attempt: bool,
+        use_status: impl FnOnce(&renderer::StatusPainter<'_>) -> bool,
+    ) -> bool {
+        self.command(Kind::Status, if attempt { 3 } else { 0 });
+        let result = use_status(&|target| {
+            if let Some(paint) = self.paint_footer {
+                unsafe { paint(self.context, core::ptr::from_mut(target).cast()) };
+            }
+            self.command(Kind::Status, 2);
+            true
+        });
+        if result && attempt {
+            self.command(Kind::Status, 4);
+        }
+        result
+    }
+
     fn now(&self) -> u32 {
         self.fact(Query::Now)
     }
@@ -240,6 +261,7 @@ pub unsafe extern "C" fn xp_epub_test_render_resources_run(
     arena: *const u8,
     length: usize,
     strips: u8,
+    status_top: i32,
 ) {
     let callbacks = &*callbacks;
     renderer::run(
@@ -252,7 +274,7 @@ pub unsafe extern "C" fn xp_epub_test_render_resources_run(
             font: 24,
             left: 7,
             top: 11,
-            status_top: 792,
+            status_top,
             inverted: physical::Physical::query(callbacks, physical::Query::Inverted) != 0,
             ..render_resources::PageGeometry::EMPTY
         },

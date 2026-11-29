@@ -20,6 +20,9 @@ pub(crate) enum Query {
     Inverted,
     #[cfg_attr(not(feature = "reader-strips"), allow(dead_code))]
     Width,
+    #[cfg(feature = "display-uc8253")]
+    IsUc8253,
+    AsyncRefresh = 15,
 }
 
 #[repr(u8)]
@@ -77,8 +80,8 @@ pub(crate) trait Physical: PhysicalResources {
     fn operation(&self, op: &Op) -> u32;
     #[cfg(feature = "reader-strips")]
     fn image_window(&self, bytes: *mut u8, length: u32);
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn source(&self, source: *mut crate::display_source::DisplaySource) -> bool;
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn framebuffer(&self) -> (*mut u8, usize);
 }

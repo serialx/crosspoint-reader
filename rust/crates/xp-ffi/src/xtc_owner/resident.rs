@@ -1,0 +1,92 @@
+extern crate alloc;
+
+use super::{services, state, Owner, XpXtcOwnerStorage};
+use alloc::{boxed::Box, vec::Vec};
+use core::{ptr, slice};
+use xp_core::{book_io::xtc_reader, glyph::GlyphTarget, xtc};
+
+const CHUNK: usize = 8192;
+const MAX_BYTES: usize = 104544;
+
+pub struct Resident {
+    chunks: Vec<Vec<u8>>,
+    width: u16,
+    height: u16,
+    depth: u8,
+}
+
+/// # Safety
+/// The initialized owner and its HAL file are exclusively borrowed until return.
+#[no_mangle]
+pub unsafe extern "C" fn xp_xtc_resident_load(
+    storage: *mut XpXtcOwnerStorage,
+    index: u32,
+) -> *mut Resident {
+    let owner = storage.cast::<Owner>();
+    let state = state(owner);
+    let io = services(owner);
+    let (width, height, depth) = (state.width.get(), state.height.get(), state.depth.get());
+    let size = xtc::bitmap_size(width, height, depth) as usize;
+    if size == 0 || size > MAX_BYTES {
+        return ptr::null_mut();
+    }
+    let mut chunks = Vec::new();
+    if chunks.try_reserve_exact(size.div_ceil(CHUNK)).is_err() {
+        return ptr::null_mut();
+    }
+    let read = xtc_reader::load_with(state, &io, index, size, |payload| {
+        if payload != size {
+            return -1;
+        }
+        for start in (0..size).step_by(CHUNK) {
+            let n = CHUNK.min(size - start);
+            let mut chunk = Vec::new();
+            if chunk.try_reserve_exact(n).is_err() {
+                return -1;
+            }
+            if (io.read)(io.context, chunk.as_mut_ptr(), n) != n as i32 {
+                return -1;
+            }
+            chunk.set_len(n);
+            chunks.push(chunk);
+        }
+        size as i32
+    });
+    if read != size {
+        return ptr::null_mut();
+    }
+    crate::app::stable_owner::allocate(|p: *mut Resident| {
+        p.write(Resident {
+            chunks,
+            width,
+            height,
+            depth,
+        })
+    })
+    .map_or(ptr::null_mut(), Box::into_raw)
+}
+
+/// # Safety
+/// The page is resident and alive. The target owns this band's disjoint writable span.
+#[no_mangle]
+pub unsafe extern "C" fn xp_xtc_resident_paint(page: &Resident, t: &GlyphTarget, pass: u8) -> bool {
+    if !t.valid() || t.buffer.is_null() || t.strip == 0 || pass > 2 {
+        return false;
+    }
+    let frame = slice::from_raw_parts_mut(t.buffer, t.buffer_len as usize);
+    xp_ui::boot::xtc_band(
+        t,
+        frame,
+        |i| page.chunks[i / CHUNK][i % CHUNK],
+        [page.width, page.height],
+        page.depth,
+        pass,
+    )
+}
+
+/// # Safety
+/// The caller returns one successful load after detaching its display source.
+#[no_mangle]
+pub unsafe extern "C" fn xp_xtc_resident_drop(page: *mut Resident) {
+    drop(Box::from_raw(page));
+}

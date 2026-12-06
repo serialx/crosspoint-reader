@@ -282,3 +282,6 @@ physical Legacy.create xp_display_execute_source # C2 2d962be9, RustPanelDriver 
 physical Runtime.screenshot xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
 physical Runtime.sleep_enter xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
 physical xp_settings_shell_theme_reload xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+owned Legacy.create xp_xtc_resident_load XTC-PAGE # XtcReaderActivity borrows the XTC file owner to freeze one page before panel upload.
+owned Legacy.create xp_xtc_resident_paint XTC-PAGE # ResidentImageFrame borrows that page to rasterize one synchronous physical band.
+owned Legacy.create xp_xtc_resident_drop XTC-PAGE # XtcReaderActivity releases the page after detaching the panel source.

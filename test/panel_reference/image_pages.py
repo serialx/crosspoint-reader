@@ -5,6 +5,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -46,6 +47,13 @@ PUBLIC = {
 }
 CASES = (*SYNTHETIC, *PUBLIC)
 TEXT = {"txt": (49, 28)}
+XTC = {
+    "xtc-mono": (1, 117, 171),
+    "xtc-mono-full": (1, 528, 792),
+    "xtc-gray": (2, 117, 171),
+    "xtc-gray-full": (2, 528, 792),
+}
+
 
 
 def stage(case, out, hide_battery=False):
@@ -64,6 +72,18 @@ def stage(case, out, hide_battery=False):
         path = out / (name + ".json")
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
+    if case in XTC:
+        sys.path.insert(0, str(TESTS / "xtc_diff"))
+        from generate import book as xtc_book
+        depth, width, height = XTC[case]
+        book = out / "Oracle.xtc"
+        book.write_bytes(xtc_book(depth, width, height))
+        (out / "script.txt").write_text(
+            "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+            "press:confirm\nwait-log:Rendered page\nwait-quiet:1\npress:right\n"
+            "wait-log:Rendered page\nwait-quiet:1\nshot:turn\n"
+        )
+        return files + [(book, "/")]
     if case in TEXT:
         book = out / "Oracle.txt"
         book.write_text("".join(
@@ -125,7 +145,7 @@ def stage(case, out, hide_battery=False):
     return files + assets
 
 
-def counters(elf, prefix):
+def counters(elf, prefix, case=None):
     symbols = subprocess.check_output([prefix + "nm", "-SC", elf], text=True)
 
     def pc(pattern):
@@ -134,6 +154,10 @@ def counters(elf, prefix):
 
     dis = subprocess.check_output([prefix + "objdump", "-dC", "--disassemble=_interrupt_handler", elf], text=True)
     ret, = re.findall(r"^\s*([a-f\d]+):.*\bmret\b", dis, re.M)
+    if case in XTC:
+        entry = pc(r"XtcReaderActivity::renderPage\(\)")
+        band = pc(r"ResidentImageFrame::feed\(.*\)") if "ResidentImageFrame::feed(" in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     entry = pc(r"<xp_ffi::app::epub::EpubSession>::render")
     band = pc(r"xp_ffi::app::epub::render_resources::renderer::bands::paint::<.*>")
     return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
@@ -143,8 +167,8 @@ def capture(a):
     firmware = a.firmware.resolve()
     prefix = str(a.tool_prefix)
     expected = identity(firmware, a.source, False, Path(prefix + "addr2line"))
-    pcs = counters(firmware / "firmware.elf", prefix)
     for case in a.cases:
+        pcs = counters(firmware / "firmware.elf", prefix, case)
         out = (a.out / case).resolve()
         out.mkdir(parents=True)
         staged = stage(case, out, a.hide_battery)
@@ -197,7 +221,9 @@ def compare(a):
         right, _, actual = wire(candidate / "wire.txt")
         assert (left, refreshes) == (right, actual), f"{case}: controller stream differs"
         turns = read_turns(candidate)
-        if case in TEXT:
+        if case in XTC:
+            expected = [35, 14] if XTC[case][0] == 1 else [63, 42]
+        elif case in TEXT:
             expected = list(TEXT[case])
         elif case in SYNTHETIC:
             expected = list(SYNTHETIC[case])
@@ -211,16 +237,16 @@ def compare(a):
         elif a.stage == "full":
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
-            expected = [0] * len(expected) if case in TEXT else [t["callbacks"] for t in read_turns(base)]
+            expected = [0] * len(expected) if case in (*TEXT, *XTC) else [t["callbacks"] for t in read_turns(base)]
         log = (candidate / "emu/log.txt").read_text()
-        if case in TEXT and a.stage == "refused":
+        if case in (*TEXT, *XTC) and a.stage == "refused":
             assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []
         expired = 0
         for line in log.splitlines():
             if "Band refusal: status-sample" in line:
                 expired += 1
-            if "[ERS] Page render" in line:
+            if "[ERS] Page render" in line or (case in XTC and "[XTR] Rendered page" in line):
                 samples.append(expired)
                 expired = 0
         assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
@@ -246,6 +272,6 @@ if __name__ == "__main__":
         comp.add_argument("--" + key, type=Path, required=True)
     for cmd in (cap, comp):
         cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
-        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT), default=CASES)
+        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT, *XTC), default=CASES)
     args = parser.parse_args()
     (capture if args.action == "capture" else compare)(args)

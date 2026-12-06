@@ -13,6 +13,7 @@
 #include "ReaderActivity.h"
 #include "ReaderUtils.h"
 #include "XtcReaderChapterSelectionActivity.h"
+#include "components/ResidentImageFrame.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -184,7 +185,58 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const Stat
                     overlay.padding_bottom);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool XtcReaderActivity::renderResidentPage() {
+  const auto depth = xtc->getBitDepth();
+  if (display.isInverted() ||
+      (depth == 1 && SETTINGS.statusBarSpec().xtcMode != CrossPointSettings::XTC_STATUS_BAR_HIDE))
+    return false;
+  std::unique_ptr<XpResidentXtc, decltype(&xp_xtc_resident_drop)> page(xtc->loadResidentPage(state.page),
+                                                                       xp_xtc_resident_drop);
+  if (!page) return false;
+  ResidentImageFrame frame(
+      renderer,
+      [](void* p, const XpGlyphTarget& t, uint8_t pass) {
+        memset(t.buffer, pass == 0 ? 0xff : 0, t.bufferLen);
+        return xp_xtc_resident_paint(static_cast<const XpResidentXtc*>(p), &t, pass);
+      },
+      page.get());
+  if (!frame.install()) {
+    LOG_DBG("XTR", "Band refusal: source-install");
+    return false;
+  }
+  if (depth == 2) {
+    if (renderRefreshCounter() <= 1) {
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      renderer.preconditionGrayscale();
+      renderRefreshCounter() = SETTINGS.getRefreshFrequency();
+    } else {
+      renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
+      --renderRefreshCounter();
+    }
+    frame.setPass(1);
+    renderer.copyGrayscaleLsbBuffers();
+    frame.setPass(2);
+    renderer.copyGrayscaleMsbBuffers();
+    renderer.displayGrayBuffer();
+    frame.setPass(0);
+    renderer.cleanupGrayscaleWithFrameBuffer();
+    LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", state.page + 1, xtc->getPageCount());
+  } else {
+    int counter = renderRefreshCounter();
+    ReaderUtils::displayWithRefreshCycle(renderer, counter);
+    renderRefreshCounter() = counter;
+    LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", state.page + 1, xtc->getPageCount(), depth);
+  }
+  markPageRendered();
+  return true;
+}
+#endif
+
 void XtcReaderActivity::renderPage() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253 && renderResidentPage()) return;
+#endif
   const uint16_t pageWidth = xtc->getPageWidth();
   const uint16_t pageHeight = xtc->getPageHeight();
   const uint8_t bitDepth = xtc->getBitDepth();

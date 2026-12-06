@@ -1520,6 +1520,9 @@ Legacy.create xp_xtc_owner_load
 Legacy.create xp_xtc_owner_open
 Legacy.create xp_xtc_owner_page_info
 Legacy.create xp_xtc_owner_view
+Legacy.create xp_xtc_resident_drop
+Legacy.create xp_xtc_resident_load
+Legacy.create xp_xtc_resident_paint
 Modes.paint xp_font_glyph_miss
 Modes.paint xp_font_lookup
 Modes.paint xp_font_record_text

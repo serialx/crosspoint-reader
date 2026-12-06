@@ -43,7 +43,7 @@ pub unsafe extern "C" fn xp_hal_light_output(state: *const Light) -> u8 {
         0
     }
 }
-mod clock;
+pub(crate) mod clock;
 pub(crate) mod tilt;
 
 pub(crate) mod power;

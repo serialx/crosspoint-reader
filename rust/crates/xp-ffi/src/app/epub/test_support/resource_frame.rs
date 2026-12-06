@@ -86,26 +86,37 @@ impl Callbacks {
     }
 }
 impl renderer::Context for Callbacks {
-    #[cfg(feature = "display-uc8253")]
-    fn with_status_painter(
-        &self,
-        attempt: bool,
-        use_status: impl FnOnce(&renderer::StatusPainter<'_>) -> bool,
-    ) -> bool {
-        self.command(Kind::Status, if attempt { 3 } else { 0 });
-        let result = use_status(&|target| {
-            if let Some(paint) = self.paint_footer {
-                unsafe { paint(self.context, core::ptr::from_mut(target).cast()) };
-            }
-            self.command(Kind::Status, 2);
-            true
-        });
-        if result && attempt {
-            self.command(Kind::Status, 4);
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn prewarm_status(&self, target: &mut crate::page_render::direct::Target) {
+        self.command(Kind::Status, 0);
+        if let Some(paint) = self.paint_footer {
+            unsafe { paint(self.context, core::ptr::from_mut(target).cast()) };
         }
-        result
+        self.command(Kind::Status, 2);
     }
-
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    type BandStatus = ();
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn freeze_status(&self) -> Option<()> {
+        self.command(Kind::Status, 5);
+        Some(())
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn prepare_status(&self, _: &mut (), _: &mut crate::page_render::direct::Target) -> bool {
+        self.command(Kind::Status, 2);
+        true
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn sample(&self, _: &mut ()) {
+        self.command(Kind::Status, 3);
+        self.command(Kind::Status, 4);
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn paint_sample(&self, _: &(), target: &mut crate::page_render::direct::Target) {
+        if let Some(paint) = self.paint_footer {
+            unsafe { paint(self.context, core::ptr::from_mut(target).cast()) };
+        }
+    }
     fn now(&self) -> u32 {
         self.fact(Query::Now)
     }
@@ -170,6 +181,17 @@ impl renderer::Context for Callbacks {
             (self.log)(self.context, severity, bytes.as_ptr(), bytes.len());
         }
     }
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_epub_test_while_font_pinned(
+    owner: *const crate::font_registry::Owner,
+    ctx: *mut c_void,
+    run: unsafe extern "C" fn(*mut c_void),
+) {
+    let _pin = crate::font_runtime::PresentationFonts::acquire(owner).unwrap();
+    run(ctx);
 }
 
 #[no_mangle]

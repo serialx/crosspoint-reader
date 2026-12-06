@@ -116,9 +116,10 @@ mod page_render {
                     prepare: 0,
                     dither_images: 0,
                 },
+                true,
             )
         }
-        pub(crate) unsafe fn paint_request_current(bytes: &[u8], _: &Request) -> u32 {
+        pub(crate) unsafe fn paint_request_current(bytes: &[u8], _: &Request, _: bool) -> u32 {
             assert!(xp_core::page::Page::open(bytes).is_ok());
             OBSERVER.with(|v| {
                 if let Some(paint) = v.get() {

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <string_view>
@@ -29,6 +30,9 @@ unsigned rejectAt, allocations, refusals, installs, accepted;
 size_t framesAtInstall;
 unsigned detaches, publications;
 bool referenceSecond;
+bool imagePage;
+std::array<uint8_t, 4 + 24 * 128> cacheFile;
+
 bool compareWaveforms, textAA = true, coldPanel;
 unsigned counter = 3, residentOperations;
 unsigned scanSamples, visibleSamples, clocks, batteries, notes;
@@ -118,6 +122,20 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
   return 1;
 }
 void command(void*, uint8_t cmd, uint32_t reuse) {
+  if (imagePage && !scanning && (cmd == XP_UI_READER_RENDER_PAGE || cmd == XP_UI_READER_RENDER_IMAGES)) {
+    // Independent portrait reference for the fixture at logical (7,11).
+    for (unsigned y = 0; y < 128; ++y) {
+      for (unsigned x = 0; x < 96; ++x) {
+        const unsigned px = y + 11, py = 527 - (x + 7);
+        if (band && (py < row || py >= row + rows)) continue;
+        const unsigned level = (cacheFile[4 + y * 24 + x / 4] >> (6 - 2 * (x % 4))) & 3;
+        auto& dst = (band ? band : frame.data())[(py - (band ? row : 0)) * stride + px / 8];
+        const uint8_t bit = 0x80 >> (px % 8);
+        if (!plane && level < 3) dst &= ~bit;
+        if (plane && (level == 1 || (plane == 2 && level == 2))) dst |= bit;
+      }
+    }
+  }
   if (cmd != XP_UI_READER_RENDER_STATUS) return;
   if (reuse == 4) {
     ++publications;
@@ -149,6 +167,7 @@ void command(void*, uint8_t cmd, uint32_t reuse) {
   }
 }
 uint32_t fact(void*, uint8_t kind) {
+  if (kind == XP_UI_READER_RENDER_HAS_IMAGES) return imagePage;
   if (kind == XP_UI_READER_RENDER_TEXT_AA) return textAA;
   if (kind == XP_UI_READER_RENDER_COUNTER) return counter;
   if (kind == XP_UI_READER_RENDER_FREQUENCY) return 3;
@@ -214,18 +233,49 @@ extern "C" uint8_t xp_native_render_target(XpPageTarget* out, XpUiPaint*) {
                  static_cast<uint8_t>(scanning)};
   return 1;
 }
-int main() {
+extern "C" size_t xp_native_page_image_file(XpPageImageFile* file, XpPageImageFileOp op, const uint8_t* path,
+                                            uint8_t* bytes, size_t length) {
+  assert(imagePage && !capture->resident);
+  auto& pos = file->words[0];
+  switch (op) {
+    case XP_IMAGE_FILE_INIT:
+      pos = 0;
+      return 0;
+    case XP_IMAGE_FILE_DROP:
+      return 0;
+    case XP_IMAGE_FILE_OPEN:
+      return !std::strcmp(reinterpret_cast<const char*>(path), "image.px2");
+    case XP_IMAGE_FILE_SIZE:
+      return cacheFile.size();
+    case XP_IMAGE_FILE_READ:
+      assert(pos <= cacheFile.size() && length <= cacheFile.size() - pos);
+      std::copy_n(cacheFile.begin() + pos, length, bytes);
+      pos += length;
+      return length;
+    default:
+      std::abort();
+  }
+}
+int main(int argc, char** argv) {
+  imagePage = argc == 2 && std::string_view(argv[1]) == "--image";
+  cacheFile[0] = 96;
+  cacheFile[2] = 128;
+  for (size_t i = 4; i < cacheFile.size(); ++i) cacheFile[i] = (i * 71) ^ (i >> 6);
   xp_font_registry_init(&fonts, &generation, nullptr);
   static XpAppResources resources{};
   resources.font_owner = &fontAddress;
   resources.buffer_allocate = allocate;
   resources.buffer_release = release;
   // Encoded empty page. Advancing status inputs provide different visible pixels on each call.
-  const uint8_t empty[6]{};
+  std::vector<uint8_t> wire(6, 0);
+  if (imagePage) {
+    wire = {1,   0,   2,   0,   0, 0, 0, 9, 0,  0, 0,   'i', 'm', 'a', 'g', 'e',
+            '.', 'j', 'p', 'g', 0, 0, 0, 0, 96, 0, 128, 0,   0,   0,   0,   0};
+  }
   XpPageInfo info{};
-  assert(xp_page_arena_size(empty, sizeof(empty), &info) == 0);
+  assert(xp_page_arena_size(wire.data(), wire.size(), &info) == 0);
   std::vector<uint8_t> arena(info.arena_size);
-  assert(xp_page_decode(empty, sizeof(empty), 37, arena.data(), arena.size(), &info) == 0);
+  assert(xp_page_decode(wire.data(), wire.size(), 37, arena.data(), arena.size(), &info) == 0);
   auto run = [&](bool resident, unsigned refuse, bool source) {
     assert(live.empty());
     requests.clear();
@@ -264,6 +314,18 @@ int main() {
     assert(statusBytes.back() == 0x4b);
     return panel.trace;
   };
+  if (imagePage) {
+    compareWaveforms = true;
+    for (bool aa : {false, true}) {
+      textAA = aa;
+      const auto reference = run(false, 0, false);
+      assert(run(true, 0, false) == reference);
+      assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
+      assert(run(true, 0, true) == reference);
+      assert(accepted == 0 && reasons == std::vector<std::string>{"source-install"});
+    }
+    return 0;
+  }
   const auto first = run(false, 0, false);
   referenceSecond = true;
   const auto golden = run(false, 0, false);

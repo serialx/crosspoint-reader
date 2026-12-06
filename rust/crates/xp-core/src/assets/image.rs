@@ -228,7 +228,7 @@ impl State {
             self.failure_count += 1;
         }
     }
-    fn header(s: &mut dyn Services, width: i32, height: i32) -> Option<(usize, usize)> {
+    pub fn header(s: &mut dyn Services, width: i32, height: i32) -> Option<(usize, usize)> {
         let mut header = [0; 4];
         if s.read(&mut header[..2]) != 2 || s.read(&mut header[2..]) != 2 {
             return None;

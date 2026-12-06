@@ -10,6 +10,8 @@ use core::{
     ptr, slice,
 };
 
+use crate::page_render::images::resident::{LoadError, ResidentImage};
+
 const WIDTH: usize = 792;
 const HEIGHT: usize = 528;
 const STRIDE: usize = WIDTH / 8;
@@ -37,7 +39,7 @@ impl Status {
 
     #[inline(never)]
     fn prepare_target<P: physical::Physical, C: Context>(
-        turn: &TextTurn<'_, '_, P, C>,
+        turn: &BandTurn<'_, '_, P, C>,
         scratch: *mut u8,
         paired: bool,
     ) -> Option<*mut crate::page_render::direct::Target> {
@@ -201,8 +203,10 @@ impl Status {
     }
 }
 
-struct TextTurn<'a, 'b, P, C> {
+struct BandTurn<'a, 'b, P, C> {
     call: &'a Call<'b, P, C>,
+    image: Option<&'a ResidentImage>,
+    dither: bool,
     source: UnsafeCell<MaybeUninit<DisplaySource>>,
     status: RefCell<Option<Status>>,
     fonts: RefCell<Option<crate::font_runtime::PresentationFonts>>,
@@ -215,8 +219,50 @@ struct TextTurn<'a, 'b, P, C> {
 pub(super) fn render<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
 ) -> Result<bool, Refusal> {
-    let turn = TextTurn {
+    if !call.replay.context.text_only() {
+        return render_image(call);
+    }
+    present(call, None)
+}
+
+#[inline(never)]
+fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Result<bool, Refusal> {
+    let page = xp_core::page::Page::open(call.frame.arena).map_err(|_| Refusal::Images)?;
+    if page.element_count() != 1 {
+        return Err(Refusal::Images);
+    }
+    let element = page.element(0).map_err(|_| Refusal::Images)?;
+    let (path, _, width, height) = element.image().map_err(|_| Refusal::Images)?;
+    let (x, y) = element.position().map_err(|_| Refusal::Images)?;
+    let geometry = call.frame.owner.frame.page.get();
+    let (x, y) = (geometry.left + i32::from(x), geometry.top + i32::from(y));
+    let (width, height) = (i32::from(width), i32::from(height));
+    let target = unsafe { gray::snapshot() }.ok_or(Refusal::Images)?;
+    let (w, h) = if target.glyphs.orientation & 1 == 0 {
+        (528, 792)
+    } else {
+        (792, 528)
+    };
+    if x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h {
+        return Err(Refusal::Images);
+    }
+    let image = match ResidentImage::load(path, x, y, width, height) {
+        Ok(image) => image,
+        Err(LoadError::Unavailable) => return Err(Refusal::Images),
+        Err(LoadError::Allocation) => return Err(Refusal::Images),
+    };
+    present(call, Some(&image))
+}
+
+#[inline(never)]
+fn present<P: physical::Physical, C: Context>(
+    call: &Call<'_, P, C>,
+    image: Option<&ResidentImage>,
+) -> Result<bool, Refusal> {
+    let turn = BandTurn {
         call,
+        image,
+        dither: image.is_some() && !call.replay.context.has_images(),
         source: UnsafeCell::new(MaybeUninit::uninit()),
         status: RefCell::new(None),
         fonts: RefCell::new(None),
@@ -251,7 +297,7 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
     y: u16,
     rows: u16,
 ) -> u32 {
-    let turn = &*ctx.cast::<TextTurn<'_, '_, P, C>>();
+    let turn = &*ctx.cast::<BandTurn<'_, '_, P, C>>();
     let y0 = usize::from(y);
     let count = usize::from(rows);
     if turn.mirrored.get() != 0 && !turn.raster(scratch, y, rows) {
@@ -264,7 +310,7 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
     0
 }
 
-impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
+impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
     #[inline(never)]
     fn prepare(&self) -> Result<(), Refusal> {
         let call = self.call;
@@ -340,12 +386,7 @@ impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
         p.operation(&begin);
         let length = usize::from(rows) * STRIDE;
         scratch.write_bytes(255, length);
-        let ok = self
-            .call
-            .gray
-            .borrow_mut()
-            .as_mut()
-            .is_some_and(|plan| plan.replay());
+        let ok = self.paint_body();
         let band = slice::from_raw_parts_mut(scratch, length);
         let y = usize::from(y);
         let rows = usize::from(rows);
@@ -362,6 +403,21 @@ impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
         p.operation(&restore);
         ok
     }
+    unsafe fn paint_body(&self) -> bool {
+        if let Some(image) = self.image {
+            if let Some(target) = gray::snapshot() {
+                image.paint(&target, self.dither);
+                return true;
+            }
+            return false;
+        }
+        self.call
+            .gray
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|plan| plan.replay())
+    }
+
     fn attach(&self, scratch: *mut u8, stamp: u32) -> Result<(), Refusal> {
         let call = self.call;
         let owner =
@@ -374,11 +430,18 @@ impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
         {
             return Err(Refusal::Generation);
         }
-        call.prepare_gray(true)?;
+        let bottom = if let Some(image) = self.image {
+            image.bottom
+        } else {
+            call.prepare_gray(true)?;
+            call.gray
+                .borrow()
+                .as_ref()
+                .ok_or(Refusal::UnsupportedPlan)?
+                .body_bottom()
+        };
         if !self.status.borrow().as_ref().unwrap().paired
-            && !call.gray.borrow().as_ref().is_some_and(|plan| {
-                plan.body_bottom() <= call.frame.owner.frame.page.get().status_top
-            })
+            && bottom > call.frame.owner.frame.page.get().status_top
         {
             return Err(Refusal::FooterOverlap);
         }
@@ -402,12 +465,17 @@ impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
             return Err(Refusal::Install);
         }
         let pin = lease.into_presentation();
-        if !call
-            .gray
-            .borrow()
-            .as_ref()
-            .is_some_and(|plan| unsafe { plan.current(owner) })
-        {
+        let valid = if self.image.is_some() {
+            unsafe {
+                (*(*owner).registry.generation).load(core::sync::atomic::Ordering::Acquire) == stamp
+            }
+        } else {
+            call.gray
+                .borrow()
+                .as_ref()
+                .is_some_and(|plan| unsafe { plan.current(owner) })
+        };
+        if !valid {
             call.replay.physical.source(ptr::null_mut());
             return Err(Refusal::Generation);
         }
@@ -416,8 +484,11 @@ impl<P: physical::Physical, C: Context> TextTurn<'_, '_, P, C> {
     }
 }
 
-impl<P: physical::Physical, C: Context> Renderer for TextTurn<'_, '_, P, C> {
+impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     fn query(&self, q: Query) -> u32 {
+        if matches!(q, Query::ImagesNeedDecode) && self.image.is_some() {
+            return 0;
+        }
         self.call.query(q)
     }
     fn execute(&self, cmd: Command) -> u32 {
@@ -431,14 +502,8 @@ impl<P: physical::Physical, C: Context> Renderer for TextTurn<'_, '_, P, C> {
                 op.mode = mode as u8;
                 return self.call.replay.physical.operation(&op);
             }
-            Command::Page => {
-                if !self
-                    .call
-                    .gray
-                    .borrow_mut()
-                    .as_mut()
-                    .is_some_and(|plan| unsafe { plan.replay() })
-                {
+            Command::Page | Command::Images => {
+                if !unsafe { self.paint_body() } {
                     source_lost();
                 }
                 return 0;

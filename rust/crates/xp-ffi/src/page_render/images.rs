@@ -1,5 +1,8 @@
 //! Rust owns image/cache policy; native leaves provide storage, JPEGDEC and SDK operations.
 use super::{direct::Target, *};
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[path = "images/resident.rs"]
+pub(crate) mod resident;
 #[path = "images/decode.rs"]
 mod decode;
 #[path = "images/jpeg.rs"]

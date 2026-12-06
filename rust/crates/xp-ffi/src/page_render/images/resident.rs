@@ -15,14 +15,68 @@ pub(crate) struct Placement<'a> {
     pub(crate) height: i32,
 }
 
-impl Placement<'_> {
+impl<'a> Placement<'a> {
+    #[inline(never)]
+    pub(crate) fn read_page(arena: &'a [u8], left: i32, top: i32) -> Result<Vec<Self>, LoadError> {
+        let page = xp_core::page::Page::open(arena).map_err(|_| LoadError::Unavailable)?;
+        let target =
+            unsafe { crate::page_render::gray::snapshot() }.ok_or(LoadError::Unavailable)?;
+        let (w, h) = if target.glyphs.orientation & 1 == 0 {
+            (528, 792)
+        } else {
+            (792, 528)
+        };
+        let mut placements = Vec::new();
+        for index in 0..page.element_count() {
+            let element = page.element(index).map_err(|_| LoadError::Unavailable)?;
+            if element.tag().map_err(|_| LoadError::Unavailable)? != 2 {
+                continue;
+            }
+            let (path, source, width, height) =
+                element.image().map_err(|_| LoadError::Unavailable)?;
+            let (x, y) = element.position().map_err(|_| LoadError::Unavailable)?;
+            let (x, y) = (left + i32::from(x), top + i32::from(y));
+            let (width, height) = (i32::from(width), i32::from(height));
+            if x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h {
+                return Err(LoadError::Unavailable);
+            }
+            placements
+                .try_reserve(1)
+                .map_err(|_| LoadError::Allocation)?;
+            placements.push(Placement {
+                path,
+                source,
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+        if placements.is_empty() {
+            return Err(LoadError::Unavailable);
+        }
+        Ok(placements)
+    }
+
+    #[inline(never)]
+    pub(crate) fn decode_missing(placements: &[Self]) -> Result<(), LoadError> {
+        let mut target =
+            unsafe { crate::page_render::gray::snapshot() }.ok_or(LoadError::Unavailable)?;
+        for p in placements {
+            if unsafe { super::needs_decode(p.path, p.width, p.height) } {
+                unsafe { p.decode(&mut target) };
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) unsafe fn placeholder(&self, target: &Target) {
         super::placeholder(target, self.x, self.y, self.width, self.height);
     }
 
     // The ordinary asset owner retains failed paths. No target pixels are needed for cache creation.
     #[inline(never)]
-    pub(crate) unsafe fn decode(&self, mut target: Target) {
+    pub(crate) unsafe fn decode(&self, target: &mut Target) {
         let t = &mut target.glyphs;
         let (screen_width, screen_height) = if t.orientation & 1 == 0 {
             (t.height, t.width)
@@ -39,7 +93,7 @@ impl Placement<'_> {
             pinned: PhantomPinned,
         });
         let mut io = Physical {
-            target: Some(&target),
+            target: Some(target),
             image: Image {
                 path: self.path.as_ptr(),
                 path_len: self.path.len(),
@@ -90,13 +144,37 @@ pub(crate) struct ResidentImage {
 }
 
 impl ResidentImage {
-    pub(crate) fn load(
-        path: &[u8],
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-    ) -> Result<Self, LoadError> {
+    #[inline(never)]
+    pub(crate) fn load_page(
+        placements: &[Placement<'_>],
+        max_bytes: usize,
+    ) -> Result<Vec<Self>, LoadError> {
+        let mut images = Vec::new();
+        images
+            .try_reserve_exact(placements.len())
+            .map_err(|_| LoadError::Allocation)?;
+        let mut remaining = max_bytes;
+        for p in placements {
+            let image = ResidentImage::load(p, remaining)?;
+            remaining -= image.payload_bytes();
+            images.push(image);
+        }
+        Ok(images)
+    }
+
+    fn payload_bytes(&self) -> usize {
+        self.stride * (self.bottom - self.y) as usize
+    }
+
+    fn load(placement: &Placement<'_>, remaining: usize) -> Result<Self, LoadError> {
+        let Placement {
+            path,
+            x,
+            y,
+            width,
+            height,
+            ..
+        } = *placement;
         let path = cache_path(path).ok_or(LoadError::Allocation)?;
         let mut file = core::pin::pin!(File {
             storage: FileStorage {
@@ -119,7 +197,7 @@ impl ResidentImage {
         }
         let (w, h) = State::header(&mut io, width, height).ok_or(LoadError::Unavailable)?;
         let stride = w.div_ceil(4);
-        if stride > 198 || h > 793 || stride * h > 104_544 {
+        if stride > 198 || h > 793 || stride * h > remaining {
             return Err(LoadError::Unavailable);
         }
         // Keep rows whole, and fit the observed 14,324-byte largest JPEG free block.

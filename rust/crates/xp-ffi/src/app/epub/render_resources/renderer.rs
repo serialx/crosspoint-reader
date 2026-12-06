@@ -230,7 +230,11 @@ impl<P: physical::Physical, C: Context> Call<'_, P, C> {
             return Err(Refusal::PlanAllocation);
         };
         if frozen {
-            plan.freeze_bitmaps();
+            if self.replay.context.text_only() {
+                plan.freeze_bitmaps();
+            } else {
+                plan.freeze_image_page();
+            }
         }
         let page = self.frame.owner.frame.page.get();
         unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };

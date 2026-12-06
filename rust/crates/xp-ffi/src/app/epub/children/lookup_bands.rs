@@ -1,0 +1,268 @@
+//! Freeze the lookup's borrowed Page and its popup before the synchronous FAST refresh.
+extern crate alloc;
+
+use super::lookup_view::Drawing;
+use crate::{
+    app::{
+        abi,
+        epub::{
+            abi::XpEpubLeaves,
+            render_resources::physical::{Kind, Op, Physical, Query},
+        },
+        resources::Buffer,
+    },
+    display_source::DisplaySource,
+    font_runtime::FontReadLease,
+    page_render::gray::{self, GrayPlan},
+};
+use alloc::vec::Vec;
+use core::{ffi::c_void, ptr, slice};
+use xp_ui::{
+    dictionary::popup,
+    scene::{Arena, Command, Refresh},
+};
+
+const WIDTH: usize = 792;
+const HEIGHT: usize = 528;
+const STRIDE: usize = WIDTH / 8;
+const ROWS: usize = 80;
+const BYTES: usize = STRIDE * ROWS;
+
+#[repr(C)]
+struct MaskByte {
+    offset: u16,
+    white: u8,
+    black: u8,
+}
+
+struct Frame<'a> {
+    leaves: &'a XpEpubLeaves,
+    body: Option<GrayPlan>,
+    popup: [Vec<MaskByte>; 7],
+    scratch: *mut u8,
+    mirrored: usize,
+    mirror: *mut u8,
+}
+
+// Release the strip binding before entering a buffered fallback.
+fn with_band<T>(
+    leaves: &XpEpubLeaves,
+    pixels: *mut u8,
+    first: usize,
+    rows: usize,
+    draw: impl FnOnce() -> T,
+) -> T {
+    let mut op = Op::new(Kind::StripBegin);
+    op.y = first as u16;
+    op.rows = rows as u16;
+    op.buffer = pixels;
+    leaves.operation(&op);
+    let result = draw();
+    leaves.operation(&Op::new(Kind::StripEnd));
+    result
+}
+
+impl Frame<'_> {
+    unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        let n = rows * STRIDE;
+        buf.write_bytes(255, n);
+        if let Some(body) = &mut self.body {
+            if !with_band(self.leaves, buf, first, rows, || unsafe { body.replay() }) {
+                return false;
+            }
+        }
+        let bytes = slice::from_raw_parts_mut(buf, n);
+        for m in &self.popup[first / ROWS] {
+            let b = &mut bytes[m.offset as usize];
+            *b = (*b & m.white) | (!*b & m.black);
+        }
+        true
+    }
+
+    unsafe extern "C" fn feed(raw: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
+        let f = &mut *raw.cast::<Self>();
+        let (first, rows) = (first as usize, rows as usize);
+        if buf != f.scratch
+            || first >= HEIGHT
+            || first % ROWS != 0
+            || rows != ROWS.min(HEIGHT - first)
+            || (f.mirrored == 0 && first + rows != HEIGHT)
+            || (f.mirrored != 0 && !f.raster(buf, first, rows))
+        {
+            crate::app::epub::render_resources::renderer::source_lost()
+        }
+        if HEIGHT - first - rows == f.mirrored {
+            ptr::copy_nonoverlapping(buf, f.mirror.add(STRIDE * first), rows * STRIDE);
+            f.mirrored += rows;
+        }
+        0
+    }
+
+    unsafe fn freeze_popup(
+        &mut self,
+        drawing: &mut Drawing<'_>,
+        commands: &[Command],
+        scratch: &Buffer,
+        resources: &'static abi::Resources,
+    ) -> Option<()> {
+        let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+        for (band, mask) in self.popup.iter_mut().enumerate() {
+            let first = band * ROWS;
+            let rows = (HEIGHT - first).min(ROWS);
+            let count = rows * STRIDE;
+            let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
+            for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
+                ptr.write_bytes(bg, count);
+                with_band(self.leaves, ptr, first, rows, || drawing.paint(commands)).ok()?;
+            }
+            let pairs = || {
+                slice::from_raw_parts(hi, count)
+                    .iter()
+                    .copied()
+                    .zip(slice::from_raw_parts(lo, count).iter().copied())
+                    .enumerate()
+                    .filter(|(_, p)| *p != (255, 0))
+            };
+            let n = pairs().count();
+            if n > 8192 / core::mem::size_of::<MaskByte>() {
+                return None;
+            }
+            mask.try_reserve_exact(n).ok()?;
+            mask.extend(pairs().map(|(i, (white, black))| MaskByte {
+                offset: i as u16,
+                white,
+                black,
+            }));
+        }
+        Some(())
+    }
+}
+
+#[inline(never)]
+unsafe fn refused(leaves: &XpEpubLeaves, msg: &'static [u8]) -> Option<()> {
+    (leaves.log)(3, abi::Text::from_bytes(b"DIC"), abi::Text::from_bytes(msg));
+    None
+}
+
+struct Scan<'a> {
+    leaves: &'a XpEpubLeaves,
+    scan: crate::app::epub::render_resources::FontScan,
+}
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        unsafe { self.leaves.font_end(&mut self.scan) };
+    }
+}
+
+#[inline(never)]
+pub(super) unsafe fn present(
+    drawing: &mut Drawing<'_>,
+    resources: &'static abi::Resources,
+    visible: bool,
+) -> Option<()> {
+    let leaves = drawing.leaves;
+    if leaves.query(Query::IsUc8253) == 0
+        || leaves.query(Query::Inverted) != 0
+        || leaves.query(Query::IsBw) == 0
+    {
+        return None;
+    }
+    let (mirror, size) = leaves.framebuffer();
+    if mirror.is_null() || size != HEIGHT * STRIDE {
+        return None;
+    }
+    let Some(scratch) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES) else {
+        return refused(leaves, b"Band refusal: scratch");
+    };
+    let mut frame = Frame {
+        leaves,
+        body: None,
+        popup: Default::default(),
+        scratch: scratch.as_ptr(),
+        mirrored: 0,
+        mirror,
+    };
+    if visible {
+        let storage = drawing.owner.frame.get();
+        (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(
+            (*storage).popup
+        ));
+        let mut arena = Arena::new(&mut (*storage).commands, &mut [], &mut []).ok()?;
+        popup::view(
+            &(*storage).popup,
+            drawing.message.bytes()?,
+            drawing,
+            &mut arena,
+        )
+        .ok()?;
+        if frame
+            .freeze_popup(
+                drawing,
+                arena.finish(Refresh::Fast, 1).ok()?.commands,
+                &scratch,
+                resources,
+            )
+            .is_none()
+        {
+            return refused(leaves, b"Band refusal: lookup popup");
+        }
+    }
+    let mut scan = Scan {
+        leaves,
+        scan: crate::app::epub::render_resources::FontScan::EMPTY,
+    };
+    if let Some(page) = &*drawing.owner.page.get() {
+        let view = page.borrow();
+        if view.has_images() {
+            return refused(leaves, b"Band refusal: lookup images");
+        }
+        if !leaves.font_begin(&mut scan.scan, resources.font_owner) {
+            return refused(leaves, b"Band refusal: lookup prewarm");
+        }
+        let [x, y] = drawing.owner.margins;
+        view.paint(leaves, drawing.owner.font, x, y);
+        leaves.font_finish(&mut scan.scan);
+    }
+    let owner = resources.font_owner.get().cast();
+    let Some(lease) = FontReadLease::acquire(owner) else {
+        return refused(leaves, b"Band refusal: font writer");
+    };
+    if let Some(page) = &*drawing.owner.page.get() {
+        let view = page.borrow();
+        let Some(mut plan) = GrayPlan::new(resources) else {
+            return refused(leaves, b"Band refusal: lookup plan allocation");
+        };
+        plan.freeze_bitmaps();
+        let [x, y] = drawing.owner.margins;
+        gray::prepare(&mut plan, view.arena(), drawing.owner.font, x, y);
+        if plan.retry_packed() {
+            gray::prepare(&mut plan, view.arena(), drawing.owner.font, x, y);
+        }
+        if !plan.current(owner) {
+            return refused(leaves, b"Band refusal: lookup plan");
+        }
+        frame.body = Some(plan);
+    }
+    let _pin = lease.into_presentation();
+    let last = (HEIGHT - 1) / ROWS * ROWS;
+    if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+        return refused(leaves, b"Band refusal: lookup band");
+    }
+    let mut source = DisplaySource {
+        struct_size: core::mem::size_of::<DisplaySource>() as u32,
+        ctx: ptr::addr_of_mut!(frame).cast(),
+        scratch: scratch.as_ptr(),
+        capacity: BYTES as u32,
+        rows: ROWS as u16,
+        width: WIDTH as u16,
+        paint: Some(Frame::feed),
+    };
+    if !leaves.source(&mut source) {
+        return refused(leaves, b"Band refusal: source-install");
+    }
+    (resources.refresh)(Refresh::Fast as u8);
+    if !leaves.source(ptr::null_mut()) {
+        crate::app::epub::render_resources::renderer::source_lost();
+    }
+    Some(())
+}

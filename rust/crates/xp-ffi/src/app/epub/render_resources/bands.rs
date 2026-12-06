@@ -314,7 +314,7 @@ fn present<P: physical::Physical, C: Context>(
 }
 
 #[cold]
-fn source_lost() -> ! {
+pub(in crate::app::epub) fn source_lost() -> ! {
     #[cfg(target_os = "none")]
     unsafe {
         extern "C" {

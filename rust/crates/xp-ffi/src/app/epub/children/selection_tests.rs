@@ -469,7 +469,8 @@ fn lookup_render_page_loan_and_prewarm_end_after_popup_refresh() {
     )
     .unwrap();
     CALLS.with(|v| v.borrow_mut().clear());
-    unsafe { owner.render(&drawing_resources(), &leaves, screen()) }.unwrap();
+    static RESOURCES: OnceLock<app_abi::Resources> = OnceLock::new();
+    unsafe { owner.render(RESOURCES.get_or_init(drawing_resources), &leaves, screen()) }.unwrap();
     CALLS.with(|v| {
         assert_eq!(
             *v.borrow(),

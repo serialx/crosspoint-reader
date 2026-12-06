@@ -1,4 +1,4 @@
-"""Compare complete reader image turns including upload bytes and band admission."""
+"""Compare complete reader turns including upload bytes and band admission."""
 import argparse
 import json
 import re
@@ -45,6 +45,7 @@ PUBLIC = {
     "long-cover-no-battery": ("test_tables", 0, 63),
 }
 CASES = (*SYNTHETIC, *PUBLIC)
+TEXT = {"txt": (49, 28)}
 
 
 def stage(case, out, hide_battery=False):
@@ -63,6 +64,18 @@ def stage(case, out, hide_battery=False):
         path = out / (name + ".json")
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
+    if case in TEXT:
+        book = out / "Oracle.txt"
+        book.write_text("".join(
+            f"Paragraph {n}. This public reader fixture has ordinary words and numbers.\n\n"
+            for n in range(100)
+        ))
+        (out / "script.txt").write_text(
+            "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+            "press:confirm\nwait-log:Page render\nwait-quiet:1\npress:right\n"
+            "wait-log:Page render\nwait-quiet:1\nshot:turn\n"
+        )
+        return files + [(book, "/")]
     assets = prepare(out, "reader")
     book = assets[0][0]
     script = (HERE / "scenarios/image.txt").read_text()
@@ -184,7 +197,12 @@ def compare(a):
         right, _, actual = wire(candidate / "wire.txt")
         assert (left, refreshes) == (right, actual), f"{case}: controller stream differs"
         turns = read_turns(candidate)
-        expected = list(SYNTHETIC[case]) if case in SYNTHETIC else [PUBLIC[case][2]]
+        if case in TEXT:
+            expected = list(TEXT[case])
+        elif case in SYNTHETIC:
+            expected = list(SYNTHETIC[case])
+        else:
+            expected = [PUBLIC[case][2]]
         if a.stage == "warm":
             assert case == "inline"
             expected[0] = 0
@@ -193,8 +211,10 @@ def compare(a):
         elif a.stage == "full":
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
-            expected = [t["callbacks"] for t in read_turns(base)]
+            expected = [0] * len(expected) if case in TEXT else [t["callbacks"] for t in read_turns(base)]
         log = (candidate / "emu/log.txt").read_text()
+        if case in TEXT and a.stage == "refused":
+            assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []
         expired = 0
         for line in log.splitlines():
@@ -226,6 +246,6 @@ if __name__ == "__main__":
         comp.add_argument("--" + key, type=Path, required=True)
     for cmd in (cap, comp):
         cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
-        cmd.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT), default=CASES)
     args = parser.parse_args()
     (capture if args.action == "capture" else compare)(args)

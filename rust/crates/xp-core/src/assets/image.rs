@@ -434,8 +434,8 @@ impl State {
         true
     }
     /// 0: no pixels, 1: preserve decoded/cache pixels, 2: draw the existing placeholder.
-    // Keep the concrete image services visible at the buffered JPEG call site.
-    #[inline(always)]
+    // Keep the concrete image services visible at the C3 buffered JPEG call site.
+    #[cfg_attr(not(target_arch = "xtensa"), inline(always))]
     pub fn render(&mut self, path: &[u8], c: Config, s: &mut dyn Services) -> u32 {
         if c.scanning {
             return 0;

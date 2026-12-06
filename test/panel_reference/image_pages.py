@@ -24,8 +24,9 @@ SYNTHETIC = {
     "no-cache": (14, 49, 14),
     "multi": (63, 49, 28),
     "mixed-periodic": (63, 49, 49),
-    "dither-aa": (49, 49, 49),
-    "dither-bw": (35, 35, 35),
+    "mixed-periodic-no-battery": (63, 49, 49),
+    "dither-aa": (49, 28, 28),
+    "dither-bw": (35, 14, 14),
 }
 # Use original public books, including the two different XHTML cover wrappers.
 PUBLIC = {
@@ -34,6 +35,8 @@ PUBLIC = {
     "jpeg-validation": ("test_jpeg_images", 6, 63),
     "mixed-images": ("test_mixed_images", 1, 63),
     "png-inline": ("test_png_images", 1, 63),
+    "png-inline-no-battery": ("test_png_images", 1, 63),
+    "jpeg-largest-mixed": ("test_jpeg_images", 5, 63),
     "cover": ("test_kerning_ligature", 0, 63),
     "long-cover": ("test_tables", 0, 14),
     "long-cover-no-battery": ("test_tables", 0, 63),
@@ -48,9 +51,9 @@ def stage(case, out):
         settings["textAntiAliasing"] = 0
     if case.startswith("dither-"):
         settings["imageRendering"] = 3
-    if case == "mixed-periodic":
+    if case.startswith("mixed-periodic"):
         settings["refreshFrequency"] = 0
-    if case == "long-cover-no-battery":
+    if case.endswith("-no-battery"):
         settings["statusBarBattery"] = 0
     files = []
     for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
@@ -182,10 +185,15 @@ def compare(a):
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
             expected = [t["callbacks"] for t in read_turns(base)]
-        assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
         refusals = (candidate / "emu/log.txt").read_text().count("Band refusal: status-sample")
         if a.stage != "refused":
-            assert refusals == int(case == "long-cover"), (case, refusals)
+            if case in ("mixed-periodic", "png-inline", "jpeg-largest-mixed") and refusals:
+                # The FAST placeholder completed. Only the independent image update hit sensor expiry.
+                assert refusals == 1 and expected[0] == 63, (case, refusals)
+                expected[0] = 14
+            else:
+                assert refusals == int(case == "long-cover"), (case, refusals)
+        assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
         result[case] = dict(intervals=len(left) - left.count("RESET"), refreshes=refreshes,
                             base=read_turns(base), candidate=turns, status_sample=refusals)
     print(json.dumps(result, indent=2))

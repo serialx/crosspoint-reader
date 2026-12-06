@@ -15,6 +15,7 @@ pub(crate) type StatusPainter<'a> = dyn Fn(&mut crate::page_render::direct::Targ
 pub(crate) enum Refusal {
     Inverted,
     Images,
+    ImageAllocation,
     Clippings,
     Mirror,
     StatusSample,
@@ -42,6 +43,7 @@ impl Refusal {
             0,
             match self {
                 Self::Inverted => b"Band refusal: inverted",
+                Self::ImageAllocation => b"Band refusal: image-allocation",
                 Self::Images => b"Band refusal: images",
                 Self::Clippings => b"Band refusal: clippings",
                 Self::Mirror => b"Band refusal: mirror",
@@ -141,6 +143,15 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
         match bands::render(&call) {
             Ok(committed) => return committed,
             Err(reason) => reason.log(context),
+        }
+        if !context.text_only() {
+            let (mirror, len) = physical.framebuffer();
+            if mirror.is_null() || len != bands::MIRROR_BYTES {
+                return false;
+            }
+        }
+        if call.frame.owner.frame.page.get().placeholder_sent {
+            call.execute(Command::Clear(255));
         }
         render::render_buffered(&call, false);
         return true;
@@ -252,7 +263,13 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 });
                 return u32::from(images);
             }
-            Query::ImagesNeedDecode => return u32::from(context.images_need_decode()),
+            Query::ImagesNeedDecode => {
+                #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+                if self.frame.owner.frame.page.get().placeholder_sent {
+                    return 0;
+                }
+                return u32::from(context.images_need_decode());
+            }
             Query::TakeForced => return u32::from(context.take_forced()),
             Query::Counter => return context.counter(),
             Query::Frequency => return context.frequency(),

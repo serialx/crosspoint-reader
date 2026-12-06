@@ -5,6 +5,75 @@ use alloc::vec::Vec;
 use xp_core::assets::image::{cache_path, State};
 use xp_core::image::frame::Writer;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Placement<'a> {
+    pub(crate) path: &'a [u8],
+    pub(crate) source: &'a [u8],
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+}
+
+impl Placement<'_> {
+    pub(crate) unsafe fn placeholder(&self, target: &Target) {
+        super::placeholder(target, self.x, self.y, self.width, self.height);
+    }
+
+    // The ordinary asset owner retains failed paths. No target pixels are needed for cache creation.
+    #[inline(never)]
+    pub(crate) unsafe fn decode(&self, mut target: Target) {
+        let t = &mut target.glyphs;
+        let (screen_width, screen_height) = if t.orientation & 1 == 0 {
+            (t.height, t.width)
+        } else {
+            (t.width, t.height)
+        };
+        t.buffer = core::ptr::NonNull::<u8>::dangling().as_ptr();
+        t.buffer_len = 0;
+        t.rows = 0;
+        let mut file = core::pin::pin!(File {
+            storage: FileStorage {
+                words: [MaybeUninit::uninit(); if size_of::<usize>() == 4 { 3 } else { 8 }],
+            },
+            pinned: PhantomPinned,
+        });
+        let mut io = Physical {
+            target: Some(&target),
+            image: Image {
+                path: self.path.as_ptr(),
+                path_len: self.path.len(),
+                source: self.source.as_ptr(),
+                source_len: self.source.len(),
+                x: self.x,
+                y: self.y,
+                width: self.width,
+                height: self.height,
+            },
+            file: file.as_mut(),
+            cache: c"".as_ptr().cast(),
+            initialized: false,
+            dither_images: false,
+        };
+        io.scalar(FileOp::Init, 0);
+        io.initialized = true;
+        crate::assets::render_image(
+            self.path,
+            Config {
+                x: self.x,
+                y: self.y,
+                width: self.width,
+                height: self.height,
+                screen_width,
+                screen_height,
+                scanning: false,
+                intersects: true,
+            },
+            &mut io,
+        );
+    }
+}
+
 pub(crate) enum LoadError {
     Unavailable,
     Allocation,

@@ -312,6 +312,10 @@ impl EpubSession {
             #[cfg(feature = "display-uc8253")]
             {
                 state.turn_origin = None;
+                #[cfg(not(feature = "reader-strips"))]
+                {
+                    state.retry_render = false;
+                }
             }
         });
         if let Some(section) = section {

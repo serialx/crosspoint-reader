@@ -143,6 +143,8 @@ pub(super) struct State {
     pub(super) last_turn_ms: u32,
     pub(super) turn_duration_ms: u32,
     pub(super) last_render_ms: u32,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) retry_render: bool,
     pub(super) manual_turn: i8,
     pub(super) manual_touch: bool,
     pub(super) auto_turn: bool,

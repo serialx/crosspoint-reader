@@ -426,6 +426,10 @@ impl EpubSession {
     }
 
     pub(super) fn page_turn(&self, forward: bool) -> bool {
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if self.model(|state| state.retry_render) {
+            return false;
+        }
         #[cfg(feature = "app-test")]
         if let Some((context, callback)) = self
             .base_hooks

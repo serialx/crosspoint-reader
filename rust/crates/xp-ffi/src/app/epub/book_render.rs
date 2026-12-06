@@ -794,7 +794,16 @@ impl EpubSession {
         }
         let start = unsafe { (self.runtime.now_ms)() };
         if !self.book_contents(access, page, viewport) {
-            self.model(|state| state.facts.frame_stale = true);
+            self.model(|state| {
+                state.facts.frame_stale = true;
+                #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+                {
+                    state.retry_render = true;
+                    state.auto_turn = false;
+                    state.manual_turn = 0;
+                    state.manual_touch = false;
+                }
+            });
             return false;
         }
         if unsafe { (self.leaves.log_enabled)(0) } != 0 {
@@ -802,7 +811,13 @@ impl EpubSession {
             self.book_log_formatted(&[], format_args!("Rendered page in {}ms", elapsed));
         }
         let now = unsafe { (self.runtime.now_ms)() };
-        self.model(|state| state.last_render_ms = now);
+        self.model(|state| {
+            state.last_render_ms = now;
+            #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+            {
+                state.retry_render = false;
+            }
+        });
         self.mark_page_rendered(access);
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.book_render_hooks {

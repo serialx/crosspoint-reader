@@ -10,12 +10,13 @@ use core::{
     ptr, slice,
 };
 
-use crate::page_render::images::resident::{LoadError, ResidentImage};
+use crate::page_render::images::resident::{LoadError, Placement, ResidentImage};
 
 const WIDTH: usize = 792;
 const HEIGHT: usize = 528;
 const STRIDE: usize = WIDTH / 8;
 const ROWS: usize = 80;
+pub(super) const MIRROR_BYTES: usize = STRIDE * HEIGHT;
 const BYTES: usize = ROWS * STRIDE;
 
 struct Status {
@@ -203,9 +204,16 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Text,
+    Placeholder(Placement<'a>),
+    Pixels(&'a ResidentImage),
+}
+
 struct BandTurn<'a, 'b, P, C> {
     call: &'a Call<'b, P, C>,
-    image: Option<&'a ResidentImage>,
+    body: Body<'a>,
     dither: bool,
     source: UnsafeCell<MaybeUninit<DisplaySource>>,
     status: RefCell<Option<Status>>,
@@ -222,7 +230,7 @@ pub(super) fn render<P: physical::Physical, C: Context>(
     if !call.replay.context.text_only() {
         return render_image(call);
     }
-    present(call, None)
+    present(call, Body::Text)
 }
 
 #[inline(never)]
@@ -232,7 +240,7 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
         return Err(Refusal::Images);
     }
     let element = page.element(0).map_err(|_| Refusal::Images)?;
-    let (path, _, width, height) = element.image().map_err(|_| Refusal::Images)?;
+    let (path, source, width, height) = element.image().map_err(|_| Refusal::Images)?;
     let (x, y) = element.position().map_err(|_| Refusal::Images)?;
     let geometry = call.frame.owner.frame.page.get();
     let (x, y) = (geometry.left + i32::from(x), geometry.top + i32::from(y));
@@ -246,23 +254,56 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
     if x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h {
         return Err(Refusal::Images);
     }
-    let image = match ResidentImage::load(path, x, y, width, height) {
-        Ok(image) => image,
-        Err(LoadError::Unavailable) => return Err(Refusal::Images),
-        Err(LoadError::Allocation) => return Err(Refusal::Images),
+    if ((width as usize).div_ceil(4)) * height as usize > 8192 {
+        return Err(Refusal::Images);
+    }
+    let placement = Placement {
+        path,
+        source,
+        x,
+        y,
+        width,
+        height,
     };
-    present(call, Some(&image))
+    let load = || ResidentImage::load(path, x, y, width, height);
+    let image = match load() {
+        Ok(image) => image,
+        Err(LoadError::Allocation) => return Err(Refusal::ImageAllocation),
+        Err(LoadError::Unavailable) => {
+            if !call.replay.context.images_need_decode() {
+                return Err(Refusal::Images);
+            }
+            if call.replay.context.has_images() {
+                if !present(call, Body::Placeholder(placement))? {
+                    return Ok(false);
+                }
+                let page = &call.frame.owner.frame.page;
+                page.set(PageGeometry {
+                    placeholder_sent: true,
+                    ..page.get()
+                });
+                call.frame.owner.frame.scratch.release();
+            }
+            unsafe { placement.decode(target) };
+            match load() {
+                Ok(image) => image,
+                Err(LoadError::Unavailable) => return Err(Refusal::Images),
+                Err(LoadError::Allocation) => return Err(Refusal::ImageAllocation),
+            }
+        }
+    };
+    present(call, Body::Pixels(&image))
 }
 
 #[inline(never)]
 fn present<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
-    image: Option<&ResidentImage>,
+    body: Body<'_>,
 ) -> Result<bool, Refusal> {
     let turn = BandTurn {
         call,
-        image,
-        dither: image.is_some() && !call.replay.context.has_images(),
+        body,
+        dither: matches!(body, Body::Pixels(_)) && !call.replay.context.has_images(),
         source: UnsafeCell::new(MaybeUninit::uninit()),
         status: RefCell::new(None),
         fonts: RefCell::new(None),
@@ -275,7 +316,11 @@ fn present<P: physical::Physical, C: Context>(
         call.frame.owner.frame.scratch.release();
         return Err(reason);
     }
-    render::render_resident(&turn);
+    if matches!(body, Body::Placeholder(_)) {
+        turn.execute(Command::Display(xp_ui::scene::Refresh::Fast));
+    } else {
+        render::render_resident(&turn);
+    }
     Ok(call.replay.physical.source(ptr::null_mut()))
 }
 
@@ -315,7 +360,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
     fn prepare(&self) -> Result<(), Refusal> {
         let call = self.call;
         let (mirror, len) = call.replay.physical.framebuffer();
-        if len != STRIDE * HEIGHT || mirror.is_null() {
+        if len != MIRROR_BYTES || mirror.is_null() {
             return Err(Refusal::Mirror);
         }
         self.mirror.set(mirror);
@@ -404,18 +449,25 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
         ok
     }
     unsafe fn paint_body(&self) -> bool {
-        if let Some(image) = self.image {
-            if let Some(target) = gray::snapshot() {
-                image.paint(&target, self.dither);
-                return true;
+        match self.body {
+            Body::Text => self
+                .call
+                .gray
+                .borrow_mut()
+                .as_mut()
+                .is_some_and(|plan| plan.replay()),
+            body => {
+                let Some(target) = gray::snapshot() else {
+                    return false;
+                };
+                match body {
+                    Body::Pixels(image) => image.paint(&target, self.dither),
+                    Body::Placeholder(image) => image.placeholder(&target),
+                    Body::Text => unreachable!(),
+                }
+                true
             }
-            return false;
         }
-        self.call
-            .gray
-            .borrow_mut()
-            .as_mut()
-            .is_some_and(|plan| plan.replay())
     }
 
     fn attach(&self, scratch: *mut u8, stamp: u32) -> Result<(), Refusal> {
@@ -430,15 +482,17 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
         {
             return Err(Refusal::Generation);
         }
-        let bottom = if let Some(image) = self.image {
-            image.bottom
-        } else {
-            call.prepare_gray(true)?;
-            call.gray
-                .borrow()
-                .as_ref()
-                .ok_or(Refusal::UnsupportedPlan)?
-                .body_bottom()
+        let bottom = match self.body {
+            Body::Pixels(image) => image.bottom,
+            Body::Placeholder(image) => image.y + image.height,
+            Body::Text => {
+                call.prepare_gray(true)?;
+                call.gray
+                    .borrow()
+                    .as_ref()
+                    .ok_or(Refusal::UnsupportedPlan)?
+                    .body_bottom()
+            }
         };
         if !self.status.borrow().as_ref().unwrap().paired
             && bottom > call.frame.owner.frame.page.get().status_top
@@ -465,7 +519,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
             return Err(Refusal::Install);
         }
         let pin = lease.into_presentation();
-        let valid = if self.image.is_some() {
+        let valid = if !matches!(self.body, Body::Text) {
             unsafe {
                 (*(*owner).registry.generation).load(core::sync::atomic::Ordering::Acquire) == stamp
             }
@@ -486,7 +540,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
 
 impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     fn query(&self, q: Query) -> u32 {
-        if matches!(q, Query::ImagesNeedDecode) && self.image.is_some() {
+        if matches!(q, Query::ImagesNeedDecode) && !matches!(self.body, Body::Text) {
             return 0;
         }
         self.call.query(q)

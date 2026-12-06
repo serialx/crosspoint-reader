@@ -377,6 +377,27 @@ class GfxRenderer {
 #endif
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Bind a private raster target during admission without starting a panel operation.
+  class PreparedPlane {
+    GfxRenderer& owner;
+    RenderMode previous;
+    bool absolute;
+
+   public:
+    PreparedPlane(GfxRenderer& r, uint8_t* buffer, int y, int rows, RenderMode mode, bool gray)
+        : owner(r), previous(r.renderMode), absolute(r.absoluteGrayPlanes) {
+      r.beginStripTarget(buffer, y, rows);
+      r.renderMode = mode;
+      r.absoluteGrayPlanes = gray;
+    }
+    ~PreparedPlane() {
+      owner.endStripTarget();
+      owner.renderMode = previous;
+      owner.absoluteGrayPlanes = absolute;
+    }
+  };
+#endif
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
   // screen coords and returns false only when a strip is active AND the box's

@@ -215,3 +215,23 @@ pub unsafe extern "C" fn xp_image_probe_dimensions(
     *height = h;
     true
 }
+
+/// # Safety
+/// The viewer lends a valid writable band and height complete packed source rows.
+#[cfg(feature = "display-uc8253")]
+#[no_mangle]
+pub unsafe extern "C" fn xp_viewer_packed_rows(
+    t: &xp_core::image::frame::Target,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    pixels: *const u8,
+) {
+    let stride = (width as usize).div_ceil(4);
+    let data = core::slice::from_raw_parts(pixels, stride * height as usize);
+    let mut writer = xp_core::image::frame::Writer::new(*t);
+    for (dy, row) in data.chunks_exact(stride).enumerate() {
+        writer.packed_row(x, y + dy as i32, width, row);
+    }
+}

@@ -245,7 +245,7 @@ struct JpegRenderContext : JpegDimensionsContext {
         c.jpeg->setUserPointer(&*c.drawing);
         break;
       case XP_BOOK_JPEG_HAS_CACHE:
-        return !c.config.cachePath.empty();
+        return c.config.hasPixelOutput();
       case XP_BOOK_JPEG_BEGIN_CACHE:
         return c.drawing->pipeline.beginCache();
       case XP_BOOK_JPEG_BEGIN_TIME:

@@ -1491,6 +1491,7 @@ Legacy.create xp_utf8_compose
 Legacy.create xp_utf8_compose_in_place
 Legacy.create xp_utf8_encode
 Legacy.create xp_utf8_may_compose
+Legacy.create xp_viewer_packed_rows
 Legacy.create xp_web_config
 Legacy.create xp_web_crypto
 Legacy.create xp_web_fetch

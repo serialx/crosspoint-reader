@@ -41,6 +41,15 @@ def bitmap(path, overlay=False):
     path.write_bytes(header + data)
 
 
+def mono_bitmap(path):
+    width, height = 97, 123
+    stride = ((width + 31) // 32) * 4
+    data = bytes((i * 29 + 37) & 255 for i in range(stride * height))
+    header = struct.pack('<2sIHHI', b'BM', 62 + len(data), 0, 0, 62)
+    header += struct.pack('<IiiHHIIiiII', 40, width, height, 1, 1, 0, len(data), 2835, 2835, 2, 0)
+    path.write_bytes(header + bytes((0, 0, 0, 0, 255, 255, 255, 0)) + data)
+
+
 def cover_png(path):
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))

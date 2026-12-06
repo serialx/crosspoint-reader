@@ -13,6 +13,7 @@
 #include <algorithm>
 
 #include "CrossPointSettings.h"
+#include "ViewerImagePresentation.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -104,6 +105,49 @@ bool BmpViewerActivity::canSetSleepCover() const {
          (overlaySleepMode() && FsHelpers::hasPngExtension(filePath));
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+namespace {
+[[gnu::noinline]] bool showBlank(GfxRenderer& renderer) {
+  if (display.isInverted()) return false;
+  ResidentImageFrame frame(
+      renderer,
+      [](void*, const XpGlyphTarget& band, uint8_t) {
+        memset(band.buffer, 255, band.bufferLen);
+        return true;
+      },
+      nullptr);
+  if (!frame.install()) return false;
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  return true;
+}
+}  // namespace
+[[gnu::noinline]] bool BmpViewerActivity::renderResidentFile(ImageToFramebufferDecoder& decoder,
+                                                             const RenderConfig& fit, bool gray) {
+  auto page = makeUniqueNoThrow<ViewerImagePresentation>(renderer, fit.x, fit.y, fit.maxWidth, fit.maxHeight, gray);
+  if (!page || !page->allocate()) return false;
+  auto config = fit;
+  config.resident = &page->output;
+  return decoder.decodeToFramebuffer(filePath, renderer, config) && page->complete && page->captureHints(*this) &&
+         page->show();
+}
+
+[[gnu::noinline]] bool BmpViewerActivity::renderResidentBitmap(const Bitmap& source, int x, int y) {
+  auto page = makeUniqueNoThrow<ViewerImagePresentation>(renderer, x, y, source.getWidth(), source.getHeight(),
+                                                         source.hasGreyscale());
+  if (!page || !page->allocate()) return false;
+  // Use a separate cursor so refusal leaves the buffered decoder at its original first row.
+  {
+    HalFile input;
+    if (!Storage.openFileForRead("BMP", filePath, input)) return false;
+    Bitmap pixels(input, true);
+    if (pixels.parseHeaders() != BmpReaderError::Ok || pixels.getWidth() != source.getWidth() ||
+        pixels.getHeight() != source.getHeight() || pixels.getBpp() != source.getBpp() || !page->readBitmap(pixels))
+      return false;
+  }
+  return page->captureHints(*this) && page->show();
+}
+#endif
+
 bool BmpViewerActivity::renderImage() {
   const bool jpeg = FsHelpers::hasJpgExtension(filePath);
   JpegToFramebufferConverter jpegDecoder;
@@ -115,6 +159,10 @@ bool BmpViewerActivity::renderImage() {
   if (dimensions.width <= 0 || dimensions.height <= 0) return false;
 
   const auto config = fitImage(dimensions, renderer);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253 && renderResidentFile(decoder, config, jpeg))
+    return true;
+#endif
   const auto drawImage = [&]() {
     if (!decoder.decodeToFramebuffer(filePath, renderer, config)) return false;
     return paintBootView(XP_UI_BOOT_IMAGE_HINTS, XP_UI_NONE);
@@ -194,6 +242,9 @@ void BmpViewerActivity::paintImageView() {
 
       GUI.fillPopupProgress(renderer, popupRect, 50);
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (display.getController() == HalDisplay::Controller::UC8253 && renderResidentBitmap(bitmap, x, y)) return;
+#endif
       renderer.clearScreen();
       if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
         paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
@@ -260,6 +311,9 @@ void BmpViewerActivity::paintImageView() {
 
 void BmpViewerActivity::onExit() {
   Activity::onExit();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253 && showBlank(renderer)) return;
+#endif
   renderer.clearScreen();
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }

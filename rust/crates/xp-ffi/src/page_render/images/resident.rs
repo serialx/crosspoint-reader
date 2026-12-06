@@ -80,11 +80,12 @@ pub(crate) enum LoadError {
 }
 
 pub(crate) struct ResidentImage {
-    pixels: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
     x: i32,
     y: i32,
     width: usize,
     stride: usize,
+    rows_per_chunk: usize,
     pub(crate) bottom: i32,
 }
 
@@ -118,24 +119,34 @@ impl ResidentImage {
         }
         let (w, h) = State::header(&mut io, width, height).ok_or(LoadError::Unavailable)?;
         let stride = w.div_ceil(4);
-        let len = stride * h;
-        if len > 8192 {
+        if stride > 198 || h > 793 || stride * h > 104_544 {
             return Err(LoadError::Unavailable);
         }
-        let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(len)
+        // Keep rows whole, and fit the observed 14,324-byte largest JPEG free block.
+        let rows_per_chunk = 8192 / stride;
+        let mut chunks = Vec::new();
+        chunks
+            .try_reserve_exact(h.div_ceil(rows_per_chunk))
             .map_err(|_| LoadError::Allocation)?;
-        pixels.resize(len, 0);
-        if io.read(&mut pixels) != len {
-            return Err(LoadError::Unavailable);
+        for row in (0..h).step_by(rows_per_chunk) {
+            let len = (h - row).min(rows_per_chunk) * stride;
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(len)
+                .map_err(|_| LoadError::Allocation)?;
+            bytes.resize(len, 0);
+            if io.read(&mut bytes) != len {
+                return Err(LoadError::Unavailable);
+            }
+            chunks.push(bytes);
         }
         Ok(Self {
-            pixels,
+            chunks,
             x,
             y,
             width: w,
             stride,
+            rows_per_chunk,
             bottom: y + h as i32,
         })
     }
@@ -161,8 +172,11 @@ impl ResidentImage {
             orientation: g.orientation,
             absolute: g.absolute,
         });
-        for (dy, row) in self.pixels.chunks_exact(self.stride).enumerate() {
-            writer.packed_row(self.x, self.y + dy as i32, self.width as i32, row);
+        for (i, chunk) in self.chunks.iter().enumerate() {
+            let y = self.y + (i * self.rows_per_chunk) as i32;
+            for (dy, row) in chunk.chunks_exact(self.stride).enumerate() {
+                writer.packed_row(self.x, y + dy as i32, self.width as i32, row);
+            }
         }
     }
 }

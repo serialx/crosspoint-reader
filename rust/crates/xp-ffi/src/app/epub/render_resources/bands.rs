@@ -254,9 +254,6 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
     if x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h {
         return Err(Refusal::Images);
     }
-    if ((width as usize).div_ceil(4)) * height as usize > 8192 {
-        return Err(Refusal::Images);
-    }
     let placement = Placement {
         path,
         source,

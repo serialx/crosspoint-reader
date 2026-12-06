@@ -17,6 +17,10 @@
 #include "xp_ffi.h"
 #include "xp_page_paint.h"
 
+extern "C" void xp_test_fail_allocation_after(size_t count);
+extern "C" size_t xp_test_allocation_attempts();
+extern "C" size_t xp_test_live_allocations();
+
 namespace {
 constexpr unsigned stride = 99, height = 528;
 std::array<uint8_t, stride * height> frame;
@@ -31,7 +35,9 @@ size_t framesAtInstall;
 unsigned detaches, publications;
 bool referenceSecond;
 bool imagePage;
-std::array<uint8_t, 4 + 24 * 128> cacheFile;
+unsigned imageWidth, imageHeight;
+std::vector<uint8_t> cacheFile;
+size_t failImageAllocation = SIZE_MAX, imageAllocations;
 
 bool compareWaveforms, textAA = true, coldPanel;
 unsigned counter = 3, residentOperations;
@@ -124,11 +130,11 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
 void command(void*, uint8_t cmd, uint32_t reuse) {
   if (imagePage && !scanning && (cmd == XP_UI_READER_RENDER_PAGE || cmd == XP_UI_READER_RENDER_IMAGES)) {
     // Independent portrait reference for the fixture at logical (7,11).
-    for (unsigned y = 0; y < 128; ++y) {
-      for (unsigned x = 0; x < 96; ++x) {
+    for (unsigned y = 0; y < imageHeight; ++y) {
+      for (unsigned x = 0; x < imageWidth; ++x) {
         const unsigned px = y + 11, py = 527 - (x + 7);
         if (band && (py < row || py >= row + rows)) continue;
-        const unsigned level = (cacheFile[4 + y * 24 + x / 4] >> (6 - 2 * (x % 4))) & 3;
+        const unsigned level = (cacheFile[4 + y * ((imageWidth + 3) / 4) + x / 4] >> (6 - 2 * (x % 4))) & 3;
         auto& dst = (band ? band : frame.data())[(py - (band ? row : 0)) * stride + px / 8];
         const uint8_t bit = 0x80 >> (px % 8);
         if (!plane && level < 3) dst &= ~bit;
@@ -257,9 +263,15 @@ extern "C" size_t xp_native_page_image_file(XpPageImageFile* file, XpPageImageFi
   }
 }
 int main(int argc, char** argv) {
-  imagePage = argc == 2 && std::string_view(argv[1]) == "--image";
-  cacheFile[0] = 96;
-  cacheFile[2] = 128;
+  const bool fullImage = argc == 2 && std::string_view(argv[1]) == "--full-image";
+  imagePage = fullImage || (argc == 2 && std::string_view(argv[1]) == "--image");
+  imageWidth = fullImage ? 496 : 96;
+  imageHeight = fullImage ? 744 : 128;
+  cacheFile.resize(4 + ((imageWidth + 3) / 4) * imageHeight);
+  cacheFile[0] = imageWidth & 255;
+  cacheFile[1] = imageWidth >> 8;
+  cacheFile[2] = imageHeight & 255;
+  cacheFile[3] = imageHeight >> 8;
   for (size_t i = 4; i < cacheFile.size(); ++i) cacheFile[i] = (i * 71) ^ (i >> 6);
   xp_font_registry_init(&fonts, &generation, nullptr);
   static XpAppResources resources{};
@@ -269,8 +281,38 @@ int main(int argc, char** argv) {
   // Encoded empty page. Advancing status inputs provide different visible pixels on each call.
   std::vector<uint8_t> wire(6, 0);
   if (imagePage) {
-    wire = {1,   0,   2,   0,   0, 0, 0, 9, 0,  0, 0,   'i', 'm', 'a', 'g', 'e',
-            '.', 'j', 'p', 'g', 0, 0, 0, 0, 96, 0, 128, 0,   0,   0,   0,   0};
+    wire = {1,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            'i',
+            'm',
+            'a',
+            'g',
+            'e',
+            '.',
+            'j',
+            'p',
+            'g',
+            0,
+            0,
+            0,
+            0,
+            cacheFile[0],
+            cacheFile[1],
+            cacheFile[2],
+            cacheFile[3],
+            0,
+            0,
+            0,
+            0};
   }
   XpPageInfo info{};
   assert(xp_page_arena_size(wire.data(), wire.size(), &info) == 0);
@@ -297,7 +339,12 @@ int main(int argc, char** argv) {
     scanning = false;
     frame.fill(255);
     auto* owner = xp_epub_test_render_resources_create();
+    const size_t initial = xp_test_live_allocations();
+    xp_test_fail_allocation_after(failImageAllocation);
     xp_epub_test_render_resources_run(owner, &callbacks, &resources, arena.data(), arena.size(), resident, 768);
+    imageAllocations = xp_test_allocation_attempts();
+    xp_test_fail_allocation_after(SIZE_MAX);
+    assert(xp_test_live_allocations() == initial);
     xp_epub_test_render_resources_destroy(owner);
     residentOperations = panel.residentOperations;
     assert(live.empty() && panel.trace.size() > (textAA ? 50u : 10u));
@@ -321,6 +368,14 @@ int main(int argc, char** argv) {
       const auto reference = run(false, 0, false);
       assert(run(true, 0, false) == reference);
       assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
+      const auto allocations = imageAllocations;
+      assert(allocations == (fullImage ? 14u : 3u));  // Cache path, chunk descriptors and rows.
+      for (size_t index = 0; index < allocations; ++index) {
+        failImageAllocation = index;
+        assert(run(true, 0, false) == reference);
+        assert(accepted == 0 && reasons == std::vector<std::string>{"image-allocation"});
+      }
+      failImageAllocation = SIZE_MAX;
       assert(run(true, 0, true) == reference);
       assert(accepted == 0 && reasons == std::vector<std::string>{"source-install"});
     }

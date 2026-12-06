@@ -119,6 +119,15 @@ def data_for(a, b):
         elif a == "xp_dictionary_ifo":
             if line.endswith("jalr\ta3") and "lw\ta3,4(a1)" in three:
                 sites.append(pc(i))
+            elif line.endswith("jalr\ts7"):
+                # The release ELF hoists file->read into s7 before scanning its 128-byte rows.
+                loaded = [j for j, previous in enumerate(lines[:i]) if "lw\ts7,4(s0)" in previous]
+                if len(loaded) == 1 and "mv\ta0,s2" in three:
+                    j = loaded[0]
+                    assert "lw\ts2,0(s0)" in lines[j - 1]
+                    assert any("mv\ts0,a0" in previous for previous in lines[:j])
+                    assert not any(re.search(r"\b[a-z.]+\s+s7,", previous) for previous in lines[j + 1:i])
+                    sites.append(pc(i))
             why = "The bounded IFO scan calls XpDictionaryFile.read at offset 4; Dictionary.cpp:43–48 supplies only dictionaryFile(ifo), whose read thunk is DictionaryIo.h:5–7."
         elif a == "(anonymous namespace)::progress(void*, unsigned int, unsigned int)" and "_M_invoke" in b:
             if line.endswith("jalr\ta5") and any("lw\ta5,12(a0)" in l for l in lines[:i]):

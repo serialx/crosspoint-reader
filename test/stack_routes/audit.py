@@ -128,20 +128,21 @@ def free_tail(target):
 
 
 if scratch_drop not in by_name:
-    if vec_drop not in by_name:
-        vec_drop = "<alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop"
-    tail = free_tail(vec_drop)
     for name, row in spec["routes"].items():
         steps = row["segments"]
         if scratch_drop in steps:
             i = steps.index(scratch_drop)
             assert steps[i + 1] == "heap_caps_free"
+            caller = steps[i - 1]
+            drop, = [symbol for symbol in (
+                vec_drop, "<alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop"
+            ) if any(c["name"] == symbol for c in by_name[caller]["calls"])]
             proof["scratch drop"][name] = dict(
-                incoming=call_edge(steps[i - 1], vec_drop),
-                tail=tail,
+                incoming=call_edge(caller, drop),
+                tail=free_tail(drop),
                 target_frame=by_name["heap_caps_free"]["frame"],
             )
-            steps[i] = vec_drop
+            steps[i] = drop
 compat_prewarm = "<xp_ffi::font_runtime::Compat as xp_core::font::runtime::SdFontCacheCompat>::prewarm"
 sd_prewarm = "xp_ffi::font_sd::prewarm"
 proof["sd prewarm"] = {}
@@ -511,6 +512,8 @@ routes_file = work / "routes-rebound.json"
 routes_file.write_text(json.dumps(spec, indent=2) + ("\n" if source.read_bytes().endswith(b"\n") else ""))
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 cfg.data["linked"]["routes_source"]["default"] = str(routes_file)
+stable_definition = "<xp_ffi::app::stable_owner::StableOwner<xp_ffi::app::epub::children::definition_owned::DefinitionSession> as core::ops::drop::Drop>::drop"
+definition_drop = "core::ptr::drop_glue::<xp_ffi::app::epub::children::definition_owned::DefinitionOwner>"
 for original, checked, patch in (
     (source, routes_file, "x3-default.patch"),
     (canonical_attestations, work / "attestations-dictionary.json", "x3-default-attestations.patch"),
@@ -535,10 +538,20 @@ for original, checked, patch in (
         for label, row in expected["routes"].items():
             chain = row["segments"]
             original = original_routes[label]["segments"]
+            if stable_definition in by_name and stable_definition in original and definition_drop in chain:
+                i = chain.index(definition_drop)
+                proof["folded definition drop"] = instruction_edge(chain[i-1], stable_definition)
+                chain[i] = stable_definition
             if label in proof["font"] and font_old in chain:
                 i = chain.index(font_old)
                 assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
                 chain[i] = font_new
+            if label in proof["clippings"]:
+                first, second = proof["clippings"][label]
+                i = chain.index(first["caller"])
+                assert first["callee"]["name"] == second["caller"]
+                assert chain[i + 1] == second["callee"]["name"]
+                chain.insert(i + 1, second["caller"])
             rebind_sd_prewarm(label, chain)
             if inflate in by_name and inflate in original and inflate not in chain:
                 i = original.index(inflate)
@@ -549,6 +562,8 @@ for original, checked, patch in (
             if canonical_drop in chain:
                 i = chain.index(canonical_drop)
                 target = scratch_drop if scratch_drop in original and scratch_drop in by_name else vec_drop
+                if scratch_drop in original and scratch_drop not in by_name:
+                    target = proof["scratch drop"][label]["incoming"]["callee"]["name"]
                 if target != canonical_drop:
                     assert chain[i + 1] == "heap_caps_free"
                     incoming = call_edge(chain[i - 1], target)
@@ -563,6 +578,10 @@ for original, checked, patch in (
                 chain[i] = new_stream
     else:
         actual = json.loads(checked.read_text())
+        if stable_definition in by_name:
+            for extra in [e for e in expected["edges"] if e["caller"] == definition_drop and e["kind"] == "current typed callback"]:
+                assert any(e["caller"] == stable_definition and e["callee"] == extra["callee"] for e in actual["edges"])
+                expected["edges"].remove(extra)
         if proof["teardown"]:
             edge = next(r for r in actual["edges"] if r["caller"] == proof["teardown"][route]["caller"]
                         and r["callee"] == proof["teardown"][route]["only_target"]["function"])
@@ -588,7 +607,13 @@ for name, row in spec["routes"].items():
         i = steps.index(runner)
         caller, callee = steps[i - 1], steps[i + 1]
         assert caller == "<xp_ffi::app::epub::EpubSession>::render"
-        if callee.startswith("core::ptr::drop_glue::<"):
+        contents = "<xp_ffi::app::epub::EpubSession>::book_contents"
+        if contents in by_name and any(c["name"] == contents for c in by_name[caller]["calls"]) and any(
+            c["name"] == callee for c in by_name[contents]["calls"]
+        ):
+            proof["folded_render"].setdefault(name, []).extend([call_edge(caller, contents), call_edge(contents, callee)])
+            steps[i] = contents
+        elif callee.startswith("core::ptr::drop_glue::<"):
             proof["folded_render"].setdefault(name, []).append(instruction_edge(caller, callee))
             steps.pop(i)
         else:
@@ -597,6 +622,15 @@ for name, row in spec["routes"].items():
                 [instruction_edge(caller, helper), instruction_edge(helper, callee)]
             )
             steps[i] = helper
+    # The status painter specializes its destination closure for ordinary and frozen pages.
+    for generic in ("paint_connected_status", "paint_status_title"):
+        target = "<xp_ffi::app::epub::EpubSession>::" + generic
+        if target in steps and target not in by_name:
+            i = steps.index(target)
+            caller = steps[i - 1]
+            physical, = {c["name"] for c in by_name[caller]["calls"] if c["name"].startswith(target + "::<")}
+            proof["folded_render"].setdefault(name, []).append(call_edge(caller, physical))
+            steps[i] = physical
     paint = "xp_ffi::page_render::direct::paint"
     render = "xp_ffi::page_render::render::<xp_ffi::page_render::direct::Direct>"
     if render in by_name and paint in steps:
@@ -609,8 +643,12 @@ for name, row in spec["routes"].items():
             proof["folded_render"].setdefault(name, []).append(tail)
             steps.insert(i+1, canvas)
         if i + 1 < len(steps) and any(c["name"] == steps[i+1] for c in by_name[render]["calls"]):
-            proof["folded_render"].setdefault(name, []).extend([call_edge(paint, render), call_edge(render, steps[i+1])])
-            steps.insert(i+1, render)
+            if paint not in by_name:
+                proof["folded_render"].setdefault(name, []).extend([call_edge(steps[i-1], render), call_edge(render, steps[i+1])])
+                steps[i] = render
+            else:
+                proof["folded_render"].setdefault(name, []).extend([call_edge(paint, render), call_edge(render, steps[i+1])])
+                steps.insert(i+1, render)
     text = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct> as xp_core::page::render::Canvas>::text::{closure#0}"
     emit = text + "::{closure#0}"
     if text in steps:
@@ -637,6 +675,33 @@ for name, row in spec["routes"].items():
         proof["folded_render"].setdefault(name, []).extend([call_edge(steps[i-1], steps[i+1]),
                                         call_edge(steps[i-1], helper), call_edge(helper, steps[i+1])])
         steps[i] = helper
+    clear_owner = "<xp_core::font::runtime::FontCacheOwner>::clear"
+    release = "xp_ffi::font_runtime::presentation::release"
+    if clear_owner in steps:
+        i = steps.index(clear_owner)
+        caller = steps[i - 1]
+        if caller != "xp_ffi::font_runtime::release" and f"<{release}>" in blocks.get(caller, ""):
+            sequence = [caller, release, "xp_ffi::font_runtime::release_now", clear_owner]
+            proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(sequence, sequence[1:]))
+            steps[i:i] = sequence[1:-1]
+    # Follow the physical implementation of these legacy route names.
+    replacements = {
+        "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],
+        "<xp_ffi::app::epub::book_owner::zip::Archive>::enumerate::<<xp_ffi::app::epub::book_owner::css::files::Context>::dedup::{closure#1}>": [],
+        "xp_ffi::font_runtime::release": ["xp_ffi::font_runtime::presentation::release", "xp_ffi::font_runtime::release_now"],
+        "HalClock::localTime(tm&) const": ["HalClock::localTime(tm&, bool) const"],
+        "<xp_display::uc8253::Uc8253>::execute::<&xp_ffi::display::DisplayBus>": [
+            "<xp_display::uc8253::Uc8253>::execute_source::<&xp_ffi::display::DisplayBus>"],
+    }
+    if steps[-1] == paint:
+        replacements[paint] = [render]
+    for pattern, replacement in replacements.items():
+        if pattern in by_name or pattern not in steps:
+            continue
+        i = steps.index(pattern)
+        path = steps[i-1:i] + replacement + steps[i+1:i+2]
+        proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
+        steps[i:i+1] = replacement
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)

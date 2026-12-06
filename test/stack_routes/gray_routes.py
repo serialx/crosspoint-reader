@@ -67,17 +67,24 @@ def qualify(work, routes, functions, blocks, edge):
     replay_bytes, replay_path = pure(replay)
     # New successful glyph storage is inlined in the page text emitter or
     # called from it. Its independent bitmap lookup has no physical callbacks.
-    emit, = [n for n in functions if "page_render::Renderer<" in n and n.endswith("Canvas>::text::{closure#0}::{closure#0}")]
+    emitters = [n for n in functions if "page_render::Renderer<" in n and n.endswith("Canvas>::text::{closure#0}::{closure#0}")]
+    if emitters:
+        emit, = emitters
+        parent = emit.rsplit("::", 1)[0]
+    else:
+        emit, = [n for n, row in functions.items() if n.endswith("Canvas>::text::{closure#0}")
+                 and any(c["name"].endswith("GrayPlan>::add") for c in row["calls"])]
+        parent = emit
     lookup = "<xp_core::glyph::source::BitmapSource>::resolve"
     glyph_cost, glyph_path = pure(lookup)
     entry = next((n for n in functions if n.endswith("GrayPlan>::add")), None)
-    parent = emit.rsplit("::", 1)[0]
     capture_extra = max((sum(x["frame"] for x in r["frames"][names.index(render):names.index(parent)+1])
                          for r in routes.values() if r["task"] == "render" and
                          render in (names := [x["name"] for x in r["frames"]]) and parent in names), default=0)
     assert capture_extra
-    proof["links"].append(edge(parent, emit))
-    capture_extra += functions[emit]["frame"]
+    if emit != parent:
+        proof["links"].append(edge(parent, emit))
+        capture_extra += functions[emit]["frame"]
     if entry:
         proof["links"].append(edge(emit, entry))
         capture_extra += functions[entry]["frame"]

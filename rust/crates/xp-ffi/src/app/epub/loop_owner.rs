@@ -363,6 +363,11 @@ impl EpubSession {
             self.background_build();
             return;
         }
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if self.model(|state| state.retry_render) {
+            self.request_update();
+            return;
+        }
         if self.handle_end_turn(previous, next) {
             return;
         }

@@ -228,7 +228,7 @@ impl State {
             self.failure_count += 1;
         }
     }
-    fn header(s: &mut dyn Services, width: i32, height: i32) -> Option<(usize, usize)> {
+    pub fn header(s: &mut dyn Services, width: i32, height: i32) -> Option<(usize, usize)> {
         let mut header = [0; 4];
         if s.read(&mut header[..2]) != 2 || s.read(&mut header[2..]) != 2 {
             return None;
@@ -434,6 +434,8 @@ impl State {
         true
     }
     /// 0: no pixels, 1: preserve decoded/cache pixels, 2: draw the existing placeholder.
+    // Keep the concrete image services visible at the C3 buffered JPEG call site.
+    #[cfg_attr(not(target_arch = "xtensa"), inline(always))]
     pub fn render(&mut self, path: &[u8], c: Config, s: &mut dyn Services) -> u32 {
         if c.scanning {
             return 0;

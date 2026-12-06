@@ -203,6 +203,7 @@ unsafe impl Sync for ImageState {}
 static IMAGE_STATE: ImageState = ImageState(UnsafeCell::new(image::State::new()));
 
 // All native and Rust page entries use this one serialized cache owner.
+#[cfg_attr(not(target_arch = "xtensa"), inline(always))]
 pub(crate) unsafe fn render_image(
     path: &[u8],
     config: image::Config,

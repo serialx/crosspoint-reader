@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <string_view>
@@ -15,6 +16,10 @@
 #include "xp_epub_session.h"
 #include "xp_ffi.h"
 #include "xp_page_paint.h"
+
+extern "C" void xp_test_fail_allocation_after(size_t count);
+extern "C" size_t xp_test_allocation_attempts();
+extern "C" size_t xp_test_live_allocations();
 
 namespace {
 constexpr unsigned stride = 99, height = 528;
@@ -29,6 +34,11 @@ unsigned rejectAt, allocations, refusals, installs, accepted;
 size_t framesAtInstall;
 unsigned detaches, publications;
 bool referenceSecond;
+bool imagePage;
+unsigned imageWidth, imageHeight;
+std::vector<uint8_t> cacheFile;
+size_t failImageAllocation = SIZE_MAX, imageAllocations;
+
 bool compareWaveforms, textAA = true, coldPanel;
 unsigned counter = 3, residentOperations;
 unsigned scanSamples, visibleSamples, clocks, batteries, notes;
@@ -118,6 +128,20 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
   return 1;
 }
 void command(void*, uint8_t cmd, uint32_t reuse) {
+  if (imagePage && !scanning && (cmd == XP_UI_READER_RENDER_PAGE || cmd == XP_UI_READER_RENDER_IMAGES)) {
+    // Independent portrait reference for the fixture at logical (7,11).
+    for (unsigned y = 0; y < imageHeight; ++y) {
+      for (unsigned x = 0; x < imageWidth; ++x) {
+        const unsigned px = y + 11, py = 527 - (x + 7);
+        if (band && (py < row || py >= row + rows)) continue;
+        const unsigned level = (cacheFile[4 + y * ((imageWidth + 3) / 4) + x / 4] >> (6 - 2 * (x % 4))) & 3;
+        auto& dst = (band ? band : frame.data())[(py - (band ? row : 0)) * stride + px / 8];
+        const uint8_t bit = 0x80 >> (px % 8);
+        if (!plane && level < 3) dst &= ~bit;
+        if (plane && (level == 1 || (plane == 2 && level == 2))) dst |= bit;
+      }
+    }
+  }
   if (cmd != XP_UI_READER_RENDER_STATUS) return;
   if (reuse == 4) {
     ++publications;
@@ -149,6 +173,7 @@ void command(void*, uint8_t cmd, uint32_t reuse) {
   }
 }
 uint32_t fact(void*, uint8_t kind) {
+  if (kind == XP_UI_READER_RENDER_HAS_IMAGES) return imagePage;
   if (kind == XP_UI_READER_RENDER_TEXT_AA) return textAA;
   if (kind == XP_UI_READER_RENDER_COUNTER) return counter;
   if (kind == XP_UI_READER_RENDER_FREQUENCY) return 3;
@@ -214,18 +239,85 @@ extern "C" uint8_t xp_native_render_target(XpPageTarget* out, XpUiPaint*) {
                  static_cast<uint8_t>(scanning)};
   return 1;
 }
-int main() {
+extern "C" size_t xp_native_page_image_file(XpPageImageFile* file, XpPageImageFileOp op, const uint8_t* path,
+                                            uint8_t* bytes, size_t length) {
+  assert(imagePage && !capture->resident);
+  auto& pos = file->words[0];
+  switch (op) {
+    case XP_IMAGE_FILE_INIT:
+      pos = 0;
+      return 0;
+    case XP_IMAGE_FILE_DROP:
+      return 0;
+    case XP_IMAGE_FILE_OPEN:
+      return !std::strcmp(reinterpret_cast<const char*>(path), "image.px2");
+    case XP_IMAGE_FILE_SIZE:
+      return cacheFile.size();
+    case XP_IMAGE_FILE_READ:
+      assert(pos <= cacheFile.size() && length <= cacheFile.size() - pos);
+      std::copy_n(cacheFile.begin() + pos, length, bytes);
+      pos += length;
+      return length;
+    default:
+      std::abort();
+  }
+}
+int main(int argc, char** argv) {
+  const bool fullImage = argc == 2 && std::string_view(argv[1]) == "--full-image";
+  imagePage = fullImage || (argc == 2 && std::string_view(argv[1]) == "--image");
+  imageWidth = fullImage ? 496 : 96;
+  imageHeight = fullImage ? 744 : 128;
+  cacheFile.resize(4 + ((imageWidth + 3) / 4) * imageHeight);
+  cacheFile[0] = imageWidth & 255;
+  cacheFile[1] = imageWidth >> 8;
+  cacheFile[2] = imageHeight & 255;
+  cacheFile[3] = imageHeight >> 8;
+  for (size_t i = 4; i < cacheFile.size(); ++i) cacheFile[i] = (i * 71) ^ (i >> 6);
   xp_font_registry_init(&fonts, &generation, nullptr);
   static XpAppResources resources{};
   resources.font_owner = &fontAddress;
   resources.buffer_allocate = allocate;
   resources.buffer_release = release;
   // Encoded empty page. Advancing status inputs provide different visible pixels on each call.
-  const uint8_t empty[6]{};
+  std::vector<uint8_t> wire(6, 0);
+  if (imagePage) {
+    wire = {1,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            'i',
+            'm',
+            'a',
+            'g',
+            'e',
+            '.',
+            'j',
+            'p',
+            'g',
+            0,
+            0,
+            0,
+            0,
+            cacheFile[0],
+            cacheFile[1],
+            cacheFile[2],
+            cacheFile[3],
+            0,
+            0,
+            0,
+            0};
+  }
   XpPageInfo info{};
-  assert(xp_page_arena_size(empty, sizeof(empty), &info) == 0);
+  assert(xp_page_arena_size(wire.data(), wire.size(), &info) == 0);
   std::vector<uint8_t> arena(info.arena_size);
-  assert(xp_page_decode(empty, sizeof(empty), 37, arena.data(), arena.size(), &info) == 0);
+  assert(xp_page_decode(wire.data(), wire.size(), 37, arena.data(), arena.size(), &info) == 0);
   auto run = [&](bool resident, unsigned refuse, bool source) {
     assert(live.empty());
     requests.clear();
@@ -247,7 +339,12 @@ int main() {
     scanning = false;
     frame.fill(255);
     auto* owner = xp_epub_test_render_resources_create();
+    const size_t initial = xp_test_live_allocations();
+    xp_test_fail_allocation_after(failImageAllocation);
     xp_epub_test_render_resources_run(owner, &callbacks, &resources, arena.data(), arena.size(), resident, 768);
+    imageAllocations = xp_test_allocation_attempts();
+    xp_test_fail_allocation_after(SIZE_MAX);
+    assert(xp_test_live_allocations() == initial);
     xp_epub_test_render_resources_destroy(owner);
     residentOperations = panel.residentOperations;
     assert(live.empty() && panel.trace.size() > (textAA ? 50u : 10u));
@@ -264,6 +361,26 @@ int main() {
     assert(statusBytes.back() == 0x4b);
     return panel.trace;
   };
+  if (imagePage) {
+    compareWaveforms = true;
+    for (bool aa : {false, true}) {
+      textAA = aa;
+      const auto reference = run(false, 0, false);
+      assert(run(true, 0, false) == reference);
+      assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
+      const auto allocations = imageAllocations;
+      assert(allocations == (fullImage ? 17u : 6u));  // Page lists, packed rows, descriptors, path and presentation.
+      for (size_t index = 0; index < allocations; ++index) {
+        failImageAllocation = index;
+        assert(run(true, 0, false) == reference);
+        assert(accepted == 0 && reasons == std::vector<std::string>{"image-allocation"});
+      }
+      failImageAllocation = SIZE_MAX;
+      assert(run(true, 0, true) == reference);
+      assert(accepted == 0 && reasons == std::vector<std::string>{"source-install"});
+    }
+    return 0;
+  }
   const auto first = run(false, 0, false);
   referenceSecond = true;
   const auto golden = run(false, 0, false);

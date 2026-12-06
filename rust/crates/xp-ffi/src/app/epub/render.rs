@@ -18,7 +18,7 @@ struct RenderContext<'a, 'b> {
 impl RenderContext<'_, '_> {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
-    fn resident_text(&self, inverted: bool) -> bool {
+    fn resident_page(&self, inverted: bool) -> bool {
         use renderer::Refusal;
         let session = self.access.owner;
         if session.leaves.query(PhysicalQuery::IsUc8253) == 0 {
@@ -26,8 +26,6 @@ impl RenderContext<'_, '_> {
         }
         let reason = if inverted {
             Refusal::Inverted
-        } else if !self.text_only() {
-            Refusal::Images
         } else if session.has_clippings() {
             Refusal::Clippings
         } else {
@@ -143,8 +141,16 @@ impl Context for RenderContext<'_, '_> {
             request.count = usize::from(self.page.element_count());
             request.prepare = u8::from(preparing);
         }
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        let write_cache = mode != 0 || !owner.take_cache_replay();
+        #[cfg(not(all(feature = "display-uc8253", not(feature = "reader-strips"))))]
+        let write_cache = true;
         let status = unsafe {
-            crate::page_render::direct::paint_request_current(self.page.arena(), &request)
+            crate::page_render::direct::paint_request_current(
+                self.page.arena(),
+                &request,
+                write_cache,
+            )
         };
         log_page_status(self.access.owner.leaves, status);
     }
@@ -229,7 +235,7 @@ impl EpubSession {
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         let strip_enabled = {
             let _ = strip_enabled;
-            context.resident_text(geometry.inverted)
+            context.resident_page(geometry.inverted)
         };
         let committed = renderer::run(
             self.page_resources(access),

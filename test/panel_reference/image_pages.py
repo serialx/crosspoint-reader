@@ -1,0 +1,238 @@
+"""Compare complete reader image turns including upload bytes and band admission."""
+import argparse
+import json
+import re
+import shutil
+import struct
+import subprocess
+import tarfile
+import zipfile
+from pathlib import Path
+
+from run import HERE, identity, media_hashes, records, sha, validate_steps
+from reference import wire
+from fixtures import cover_png, prepare
+
+TESTS = HERE.parent
+# Positive counts are observed reader-task band callbacks, including panel repeats.
+# The text-only middle page seeds the normal refresh counter before the warm return.
+SYNTHETIC = {
+    "inline": (63, 49, 28),
+    "jpeg": (63, 49, 28),
+    "gif": (63, 49, 28),
+    "large-mixed": (63, 49, 28),
+    "mixed-aa": (63, 49, 28),
+    "mixed-bw": (63, 35, 28),
+    "no-cache": (14, 49, 14),
+    "multi": (63, 49, 28),
+    "mixed-periodic": (63, 49, 49),
+    "mixed-periodic-no-battery": (63, 49, 49),
+    "dither-aa": (49, 28, 28),
+    "dither-bw": (35, 14, 14),
+}
+# Use original public books, including the two different XHTML cover wrappers.
+PUBLIC = {
+    "display-none": ("test_display_none", 9, 63),
+    "jpeg-inline": ("test_jpeg_images", 1, 63),
+    "jpeg-validation": ("test_jpeg_images", 6, 63),
+    "mixed-images": ("test_mixed_images", 1, 63),
+    "png-inline": ("test_png_images", 1, 63),
+    "png-inline-no-battery": ("test_png_images", 1, 63),
+    "jpeg-scale-intro": ("test_jpeg_images", 5, 49),
+    "jpeg-scale-image": ("test_jpeg_images", 5, 63),
+    "cover": ("test_kerning_ligature", 0, 63),
+    "long-cover": ("test_tables", 0, 14),
+    "long-cover-no-battery": ("test_tables", 0, 63),
+}
+CASES = (*SYNTHETIC, *PUBLIC)
+
+
+def stage(case, out, hide_battery=False):
+    settings = json.loads((TESTS / "ui_screens/screens.json").read_text())["settings"]
+    settings.update(orientation=0, screenInverted=0, readerMenuStyle=0)
+    if case in ("mixed-bw", "dither-bw"):
+        settings["textAntiAliasing"] = 0
+    if case.startswith("dither-"):
+        settings["imageRendering"] = 3
+    if case.startswith("mixed-periodic"):
+        settings["refreshFrequency"] = 0
+    if case.endswith("-no-battery") or hide_battery:
+        settings["statusBarBattery"] = 0
+    files = []
+    for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
+        path = out / (name + ".json")
+        path.write_text(json.dumps(value))
+        files.append((path, "/.crosspoint"))
+    assets = prepare(out, "reader")
+    book = assets[0][0]
+    script = (HERE / "scenarios/image.txt").read_text()
+    if case in PUBLIC:
+        name, spine, _ = PUBLIC[case]
+        shutil.copyfile(TESTS / "epubs" / (name + ".epub"), book)
+        progress = out / "progress.bin"
+        progress.write_bytes(struct.pack("<HH", spine, int(case == "jpeg-scale-image")))
+        files.append((progress, "/.crosspoint/epub_3902228356"))
+    else:
+        jpeg = case in ("jpeg", "no-cache", "large-mixed")
+        image = "test.jpg" if jpeg else "test.gif" if case == "gif" else "test.png"
+        if jpeg or case == "gif":
+            fixture = "rgb-37x29-0-0.jpg" if case == "no-cache" else "epub-0c85c13d85425f37.jpg"
+            if case == "gif":
+                fixture = "gif-37x29-0-0.gif"
+            with tarfile.open(TESTS / "image_golden/corpus.tar.gz") as archive:
+                pixels = archive.extractfile(fixture).read()
+        else:
+            cover_png(out / image)
+            pixels = (out / image).read_bytes()
+        with zipfile.ZipFile(book) as z:
+            entries = [(i, z.read(i)) for i in z.infolist()]
+        with zipfile.ZipFile(book, "w") as z:
+            for info, data in entries:
+                if info.filename == "one.xhtml":
+                    tag = f'<img src="{image}" alt="pattern"/>'
+                    if jpeg:
+                        tag = tag.replace("<img ", '<img style="width:496px;height:744px" ')
+                    if case == "large-mixed":
+                        tag = f'<img style="width:456px;height:570px" src="{image}" alt="pattern"/>'
+                    if case == "gif":
+                        tag = f'<img style="width:96px;height:128px" src="{image}" alt="pattern"/>'
+                    if case.startswith("mixed-") or case == "large-mixed":
+                        tag = "<p>Before the image.</p>" + tag + "<p>After the image.</p>"
+                    if case == "multi":
+                        tag = tag + "<p>Between the images.</p>" + tag
+                    data = data.split(b"<body>")[0] + ("<body>" + tag + "</body></html>").encode()
+                if info.filename == "book.opf":
+                    mime = "jpeg" if jpeg else image.rsplit(".", 1)[1]
+                    item = f'<item id="image" href="{image}" media-type="image/{mime}"/>'
+                    data = data.replace(b"</manifest>", item.encode() + b"</manifest>")
+                z.writestr(info, data)
+            z.writestr(zipfile.ZipInfo(image, (2026, 1, 1, 0, 0, 0)), pixels)
+        script += "press:right\nwait-log:Page render\nwait-quiet:1\npress:left\nwait-log:Page render\nwait-quiet:1\nshot:warm\n"
+    (out / "script.txt").write_text(script)
+    return files + assets
+
+
+def counters(elf, prefix):
+    symbols = subprocess.check_output([prefix + "nm", "-SC", elf], text=True)
+
+    def pc(pattern):
+        value, = re.findall(r"^([0-9a-f]+) (?:[0-9a-f]+ )?\w " + pattern + "$", symbols, re.M)
+        return value
+
+    dis = subprocess.check_output([prefix + "objdump", "-dC", "--disassemble=_interrupt_handler", elf], text=True)
+    ret, = re.findall(r"^\s*([a-f\d]+):.*\bmret\b", dis, re.M)
+    entry = pc(r"<xp_ffi::app::epub::EpubSession>::render")
+    band = pc(r"xp_ffi::app::epub::render_resources::renderer::bands::paint::<.*>")
+    return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
+
+
+def capture(a):
+    firmware = a.firmware.resolve()
+    prefix = str(a.tool_prefix)
+    expected = identity(firmware, a.source, False, Path(prefix + "addr2line"))
+    pcs = counters(firmware / "firmware.elf", prefix)
+    for case in a.cases:
+        out = (a.out / case).resolve()
+        out.mkdir(parents=True)
+        staged = stage(case, out, a.hide_battery)
+        cmd = [a.cli, "run", firmware, "--machine", "x3", "--qemu", a.qemu, "--sleep", "off", "--timeout", "900",
+               "--rtc", "2026-01-01T09:00:00"]
+        for path, dest in staged:
+            cmd.extend(["--put", f"{path}={dest}"])
+        cmd.extend(["--script", out / "script.txt", "--out", out / "emu", "--qemu-arg=-snapshot",
+                    "--qemu-arg=-plugin", f"--qemu-arg={a.wire_plugin},out={out}/wire.txt",
+                    "--qemu-arg=-plugin", f"--qemu-arg={a.count_plugin},out={out}/counts.txt," +
+                    ",".join("pc=" + v for v in pcs)])
+        with (out / "run.log").open("w") as log:
+            subprocess.run(cmd, check=True, stdout=log)
+        validate_steps(records(out / "emu/run.jsonl"), out / "script.txt", out / "emu")
+        (out / "input.json").write_text(json.dumps({
+            **expected, "script": sha(out / "script.txt"),
+            "media": media_hashes(staged),
+            "wire": sha(out / "wire.txt"), "counts": sha(out / "counts.txt"),
+        }, indent=2))
+
+
+def read_turns(out):
+    spans = []
+    calls = None
+    for line in (out / "counts.txt").read_text().splitlines():
+        if " update " in line:
+            assert calls is None
+            calls = 0
+        elif " band_call " in line:
+            assert calls is not None
+            calls += 1
+        elif " return " in line:
+            assert calls is not None
+            spans.append({"callbacks": calls, "instructions": int(line.split()[-1])})
+            calls = None
+    assert calls is None and line == "END" and spans
+    return spans
+
+
+def compare(a):
+    result = {}
+    for case in a.cases:
+        base, candidate = a.base / case, a.candidate / case
+        old, new = [json.loads((p / "input.json").read_text()) for p in (base, candidate)]
+        assert all(old[k] == new[k] for k in ("script", "media")), case
+        for p, receipt in ((base, old), (candidate, new)):
+            validate_steps(records(p / "emu/run.jsonl"), p / "script.txt", p / "emu")
+            assert receipt["wire"] == sha(p / "wire.txt") and receipt["counts"] == sha(p / "counts.txt")
+        left, _, refreshes = wire(base / "wire.txt")
+        right, _, actual = wire(candidate / "wire.txt")
+        assert (left, refreshes) == (right, actual), f"{case}: controller stream differs"
+        turns = read_turns(candidate)
+        expected = list(SYNTHETIC[case]) if case in SYNTHETIC else [PUBLIC[case][2]]
+        if a.stage == "warm":
+            assert case == "inline"
+            expected[0] = 0
+        elif a.stage == "cold":
+            assert case == "inline"
+        elif a.stage == "full":
+            assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
+        elif a.stage == "refused":
+            expected = [t["callbacks"] for t in read_turns(base)]
+        log = (candidate / "emu/log.txt").read_text()
+        samples = []
+        expired = 0
+        for line in log.splitlines():
+            if "Band refusal: status-sample" in line:
+                expired += 1
+            if "[ERS] Page render" in line:
+                samples.append(expired)
+                expired = 0
+        assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
+        if a.stage != "refused":
+            if case == "long-cover":
+                expected[0] = 63
+            for i, count in enumerate(samples):
+                if count:
+                    assert count == 1 and not a.hide_battery and not case.endswith("-no-battery"), (case, i)
+                    # A cold two-update page has already sent its FAST placeholder.
+                    expected[i] = 14 if expected[i] == 63 else 0
+        assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
+        refusals = sum(samples)
+        result[case] = dict(intervals=len(left) - left.count("RESET"), refreshes=refreshes,
+                            base=read_turns(base), candidate=turns, status_sample=refusals,
+                            status_sample_by_turn=samples)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    cap = sub.add_parser("capture")
+    for key in ("firmware", "out", "cli", "qemu", "wire-plugin", "count-plugin", "tool-prefix"):
+        cap.add_argument("--" + key, type=Path, required=True)
+    cap.add_argument("--source", required=True)
+    comp = sub.add_parser("compare")
+    comp.add_argument("--stage", choices=("warm", "cold", "full", "mixed", "refused"), default="mixed")
+    for key in ("base", "candidate"):
+        comp.add_argument("--" + key, type=Path, required=True)
+    for cmd in (cap, comp):
+        cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
+        cmd.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    args = parser.parse_args()
+    (capture if args.action == "capture" else compare)(args)

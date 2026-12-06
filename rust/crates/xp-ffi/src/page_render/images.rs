@@ -4,6 +4,9 @@ use super::{direct::Target, *};
 mod decode;
 #[path = "images/jpeg.rs"]
 mod jpeg;
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[path = "images/resident.rs"]
+pub(crate) mod resident;
 use core::{cell::UnsafeCell, marker::PhantomPinned, mem::MaybeUninit, pin::Pin};
 use xp_core::{
     assets::image::{Config, Services},
@@ -128,6 +131,7 @@ struct Physical<'a> {
     cache: *const u8,
     initialized: bool,
     dither_images: bool,
+    write_cache: bool,
 }
 impl Physical<'_> {
     fn scalar(&mut self, op: FileOp, value: usize) -> usize {
@@ -211,6 +215,7 @@ unsafe fn cache_valid(path: &[u8], width: i32, height: i32) -> bool {
         cache: c"".as_ptr().cast(),
         initialized: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -438,6 +443,7 @@ pub(super) unsafe fn paint(
     height: i32,
     placeholders: bool,
     dither_images: bool,
+    write_cache: bool,
 ) {
     if dither_images && target.glyphs.plane != 0 {
         return;
@@ -469,6 +475,7 @@ pub(super) unsafe fn paint(
         cache: c"".as_ptr().cast(),
         initialized: false,
         dither_images,
+        write_cache,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -515,6 +522,7 @@ unsafe extern "C" fn xp_page_image_test_decode(
         cache,
         initialized: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -538,6 +546,7 @@ unsafe extern "C" fn xp_page_image_test_paint(target: &Target, image: &Image) {
         image.height,
         false,
         false,
+        true,
     );
 }
 
@@ -587,6 +596,7 @@ pub(crate) unsafe fn dimensions(path: &[u8], width: &mut u16, height: &mut u16) 
         cache: c"".as_ptr().cast(),
         initialized: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;

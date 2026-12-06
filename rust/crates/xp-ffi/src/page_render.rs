@@ -390,7 +390,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     fn image(&mut self, i: u16, x: i32, y: i32, placeholder: bool) {
         #[cfg(feature = "display-uc8253")]
         if let Some(plan) = self.gray.as_mut() {
-            plan.invalidate();
+            plan.image();
             return;
         }
         #[cfg(feature = "reader-strips")]

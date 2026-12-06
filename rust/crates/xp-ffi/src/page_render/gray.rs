@@ -72,6 +72,7 @@ enum Records {
     Linked,
     NeedsPacked,
     Packed,
+    Mixed,
 }
 
 const FONT_SLOTS: usize = 8;
@@ -193,6 +194,40 @@ impl GrayPlan {
         self.index_mut().records = Records::Linked;
     }
 
+    pub(crate) fn freeze_image_page(&mut self) {
+        self.index_mut().records = Records::Mixed;
+    }
+
+    #[inline(never)]
+    pub(super) fn image(&mut self) {
+        if self.index().records != Records::Mixed {
+            self.invalidate();
+            return;
+        }
+        let count = self.index().count;
+        if (count + 1) * core::mem::size_of::<Position>()
+            + self.index().descriptors * core::mem::size_of::<Bitmap>()
+            > RECORD_BYTES
+        {
+            self.index_mut().capacity_exceeded = true;
+            self.invalidate();
+            return;
+        }
+        // A sentinel partitions the packed glyph runs without borrowing image memory.
+        unsafe {
+            self.storage
+                .as_ptr()
+                .cast::<Position>()
+                .add(count)
+                .write(Position {
+                    left: 0,
+                    top: 0,
+                    glyph: NONE,
+                });
+        }
+        self.index_mut().count += 1;
+    }
+
     pub(crate) fn retry_packed(&mut self) -> bool {
         let index = self.index_mut();
         if index.records != Records::NeedsPacked
@@ -273,7 +308,7 @@ impl GrayPlan {
             } else {
                 0
             };
-            if self.index().records == Records::Packed {
+            if matches!(self.index().records, Records::Packed | Records::Mixed) {
                 self.add_packed(
                     left,
                     top,
@@ -362,7 +397,7 @@ impl GrayPlan {
         if !self.valid() {
             return false;
         }
-        if self.index().records == Records::Packed {
+        if matches!(self.index().records, Records::Packed | Records::Mixed) {
             return true;
         }
         if self.index().records == Records::Linked {
@@ -492,7 +527,7 @@ impl GrayPlan {
             .checked_sub(1)
             .map(|i| usize::from((*positions.add(i)).glyph));
         let id = last
-            .filter(|&i| *self.bitmap(i) == bitmap)
+            .filter(|&i| i < descriptors && *self.bitmap(i) == bitmap)
             .or_else(|| (0..descriptors).find(|&i| *self.bitmap(i) == bitmap))
             .unwrap_or(descriptors);
         let next = descriptors + usize::from(id == descriptors);
@@ -516,9 +551,13 @@ impl GrayPlan {
     }
 
     #[inline(never)]
-    unsafe fn replay_packed(&self, t: &xp_core::glyph::GlyphTarget, surface: &mut Surface<'_>) {
-        for p in slice::from_raw_parts(self.storage.as_ptr().cast::<Position>(), self.index().count)
-        {
+    unsafe fn replay_packed(
+        &self,
+        t: &xp_core::glyph::GlyphTarget,
+        surface: &mut Surface<'_>,
+        positions: &[Position],
+    ) {
+        for p in positions {
             let bitmap = *self.bitmap(usize::from(p.glyph));
             let left = i32::from(p.left);
             let top = i32::from(p.top);
@@ -535,6 +574,38 @@ impl GrayPlan {
                 bitmap.draw(surface, p);
             }
         }
+    }
+
+    unsafe fn positions(&self) -> &[Position] {
+        slice::from_raw_parts(self.storage.as_ptr().cast::<Position>(), self.index().count)
+    }
+
+    #[inline(never)]
+    pub(crate) unsafe fn replay_images(
+        &self,
+        target: &direct::Target,
+        count: usize,
+        mut image: impl FnMut(usize),
+    ) -> bool {
+        let index = self.index();
+        if !index.valid.get() || index.records != Records::Mixed {
+            return false;
+        }
+        let t = &target.glyphs;
+        let mut images = 0;
+        for run in self.positions().split(|p| p.glyph == NONE) {
+            if images != 0 {
+                if images > count {
+                    return false;
+                }
+                image(images - 1);
+            }
+            let bytes = slice::from_raw_parts_mut(t.buffer, t.buffer_len as usize);
+            let mut surface = Surface::from_validated(t, bytes);
+            self.replay_packed(t, &mut surface, run);
+            images += 1;
+        }
+        images == count + 1
     }
 
     #[inline(never)]
@@ -563,7 +634,7 @@ impl GrayPlan {
         let bytes = slice::from_raw_parts_mut(t.buffer, t.buffer_len as usize);
         let mut surface = Surface::from_validated(t, bytes);
         if self.index().records == Records::Packed {
-            self.replay_packed(t, &mut surface);
+            self.replay_packed(t, &mut surface, self.positions());
             return true;
         }
         if self.index().records == Records::Linked {

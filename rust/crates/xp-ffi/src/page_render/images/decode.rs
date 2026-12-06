@@ -174,7 +174,8 @@ impl Decode<'_, '_> {
     ) -> bool {
         let this = &mut *raw.cast::<Self>();
         match operation {
-            0 => this.cache_op(FileOp::OpenCacheWrite) != 0,
+            // A cacheless buffered replay supplies pixels for a decode that already tried the write.
+            0 => this.physical.write_cache && this.cache_op(FileOp::OpenCacheWrite) != 0,
             1 => {
                 xp_native_page_image_write(this.cache.as_mut().pointer().cast(), bytes, length) != 0
             }

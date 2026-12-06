@@ -148,6 +148,8 @@ pub(crate) struct PageGeometry {
     pub(crate) images: bool,
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     pub(crate) placeholder_sent: bool,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(crate) replay_without_cache: bool,
     #[cfg_attr(not(feature = "reader-strips"), allow(dead_code))]
     pub(crate) inverted: bool,
 }
@@ -162,6 +164,8 @@ impl PageGeometry {
         images: false,
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         placeholder_sent: false,
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        replay_without_cache: false,
         inverted: false,
     };
 }
@@ -306,6 +310,17 @@ impl PageResources {
             self.strips.release_idle();
         }
         self.idle_prewarm.close(physical);
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(crate) fn take_cache_replay(self: Pin<&Self>) -> bool {
+        let page = self.frame.page.get();
+        if page.replay_without_cache {
+            self.frame.page.set(PageGeometry {
+                replay_without_cache: false,
+                ..page
+            });
+        }
+        page.replay_without_cache
     }
     pub(crate) fn geometry(self: Pin<&Self>) -> PageGeometry {
         assert!(self.frame.active.get());

@@ -108,6 +108,7 @@ impl<'a> Placement<'a> {
             cache: c"".as_ptr().cast(),
             initialized: false,
             dither_images: false,
+            write_cache: true,
         };
         io.scalar(FileOp::Init, 0);
         io.initialized = true;
@@ -189,6 +190,7 @@ impl ResidentImage {
             cache: path.as_ptr(),
             initialized: false,
             dither_images: false,
+            write_cache: true,
         };
         io.scalar(FileOp::Init, 0);
         io.initialized = true;

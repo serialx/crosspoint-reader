@@ -48,6 +48,7 @@ struct Direct<'a> {
     font: Cell<i32>,
     style: Cell<u8>,
     dither_images: bool,
+    write_cache: bool,
 }
 extern "C" {
     pub(crate) fn xp_native_render_target(
@@ -102,11 +103,15 @@ pub(crate) unsafe fn paint_current(arena: &[u8], font: i32, x: i32, y: i32, mode
         prepare: 0,
         dither_images: 0,
     };
-    paint_request_current(arena, &request)
+    paint_request_current(arena, &request, true)
 }
 
 #[inline(never)]
-pub(crate) unsafe fn paint_request_current(arena: &[u8], request: &Request) -> u32 {
+pub(crate) unsafe fn paint_request_current(
+    arena: &[u8],
+    request: &Request,
+    write_cache: bool,
+) -> u32 {
     let mut target = core::mem::MaybeUninit::uninit();
     xp_native_render_target(target.as_mut_ptr(), ptr::null_mut());
     let target = target.assume_init_mut();
@@ -114,7 +119,7 @@ pub(crate) unsafe fn paint_request_current(arena: &[u8], request: &Request) -> u
     if !target.fonts.is_null() {
         target.glyphs.scanning = crate::font_runtime::scanning(target.fonts);
     }
-    paint(arena, target, request)
+    paint(arena, target, request, write_cache)
 }
 impl Resources for Direct<'_> {
     fn context(&self) -> *mut c_void {
@@ -182,6 +187,7 @@ impl Resources for Direct<'_> {
             i32::from(height),
             placeholder,
             self.dither_images,
+            self.write_cache,
         );
     }
     fn miss(&self) -> Miss {
@@ -219,7 +225,12 @@ unsafe extern "C" fn miss(
 /// The caller holds the Page, physical target and font owners for the pass.
 /// This function creates no native Page facade and no page callback table.
 #[inline(always)]
-pub(crate) unsafe fn paint(arena: &[u8], target: &Target, request: &Request) -> u32 {
+pub(crate) unsafe fn paint(
+    arena: &[u8],
+    target: &Target,
+    request: &Request,
+    write_cache: bool,
+) -> u32 {
     if !target.glyphs.valid() || target.glyphs.buffer.is_null() || target.fonts.is_null() {
         return 1;
     }
@@ -237,6 +248,7 @@ pub(crate) unsafe fn paint(arena: &[u8], target: &Target, request: &Request) -> 
         font: Cell::new(request.font),
         style: Cell::new(0),
         dither_images: request.dither_images != 0,
+        write_cache,
     };
     #[cfg(feature = "reader-strips")]
     if !request.plan.is_null() {
@@ -286,7 +298,7 @@ pub unsafe extern "C" fn xp_page_paint(
     if arena.is_null() || target.is_null() || request.is_null() || len > isize::MAX as usize {
         return 1;
     }
-    paint(slice::from_raw_parts(arena, len), &*target, &*request)
+    paint(slice::from_raw_parts(arena, len), &*target, &*request, true)
 }
 
 #[cfg(feature = "display-uc8253")]
@@ -312,6 +324,7 @@ pub(super) unsafe fn record_gray(
         font: Cell::new(font),
         style: Cell::new(0),
         dither_images: false,
+        write_cache: true,
     };
     render(
         arena.as_ptr(),

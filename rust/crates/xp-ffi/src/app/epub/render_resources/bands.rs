@@ -269,7 +269,17 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
                 call.frame.owner.frame.scratch.release();
             }
             Placement::decode_missing(&placements).map_err(Refusal::from)?;
-            load().map_err(Refusal::from)?
+            match load() {
+                Ok(images) => images,
+                Err(error) => {
+                    let page = &call.frame.owner.frame.page;
+                    page.set(PageGeometry {
+                        replay_without_cache: true,
+                        ..page.get()
+                    });
+                    return Err(error.into());
+                }
+            }
         }
     };
     present(call, Body::Pixels(&images))

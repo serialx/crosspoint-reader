@@ -141,8 +141,16 @@ impl Context for RenderContext<'_, '_> {
             request.count = usize::from(self.page.element_count());
             request.prepare = u8::from(preparing);
         }
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        let write_cache = mode != 0 || !owner.take_cache_replay();
+        #[cfg(not(all(feature = "display-uc8253", not(feature = "reader-strips"))))]
+        let write_cache = true;
         let status = unsafe {
-            crate::page_render::direct::paint_request_current(self.page.arena(), &request)
+            crate::page_render::direct::paint_request_current(
+                self.page.arena(),
+                &request,
+                write_cache,
+            )
         };
         log_page_status(self.access.owner.leaves, status);
     }

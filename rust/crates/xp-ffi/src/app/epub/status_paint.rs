@@ -43,6 +43,39 @@ pub(crate) unsafe fn paint_target(
     };
     let run = Run::new(target, has_cache);
     let mut layout = Layout::new(f);
+    progress(&run, f, v, &mut layout);
+    if f.show_battery != 0 {
+        let text = status::progress_text(0, 0, f32::from(f.battery_percent), false, true);
+        let y = run.battery_y(f.font, layout.text_y, f.battery_height);
+        if f.show_battery_percent != 0 {
+            run.draw(
+                f.font,
+                layout.left + f.battery_width + 4,
+                layout.text_y,
+                text.as_z(),
+            );
+        }
+        shapes(&target.glyphs, |s| battery(s, f, layout.left, y));
+        let width = if f.show_battery_percent != 0 {
+            run.width(f.font, text.as_z())
+        } else {
+            0
+        };
+        layout.battery(f.battery_width, width, f.show_battery_percent != 0);
+    }
+    if f.clock_mode != 0 && f.clock_available != 0 && f.clock_valid != 0 {
+        let width = run.width(f.font, &f.clock);
+        let x = layout.clock(width, f.clock_mode);
+        run.draw(f.font, x, layout.text_y, &f.clock);
+    }
+    if f.text_lane() && v.bookmarked != 0 {
+        let x = layout.bookmark();
+        shapes(&target.glyphs, |s| bookmark(s, f, x, layout.text_y));
+    }
+    title(&run, f, &layout, v.title, v.y_offset)
+}
+#[inline(always)]
+unsafe fn progress(run: &Run<'_>, f: &Facts, v: &XpEpubStatus, layout: &mut Layout) {
     let show_percent = f.show_percent != 0 && v.book_progress >= 0.0;
     if f.show_count != 0 || show_percent {
         let progress = status::progress_text(
@@ -76,48 +109,22 @@ pub(crate) unsafe fn paint_target(
         );
     }
     if let Some((x, y, w, h)) = status::bar(f, v.page, v.pages, v.book_progress) {
-        shapes(&target.glyphs, |s| s.fill(x, y, w, h, true));
+        shapes(&run.target.glyphs, |s| s.fill(x, y, w, h, true));
     }
-    if f.show_battery != 0 {
-        let text = status::progress_text(0, 0, f32::from(f.battery_percent), false, true);
-        let y = run.battery_y(f.font, layout.text_y, f.battery_height);
-        if f.show_battery_percent != 0 {
-            run.draw(
-                f.font,
-                layout.left + f.battery_width + 4,
-                layout.text_y,
-                text.as_z(),
+}
+#[inline(always)]
+unsafe fn bookmark(s: &mut Surface<'_>, f: &Facts, x: i32, text_y: i32) {
+    let bits = slice::from_raw_parts(f.bookmark, 28);
+
+    for y in 0..14 {
+        for col in 0..16 {
+            s.pixel(
+                x + col,
+                text_y + 5 + y,
+                bits[(y * 2 + col / 8) as usize] & (1 << (7 - col % 8)) != 0,
             );
         }
-        shapes(&target.glyphs, |s| battery(s, f, layout.left, y));
-        let width = if f.show_battery_percent != 0 {
-            run.width(f.font, text.as_z())
-        } else {
-            0
-        };
-        layout.battery(f.battery_width, width, f.show_battery_percent != 0);
     }
-    if f.clock_mode != 0 && f.clock_available != 0 && f.clock_valid != 0 {
-        let width = run.width(f.font, &f.clock);
-        let x = layout.clock(width, f.clock_mode);
-        run.draw(f.font, x, layout.text_y, &f.clock);
-    }
-    if f.text_lane() && v.bookmarked != 0 {
-        let x = layout.bookmark();
-        let bits = slice::from_raw_parts(f.bookmark, 28);
-        shapes(&target.glyphs, |s| {
-            for y in 0..14 {
-                for col in 0..16 {
-                    s.pixel(
-                        x + col,
-                        layout.text_y + 5 + y,
-                        bits[(y * 2 + col / 8) as usize] & (1 << (7 - col % 8)) != 0,
-                    );
-                }
-            }
-        });
-    }
-    title(&run, f, &layout, v.title, v.y_offset)
 }
 unsafe fn title(run: &Run<'_>, f: &Facts, layout: &Layout, text: Text, y_offset: i32) -> bool {
     let text = text.bytes().unwrap_or_default();
@@ -230,3 +237,9 @@ pub unsafe extern "C" fn xp_app_test_reader_status(
         has_cache,
     ))
 }
+
+#[cfg(all(
+    feature = "display-uc8253",
+    any(feature = "app-test", not(feature = "reader-strips"))
+))]
+pub(crate) mod prepared;

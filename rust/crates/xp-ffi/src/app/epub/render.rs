@@ -1,3 +1,4 @@
+extern crate alloc;
 use super::{
     app_abi,
     page::Page,
@@ -10,6 +11,18 @@ use super::{
     EpubSession, ResourceAccess,
 };
 
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+struct BandStatus {
+    facts: xp_ui::reader::status::Facts,
+    paint: Option<super::status_paint::prepared::Prepared>,
+    operands: StatusOperands,
+    publication: (Option<i32>, bool, u8),
+}
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+struct StatusOperands {
+    value: Option<super::abi::XpEpubStatus>,
+    title: xp_ui::network::wifi_resources::SmallZ,
+}
 struct RenderContext<'a, 'b> {
     access: &'a ResourceAccess<'b>,
     page: View<'a>,
@@ -49,45 +62,104 @@ impl Context for RenderContext<'_, '_> {
     fn text_only(&self) -> bool {
         !self.page.has_images()
     }
-    #[cfg(feature = "display-uc8253")]
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
-    fn with_status_painter(
-        &self,
-        attempt: bool,
-        use_status: impl FnOnce(&renderer::StatusPainter<'_>) -> bool,
-    ) -> bool {
-        let session = self.access.owner;
-        let mut use_status = Some(use_status);
-        let mut publication = None;
-        let mut accepted = false;
-        let sampled = session.sample_status(
+    fn prewarm_status(&self, target: &mut crate::page_render::direct::Target) {
+        self.access
+            .owner
+            .with_status(self.access, &mut |facts, value| unsafe {
+                super::status_paint::paint_target(facts, value, target, true);
+            });
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    type BandStatus = alloc::boxed::Box<BandStatus>;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    #[inline(never)]
+    fn freeze_status(&self) -> Option<Self::BandStatus> {
+        let mut status = unsafe {
+            crate::app::stable_owner::allocate(|p: *mut BandStatus| {
+                p.write(BandStatus {
+                    facts: Default::default(),
+                    paint: None,
+                    publication: (None, false, 0),
+                    operands: StatusOperands {
+                        value: None,
+                        title: xp_ui::network::wifi_resources::SmallZ::new(),
+                    },
+                })
+            })
+        }?;
+        let BandStatus {
+            facts,
+            publication,
+            operands,
+            ..
+        } = &mut *status;
+        let mut copied = true;
+        let ready = self.access.owner.sample_status(
             self.access,
-            attempt,
-            |p, shown, note| {
-                if attempt {
-                    publication = Some((p, shown, note));
-                } else {
-                    session.publish_status(p, shown, note);
-                }
+            true,
+            |f, p, shown, note| {
+                *facts = *f;
+                *publication = (p, shown, note);
             },
-            &mut |facts, value| {
-                accepted = use_status.take().expect("one footer sample")(&|target| unsafe {
-                    super::status_paint::paint_target(facts, value, target, true)
+            &mut |_, v| {
+                let bytes = unsafe { v.title.bytes() }.unwrap_or_default();
+                copied = operands
+                    .title
+                    .try_reserve(bytes.len())
+                    .and_then(|_| operands.title.write_joined(&[bytes]))
+                    .is_ok();
+                operands.value = Some(super::abi::XpEpubStatus {
+                    title: app_abi::Text::from_bytes(&[]),
+                    ..*v
                 });
             },
         );
-        if !sampled {
-            return false;
+        (ready && copied).then_some(status)
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    #[inline(never)]
+    fn prepare_status(
+        &self,
+        status: &mut Self::BandStatus,
+        target: &mut crate::page_render::direct::Target,
+    ) -> bool {
+        if let Some(mut value) = status.operands.value.take() {
+            let title = core::mem::replace(
+                &mut status.operands.title,
+                xp_ui::network::wifi_resources::SmallZ::new(),
+            );
+            value.title = app_abi::Text::from_bytes(title.as_bytes());
+            status.paint = unsafe {
+                super::status_paint::prepared::Prepared::new(&status.facts, &value, target)
+            };
+            return status.paint.is_some();
         }
-        if let Some(use_status) = use_status {
-            accepted = use_status(&|_| true);
+        true
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    #[inline(never)]
+    fn sample(&self, status: &mut Self::BandStatus) {
+        #[cfg(not(feature = "app-test"))]
+        unsafe {
+            (self.access.owner.leaves.status_facts)(
+                &mut status.facts,
+                super::abi::StatusPhase::Commit,
+            )
+        };
+        let (progress, shown, note) = status.publication;
+        self.access.owner.publish_status(progress, shown, note);
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn paint_sample(
+        &self,
+        status: &Self::BandStatus,
+        target: &mut crate::page_render::direct::Target,
+    ) {
+        if let Some(paint) = &status.paint {
+            unsafe { paint.paint(&status.facts, &target.glyphs) };
         }
-        if accepted {
-            if let Some((p, shown, note)) = publication {
-                session.publish_status(p, shown, note);
-            }
-        }
-        accepted
     }
     fn images_need_decode(&self) -> bool {
         self.page.info(self.access.owner.leaves).images_need_decode != 0

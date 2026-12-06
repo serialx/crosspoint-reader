@@ -165,6 +165,8 @@ typedef struct {
   uint8_t consumed;
 } XpEpubPopupInput;
 
+enum { XP_EPUB_STATUS_LIVE, XP_EPUB_STATUS_PREPARE, XP_EPUB_STATUS_COMMIT };
+
 // Synchronous native facts for Rust composition; no font or paint callbacks.
 typedef struct {
   int32_t screen_width, screen_height, margin_left, margin_right, margin_bottom;
@@ -175,6 +177,7 @@ typedef struct {
   uint8_t show_count, show_percent, title_mode, show_battery, show_battery_percent;
   uint8_t clock_mode, bar_mode, bar_height, clock_available, clock_valid, charging, battery_style;
   uint8_t clock[9];
+  uint8_t clock_12h;
 } XpEpubStatusFacts;
 
 #ifdef XP_APP_TEST
@@ -384,7 +387,7 @@ typedef struct XpEpubLeaves {
   void (*paint_status)(const XpEpubStatus* status);
 #else
   // Fills caller-owned facts; retained HAL continuations provide battery/RTC data.
-  bool (*status_facts)(XpEpubStatusFacts* out, bool cached_only);
+  void (*status_facts)(XpEpubStatusFacts* out, uint8_t phase);
 #endif
   // Catalog builds request native effects; no font policy runs in this callback.
   void (*fonts_ensure_loaded)(

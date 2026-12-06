@@ -194,6 +194,8 @@ def validate_run(out, scenario, expected, addr2line, firmware, permanent, flash_
         if activity != activity_name:
             raise SystemExit(f"{shot['name']}: expected {activity_name}, saw {activity}")
     logs = "\n".join(row["line"] for row in console)
+    if "Band refusal: status-sample" in logs:
+        raise ValueError(f"{scenario}: status-sample refusal")
     banners = [row["line"].partition("Starting CrossPoint version ")[2] for row in console
                if "Starting CrossPoint version " in row["line"]]
     if banners != [BANNER] * len(resets):

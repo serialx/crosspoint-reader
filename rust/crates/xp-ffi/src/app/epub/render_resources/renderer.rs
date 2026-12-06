@@ -7,8 +7,6 @@ use xp_ui::reader::render::{self, Buffer, Command, Plane, Query, Renderer};
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 mod bands;
-#[cfg(feature = "display-uc8253")]
-pub(crate) type StatusPainter<'a> = dyn Fn(&mut crate::page_render::direct::Target) -> bool + 'a;
 
 #[cfg(feature = "display-uc8253")]
 #[derive(Clone, Copy)]
@@ -18,7 +16,6 @@ pub(crate) enum Refusal {
     ImageAllocation,
     Clippings,
     Mirror,
-    StatusSample,
     Scratch,
     StatusTarget,
     StatusPaint,
@@ -28,7 +25,6 @@ pub(crate) enum Refusal {
     PlanAllocation,
     PlanCapacity,
     UnsupportedPlan,
-    FooterOverlap,
     FirstBand,
     Install,
 }
@@ -47,7 +43,6 @@ impl Refusal {
                 Self::Images => b"Band refusal: images",
                 Self::Clippings => b"Band refusal: clippings",
                 Self::Mirror => b"Band refusal: mirror",
-                Self::StatusSample => b"Band refusal: status-sample",
                 Self::Scratch => b"Band refusal: scratch-allocation",
                 Self::StatusTarget => b"Band refusal: status-target",
                 Self::StatusPaint => b"Band refusal: status-paint",
@@ -57,7 +52,6 @@ impl Refusal {
                 Self::PlanAllocation => b"Band refusal: plan-allocation",
                 Self::PlanCapacity => b"Band refusal: plan-capacity",
                 Self::UnsupportedPlan => b"Band refusal: unsupported-plan",
-                Self::FooterOverlap => b"Band refusal: footer-overlap",
                 Self::FirstBand => b"Band refusal: first-band",
                 Self::Install => b"Band refusal: source-install",
             },
@@ -66,14 +60,27 @@ impl Refusal {
 }
 
 pub(crate) trait Context {
-    #[cfg(feature = "display-uc8253")]
-    fn with_status_painter(
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    type BandStatus;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn freeze_status(&self) -> Option<Self::BandStatus>;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn prepare_status(
         &self,
-        _attempt: bool,
-        use_status: impl FnOnce(&StatusPainter<'_>) -> bool,
-    ) -> bool {
-        use_status(&|_| true)
-    }
+        status: &mut Self::BandStatus,
+        target: &mut crate::page_render::direct::Target,
+    ) -> bool;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn sample(&self, status: &mut Self::BandStatus);
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn paint_sample(
+        &self,
+        status: &Self::BandStatus,
+        target: &mut crate::page_render::direct::Target,
+    );
+
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn prewarm_status(&self, target: &mut crate::page_render::direct::Target);
     fn now(&self) -> u32;
     fn has_images(&self) -> bool;
     #[cfg(feature = "display-uc8253")]
@@ -170,9 +177,7 @@ fn prewarm_status<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) {
         target.glyphs.buffer = core::ptr::NonNull::<u8>::dangling().as_ptr();
         target.glyphs.buffer_len = 0;
         target.glyphs.rows = 0;
-        call.replay
-            .context
-            .with_status_painter(false, |paint| paint(&mut target));
+        call.replay.context.prewarm_status(&mut target);
     } else {
         call.replay.context.status();
     }

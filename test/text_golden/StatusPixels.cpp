@@ -24,6 +24,8 @@ extern "C" size_t xp_test_live_allocations();
 extern "C" size_t xp_test_allocation_attempts();
 extern "C" void xp_test_fail_allocation_after(size_t);
 extern "C" uint8_t xp_app_test_reader_status(const XpEpubStatusFacts*, const XpEpubStatus*);
+extern "C" bool xp_app_test_committed_status(XpEpubStatusFacts*, const XpEpubStatus*, void (*)(XpEpubStatusFacts*),
+                                             uint8_t);
 static const XpGlyphTarget* bandOverride;
 extern "C" uint8_t xp_native_render_target(XpPageTarget* out, XpUiPaint*) {
   target->pageTarget(*out, false);
@@ -72,7 +74,8 @@ static void compare(const std::array<uint8_t, HalDisplay::BUFFER_SIZE>& expected
   ++comparisons;
 }
 int main(int argc, char** argv) {
-  Side native(argc > 1 ? argv[1] : nullptr, argc > 2), rust(argc > 1 ? argv[1] : nullptr, argc > 2);
+  const bool primary = argc > 2 && std::string(argv[2]) == "primary";
+  Side native(argc > 1 ? argv[1] : nullptr, primary), rust(argc > 1 ? argv[1] : nullptr, primary);
   if (argc == 2) assert(rust.renderer.resolveTextFontId(SMALL_FONT_ID, "한글", EpdFontFamily::REGULAR) == -99);
   for (int orientation = 0; orientation < 4; ++orientation) {
     native.orient(orientation);
@@ -141,7 +144,7 @@ int main(int argc, char** argv) {
     auto drawRust = [&] {
       target = &rust.renderer;
       XpEpubStatusFacts facts{};
-      assert(readFacts(&facts, false));
+      readFacts(&facts, XP_EPUB_STATUS_LIVE);
       xp_app_test_reader_status(&facts, &value);
     };
     native.display.pixels.fill(0x69);
@@ -251,7 +254,7 @@ int main(int argc, char** argv) {
   target = &rust.renderer;
   s = {false, false, 1, false, false, 0, false, 2, 0, 0};
   XpEpubStatusFacts facts{};
-  assert(readFacts(&facts, false));
+  readFacts(&facts, XP_EPUB_STATUS_LIVE);
   const char* longTitle = "This title needs fallible terminated storage";
   XpEpubStatus value{};
   value.title = {reinterpret_cast<const uint8_t*>(longTitle), static_cast<uint32_t>(strlen(longTitle))};
@@ -273,49 +276,114 @@ int main(int argc, char** argv) {
     powerManager.cache = {80, 1000};
     powerManager.checkedReads = 0;
     powerManager.now = 2499;
-    assert(readFacts(&facts, false) && facts.battery_percent == 80 && powerManager.checkedReads == 0);
+    readFacts(&facts, XP_EPUB_STATUS_LIVE);
+    assert(facts.battery_percent == 80 && powerManager.checkedReads == 0);
     powerManager.now = 2500;
     powerManager.gaugeOk = firstGaugeOk;
     powerManager.percent = 81;
     if (attempt) {
-      assert(!readFacts(&facts, true));
+      readFacts(&facts, XP_EPUB_STATUS_PREPARE);
       assert(powerManager.checkedReads == 0);
       assert(powerManager.cache.battery_poll_ms == 1000 && powerManager.cache.battery_percent == 80);
     }
     powerManager.now = 2501;
     powerManager.percent = targetPercent;
     powerManager.gaugeOk = true;
-    assert(readFacts(&facts, false) && facts.battery_percent == targetPercent && powerManager.checkedReads == 1);
-    assert(powerManager.cache.battery_poll_ms == 2501);
     rust.display.pixels.fill(0xff);
-    assert(xp_app_test_reader_status(&facts, &value));
-    auto frame = rust.display.pixels;
-    powerManager.now = 4000;
-    assert(readFacts(&facts, true) && facts.battery_percent == targetPercent && powerManager.checkedReads == 1);
-    powerManager.now = 4001;
-    assert(!readFacts(&facts, true) && powerManager.checkedReads == 1);
-    return frame;
+    if (attempt) {
+      assert(xp_app_test_committed_status(
+          &facts, &value, [](XpEpubStatusFacts* f) { readFacts(f, XP_EPUB_STATUS_COMMIT); }, 255));
+    } else {
+      readFacts(&facts, XP_EPUB_STATUS_LIVE);
+      assert(xp_app_test_reader_status(&facts, &value));
+    }
+    assert(facts.battery_percent == targetPercent && powerManager.checkedReads == 1);
+    assert(powerManager.cache.battery_poll_ms == 2501);
+    return rust.display.pixels;
   };
-  for (const int stored : {0, 80}) {
-    powerManager.cache = {stored, stored ? 1000u : 0u};
-    powerManager.checkedReads = 0;
-    powerManager.now = 2500;
-    powerManager.gaugeOk = false;
-    assert(readFacts(&facts, false) && facts.battery_percent == stored);
-    const auto afterFailure = powerManager.cache;
-    assert(afterFailure.battery_poll_ms == 2500 && powerManager.checkedReads == 1);
-    ++powerManager.now;
-    XpEpubStatusFacts ordinary{};
-    assert(readFacts(&ordinary, false));
-    powerManager.cache = afterFailure;
-    assert(readFacts(&facts, true) && facts.battery_percent == ordinary.battery_percent);
-    assert(facts.battery_percent == stored && powerManager.checkedReads == 1);
-    assert(powerManager.cache.battery_percent == afterFailure.battery_percent &&
-           powerManager.cache.battery_poll_ms == afterFailure.battery_poll_ms);
+  if (!primary) {
+    const auto reference = sampleFooter(false, true, 79);
+    assert(sampleFooter(true, false, 79) == reference);
+    assert(sampleFooter(true, true, 79) == reference);
+    assert(sampleFooter(false, true, 80) != reference);
+    const char* title =
+        "A chapter with a long title that must truncate between the status clusters on a narrow display";
+    value.title = {reinterpret_cast<const uint8_t*>(title), static_cast<uint32_t>(strlen(title))};
+    value.bookmarked = 1;
+    // All preparation allocations are fallible. The device callback is the admission boundary.
+    s = {true, true, 1, true, true, 2, true, 0, 4, 0};
+    readFacts(&facts, XP_EPUB_STATUS_PREPARE);
+    auto commit = [](XpEpubStatusFacts* f) { readFacts(f, XP_EPUB_STATUS_COMMIT); };
+    xp_test_fail_allocation_after(SIZE_MAX);
+    assert(xp_app_test_committed_status(&facts, &value, commit, 255));
+    const auto allocationCount = xp_test_allocation_attempts();
+    assert(allocationCount > 3);
+    for (size_t failure = 0; failure < allocationCount; ++failure) {
+      powerManager.cache = {79, 1000};
+      powerManager.now = 2501;
+      readFacts(&facts, XP_EPUB_STATUS_PREPARE);
+      const auto charges = gpio.samples, rtcCalls = halClock.samples, gaugeReads = powerManager.checkedReads;
+      xp_test_fail_allocation_after(failure);
+      assert(!xp_app_test_committed_status(&facts, &value, commit, 255));
+      xp_test_fail_allocation_after(SIZE_MAX);
+      assert(gpio.samples == charges && halClock.samples == rtcCalls && powerManager.checkedReads == gaugeReads);
+      assert(powerManager.cache.battery_percent == 79 && powerManager.cache.battery_poll_ms == 1000);
+    }
+    if (argc > 1) {
+      const char* fallback =
+          "עברית العربية 한글 — A chapter with a long title that must fit between the clock and gauge";
+      value.title = {reinterpret_cast<const uint8_t*>(fallback), static_cast<uint32_t>(strlen(fallback))};
+    }
+    for (int orientation = 0; orientation < 4; ++orientation) {
+      rust.orient(orientation);
+      for (bool twelve : {false, true})
+        for (bool charging : {false, true})
+          for (int clock : {1, 2}) {
+            s = {true, true, 1, true, true, static_cast<uint8_t>(clock), twelve, 0, 4, 0};
+            auto sequence = [&](bool committed) {
+              powerManager.cache = {80, 1000};
+              powerManager.checkedReads = 0;
+              halClock.cache = {0, 0, true, false};
+              halClock.reads = 0;
+              halClock.sequenced = true;
+              gpio.charging = charging;
+              std::vector<std::array<uint8_t, HalDisplay::BUFFER_SIZE>> frames;
+              for (uint32_t tick : {2499u, 2500u, 3999u, 4000u, 12498u, 12499u, 22499u}) {
+                powerManager.now = tick;
+                powerManager.gaugeOk = tick != 4000;
+                powerManager.percent = tick >= 12499 ? 100 : 9;
+                halClock.gaugeTick = tick;
+                halClock.ok = tick != 22499;
+                halClock.hour = tick >= 12499 ? 22 : 9;
+                halClock.minute = tick >= 12499 ? 38 : 59;
+                if (committed) {
+                  auto before = powerManager.cache;
+                  auto oldClock = halClock.cache;
+                  const auto count = powerManager.checkedReads, reads = halClock.reads, charges = gpio.samples;
+                  readFacts(&facts, XP_EPUB_STATUS_PREPARE);
+                  assert(count == powerManager.checkedReads && reads == halClock.reads && charges == gpio.samples);
+                  assert(before.battery_poll_ms == powerManager.cache.battery_poll_ms &&
+                         oldClock.last_poll_ms == halClock.cache.last_poll_ms);
+                  assert(xp_app_test_committed_status(
+                      &facts, &value, [](XpEpubStatusFacts* f) { readFacts(f, XP_EPUB_STATUS_COMMIT); }, 0x69));
+                } else {
+                  readFacts(&facts, XP_EPUB_STATUS_LIVE);
+                  rust.display.pixels.fill(0x69);
+                  assert(xp_app_test_reader_status(&facts, &value));
+                }
+                frames.push_back(rust.display.pixels);
+              }
+              assert(powerManager.checkedReads == 4 && powerManager.cache.battery_poll_ms == 22499 &&
+                     powerManager.cache.battery_percent == 100);
+              assert(halClock.reads == 3 && halClock.cache.last_poll_ms == 22499 &&
+                     halClock.cache.utc == 22 * 3600 + 38 * 60);
+              return frames;
+            };
+            auto base = sequence(false);
+            assert(sequence(true) == base);
+            assert(base.front() != base[1] && base[4] != base[5]);
+          }
+    }
   }
-  const auto reference = sampleFooter(false, true, 79);
-  assert(sampleFooter(true, false, 79) == reference);
-  assert(sampleFooter(true, true, 79) == reference);
-  assert(sampleFooter(false, true, 80) != reference);
   std::cout << test << " cases, " << comparisons << " exact framebuffer comparisons\n";
 }

@@ -19,6 +19,8 @@ TESTS = HERE.parent
 SYNTHETIC = {
     "inline": (63, 49, 28),
     "jpeg": (63, 49, 28),
+    "gif": (63, 49, 28),
+    "large-mixed": (63, 49, 28),
     "mixed-aa": (63, 49, 28),
     "mixed-bw": (63, 35, 28),
     "no-cache": (14, 49, 14),
@@ -36,7 +38,8 @@ PUBLIC = {
     "mixed-images": ("test_mixed_images", 1, 63),
     "png-inline": ("test_png_images", 1, 63),
     "png-inline-no-battery": ("test_png_images", 1, 63),
-    "jpeg-largest-mixed": ("test_jpeg_images", 5, 63),
+    "jpeg-scale-intro": ("test_jpeg_images", 5, 49),
+    "jpeg-scale-image": ("test_jpeg_images", 5, 63),
     "cover": ("test_kerning_ligature", 0, 63),
     "long-cover": ("test_tables", 0, 14),
     "long-cover-no-battery": ("test_tables", 0, 63),
@@ -44,7 +47,7 @@ PUBLIC = {
 CASES = (*SYNTHETIC, *PUBLIC)
 
 
-def stage(case, out):
+def stage(case, out, hide_battery=False):
     settings = json.loads((TESTS / "ui_screens/screens.json").read_text())["settings"]
     settings.update(orientation=0, screenInverted=0, readerMenuStyle=0)
     if case in ("mixed-bw", "dither-bw"):
@@ -53,7 +56,7 @@ def stage(case, out):
         settings["imageRendering"] = 3
     if case.startswith("mixed-periodic"):
         settings["refreshFrequency"] = 0
-    if case.endswith("-no-battery"):
+    if case.endswith("-no-battery") or hide_battery:
         settings["statusBarBattery"] = 0
     files = []
     for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
@@ -67,13 +70,15 @@ def stage(case, out):
         name, spine, _ = PUBLIC[case]
         shutil.copyfile(TESTS / "epubs" / (name + ".epub"), book)
         progress = out / "progress.bin"
-        progress.write_bytes(struct.pack("<HH", spine, 0))
+        progress.write_bytes(struct.pack("<HH", spine, int(case == "jpeg-scale-image")))
         files.append((progress, "/.crosspoint/epub_3902228356"))
     else:
-        jpeg = case in ("jpeg", "no-cache")
-        image = "test.jpg" if jpeg else "test.png"
-        if jpeg:
+        jpeg = case in ("jpeg", "no-cache", "large-mixed")
+        image = "test.jpg" if jpeg else "test.gif" if case == "gif" else "test.png"
+        if jpeg or case == "gif":
             fixture = "rgb-37x29-0-0.jpg" if case == "no-cache" else "epub-0c85c13d85425f37.jpg"
+            if case == "gif":
+                fixture = "gif-37x29-0-0.gif"
             with tarfile.open(TESTS / "image_golden/corpus.tar.gz") as archive:
                 pixels = archive.extractfile(fixture).read()
         else:
@@ -87,13 +92,17 @@ def stage(case, out):
                     tag = f'<img src="{image}" alt="pattern"/>'
                     if jpeg:
                         tag = tag.replace("<img ", '<img style="width:496px;height:744px" ')
-                    if case.startswith("mixed-"):
+                    if case == "large-mixed":
+                        tag = f'<img style="width:456px;height:570px" src="{image}" alt="pattern"/>'
+                    if case == "gif":
+                        tag = f'<img style="width:96px;height:128px" src="{image}" alt="pattern"/>'
+                    if case.startswith("mixed-") or case == "large-mixed":
                         tag = "<p>Before the image.</p>" + tag + "<p>After the image.</p>"
                     if case == "multi":
                         tag = tag + "<p>Between the images.</p>" + tag
                     data = data.split(b"<body>")[0] + ("<body>" + tag + "</body></html>").encode()
                 if info.filename == "book.opf":
-                    mime = "jpeg" if jpeg else "png"
+                    mime = "jpeg" if jpeg else image.rsplit(".", 1)[1]
                     item = f'<item id="image" href="{image}" media-type="image/{mime}"/>'
                     data = data.replace(b"</manifest>", item.encode() + b"</manifest>")
                 z.writestr(info, data)
@@ -125,7 +134,7 @@ def capture(a):
     for case in a.cases:
         out = (a.out / case).resolve()
         out.mkdir(parents=True)
-        staged = stage(case, out)
+        staged = stage(case, out, a.hide_battery)
         cmd = [a.cli, "run", firmware, "--machine", "x3", "--qemu", a.qemu, "--sleep", "off", "--timeout", "900",
                "--rtc", "2026-01-01T09:00:00"]
         for path, dest in staged:
@@ -185,17 +194,29 @@ def compare(a):
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
             expected = [t["callbacks"] for t in read_turns(base)]
-        refusals = (candidate / "emu/log.txt").read_text().count("Band refusal: status-sample")
+        log = (candidate / "emu/log.txt").read_text()
+        samples = []
+        expired = 0
+        for line in log.splitlines():
+            if "Band refusal: status-sample" in line:
+                expired += 1
+            if "[ERS] Page render" in line:
+                samples.append(expired)
+                expired = 0
+        assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
         if a.stage != "refused":
-            if case in ("mixed-periodic", "png-inline", "jpeg-largest-mixed") and refusals:
-                # The FAST placeholder completed. Only the independent image update hit sensor expiry.
-                assert refusals == 1 and expected[0] == 63, (case, refusals)
-                expected[0] = 14
-            else:
-                assert refusals == int(case == "long-cover"), (case, refusals)
+            if case == "long-cover":
+                expected[0] = 63
+            for i, count in enumerate(samples):
+                if count:
+                    assert count == 1 and not a.hide_battery and not case.endswith("-no-battery"), (case, i)
+                    # A cold two-update page has already sent its FAST placeholder.
+                    expected[i] = 14 if expected[i] == 63 else 0
         assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
+        refusals = sum(samples)
         result[case] = dict(intervals=len(left) - left.count("RESET"), refreshes=refreshes,
-                            base=read_turns(base), candidate=turns, status_sample=refusals)
+                            base=read_turns(base), candidate=turns, status_sample=refusals,
+                            status_sample_by_turn=samples)
     print(json.dumps(result, indent=2))
 
 
@@ -211,6 +232,7 @@ if __name__ == "__main__":
     for key in ("base", "candidate"):
         comp.add_argument("--" + key, type=Path, required=True)
     for cmd in (cap, comp):
+        cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
         cmd.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     args = parser.parse_args()
     (capture if args.action == "capture" else compare)(args)

@@ -15,8 +15,10 @@
 #include "xp_app.h"
 #include "xp_epub_session.h"
 #include "xp_ffi.h"
+#include "xp_hal.h"
 #include "xp_page_paint.h"
 
+extern "C" void xp_epub_test_while_font_pinned(const XpLoadedFonts*, void*, void (*)(void*));
 extern "C" void xp_test_fail_allocation_after(size_t count);
 extern "C" size_t xp_test_allocation_attempts();
 extern "C" size_t xp_test_live_allocations();
@@ -33,8 +35,12 @@ std::vector<std::string> reasons;
 unsigned rejectAt, allocations, refusals, installs, accepted;
 size_t framesAtInstall;
 unsigned detaches, publications;
-bool referenceSecond;
-bool imagePage;
+
+bool imagePage, sequencedImage, placeholderShown;
+XpHalBattery gauge{};
+XpHalClock clockState{};
+unsigned gaugeReads, clockReads;
+
 unsigned imageWidth, imageHeight;
 std::vector<uint8_t> cacheFile;
 size_t failImageAllocation = SIZE_MAX, imageAllocations;
@@ -44,8 +50,29 @@ unsigned counter = 3, residentOperations;
 unsigned scanSamples, visibleSamples, clocks, batteries, notes;
 unsigned plane, row, rows;
 uint8_t* band;
-bool scanning, rejectedSource, changedBeforePin;
+bool scanning, rejectedSource, changedBeforePin, rejectMirror, rejectFirstBand;
 std::array<uint8_t, 4> statusBytes;
+uint32_t tick() { return scanning ? 1000 : (placeholderShown ? 22000 : 11000); }
+void readSensors() {
+  const XpHalBatteryServices power{nullptr, tick,
+                                   [](void*, uint16_t* out) {
+                                     ++gaugeReads;
+                                     *out = placeholderShown ? 80 : 79;
+                                     return true;
+                                   },
+                                   nullptr};
+  const XpHalClockServices rtc{nullptr,
+                               [](void*, XpHalCalendar* out) {
+                                 ++clockReads;
+                                 *out = {1970, 1, 1, static_cast<uint8_t>(placeholderShown ? 10 : 9), 0, 0};
+                                 return true;
+                               },
+                               tick};
+  const auto percent = xp_hal_power_battery(&gauge, &power, true);
+  int64_t utc;
+  assert(xp_hal_clock_read(&clockState, &rtc, &utc));
+  statusBytes = {static_cast<uint8_t>(percent), static_cast<uint8_t>(utc / 3600), 0x55, 0x4b};
+}
 std::map<uint8_t*, size_t> live;
 uint8_t* allocate(uint8_t domain, size_t bytes) {
   assert(domain == XP_APP_MEMORY_DEFAULT);
@@ -104,6 +131,10 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
       break;
     case XP_EPUB_RENDER_DISPLAY:
       capture->operation(XP_DISPLAY_OP_DISPLAY, frame.data(), frame.size(), op->mode == XP_UI_HALF ? 1 : 2);
+      if (sequencedImage && !placeholderShown) {
+        assert(gaugeReads == 2 && clockReads == 2 && statusBytes[0] == 79 && statusBytes[1] == 9);
+        placeholderShown = true;
+      }
       break;
     case XP_EPUB_RENDER_PRECONDITION:
       capture->operation(XP_DISPLAY_OP_GRAY_PRECONDITION, nullptr, 0);
@@ -128,7 +159,8 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
   return 1;
 }
 void command(void*, uint8_t cmd, uint32_t reuse) {
-  if (imagePage && !scanning && (cmd == XP_UI_READER_RENDER_PAGE || cmd == XP_UI_READER_RENDER_IMAGES)) {
+  const bool outline = cmd == XP_UI_READER_RENDER_PLACEHOLDERS;
+  if (imagePage && !scanning && (cmd == XP_UI_READER_RENDER_PAGE || cmd == XP_UI_READER_RENDER_IMAGES || outline)) {
     // Independent portrait reference for the fixture at logical (7,11).
     for (unsigned y = 0; y < imageHeight; ++y) {
       for (unsigned x = 0; x < imageWidth; ++x) {
@@ -137,12 +169,23 @@ void command(void*, uint8_t cmd, uint32_t reuse) {
         const unsigned level = (cacheFile[4 + y * ((imageWidth + 3) / 4) + x / 4] >> (6 - 2 * (x % 4))) & 3;
         auto& dst = (band ? band : frame.data())[(py - (band ? row : 0)) * stride + px / 8];
         const uint8_t bit = 0x80 >> (px % 8);
+        if (outline) {
+          if (x == 0 || y == 0 || x + 1 == imageWidth || y + 1 == imageHeight)
+            dst &= ~bit;
+          else
+            dst |= bit;
+          continue;
+        }
         if (!plane && level < 3) dst &= ~bit;
         if (plane && (level == 1 || (plane == 2 && level == 2))) dst |= bit;
       }
     }
   }
   if (cmd != XP_UI_READER_RENDER_STATUS) return;
+  if (reuse == 5) {
+    assert(live.empty());  // Title lookup precedes scratch, plan and mask reservations.
+    return;
+  }
   if (reuse == 4) {
     ++publications;
     return;
@@ -155,24 +198,22 @@ void command(void*, uint8_t cmd, uint32_t reuse) {
     ++scanSamples;
   } else {
     ++visibleSamples;
-    if (referenceSecond && visibleSamples == 1) {
-      ++clocks;
-      ++batteries;
-      ++notes;
-    }
   }
   statusBytes = {static_cast<uint8_t>(10 + ++clocks), static_cast<uint8_t>(90 - ++batteries),
-                 static_cast<uint8_t>(++notes % 3), 0};
-  // This title fits in the fixture heap until either resident buffer is reserved.
-  size_t available = 4096;
-  for (const auto& block : live) available -= std::min(available, block.second);
-  if (available >= 4000) statusBytes.back() = 0x4b;
+                 static_cast<uint8_t>(++notes % 3), 0x4b};
+  readSensors();
   if (!scanning && reuse == 0) {
     ++publications;
+    if (sequencedImage) {
+      for (unsigned x = 0; x < statusBytes.size() * 8; ++x) {
+        if (!(statusBytes[x / 8] & (0x80 >> (x % 8)))) frame[(527 - x) * stride + 768 / 8] &= 0x7f;
+      }
+    }
     if (!compareWaveforms) std::copy(statusBytes.begin(), statusBytes.end(), frame.begin());
   }
 }
 uint32_t fact(void*, uint8_t kind) {
+  if (kind == XP_UI_READER_RENDER_IMAGES_NEED_DECODE) return sequencedImage && !placeholderShown;
   if (kind == XP_UI_READER_RENDER_HAS_IMAGES) return imagePage;
   if (kind == XP_UI_READER_RENDER_TEXT_AA) return textAA;
   if (kind == XP_UI_READER_RENDER_COUNTER) return counter;
@@ -208,7 +249,7 @@ ResourceCallbacks callbacks{nullptr,
                               return 1;
                             },
                             [](void*, size_t* n) {
-                              *n = frame.size();
+                              *n = rejectMirror ? 0 : frame.size();
                               return frame.data();
                             },
                             fact,
@@ -216,7 +257,9 @@ ResourceCallbacks callbacks{nullptr,
                             [](void*, uint8_t severity, const uint8_t* bytes, size_t len) {
                               std::string_view message(reinterpret_cast<const char*>(bytes), len);
                               if (message.substr(0, 14) == "Band refusal: ") {
-                                assert(severity == 0);
+                                assert(severity == 0 && visibleSamples == 0 && publications == 0);
+                                assert(gaugeReads == 1 && clockReads == 1);
+                                assert(gauge.battery_poll_ms == 1000 && clockState.last_poll_ms == 1000);
                                 reasons.emplace_back(message.substr(14));
                               }
                             }};
@@ -224,6 +267,10 @@ ResourceCallbacks callbacks{nullptr,
 extern "C" uint8_t xp_native_render_target(XpPageTarget* out, XpUiPaint*) {
   *out = {};
   out->fonts = &fonts;
+  if (rejectFirstBand && band) {
+    rejectFirstBand = false;
+    ++generation;
+  }
   out->glyphs = {band ? band : frame.data(),
                  static_cast<uint32_t>(band ? rows * stride : frame.size()),
                  792,
@@ -247,10 +294,11 @@ extern "C" size_t xp_native_page_image_file(XpPageImageFile* file, XpPageImageFi
     case XP_IMAGE_FILE_INIT:
       pos = 0;
       return 0;
+    case XP_IMAGE_FILE_CLOSE:
     case XP_IMAGE_FILE_DROP:
       return 0;
     case XP_IMAGE_FILE_OPEN:
-      return !std::strcmp(reinterpret_cast<const char*>(path), "image.px2");
+      return (!sequencedImage || placeholderShown) && !std::strcmp(reinterpret_cast<const char*>(path), "image.px2");
     case XP_IMAGE_FILE_SIZE:
       return cacheFile.size();
     case XP_IMAGE_FILE_READ:
@@ -264,7 +312,8 @@ extern "C" size_t xp_native_page_image_file(XpPageImageFile* file, XpPageImageFi
 }
 int main(int argc, char** argv) {
   const bool fullImage = argc == 2 && std::string_view(argv[1]) == "--full-image";
-  imagePage = fullImage || (argc == 2 && std::string_view(argv[1]) == "--image");
+  sequencedImage = argc == 2 && std::string_view(argv[1]) == "--sequenced-image";
+  imagePage = sequencedImage || fullImage || (argc == 2 && std::string_view(argv[1]) == "--image");
   imageWidth = fullImage ? 496 : 96;
   imageHeight = fullImage ? 744 : 128;
   cacheFile.resize(4 + ((imageWidth + 3) / 4) * imageHeight);
@@ -327,6 +376,10 @@ int main(int argc, char** argv) {
     allocations = refusals = installs = accepted = scanSamples = visibleSamples = clocks = batteries = notes = plane =
         row = rows = 0;
     detaches = publications = 0;
+    gauge = {};
+    clockState = {0, 0, true, false};
+    gaugeReads = clockReads = 0;
+    placeholderShown = false;
     PanelCapture panel;
     capture = &panel;
     if (compareWaveforms) {
@@ -355,12 +408,28 @@ int main(int argc, char** argv) {
         panel.trace.size());
     fflush(stdout);
     // Prewarm samples once. Only one subsequent status may supply visible pixels.
-    assert(scanSamples == 1 && publications == 1);
-    const unsigned samples = 1 + visibleSamples + (referenceSecond ? 1 : 0);
+    assert(scanSamples == 1 && publications == (sequencedImage ? 2u : 1u));
+    const unsigned samples = 1 + visibleSamples;
     assert(clocks == samples && batteries == samples && notes == samples);
     assert(statusBytes.back() == 0x4b);
     return panel.trace;
   };
+  if (sequencedImage) {
+    compareWaveforms = true;
+    callbacks.paintFooter = [](void*, void* raw) {
+      if (scanning) return;
+      auto& t = static_cast<XpPageTarget*>(raw)->glyphs;
+      assert(t.originY == 768 && t.orientation == 3);
+      std::copy(statusBytes.begin(), statusBytes.end(), t.buffer);
+    };
+    const auto reference = run(false, 0, false);
+    assert(gaugeReads == 3 && clockReads == 3 && gauge.battery_poll_ms == 22000 && clockState.last_poll_ms == 22000);
+    assert(run(true, 0, false) == reference);
+    assert(installs == 2 && accepted == 2 && detaches == 2 && reasons.empty());
+    assert(gaugeReads == 3 && clockReads == 3 && gauge.battery_poll_ms == 22000 && clockState.last_poll_ms == 22000);
+    assert(statusBytes[0] == 80 && statusBytes[1] == 10);
+    return 0;
+  }
   if (imagePage) {
     compareWaveforms = true;
     for (bool aa : {false, true}) {
@@ -381,28 +450,31 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  const auto first = run(false, 0, false);
-  referenceSecond = true;
   const auto golden = run(false, 0, false);
-  referenceSecond = false;
-  assert(first != golden);
   for (unsigned fail : {1u, 2u, 3u}) {
     auto result = run(true, fail, false);
-    assert(refusals == 1 && installs == 0 && visibleSamples == 2 && result == golden);
+    assert(refusals == 1 && installs == 0 && visibleSamples == 1 && result == golden);
     const char* expected[] = {"scratch-allocation", "status-target", "plan-allocation"};
     assert(reasons == std::vector<std::string>{expected[fail - 1]});
     assert(requests.at(0) == 7920);
-    if (fail > 1) assert(requests.at(1) == 3 * 528);
+    if (fail > 1) assert(requests.at(1) == 3 * 528 + 24 * 66);
     if (fail == 3) assert(requests.at(2) > 12000 && requests.at(2) < 13000);
   }
+  rejectMirror = true;
+  assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"mirror"});
+  rejectMirror = false;
+  rejectFirstBand = true;
+  assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"first-band"});
+  auto runPinned = [&] { assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"font-writer"}); };
+  xp_epub_test_while_font_pinned(&fonts, &runPinned, [](void* p) { (*static_cast<decltype(runPinned)*>(p))(); });
   auto result = run(true, 0, true);
-  assert(refusals == 1 && installs == 1 && !accepted && visibleSamples == 2 && result == golden);
+  assert(refusals == 1 && installs == 1 && !accepted && visibleSamples == 1 && result == golden);
   assert(reasons == std::vector<std::string>{"source-install"});
   run(true, 0, false);
   assert(reasons.empty());
   assert(!refusals && accepted == 1 && detaches == 1 && visibleSamples == 1);
   changedBeforePin = true;
-  assert(run(true, 0, false) == golden && accepted == 1 && detaches == 1 && visibleSamples == 2);
+  assert(run(true, 0, false) == golden && accepted == 1 && detaches == 1 && visibleSamples == 1);
   assert(reasons == std::vector<std::string>{"font-generation"});
   changedBeforePin = false;
   compareWaveforms = true;

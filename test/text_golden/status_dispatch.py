@@ -27,6 +27,7 @@ mod app_abi {
     pub struct Text(pub &'static [u8]);
 }
 mod abi {
+    #[repr(u8)] pub enum StatusPhase { Live, Prepare, Commit }
     use super::app_abi::Text;
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct XpEpubStatus {
@@ -43,12 +44,11 @@ mod status_paint {
         super::PAINT.with(|p| p.borrow_mut().push((*f, *value)));
     }
 }
-unsafe extern "C" fn facts(out: *mut Facts, _: bool) -> bool {
+unsafe extern "C" fn facts(out: *mut Facts, _: abi::StatusPhase) {
     READS.with(|n| n.set(n.get()+1));
     out.write(Facts { marker: 0x1357 });
-    true
 }
-struct Leaves { status_facts: unsafe extern "C" fn(*mut Facts, bool) -> bool }
+struct Leaves { status_facts: unsafe extern "C" fn(*mut Facts, abi::StatusPhase) }
 struct ResourceAccess<'a>(PhantomData<&'a ()>);
 struct State { bookmarked: bool }
 struct ReaderSection;
@@ -61,7 +61,7 @@ mod dispatch {
         fn section(&self, _: &ResourceAccess<'_>) -> Option<bool> { self.section_value }
         fn with_status(&self, access: &ResourceAccess<'_>, draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus)) {
             let mut facts = MaybeUninit::uninit();
-            assert!(self.status_facts(&mut facts, false));
+            self.status_facts(&mut facts, false);
             self.paint_status_title(access, unsafe { facts.assume_init_ref() }, &self.value, app_abi::Text(b"replacement"), draw);
         }
         METHODS
@@ -85,63 +85,47 @@ mod dispatch {
 '''.replace('METHODS', '\n'.join(method(name) for name in ('status_facts', 'paint_status_title', 'render_status_bar')))
 render = (a.root / 'rust/crates/xp-ffi/src/app/epub/render.rs').read_text()
 code += r'''
-mod publication {
-    use std::cell::{Cell, RefCell};
-    mod renderer {
-        pub type StatusPainter<'a> = dyn Fn(&mut u8) -> bool + 'a;
-    }
-    mod status_paint {
-        pub unsafe fn paint_target(facts: &u8, _: &(), target: &mut u8, _: bool) -> bool {
-            *target = *facts;
-            true
-        }
-    }
-    struct Session {
-        sample: Cell<u8>,
-        fresh: Cell<bool>,
-        published: RefCell<Vec<(Option<i32>, bool, u8)>>,
-    }
-    struct Access<'a> { owner: &'a Session }
-    impl Session {
-        fn sample_status(&self, _: &Access<'_>, cached_only: bool, publish: impl FnOnce(Option<i32>, bool, u8),
-                         draw: &mut impl FnMut(&u8, &())) -> bool {
-            let n = self.sample.get() + 1;
-            self.sample.set(n);
-            if cached_only && !self.fresh.get() { return false; }
-            publish(Some(i32::from(n)), true, n);
-            draw(&n, &());
-            true
-        }
-        fn publish_status(&self, percent: Option<i32>, shown: bool, note: u8) {
-            self.published.borrow_mut().push((percent, shown, note));
-        }
-    }
-    mod context {
-        use super::*;
-        pub(super) struct Context<'a> { pub(super) access: &'a Access<'a> }
-        impl Context<'_> { METHOD }
-    }
-    #[test]
-    fn refused_sample_publishes_neither_progress_nor_radio_note() {
-        let session = Session { sample: Cell::new(0), fresh: Cell::new(true), published: RefCell::new(Vec::new()) };
-        let access = Access { owner: &session };
-        let ctx = context::Context { access: &access };
-        let mut scratch = 0;
-        assert!(!ctx.with_status_painter(true, |paint| { assert!(paint(&mut scratch)); false }));
-        assert!(session.published.borrow().is_empty());
-        assert_eq!(scratch, 1);
-        let mut visible = 0;
-        assert!(ctx.with_status_painter(false, |paint| paint(&mut visible)));
-        assert_eq!(visible, 2);
-        assert_eq!(*session.published.borrow(), [(Some(2), true, 2)]);
-        assert!(ctx.with_status_painter(true, |paint| paint(&mut visible)));
-        session.fresh.set(false);
-        assert!(!ctx.with_status_painter(true, |_| panic!("stale cache reached admission")));
-        assert_eq!(visible, 3);
-        assert_eq!(*session.published.borrow(), [(Some(2), true, 2), (Some(3), true, 3)]);
+struct BandStatus { facts: Facts, publication: (Option<i32>, bool, u8) }
+struct Owner { leaves: Leaves, published: RefCell<Vec<(Option<i32>, bool, u8)>> }
+impl Owner {
+    fn publish_status(&self, p: Option<i32>, shown: bool, note: u8) {
+        self.published.borrow_mut().push((p, shown, note));
     }
 }
-'''.replace('METHOD', 'pub(super) ' + method('with_status_painter', render).lstrip())
+struct Access<'a> { owner: &'a Owner }
+mod committed {
+    use super::*;
+    trait Context {
+        type BandStatus;
+        fn sample(&self, status: &mut Self::BandStatus);
+    }
+    struct Reader<'a> { access: Access<'a> }
+    impl Context for Reader<'_> {
+        type BandStatus = BandStatus;
+        METHOD
+    }
+    #[test]
+    fn commits_the_sensor_read_and_publishes_the_frozen_note_once() {
+        unsafe extern "C" fn sensor(out: *mut Facts, phase: abi::StatusPhase) {
+            assert!(matches!(phase, abi::StatusPhase::Commit));
+            READS.with(|n| n.set(n.get() + 1));
+            (*out).marker = 80;
+        }
+        READS.with(|n| n.set(0));
+        let owner = Owner { leaves: Leaves { status_facts: sensor }, published: RefCell::new(Vec::new()) };
+        let reader = Reader { access: Access { owner: &owner } };
+        let frozen = || BandStatus { facts: Facts { marker: 79 }, publication: (Some(17), true, 3) };
+        let _abandoned = frozen();
+        assert!(owner.published.borrow().is_empty());
+        assert_eq!(READS.with(Cell::get), 0);
+        let mut accepted = frozen();
+        reader.sample(&mut accepted);
+        assert_eq!(accepted.facts.marker, 80);
+        assert_eq!(READS.with(Cell::get), 1);
+        assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
+    }
+}
+'''.replace('METHOD', method('sample', render))
 with tempfile.TemporaryDirectory(prefix='status-shipping-') as directory:
     root = Path(directory)
     source = root / 'dispatch.rs'

@@ -34,6 +34,7 @@ pub struct Facts {
     pub charging: u8,
     pub battery_style: u8,
     pub clock: [u8; 9],
+    pub clock_12h: u8,
 }
 impl Facts {
     pub fn text_lane(&self) -> bool {
@@ -101,6 +102,7 @@ pub fn progress_text(
     }
     out
 }
+#[derive(Clone, Copy)]
 pub struct Layout {
     pub text_y: i32,
     pub left: i32,

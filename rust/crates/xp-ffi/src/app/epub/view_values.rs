@@ -301,7 +301,7 @@ impl EpubSession {
     }
 
     #[inline(never)]
-    fn status_facts(&self, out: &mut MaybeUninit<Facts>, _cached_only: bool) -> bool {
+    fn status_facts(&self, out: &mut MaybeUninit<Facts>, _prepare: bool) {
         #[cfg(feature = "app-test")]
         {
             let mut geometry = MaybeUninit::uninit();
@@ -314,11 +314,17 @@ impl EpubSession {
                 status_margin: geometry.status_margin,
                 ..Facts::default()
             });
-            true
         }
         #[cfg(not(feature = "app-test"))]
         unsafe {
-            (self.leaves.status_facts)(out.as_mut_ptr(), _cached_only)
+            (self.leaves.status_facts)(
+                out.as_mut_ptr(),
+                if _prepare {
+                    abi::StatusPhase::Prepare
+                } else {
+                    abi::StatusPhase::Live
+                },
+            )
         }
     }
 
@@ -352,7 +358,7 @@ impl EpubSession {
         self.sample_status(
             access,
             false,
-            |progress, shown, note| self.publish_status(progress, shown, note),
+            |_, progress, shown, note| self.publish_status(progress, shown, note),
             draw,
         );
     }
@@ -360,8 +366,8 @@ impl EpubSession {
     pub(super) fn sample_status(
         &self,
         access: &ResourceAccess<'_>,
-        cached_only: bool,
-        publish: impl FnOnce(Option<i32>, bool, u8),
+        prepare: bool,
+        publish: impl FnOnce(&Facts, Option<i32>, bool, u8),
         draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) -> bool {
         let section = self.section(access);
@@ -385,14 +391,17 @@ impl EpubSession {
                 .map(|value| value * 100.0)
         });
         let mut facts = MaybeUninit::uninit();
-        if !self.status_facts(&mut facts, cached_only) {
-            return false;
-        }
+        self.status_facts(&mut facts, prepare);
         let facts = unsafe { facts.assume_init_ref() };
         let raw_note = self.radio_status().note;
         let shown = facts.title_mode != 2;
         let note = if shown { raw_note } else { 0 };
-        publish(progress.map(|value| (value + 0.5) as i32), shown, raw_note);
+        publish(
+            facts,
+            progress.map(|value| (value + 0.5) as i32),
+            shown,
+            raw_note,
+        );
         let mut status = abi::XpEpubStatus {
             title: app_abi::Text::from_bytes(&[]),
             book_progress: progress.unwrap_or(-1.0),
@@ -434,7 +443,7 @@ impl EpubSession {
                         .assign_parts(&[unsafe { label.bytes() }.unwrap_or(&[]), rate.bytes()])
                         .is_err()
                     {
-                        return true;
+                        return false;
                     }
                     if facts.status_height == 0 || facts.status_height == facts.progress_height {
                         status.y_offset = facts.status_margin;
@@ -447,13 +456,19 @@ impl EpubSession {
                         })
                         .is_none()
                     {
+                        if prepare {
+                            return false;
+                        }
                         self.paint_status_title(access, facts, &status, status.title, draw);
                     }
                 } else if facts.title_mode == 0 {
                     if let Some(book) = book {
-                        with_book_text(book, super::session_book::title, |title| {
+                        let painted = with_book_text(book, super::session_book::title, |title| {
                             self.paint_status_title(access, facts, &status, title, draw)
                         });
+                        if prepare && painted.is_none() {
+                            return false;
+                        }
                     } else {
                         self.paint_status_title(access, facts, &status, status.title, draw);
                     }

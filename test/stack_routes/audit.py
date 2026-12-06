@@ -596,6 +596,31 @@ for original, checked, patch in (
 # This qualification starts from the checked route table and only selects physical edges from this ELF.
 simple_proof = qualify_simple_screens(spec["routes"], by_name, blocks, call_edge)
 (work / "simple-screens.json").write_text(json.dumps(simple_proof, indent=2) + "\n")
+# Some layouts keep Page::load out of line and fold its FileSlot wrapper into the section.
+slot_load = "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::load_page"
+page_load = "<xp_ffi::app::epub::page_owner::Page>::load"
+if slot_load not in by_name and page_load in by_name:
+    read_leaf = next(row for row in leaves if row["field"] == "file_read")
+    offset = 4 * read_leaf["index"]
+    reader = re.search(rf"lw\s+(\w+),{offset}\(\w+\)\n(?:[^\n]*\b(?:add|mv)\s+[^\n]*\n){{0,4}}[^\n]*\bjalr\s+\1\n", blocks[page_load])
+    assert reader, "Page::load file_read table dispatch"
+    att["edges"].append(dict(caller=page_load, callee=read_leaf["function"],
+                             kind="linked callback table and field offset", source="FileSlot::read, XpEpubLeaves.file_read",
+                             mechanism=reader[0]))
+    for name, row in spec["routes"].items():
+        steps = row["segments"]
+        if slot_load not in steps:
+            continue
+        i = steps.index(slot_load)
+        callee = steps[i+1]
+        via = [page_load]
+        if callee.endswith("::log::formatted"):
+            via.append("xp_ffi::app::epub::page_owner::diagnostics::decode")
+        path = [steps[i-1], *via]
+        if callee != read_leaf["function"]:
+            path.append(callee)
+        proof.setdefault("page loading", {})[name] = [call_edge(a, b) for a, b in zip(path, path[1:])]
+        steps[i:i+1] = via
 attestations.write_text(json.dumps(att, indent=2) + "\n")
 # These monomorphizations can fold into their caller or a sibling closure.
 text_read = "<xp_ffi::app::resources::Text>::read::<<xp_ffi::app::epub::book_owner::cache::Cursor>::text::{closure#0}>"
@@ -684,6 +709,14 @@ for name, row in spec["routes"].items():
             sequence = [caller, release, "xp_ffi::font_runtime::release_now", clear_owner]
             proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(sequence, sequence[1:]))
             steps[i:i] = sequence[1:-1]
+        else:
+            outer = "xp_ffi::font_runtime::release"
+            inner = "xp_ffi::font_runtime::release_now"
+            if f"<{inner}>" in blocks.get(outer, "") and (caller == outer or f"<{outer}>" in blocks.get(caller, "")):
+                physical = ([outer] if caller != outer else []) + [inner]
+                sequence = [caller, *physical, clear_owner]
+                proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(sequence, sequence[1:]))
+                steps[i:i] = physical
     # Follow the physical implementation of these legacy route names.
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],

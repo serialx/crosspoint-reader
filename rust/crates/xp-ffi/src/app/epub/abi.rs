@@ -260,6 +260,16 @@ const _: () = {
     assert!(core::mem::offset_of!(XpEpubPopupInput, consumed) == 2);
 };
 
+#[cfg(not(feature = "app-test"))]
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum StatusPhase {
+    Live,
+    Prepare,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Commit,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct XpEpubStatus {
@@ -412,7 +422,8 @@ pub struct XpEpubLeaves {
     #[cfg(feature = "app-test")]
     pub paint_status: unsafe extern "C" fn(status: *const XpEpubStatus),
     #[cfg(not(feature = "app-test"))]
-    pub status_facts: unsafe extern "C" fn(out: *mut xp_ui::reader::status::Facts, cached_only: bool) -> bool,
+    pub status_facts:
+        unsafe extern "C" fn(out: *mut xp_ui::reader::status::Facts, phase: StatusPhase),
     #[cfg(any(not(feature = "sd-font-catalog"), feature = "app-test"))]
     pub fonts_ensure_loaded: unsafe extern "C" fn(),
     #[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]

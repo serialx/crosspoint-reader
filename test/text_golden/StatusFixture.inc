@@ -44,14 +44,31 @@ struct StatusGauge {
                                         [](void*) -> uint16_t { std::abort(); }};
     return xp_hal_power_battery(&cache, &services, true);
   }
-  bool cachedGaugePercentage(uint16_t& out) const { return xp_hal_power_cached_gauge(&cache, now, &out); }
+
 } powerManager;
-struct {
-  bool available = true, valid = true;
+struct StatusClock {
+  bool available = true, valid = true, sequenced = false, ok = true;
+  uint8_t hour = 0, minute = 0;
+  unsigned reads = 0;
+  XpHalClock cache{};
+  static inline uint32_t gaugeTick = 0;
   unsigned samples = 0;
   bool isAvailable() const { return available; }
   bool formatTime(char* out, size_t n, bool twelve, bool = false) {
     ++samples;
+    if (sequenced) {
+      XpHalClockServices services{this,
+                                  [](void* ctx, XpHalCalendar* date) {
+                                    auto& clock = *static_cast<StatusClock*>(ctx);
+                                    ++clock.reads;
+                                    *date = {1970, 1, 1, clock.hour, clock.minute, 0};
+                                    return clock.ok;
+                                  },
+                                  [] { return gaugeTick; }};
+      int64_t utc;
+      if (!xp_hal_clock_read(&cache, &services, &utc)) return false;
+      return xp_hal_clock_format(out, n, twelve, utc / 3600 % 24, utc / 60 % 60);
+    }
     if (valid) snprintf(out, n, "%s", twelve ? "9:41 PM" : "21:41");
     return valid;
   }

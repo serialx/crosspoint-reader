@@ -135,7 +135,7 @@ mod page_render {
 mod text_run {
     use crate::page_render::direct::Target;
     pub(crate) struct Run<'a> {
-        _target: &'a Target,
+        pub(crate) target: &'a Target,
     }
     impl<'a> Run<'a> {
         pub(crate) unsafe fn new(_: &'a Target, _: bool) -> Self {

@@ -41,7 +41,7 @@ PUBLIC = {
     "jpeg-scale-intro": ("test_jpeg_images", 5, 49),
     "jpeg-scale-image": ("test_jpeg_images", 5, 63),
     "cover": ("test_kerning_ligature", 0, 63),
-    "long-cover": ("test_tables", 0, 14),
+    "long-cover": ("test_tables", 0, 63),
     "long-cover-no-battery": ("test_tables", 0, 63),
 }
 CASES = (*SYNTHETIC, *PUBLIC)
@@ -204,14 +204,7 @@ def compare(a):
                 samples.append(expired)
                 expired = 0
         assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
-        if a.stage != "refused":
-            if case == "long-cover":
-                expected[0] = 63
-            for i, count in enumerate(samples):
-                if count:
-                    assert count == 1 and not a.hide_battery and not case.endswith("-no-battery"), (case, i)
-                    # A cold two-update page has already sent its FAST placeholder.
-                    expected[i] = 14 if expected[i] == 63 else 0
+        assert not any(samples), (case, "status-sample refusal by turn", samples)
         assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
         refusals = sum(samples)
         result[case] = dict(intervals=len(left) - left.count("RESET"), refreshes=refreshes,

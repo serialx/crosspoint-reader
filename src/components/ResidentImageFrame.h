@@ -12,6 +12,7 @@ class ResidentImageFrame {
   ResidentImageFrame(GfxRenderer& renderer, Paint paint, void* context);
   ~ResidentImageFrame();
   bool install();
+  void repaintFirstBand() { firstBand = false; }
   void setPass(uint8_t next) { pass = next; }
 
  private:

@@ -57,6 +57,7 @@ class Xtc {
 
   // Metadata
   std::string getTitle() const;
+  std::string_view residentTitle() const;
   std::string getAuthor() const;
   bool hasChapters() const;
   std::span<const XpXtcChapterRow> getChapters();

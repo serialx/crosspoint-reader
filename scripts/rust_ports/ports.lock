@@ -1524,6 +1524,10 @@ Legacy.create xp_xtc_owner_view
 Legacy.create xp_xtc_resident_drop
 Legacy.create xp_xtc_resident_load
 Legacy.create xp_xtc_resident_paint
+Legacy.create xp_xtc_status_commit
+Legacy.create xp_xtc_status_drop
+Legacy.create xp_xtc_status_overlay
+Legacy.create xp_xtc_status_prepare
 Modes.paint xp_font_glyph_miss
 Modes.paint xp_font_lookup
 Modes.paint xp_font_record_text

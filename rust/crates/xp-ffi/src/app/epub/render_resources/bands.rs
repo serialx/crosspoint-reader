@@ -44,9 +44,20 @@ impl Status {
         turn: &BandTurn<'_, '_, P, C>,
     ) -> Option<()> {
         let call = turn.call;
+        let top = usize::try_from(call.frame.owner.frame.page.get().status_top).ok()?;
+        turn.status
+            .replace(Some(Self::new(call.resources, top, usize::MAX)?));
+        Some(())
+    }
+
+    #[inline(never)]
+    fn new(
+        resources: &'static crate::app::abi::Resources,
+        top: usize,
+        bottom: usize,
+    ) -> Option<Self> {
         let mut target = unsafe { gray::snapshot()? };
-        let owner = target.fonts;
-        if owner != unsafe { call.resources.font_owner.get() }.cast() {
+        if target.fonts != unsafe { resources.font_owner.get() }.cast() {
             return None;
         }
         let t = &mut target.glyphs;
@@ -56,20 +67,19 @@ impl Status {
         } else {
             (WIDTH, HEIGHT)
         };
-        let top = usize::try_from(call.frame.owner.frame.page.get().status_top)
-            .ok()?
-            .min(height);
-        let rows = height - top;
+        let top = top.min(height);
+        let bottom = bottom.min(height);
+        let rows = bottom.checked_sub(top)?;
         let logical_stride = width / 8;
         let logical_bytes = rows * logical_stride;
         if logical_bytes > BYTES {
             return None;
         }
         let (left, right, first, end) = match orientation {
-            0 => (top, WIDTH, 0, HEIGHT),
-            1 => (0, WIDTH, 0, rows),
-            2 => (0, rows, 0, HEIGHT),
-            _ => (0, WIDTH, top, HEIGHT),
+            0 => (top, bottom, 0, HEIGHT),
+            1 => (0, WIDTH, height - bottom, height - top),
+            2 => (WIDTH - bottom, WIDTH - top, 0, HEIGHT),
+            _ => (0, WIDTH, top, bottom),
         };
         let left = left / 8;
         let stride = right.div_ceil(8) - left;
@@ -79,7 +89,7 @@ impl Status {
         }
         // Keep logical paint storage separate from the already validated first body band.
         let mask = Allocation::allocate(
-            call.resources,
+            resources,
             abi::MEMORY_DEFAULT,
             (bytes + logical_bytes).max(1),
         )?;
@@ -95,7 +105,7 @@ impl Status {
         if !t.valid() {
             return None;
         }
-        turn.status.replace(Some(Self {
+        Some(Self {
             mask,
             orientation,
             black: None,
@@ -104,11 +114,14 @@ impl Status {
             stride: stride as u8,
             first: first as u16,
             end: end as u16,
-        }));
-        Some(())
+        })
     }
 
     unsafe fn freeze<C: Context>(&mut self, context: &C, sample: &C::BandStatus) {
+        self.capture(|target| context.paint_sample(sample, target));
+    }
+
+    unsafe fn capture(&mut self, mut paint: impl FnMut(&mut crate::page_render::direct::Target)) {
         for black in [false, true] {
             let dst = if black {
                 let Some(layer) = &self.black else {
@@ -123,7 +136,7 @@ impl Status {
                 .glyphs
                 .buffer
                 .write_bytes(background, self.target.glyphs.buffer_len as usize);
-            context.paint_sample(sample, &mut self.target);
+            paint(&mut self.target);
             self.pack(dst, black);
         }
     }
@@ -559,3 +572,7 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
         self.call.execute(cmd)
     }
 }
+
+#[cfg(not(feature = "app-test"))]
+#[path = "xtc_status.rs"]
+mod xtc_status;

@@ -114,6 +114,14 @@ std::string Xtc::getTitle() const {
   return {reinterpret_cast<const char*>(value.data), value.len};
 }
 
+std::string_view Xtc::residentTitle() const {
+  if (!loaded || !parser) return {};
+  const auto title = parser->getTitle();
+  const auto value = xp_book_xtc_title({reinterpret_cast<const uint8_t*>(filepath.data()), filepath.size()},
+                                       {reinterpret_cast<const uint8_t*>(title.data()), title.size()});
+  return {reinterpret_cast<const char*>(value.data), value.len};
+}
+
 std::string Xtc::getAuthor() const {
   if (!loaded || !parser) {
     return "";

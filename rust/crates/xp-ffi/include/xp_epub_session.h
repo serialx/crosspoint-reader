@@ -180,8 +180,7 @@ typedef struct {
   uint8_t clock_12h;
 } XpEpubStatusFacts;
 
-#ifdef XP_APP_TEST
-// Fixture-only native painter input (HOST-RETIRE).
+// Page operands shared by the XTC and EPUB status painters.
 typedef struct {
   XpAppText title;
   float book_progress;  // Negative means the whole-book size query failed.
@@ -191,7 +190,6 @@ typedef struct {
   uint8_t bookmarked;
   uint8_t building;
 } XpEpubStatus;
-#endif
 
 typedef struct {
   XpAppText xpath;

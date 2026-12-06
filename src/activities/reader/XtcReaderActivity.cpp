@@ -3,6 +3,12 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+#include <HalClock.h>
+#include <HalGPIO.h>
+#include <HalPowerManager.h>
+#include <xp_xtc_status.h>
+#endif
 #include <I18n.h>
 #include <Memory.h>
 
@@ -187,24 +193,87 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const Stat
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 [[gnu::noinline]] bool XtcReaderActivity::renderResidentPage() {
+  if (display.isInverted()) return false;
   const auto depth = xtc->getBitDepth();
-  if (display.isInverted() ||
-      (depth == 1 && SETTINGS.statusBarSpec().xtcMode != CrossPointSettings::XTC_STATUS_BAR_HIDE))
-    return false;
+  const bool visibleStatus = depth == 1 && SETTINGS.statusBarSpec().xtcMode != CrossPointSettings::XTC_STATUS_BAR_HIDE;
   std::unique_ptr<XpResidentXtc, decltype(&xp_xtc_resident_drop)> page(xtc->loadResidentPage(state.page),
                                                                        xp_xtc_resident_drop);
   if (!page) return false;
+#if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  XpEpubStatusFacts facts{};
+  std::unique_ptr<XpXtcStatus, decltype(&xp_xtc_status_drop)> status(nullptr, xp_xtc_status_drop);
+  if (visibleStatus) {
+    const auto sb = SETTINGS.statusBarSpec();
+    int top, right, bottom, left;
+    renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+    const auto overlay = xp_ui_xtc_overlay(renderer.getScreenWidth(), renderer.getScreenHeight(), top, bottom,
+                                           UITheme::getInstance().getStatusBarHeight(), sb.xtcMode,
+                                           sb.xtcMode == CrossPointSettings::XTC_STATUS_BAR_TOP);
+    if (overlay.draw) {
+      const int count = static_cast<int>(xtc->getPageCount());
+      const int bookPage = static_cast<int>(state.page) + 1;
+      XpEpubStatus value{};
+      value.page = bookPage;
+      value.pages = count;
+      value.book_progress = count ? static_cast<float>(bookPage) * 100.0f / count : 0.0f;
+      std::string_view title;
+      if (xtc->hasChapters()) {
+        const auto chapters = xtc->getChapters();
+        for (const auto& chapter : chapters) {
+          if (state.page < chapter.start_page || state.page > chapter.end_page) continue;
+          value.page = static_cast<int>(state.page - chapter.start_page) + 1;
+          value.pages = static_cast<int>(chapter.end_page - chapter.start_page) + 1;
+          if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
+            title = chapter.name_len ? std::string_view(reinterpret_cast<const char*>(chapter.name), chapter.name_len)
+                                     : std::string_view(tr(STR_UNNAMED));
+          }
+          break;
+        }
+      }
+      if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) title = xtc->residentTitle();
+      value.title = {reinterpret_cast<const uint8_t*>(title.data()), title.size()};
+      status.reset(xp_xtc_status_prepare(&facts, &value, &overlay));
+      if (!status) return false;
+    }
+  }
+#else
+  if (visibleStatus) return false;
+#endif
+  struct Paint {
+    const XpResidentXtc* page;
+#if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+    const XpXtcStatus* status = nullptr;
+#endif
+  } paint{page.get()};
   ResidentImageFrame frame(
       renderer,
       [](void* p, const XpGlyphTarget& t, uint8_t pass) {
+        const auto& ctx = *static_cast<Paint*>(p);
         memset(t.buffer, pass == 0 ? 0xff : 0, t.bufferLen);
-        return xp_xtc_resident_paint(static_cast<const XpResidentXtc*>(p), &t, pass);
+        if (!xp_xtc_resident_paint(ctx.page, &t, pass)) return false;
+#if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+        if (ctx.status) xp_xtc_status_overlay(ctx.status, &t);
+#endif
+        return true;
       },
-      page.get());
+      &paint);
   if (!frame.install()) {
     LOG_DBG("XTR", "Band refusal: source-install");
     return false;
   }
+#if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  if (status) {
+    if (facts.show_battery) {
+      facts.battery_percent = powerManager.getBatteryPercentage();
+      facts.charging = gpio.isUsbConnected();
+    }
+    facts.clock_valid = facts.clock_mode && facts.clock_available &&
+                        halClock.formatTime(reinterpret_cast<char*>(facts.clock), sizeof(facts.clock), facts.clock_12h);
+    xp_xtc_status_commit(status.get(), &facts);
+    paint.status = status.get();
+    frame.repaintFirstBand();
+  }
+#endif
   if (depth == 2) {
     if (renderRefreshCounter() <= 1) {
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);

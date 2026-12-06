@@ -290,18 +290,28 @@ fn present<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
     body: Body<'_>,
 ) -> Result<bool, Refusal> {
-    let turn = BandTurn {
-        call,
-        body,
-        mixed: !matches!(body, Body::Text) && call.replay.context.elements() > 1,
-        dither: matches!(body, Body::Pixels(_)) && !call.replay.context.has_images(),
-        source: UnsafeCell::new(MaybeUninit::uninit()),
-        status: RefCell::new(None),
-        fonts: RefCell::new(None),
-        mirrored: Cell::new(0),
-        mirror: Cell::new(ptr::null_mut()),
-        refusal: Cell::new(Refusal::StatusSample),
-    };
+    // Title lookup can reach the SDK's SD error formatter while this state is live.
+    let turn = unsafe {
+        crate::app::stable_owner::allocate(|out: *mut BandTurn<'_, '_, P, C>| {
+            out.write(BandTurn {
+                call,
+                body,
+                mixed: !matches!(body, Body::Text) && call.replay.context.elements() > 1,
+                dither: matches!(body, Body::Pixels(_)) && !call.replay.context.has_images(),
+                source: UnsafeCell::new(MaybeUninit::uninit()),
+                status: RefCell::new(None),
+                fonts: RefCell::new(None),
+                mirrored: Cell::new(0),
+                mirror: Cell::new(ptr::null_mut()),
+                refusal: Cell::new(Refusal::StatusSample),
+            });
+        })
+    }
+    .ok_or(if matches!(body, Body::Text) {
+        Refusal::PlanAllocation
+    } else {
+        Refusal::ImageAllocation
+    })?;
     if let Err(reason) = turn.prepare() {
         call.gray.take();
         call.frame.owner.frame.scratch.release();
@@ -310,7 +320,7 @@ fn present<P: physical::Physical, C: Context>(
     if matches!(body, Body::Placeholder(_)) {
         turn.execute(Command::Display(xp_ui::scene::Refresh::Fast));
     } else {
-        render::render_resident(&turn);
+        render::render_resident(&*turn);
     }
     Ok(call.replay.physical.source(ptr::null_mut()))
 }

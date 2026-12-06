@@ -369,7 +369,7 @@ int main(int argc, char** argv) {
       assert(run(true, 0, false) == reference);
       assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
       const auto allocations = imageAllocations;
-      assert(allocations == (fullImage ? 16u : 5u));  // Page lists, cache path, chunk descriptors and rows.
+      assert(allocations == (fullImage ? 17u : 6u));  // Page lists, packed rows, descriptors, path and presentation.
       for (size_t index = 0; index < allocations; ++index) {
         failImageAllocation = index;
         assert(run(true, 0, false) == reference);

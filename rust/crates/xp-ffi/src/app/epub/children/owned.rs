@@ -10,9 +10,8 @@ use super::{
     selection_owned::{Footnote, Lookup, LookupData},
 };
 use crate::app::{abi, resources::Text, stable_owner::StableOwner, sync::ModelCell};
-use alloc::{alloc::alloc, boxed::Box};
+use alloc::boxed::Box;
 use core::{
-    alloc::Layout,
     cell::UnsafeCell,
     ffi::c_void,
     ptr::{self, NonNull},
@@ -26,13 +25,7 @@ use xp_ui::{
     utility,
 };
 
-// Initialize fields directly so the largest child never occupies a task stack.
-// The initializer must initialize every field without failing or unwinding.
-pub(super) unsafe fn allocate<T>(initialize: impl FnOnce(*mut T)) -> Option<Box<T>> {
-    let owner = NonNull::new(alloc(Layout::new::<T>()).cast::<T>())?;
-    initialize(owner.as_ptr());
-    Some(Box::from_raw(owner.as_ptr()))
-}
+pub(super) use crate::app::stable_owner::allocate;
 
 pub(crate) enum ReaderChild {
     Menu(StableOwner<Menu>),

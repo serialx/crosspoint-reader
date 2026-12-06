@@ -328,7 +328,7 @@ void check(const XpAppResources& resources, unsigned lines, bool overflow, unsig
   if (fail) {
     const char* reason = fail == 4 ? "status-target" : "plan-allocation";
     assert(declined == 1 && installed == 0 && refusals == std::vector<std::string>{reason});
-    assert(footerPaints == (fail == 4 ? 1u : 2u));
+    assert(footerPaints == 0 && samples == 0 && publications == 0);
   } else if (overflow) {
     assert(installed == 0 && refusals == std::vector<std::string>{"plan-capacity"});
   } else {
@@ -480,8 +480,8 @@ int main(int argc, char** argv) {
     check(resources, 32, false);
     check(resources, 48, true);
     if (footerOverlap) {
-      check(resources, 32, false, 4);  // Paired mask, after discarding the first plan.
-      check(resources, 32, false, 5);  // Rebuilt plan, after painting both backgrounds.
+      check(resources, 32, false, 3);  // Body plan.
+      check(resources, 32, false, 4);  // Black-background mask, before the sensor sample.
       std::printf("orientation=%u: both overlap allocations refused before transfer, all three planes equal\n",
                   orientation);
     }

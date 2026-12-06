@@ -680,7 +680,14 @@ impl Uc8253 {
             }
             OP_GRAY_PRECONDITION => self.precondition(bus, r.x, r.y, r.width, r.height),
             OP_GRAY_LSB => {
-                if self.has(STATE_DIRECT_PASS) {
+                if frame.is_streamed() {
+                    if !frame.resident || self.has(STATE_DIRECT_PASS) {
+                        return Err(UNSUPPORTED);
+                    }
+                    self.frame_plane(bus, 0x10, &mut frame)?;
+                    bus.cmd(0x11);
+                    self.set(STATE_LSB_VALID, true);
+                } else if self.has(STATE_DIRECT_PASS) {
                     self.strip(bus, r.data, false, 0, self.height)?;
                 } else if let Some(data) = r.data {
                     self.plane(bus, 0x10, self.frame(Some(data))?, self.height)?;
@@ -691,7 +698,13 @@ impl Uc8253 {
                 }
             }
             OP_GRAY_MSB => {
-                if let Some(data) = r.data.filter(|_| self.has(STATE_LSB_VALID)) {
+                if frame.is_streamed() && self.has(STATE_LSB_VALID) {
+                    if !frame.resident || self.has(STATE_DIRECT_PASS) {
+                        return Err(UNSUPPORTED);
+                    }
+                    self.frame_plane(bus, 0x13, &mut frame)?;
+                    bus.cmd(0x11);
+                } else if let Some(data) = r.data.filter(|_| self.has(STATE_LSB_VALID)) {
                     if self.has(STATE_DIRECT_PASS) {
                         self.strip(bus, Some(data), true, 0, self.height)?;
                     } else {

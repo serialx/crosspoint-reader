@@ -39,6 +39,7 @@ struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
     body: Option<GrayPlan>,
     popup: [Vec<MaskByte>; 7],
+    body_clip: Option<[usize; 4]>,
     scratch: *mut u8,
     mirrored: usize,
     mirror: *mut u8,
@@ -63,7 +64,7 @@ fn with_band<T>(
 }
 
 impl Frame<'_> {
-    unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+    unsafe fn raster_body(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
         let n = rows * STRIDE;
         buf.write_bytes(255, n);
         if let Some(body) = &mut self.body {
@@ -72,10 +73,40 @@ impl Frame<'_> {
             }
         }
         let bytes = slice::from_raw_parts_mut(buf, n);
-        for m in &self.popup[first / ROWS] {
+        if let Some([left, top, right, bottom]) = self.body_clip {
+            for (i, row) in bytes.chunks_exact_mut(STRIDE).enumerate() {
+                if !(top..bottom).contains(&(first + i)) || left >= right {
+                    row.fill(255);
+                } else {
+                    row[..left / 8].fill(255);
+                    row[right.div_ceil(8)..].fill(255);
+                    if left % 8 != 0 {
+                        row[left / 8] |= 255 << (8 - left % 8);
+                    }
+                    if right % 8 != 0 {
+                        row[right / 8] |= 255 >> (right % 8);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn overlay(bytes: &mut [u8], mask: &[MaskByte]) {
+        for m in mask {
             let b = &mut bytes[m.offset as usize];
             *b = (*b & m.white) | (!*b & m.black);
         }
+    }
+
+    unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        if !self.raster_body(buf, first, rows) {
+            return false;
+        }
+        Self::overlay(
+            slice::from_raw_parts_mut(buf, rows * STRIDE),
+            &self.popup[first / ROWS],
+        );
         true
     }
 
@@ -98,10 +129,9 @@ impl Frame<'_> {
         0
     }
 
-    unsafe fn freeze_popup(
+    unsafe fn freeze_overlay(
         &mut self,
-        drawing: &mut Drawing<'_>,
-        commands: &[Command],
+        mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
         scratch: &Buffer,
         resources: &'static abi::Resources,
     ) -> Option<()> {
@@ -113,7 +143,7 @@ impl Frame<'_> {
             let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
             for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
                 ptr.write_bytes(bg, count);
-                with_band(self.leaves, ptr, first, rows, || drawing.paint(commands)).ok()?;
+                with_band(self.leaves, ptr, first, rows, &mut paint).ok()?;
             }
             let pairs = || {
                 slice::from_raw_parts(hi, count)
@@ -140,7 +170,7 @@ impl Frame<'_> {
 
 #[inline(never)]
 unsafe fn refused(leaves: &XpEpubLeaves, msg: &'static [u8]) -> Option<()> {
-    (leaves.log)(3, abi::Text::from_bytes(b"DIC"), abi::Text::from_bytes(msg));
+    (leaves.log)(0, abi::Text::from_bytes(b"DIC"), abi::Text::from_bytes(msg));
     None
 }
 
@@ -177,6 +207,7 @@ pub(super) unsafe fn present(
     let mut frame = Frame {
         leaves,
         body: None,
+        body_clip: None,
         popup: Default::default(),
         scratch: scratch.as_ptr(),
         mirrored: 0,
@@ -195,13 +226,9 @@ pub(super) unsafe fn present(
             &mut arena,
         )
         .ok()?;
+        let commands = arena.finish(Refresh::Fast, 1).ok()?.commands;
         if frame
-            .freeze_popup(
-                drawing,
-                arena.finish(Refresh::Fast, 1).ok()?.commands,
-                &scratch,
-                resources,
-            )
+            .freeze_overlay(|| drawing.paint(commands), &scratch, resources)
             .is_none()
         {
             return refused(leaves, b"Band refusal: lookup popup");
@@ -244,25 +271,35 @@ pub(super) unsafe fn present(
         frame.body = Some(plan);
     }
     let _pin = lease.into_presentation();
+    transfer(&mut frame, &scratch, || {
+        (resources.refresh)(Refresh::Fast as u8)
+    })
+}
+
+#[inline(never)]
+unsafe fn transfer(frame: &mut Frame<'_>, scratch: &Buffer, commit: impl FnOnce()) -> Option<()> {
     let last = (HEIGHT - 1) / ROWS * ROWS;
     if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
-        return refused(leaves, b"Band refusal: lookup band");
+        return refused(frame.leaves, b"Band refusal: lookup band");
     }
     let mut source = DisplaySource {
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
-        ctx: ptr::addr_of_mut!(frame).cast(),
+        ctx: ptr::from_mut(frame).cast(),
         scratch: scratch.as_ptr(),
         capacity: BYTES as u32,
         rows: ROWS as u16,
         width: WIDTH as u16,
         paint: Some(Frame::feed),
     };
-    if !leaves.source(&mut source) {
-        return refused(leaves, b"Band refusal: source-install");
+    if !frame.leaves.source(&mut source) {
+        return refused(frame.leaves, b"Band refusal: source-install");
     }
-    (resources.refresh)(Refresh::Fast as u8);
-    if !leaves.source(ptr::null_mut()) {
+    commit();
+    if !frame.leaves.source(ptr::null_mut()) {
         crate::app::epub::render_resources::renderer::source_lost();
     }
     Some(())
 }
+
+#[path = "selection_bands.rs"]
+mod selection_bands;

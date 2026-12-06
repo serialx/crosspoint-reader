@@ -53,9 +53,7 @@ XTC = {
     "xtc-gray": (2, 117, 171),
     "xtc-gray-full": (2, 528, 792),
 }
-
-
-
+DICTIONARY = {"dictionary-lookup": (14, 14), "dictionary-words": (14, 14, 14, 14)}
 VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 56}
 
 
@@ -70,11 +68,16 @@ def stage(case, out, hide_battery=False):
         settings["refreshFrequency"] = 0
     if case.endswith("-no-battery") or hide_battery:
         settings["statusBarBattery"] = 0
+    if case in DICTIONARY:
+        settings.update(dictionaryName="Oracle", xtcStatusBarMode=0)
     files = []
     for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
         path = out / (name + ".json")
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
+    if case in DICTIONARY:
+        shutil.copyfile(HERE / "scenarios" / (case + ".txt"), out / "script.txt")
+        return files + prepare(out, "reader")
     if case in VIEWER:
         suffix = {"viewer-mono": "bmp", "viewer-bmp": "bmp", "viewer-png": "png", "viewer-jpeg": "jpg"}[case]
         book = out / ("Image." + suffix)
@@ -170,6 +173,12 @@ def counters(elf, prefix, case=None):
 
     dis = subprocess.check_output([prefix + "objdump", "-dC", "--disassemble=_interrupt_handler", elf], text=True)
     ret, = re.findall(r"^\s*([a-f\d]+):.*\bmret\b", dis, re.M)
+    if case in DICTIONARY:
+        entry = pc(r"ClipSelectionActivity::render\(RenderLock&&\)" if case == "dictionary-words"
+                   else r"<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render")
+        name = "<xp_ffi::app::epub::children::lookup_bands::Frame>::feed"
+        band = pc(re.escape(name)) if name in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     if case in XTC or case in VIEWER:
         entry = pc(r"XtcReaderActivity::renderPage\(\)" if case in XTC else r"BmpViewerActivity::paintImageView\(\)")
         band = pc(r"ResidentImageFrame::feed\(.*\)") if "ResidentImageFrame::feed(" in symbols else "0"
@@ -241,6 +250,8 @@ def compare(a):
             expected = [VIEWER[case]]
         elif case in XTC:
             expected = [35, 14] if XTC[case][0] == 1 else [63, 42]
+        elif case in DICTIONARY:
+            expected = list(DICTIONARY[case])
         elif case in TEXT:
             expected = list(TEXT[case])
         elif case in SYNTHETIC:
@@ -255,10 +266,13 @@ def compare(a):
         elif a.stage == "full":
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
-            expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER) else [t["callbacks"] for t in read_turns(base)]
+            expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) else [t["callbacks"] for t in read_turns(base)]
         log = (candidate / "emu/log.txt").read_text()
-        if case in (*TEXT, *XTC, *VIEWER) and a.stage == "refused":
-            assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
+        if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
+            if case in DICTIONARY:
+                assert log.count("[DIC] Band refusal: source-install") == len(expected), (case, "source-install")
+            else:
+                assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []
         expired = 0
         for line in log.splitlines():
@@ -267,7 +281,7 @@ def compare(a):
             if "[ERS] Page render" in line or (case in XTC and "[XTR] Rendered page" in line):
                 samples.append(expired)
                 expired = 0
-        if case in VIEWER:
+        if case in VIEWER or case in DICTIONARY:
             samples = [0] * len(turns)
         assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
         assert not any(samples), (case, "status-sample refusal by turn", samples)
@@ -292,6 +306,6 @@ if __name__ == "__main__":
         comp.add_argument("--" + key, type=Path, required=True)
     for cmd in (cap, comp):
         cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
-        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT, *XTC, *VIEWER), default=CASES)
+        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT, *XTC, *VIEWER, *DICTIONARY), default=CASES)
     args = parser.parse_args()
     (capture if args.action == "capture" else compare)(args)

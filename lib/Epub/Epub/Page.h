@@ -281,6 +281,7 @@ class Page {
 #endif
 
   bool hasImages() const;
+  std::span<const uint8_t> sourceBytes() const { return {arena, arenaSize}; }
   bool getImageBoundingBox(int16_t& outX, int16_t& outY, int16_t& outW, int16_t& outH) const;
 };
 

@@ -777,6 +777,8 @@ for name, row in spec["routes"].items():
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],
         "<xp_ffi::app::epub::book_owner::zip::Archive>::enumerate::<<xp_ffi::app::epub::book_owner::css::files::Context>::dedup::{closure#1}>": [],
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::book_owner::inflate::Inflater>>": [
+            "core::ptr::drop_glue::<xp_ffi::app::epub::book_owner::inflate::InflateStorage>"],
         "xp_ffi::page_render::images::dimensions": [],
         "xp_ffi::font_runtime::release": ["xp_ffi::font_runtime::presentation::release", "xp_ffi::font_runtime::release_now"],
         "HalClock::localTime(tm&) const": ["HalClock::localTime(tm&, bool) const"],

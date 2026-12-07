@@ -4,12 +4,12 @@ use xp_ui::scene::{Error, Rect};
 
 #[repr(C)]
 pub struct SelectionPage {
-    bytes: *const u8,
-    len: usize,
-    font: i32,
-    x: i32,
-    y: i32,
-    clip: Rect,
+    pub(super) bytes: *const u8,
+    pub(super) len: usize,
+    pub(super) font: i32,
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) clip: Rect,
 }
 
 pub(super) fn physical_clip(clip: Rect, orientation: u8) -> Option<[usize; 4]> {

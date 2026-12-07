@@ -140,7 +140,11 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
               return ReaderActivity::create(renderer, input, owned(launch->value.reader.path),
                                             launch->value.reader.fast_initial != 0);
             case XP_APP_BITMAP:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+              return BmpViewerActivity::create(renderer, input, owned(launch->value.bitmap_path));
+#else
               return makeUniqueNoThrow<BmpViewerActivity>(renderer, input, owned(launch->value.bitmap_path));
+#endif
             case XP_APP_BOOT:
               return makeUniqueNoThrow<BootActivity>(renderer, input);
             case XP_APP_SLEEP:

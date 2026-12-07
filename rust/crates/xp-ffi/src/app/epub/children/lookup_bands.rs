@@ -95,6 +95,25 @@ impl Drop for Labels {
     }
 }
 
+fn clip_body(bytes: &mut [u8], clip: Option<[usize; 4]>, first: usize) {
+    if let Some([left, top, right, bottom]) = clip {
+        for (i, row) in bytes.chunks_exact_mut(STRIDE).enumerate() {
+            if !(top..bottom).contains(&(first + i)) || left >= right {
+                row.fill(255);
+            } else {
+                row[..left / 8].fill(255);
+                row[right.div_ceil(8)..].fill(255);
+                if left % 8 != 0 {
+                    row[left / 8] |= 255 << (8 - left % 8);
+                }
+                if right % 8 != 0 {
+                    row[right / 8] |= 255 >> (right % 8);
+                }
+            }
+        }
+    }
+}
+
 impl Frame<'_> {
     // A dictionary page uses ordinary BW image paint with dithering disabled.
     unsafe fn prepare_page(
@@ -150,23 +169,7 @@ impl Frame<'_> {
                 return false;
             }
         }
-        let bytes = slice::from_raw_parts_mut(buf, n);
-        if let Some([left, top, right, bottom]) = self.body_clip {
-            for (i, row) in bytes.chunks_exact_mut(STRIDE).enumerate() {
-                if !(top..bottom).contains(&(first + i)) || left >= right {
-                    row.fill(255);
-                } else {
-                    row[..left / 8].fill(255);
-                    row[right.div_ceil(8)..].fill(255);
-                    if left % 8 != 0 {
-                        row[left / 8] |= 255 << (8 - left % 8);
-                    }
-                    if right % 8 != 0 {
-                        row[right / 8] |= 255 >> (right % 8);
-                    }
-                }
-            }
-        }
+        clip_body(slice::from_raw_parts_mut(buf, n), self.body_clip, first);
         true
     }
 
@@ -209,45 +212,55 @@ impl Frame<'_> {
 
     unsafe fn freeze_overlay(
         &mut self,
-        mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
+        paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
         scratch: &Buffer,
         resources: &'static abi::Resources,
     ) -> Option<()> {
-        let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
-        let labels = Labels::prepare()?;
-        scratch.as_ptr().write_bytes(255, BYTES);
-        with_band(self.leaves, scratch.as_ptr(), 0, ROWS, &mut paint).ok()?;
-        for (band, mask) in self.popup.iter_mut().enumerate() {
-            let first = band * ROWS;
-            let rows = (HEIGHT - first).min(ROWS);
-            let count = rows * STRIDE;
-            let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
-            for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
-                labels.next()?;
-                ptr.write_bytes(bg, count);
-                with_band(self.leaves, ptr, first, rows, &mut paint).ok()?;
-            }
-            let pairs = || {
-                slice::from_raw_parts(hi, count)
-                    .iter()
-                    .copied()
-                    .zip(slice::from_raw_parts(lo, count).iter().copied())
-                    .enumerate()
-                    .filter(|(_, p)| *p != (255, 0))
-            };
-            let n = pairs().count();
-            if n > 8192 / core::mem::size_of::<MaskByte>() {
-                return None;
-            }
-            mask.try_reserve_exact(n).ok()?;
-            mask.extend(pairs().map(|(i, (white, black))| MaskByte {
-                offset: i as u16,
-                white,
-                black,
-            }));
-        }
-        labels.finish()
+        freeze_overlay(self.leaves, &mut self.popup, paint, scratch, resources)
     }
+}
+
+unsafe fn freeze_overlay(
+    leaves: &XpEpubLeaves,
+    masks: &mut [Vec<MaskByte>; 7],
+    mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
+    scratch: &Buffer,
+    resources: &'static abi::Resources,
+) -> Option<()> {
+    let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+    let labels = Labels::prepare()?;
+    scratch.as_ptr().write_bytes(255, BYTES);
+    with_band(leaves, scratch.as_ptr(), 0, ROWS, &mut paint).ok()?;
+    for (band, mask) in masks.iter_mut().enumerate() {
+        let first = band * ROWS;
+        let rows = (HEIGHT - first).min(ROWS);
+        let count = rows * STRIDE;
+        let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
+        for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
+            labels.next()?;
+            ptr.write_bytes(bg, count);
+            with_band(leaves, ptr, first, rows, &mut paint).ok()?;
+        }
+        let pairs = || {
+            slice::from_raw_parts(hi, count)
+                .iter()
+                .copied()
+                .zip(slice::from_raw_parts(lo, count).iter().copied())
+                .enumerate()
+                .filter(|(_, p)| *p != (255, 0))
+        };
+        let n = pairs().count();
+        if n > 8192 / core::mem::size_of::<MaskByte>() {
+            return None;
+        }
+        mask.try_reserve_exact(n).ok()?;
+        mask.extend(pairs().map(|(i, (white, black))| MaskByte {
+            offset: i as u16,
+            white,
+            black,
+        }));
+    }
+    labels.finish()
 }
 
 #[inline(never)]
@@ -336,7 +349,9 @@ pub(super) unsafe fn present(
         &scratch,
         b"Band refusal: source-install (lookup)",
         || (resources.refresh)(Refresh::Fast as u8),
-    )
+    )?;
+    redraw::publish_lookup(drawing, visible);
+    Some(())
 }
 
 // Once a highlight is dismissed, stock restores its byte-aligned rectangle. A highlight
@@ -479,3 +494,6 @@ mod selection_bands;
 
 #[path = "definition_bands.rs"]
 pub(super) mod definition_bands;
+
+#[path = "dictionary_redraw.rs"]
+mod redraw;

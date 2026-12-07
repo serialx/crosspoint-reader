@@ -79,7 +79,11 @@ unsafe fn collect(owner: *const Owner, page: Page<'_>, font: i32) -> bool {
     render::page(page, &mut words, font, 0, 0, Mode::All).is_ok() && words.valid
 }
 
-pub(super) unsafe fn prepare(resources: &abi::Resources, bytes: &[u8], font: i32) -> Option<()> {
+pub(in crate::app::epub::children) unsafe fn prepare(
+    resources: &abi::Resources,
+    bytes: &[u8],
+    font: i32,
+) -> Option<()> {
     let owner = resources.font_owner.get().cast::<Owner>();
     let page = Page::open(bytes).ok()?;
     let cache = &*(*owner).cache.get();

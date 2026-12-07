@@ -676,14 +676,18 @@ void ListBandPresentation::useDetachedUnderlay(const DetachedRows& page) {
   };
 }
 
+bool ListBandPresentation::prepareOption(const Popup& popup) {
+  if (!capturePopup(popup, 0)) return false;
+  popupCount = 1;
+  return true;
+}
+
 bool ListBandPresentation::prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection) {
   Popup dialog{};
   dialog.kind = Popup::Kind::SavedReaderDialog;
   dialog.saved = &popup;
   dialog.value = selection;
-  if (!capturePopup(dialog, 0)) return false;
-  popupCount = 1;
-  return true;
+  return prepareOption(dialog);
 }
 
 bool ListBandPresentation::prepareReaderDialog(const OptionPopup& popup) {

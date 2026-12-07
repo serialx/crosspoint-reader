@@ -7,11 +7,15 @@
 #include "activities/boot_sleep/BootUiActivity.h"
 
 struct ViewerUnderlay;
+struct ViewerReceipt;
 
-class BmpViewerActivity final : public BootUiActivity {
+class BmpViewerActivity : public BootUiActivity {
  public:
   BmpViewerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string filePath);
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static std::unique_ptr<BmpViewerActivity> create(GfxRenderer&, MappedInputManager&, std::string);
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -41,6 +45,12 @@ class BmpViewerActivity final : public BootUiActivity {
   std::vector<std::string> siblingImages;
   bool longPress = false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+ protected:
+  virtual ViewerReceipt* displayedImage() { return nullptr; }
+
+ private:
+  static bool replayImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayBareImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   bool committedImage = false;
   uint8_t committedHints = 0;
   bool presentImage(class ViewerImagePresentation&);

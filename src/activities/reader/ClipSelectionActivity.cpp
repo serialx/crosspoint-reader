@@ -12,6 +12,7 @@
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
+#include "DictionaryPresentation.h"
 #include "DictionaryUiBindings.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityResult.h"
@@ -423,6 +424,13 @@ void ClipSelectionActivity::applySelection(const XpUiSelectionUpdate& effect) {
 }
 
 void ClipSelectionActivity::render(RenderLock&&) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  if (isLookup() && actionPopup.isActive() && display.getController() == HalDisplay::Controller::UC8253 &&
+      presentDictionaryOptions(actionPopup)) {
+    painted.valid = 0;
+    return;
+  }
+#endif
   if (actionPopup.processRender(renderer, mappedInput)) {
     painted.valid = 0;
     return;
@@ -432,9 +440,16 @@ void ClipSelectionActivity::render(RenderLock&&) {
     rendered = state;
   }
   layout = sampleLayout();
-  const XpUiBuffer buffer{commands, nullptr, 20, 0};
+  unsigned capacity = std::size(commands);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  if (isLookup() && !layout.touch && display.getController() == HalDisplay::Controller::UC8253) capacity -= 3;
+#endif
+  const XpUiBuffer buffer{commands, nullptr, static_cast<uint16_t>(capacity), 0};
   XpUiScene scene{};
   if (xp_ui_selection_view(&rendered, wireWords(), wordCount, &layout, &painted, &buffer, &nextPainted, &scene) != 1) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+    renderer.forgetDirectPresentation(commands + std::size(commands) - 3);
+#endif
     rejectRustScene();
     LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
     return;
@@ -458,9 +473,23 @@ void ClipSelectionActivity::render(RenderLock&&) {
 #endif
     painted = nextPainted;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  if (!complete) renderer.forgetDirectPresentation(commands + std::size(commands) - 3);
+#endif
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+using DrawWord = decltype(XpUiSelectionFonts::word);
+extern "C" DictionaryRows* xp_dictionary_capture_words(const XpDictionaryBandPage*, const XpUiSelectionState*,
+                                                       const XpUiSelectionLayout*, const XpUiSelectionWord*, size_t,
+                                                       DrawWord, bool, XpAppText*);
+
+void ClipSelectionActivity::onExit() {
+  forgetDictionaryOptions(actionPopup);
+  renderer.forgetDirectPresentation(commands + std::size(commands) - 3);
+  RustActivityAdapter::onExit();
+}
+
 struct ClipSelectionActivity::WordScenes {
   struct Absolute {
     XpUiCommand commands[20]{};
@@ -538,7 +567,32 @@ struct ClipSelectionActivity::WordScenes {
   const auto bytes = page.sourceBytes();
   const XpDictionaryBandPage source{bytes.data(), bytes.size(), fontId, x, y, layout.safe};
   const XpDictionaryWordScenes phases{scenes.get(), incremental, WordScenes::paint, WordScenes::commit};
-  return xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop);
+  if (!xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop)) return false;
+  if (layout.touch) return true;
+  auto capture = [](const void* p, const DictionarySample*, bool repeat, XpAppText* firstPage) {
+    const auto& self = *static_cast<const ClipSelectionActivity*>(p);
+    const auto bytes = self.pageAt(self.painted.page).sourceBytes();
+    const XpDictionaryBandPage page{bytes.data(),
+                                    bytes.size(),
+                                    self.fontId,
+                                    self.marginLeft + self.painted.offset_x,
+                                    self.marginTop + self.painted.offset_y,
+                                    self.layout.safe};
+    auto word = [](void*, const XpGlyphTarget* target, const XpUiSelectionWord* w, int32_t x, int32_t y) {
+      extern GfxRenderer renderer;
+      const auto previous = renderer.getClipRect();
+      renderer.setClipRect(target->clip.left, target->clip.top, target->clip.right - target->clip.left,
+                           target->clip.bottom - target->clip.top);
+      renderer.drawText(w->fontId, x, y, w->text, true, static_cast<EpdFontFamily::Style>(w->style),
+                        BidiUtils::BidiBaseDir::AUTO, w->characterSpacing);
+      renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+    };
+    return xp_dictionary_capture_words(&page, &self.rendered, &self.layout, self.wireWords(), self.wordCount, word,
+                                       repeat, firstPage);
+  };
+  const DictionarySample sample{};
+  xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample);
+  return true;
 }
 #endif
 

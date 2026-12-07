@@ -165,9 +165,11 @@ impl ChildTarget {
                 owner.model.with(|model| model.ready = false);
                 unsafe { (*owner.frame.get()).snapshot.take() };
             }
-            Self::Lookup(owner) => unsafe { owner.as_ref() }
-                .model
-                .with(|model| model.ready = false),
+            Self::Lookup(owner) => {
+                let lookup = unsafe { owner.as_ref() };
+                lookup.forget_source();
+                lookup.model.with(|model| model.ready = false);
+            }
         }
         self.activity_log(parent, false);
     }

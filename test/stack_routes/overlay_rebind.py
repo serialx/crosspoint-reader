@@ -353,6 +353,12 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         (jump,) = re.findall(r"[^\n]*jalr\s+" + reg + r"\n", blocks[inst])
         parent = "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render"
         edge = instruction_edge(parent, inst)
+        for route in spec["routes"].values():
+            steps = route["segments"]
+            if footnote in steps:
+                at = steps.index(footnote)
+                assert at > 0 and steps[at - 1] == parent
+                steps[at] = inst
         (baseline,) = [a for a in att["edges"] if a["caller"] == footnote and a["callee"] == log]
         att["edges"].append(
             dict(
@@ -367,9 +373,37 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         )
         attestations.write_text(json.dumps(att, indent=2) + "\n")
         proof["specialized highlight"] = dict(parent=edge, dispatch=jump)
+    extract = "<xp_ffi::page_render::images::Physical as xp_core::assets::image::Services>::extract"
+    stream = "xp_ffi::app::epub::book_owner::queries::image_stream"
+    enter = "<xp_ffi::app::epub::EpubSession>::enter"
+    if f"<{stream}>" not in blocks[extract]:
+        # In a multi-owner image build, the book installs its stream in the extractor slot.
+        binding = re.search(
+            r"addi\s+(\w+),\1,-?\d+ # \w+ <" + stream + r">\n[^\n]*\n[^\n]*sw\s+\1,(\d+)\((\w+)\)",
+            blocks[enter],
+        )
+        assert binding
+        def base(block, register):
+            return re.search(r"addi\s+" + register + "," + register + r",-?\d+ # (\w+) <", block)[1]
+        slot = binding[2]
+        store = base(blocks[enter][:binding.start()], binding[3])
+        load = re.search(r"lw\s+(\w+)," + slot + r"\((\w+)\)", blocks[extract])
+        assert load and base(blocks[extract][:load.start()], load[2]) == store
+        call = re.search(r"jalr\s+" + load[1] + r"\n", blocks[extract][load.end():])
+        assert call
+        proof["book image stream"] = [binding[0], store, load[0], call[0]]
+        att["edges"].append(dict(caller=extract, callee=stream, kind="book image stream callback",
+                                 source="rust/crates/xp-ffi/src/app/epub/book_owner/queries.rs",
+                                 mechanism=" / ".join(proof["book image stream"])))
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
     keyboard_build = "<xp_ui::keyboard::owner::Render<xp_ffi::app::keyboard::NativeMemory>>::build"
     drop_reader = "<xp_ffi::app::stable_owner::StableOwner<xp_ffi::app::epub::EpubSession> as core::ops::drop::Drop>::drop"
     for pred, middle, succ in [
+        (
+            enter,
+            "<xp_ffi::app::clippings_service::Service<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>, xp_ffi::app::sync::ModelCell<xp_ffi::app::clippings_service::Phase>>>::with::<bool, xp_ffi::app::epub::session_book::load_clippings::{closure#0}>",
+            "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load",
+        ),
         ("xp_sd_font_prepare", "xp_ffi::font_registry::report", "xp_native_font_diagnostic"),
         ("xp_sd_font_prepare_spans", "xp_ffi::font_registry::report", "xp_native_font_diagnostic"),
         (

@@ -4,6 +4,7 @@
 #include <Epub/converters/PngToFramebufferConverter.h>
 #include <HalStorage.h>
 #include <PreparedScreenText.h>
+#include <esp_rom_crc.h>
 
 #include <algorithm>
 #include <cmath>
@@ -281,6 +282,14 @@ bool ViewerImagePresentation::showSleep(const bool invert) {
   }
   LOG_INF("SLP", "Sleep bitmap bands=%u gray=%u", frame.bands(), gray);
   return true;
+}
+
+uint32_t ViewerImagePresentation::imageGeneration() const {
+  const int placement[] = {x, y, width, height, renderer.getOrientation()};
+  uint32_t crc = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(placement), sizeof(placement));
+  for (int y = 0; y < height; y += rowsPerChunk)
+    crc = esp_rom_crc32_le(crc, row(y), stride * std::min(rowsPerChunk, height - y));
+  return crc;
 }
 
 bool ViewerImagePresentation::show() {

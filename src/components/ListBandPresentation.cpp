@@ -37,6 +37,9 @@ struct ListBandPresentation::Patch {
 };
 
 struct ListBandPresentation::Leaf {
+  std::unique_ptr<Leaf> alternative;
+  Leaf* selected = nullptr;
+  int16_t leftReserve = 0, rightReserve = 0;
   Patch* first = nullptr;
   Paint paint = nullptr;
   std::unique_ptr<PreparedUiLabel> label;
@@ -44,6 +47,10 @@ struct ListBandPresentation::Leaf {
   Release release = nullptr;
   void* owner = nullptr;
   ~Leaf() {
+    while (alternative) {
+      auto next = std::move(alternative->alternative);
+      alternative = std::move(next);
+    }
     if (release) release(owner);
     while (first) {
       auto* patch = first;
@@ -83,7 +90,7 @@ void ListBandPresentation::resource(void* ctx, const XpGlyphTarget* target, cons
     return;
   }
   const unsigned index = self.cursor++;
-  self.paintLeaf(self.leafAt(index), target, cmd, clip);
+  self.paintLeaf(self.leaves[index].selected ? *self.leaves[index].selected : self.leaves[index], target, cmd, clip);
   for (auto* layer = self.statusLayers.get(); layer; layer = layer->next.get())
     if (layer->index == index) layer->paint(*target);
 }
@@ -136,37 +143,36 @@ void ListBandPresentation::paintLeaf(const Leaf& leaf, const XpGlyphTarget* targ
   }
 }
 
-ListBandPresentation::Leaf& ListBandPresentation::leafAt(unsigned index) {
-  return charging && chargedHeader && index == headerIndex ? *chargedHeader : leaves[index];
+bool ListBandPresentation::pageFontPixels(int font, const char* text, uint8_t styles) {
+  loadKerning = true;
+  return xp_font_screen_page_pixels(renderer.getFontMap().raw(), font, text, styles);
 }
 
-void ListBandPresentation::selectCharging(bool value) {
-  charging = value;
-  if (setHeaderCharging) setHeaderCharging(leaves[headerIndex].owner, value);
+bool ListBandPresentation::headerVariant(int left, int right) {
+  auto* link = &leaves[cursor].alternative;
+  while (*link) link = &(*link)->alternative;
+  *link = makeUniqueNoThrow<Leaf>();
+  variant = link->get();
+  if (!variant) return false;
+  variant->leftReserve = left;
+  variant->rightReserve = right;
+  if (!leaves[cursor].selected) leaves[cursor].selected = variant;
+  return true;
 }
 
-bool ListBandPresentation::stampHeader(Paint paint, void* owner, SetCharging set, const XpUiCommand& command,
-                                       XpUiRect clip, Release release) {
-  if (!stamp(Ink::Both, paint, owner, command, clip, true, release)) return false;
-  headerIndex = cursor;
-  if (leaves[cursor].widget) {
-    // The SDK bolt is geometry. Its value changes neither text measurements nor the hit layout.
-    setHeaderCharging = set;
-    return true;
+bool ListBandPresentation::chooseHeaderVariant(unsigned index, int left, int right) {
+  auto& root = leaves[index];
+  for (auto* item = root.alternative.get(); item; item = item->alternative.get()) {
+    if (item->leftReserve == left && item->rightReserve == right) {
+      root.selected = item;
+      return true;
+    }
   }
-  chargedHeader = makeUniqueNoThrow<Leaf>();
-  if (!chargedHeader) return false;
-  set(owner, true);
-  charging = true;
-  const bool ready = stamp(Ink::Both, paint, owner, command, clip, true);
-  set(owner, false);
-  charging = false;
-  return ready;
+  return false;
 }
-
 bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip,
-                                 bool prepareText, Release release) {
-  auto& leaf = leafAt(cursor);
+                                 bool prepareText, Release release, bool retained) {
+  auto& leaf = variant ? *variant : leaves[cursor];
   if (release) {
     leaf.owner = owner;
     leaf.release = release;
@@ -185,7 +191,8 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     paint(owner, &preparation, &command, clip);
     renderer.endStripTarget();
     if (!text->finishPass()) return false;
-    if (release && text->prepareFlashPaint()) {
+    if ((release || retained) && text->prepareFlashPaint()) {
+      leaf.owner = owner;
       leaf.paint = paint;
       leaf.widget = std::move(text);
       return true;
@@ -339,17 +346,38 @@ bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* mi
   // Collection retained commands and clips only. A preview can prewarm its fonts before we pin them here.
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
   const auto* fonts = renderer.getFontMap().raw();
-  if (!xp_font_screen_pin_resident(fonts)) return complete = false;
-  for (cursor = 0; complete && cursor < count; ++cursor) {
+  for (cursor = 0; cursor < count; ++cursor) {
     const auto& [command, clip] = commands[cursor];
-    complete = command.kind == XP_UI_TEXT
-                   ? text(command, clip, reinterpret_cast<const char*>(scene.text + command.text_start))
-                   : capture(owner, *this, command, clip);
-  }
-  if (!xp_font_screen_end(fonts)) {
+    auto freeze = [&] {
+      return command.kind == XP_UI_TEXT
+                 ? text(command, clip, reinterpret_cast<const char*>(scene.text + command.text_start))
+                 : capture(owner, *this, command, clip);
+    };
+    loadKerning = false;
+    if (!xp_font_screen_scan_pixels(fonts)) return complete = false;
+    if (!freeze() || fontTableGeneration.load(std::memory_order_acquire) != fontGeneration) {
+      const bool valid = xp_font_screen_end(fonts);
+      if (missingSdPixels) *missingSdPixels = !valid;
+      return complete = false;
+    }
+    // The SDK header and shaping calls have unwound. Only this shallow frame enters storage.
+    const auto result = xp_font_screen_load_pixels(fonts, loadKerning);
+    if (result == XP_FONT_SCREEN_RESIDENT) continue;
+    if (result == XP_FONT_SCREEN_RELOADED) {
+      // Cold measurements can change truncation and positions. Drop every provisional pixel for this leaf.
+      auto* tail = &statusLayers;
+      while (*tail && (*tail)->index != cursor) tail = &(*tail)->next;
+      tail->reset();
+      std::destroy_at(&leaves[cursor]);
+      std::construct_at(&leaves[cursor]);
+      fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+      if (!xp_font_screen_pin_resident(fonts)) return complete = false;
+      const bool captured = freeze();
+      if (xp_font_screen_end(fonts) && captured) continue;
+    }
     if (missingSdPixels) *missingSdPixels = true;
     LOG_INF("FBF", "List band refused: SD font pixels unavailable");
-    complete = false;
+    return complete = false;
   }
   if (!complete) return false;
   commands.reset();
@@ -377,10 +405,10 @@ bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
 uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, uint16_t rows) {
   auto& self = *static_cast<ListBandPresentation*>(ctx);
   const bool firstBand = self.calls == 0;
-  // Charging changes only resident header pixels. Replay the validated first band if its committed icon changed.
+  // Replay the validated first band when it contains a committed status layer.
   if (dest != self.scratch.get() || !rows || rows > bandRows || first + rows > height ||
       (firstBand && (first != 480 || rows != 48)) ||
-      ((!firstBand || self.charging || self.statusLayers) && !self.paintRows(dest, first, rows))) {
+      ((!firstBand || self.statusLayers) && !self.paintRows(dest, first, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
@@ -402,7 +430,6 @@ bool ListBandPresentation::install() {
     installed = false;
     return false;
   }
-  if (headerIndex != UINT32_MAX) selectCharging(readCharging());
   for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit();
   return true;
 }

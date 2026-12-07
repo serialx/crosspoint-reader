@@ -173,9 +173,11 @@ pub(crate) mod screen {
             {
                 cache.reject_pixels();
             }
-            return true;
+            if !cache.scanning_pixels() {
+                return true;
+            }
         }
-        if cache.collecting_screen() {
+        if cache.collecting_screen() || cache.scanning_pixels() {
             let data = Owner::data(owner, font, style);
             // A clipped label can measure a vector fallback but draw only a bitmap prefix.
             #[cfg(any(feature = "vector-fonts", feature = "app-test"))]
@@ -272,6 +274,70 @@ pub(crate) mod screen {
         }
         guard_sd_misses(owner, true);
         true
+    }
+
+    /// # Safety
+    /// The serialized widget paint can record SD requests but cannot open a card file.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_scan_pixels(owner: *const Owner) -> bool {
+        if !(*(*owner).cache.get()).begin_pixel_scan() {
+            return false;
+        }
+        guard_sd_misses(owner, true);
+        true
+    }
+
+    /// # Safety
+    /// The serialized page owner lends its stock prewarm text during capture.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_page_pixels(
+        owner: *const Owner,
+        font: i32,
+        text: *const c_char,
+        styles: u8,
+    ) -> bool {
+        let bytes = CStr::from_ptr(text).to_bytes();
+        let cache = &*(*owner).cache.get();
+        for style in 0..4 {
+            if styles & (1 << style) != 0 {
+                observe(owner, font, style, bytes);
+            }
+        }
+        cache.pixels_valid()
+    }
+
+    #[repr(u8)]
+    pub enum ScreenPixels {
+        Failed,
+        Resident,
+        Reloaded,
+    }
+
+    /// # Safety
+    /// All widget and font calls have returned. A reloaded resource must be captured again.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_load_pixels(
+        owner: *const Owner,
+        load_kerning: bool,
+    ) -> ScreenPixels {
+        let cache = &*(*owner).cache.get();
+        let resident = guard_sd_misses(owner, false) && cache.pixels_valid();
+        if resident {
+            cache.end_screen();
+            return ScreenPixels::Resident;
+        }
+        let loaded = cache.take_pixel_scan()
+            && cache.seal_screen(|id, mut request| {
+                request.accumulate = true;
+                request.load_kern_lig = load_kerning;
+                crate::font_sd::prewarm(owner, id, request).is_some_and(|misses| misses >= 0)
+            });
+        cache.end_screen();
+        if loaded {
+            ScreenPixels::Reloaded
+        } else {
+            ScreenPixels::Failed
+        }
     }
 
     pub(crate) struct PixelCheck(*const Owner);

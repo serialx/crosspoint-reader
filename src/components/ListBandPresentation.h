@@ -15,13 +15,15 @@
 namespace freeink {
 struct Icon;
 }
-struct HeaderSample;
+namespace freeink::ui {
+struct HeaderProps;
+struct Rect;
+}  // namespace freeink::ui
 class ListBandPresentation {
  public:
   using Paint = void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   enum class Ink { Black, White, Both };
   using Release = void (*)(void*);
-  using SetCharging = void (*)(void*, bool);
   using Freeze = bool (*)(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
 
   ListBandPresentation(GfxRenderer& renderer, const XpUiScene& scene);
@@ -33,11 +35,9 @@ class ListBandPresentation {
   const XpUiCommand* collectedResource(uint32_t handle) const;
   bool freezeResources(Freeze freeze, void* owner, bool* missingSdPixels = nullptr);
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
-             Release release = nullptr);
+             Release release = nullptr, bool retained = false);
 #ifndef XP_HOME_BAND_TEST
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
-  bool header(const XpUiCommand& command, const char* title, bool backButton);
-  static bool currentStatus(HeaderSample& sample);
 #endif
   class StatusLayer {
    public:
@@ -56,12 +56,14 @@ class ListBandPresentation {
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
                     const freeink::Icon* actionIcon = nullptr);
-  bool stampHeader(Paint paint, void* owner, SetCharging set, const XpUiCommand& command, XpUiRect clip,
-                   Release release = nullptr);
+  bool captureHeader(freeink::ui::HeaderProps& props, freeink::ui::Rect bounds, Paint paint, void* owner,
+                     const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
+  bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   void borrow(Paint paint, void* owner, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
   bool install();
+  bool chooseHeaderVariant(unsigned index, int left, int right);
   unsigned bands() const { return calls; }
 
  private:
@@ -80,16 +82,12 @@ class ListBandPresentation {
   std::unique_ptr<uint8_t[]> second;
   unsigned count = 0, cursor = 0, calls = 0;
   unsigned mirrored = 0;
-  unsigned headerIndex = UINT32_MAX;
-  std::unique_ptr<Leaf> chargedHeader;
   std::unique_ptr<StatusLayer> statusLayers;
-  SetCharging setHeaderCharging = nullptr;
-  bool charging = false;
-  Leaf& leafAt(unsigned index);
-  void selectCharging(bool value);
-  static bool readCharging();
+  Leaf* variant = nullptr;
+  bool headerVariant(int left, int right);
   uint32_t fontGeneration = 0;
   bool complete = false, installed = false;
+  bool loadKerning = false;
   XpUiPaint services();
   void paintLeaf(const Leaf&, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   static uint8_t valid(void*, uint32_t, uint32_t);

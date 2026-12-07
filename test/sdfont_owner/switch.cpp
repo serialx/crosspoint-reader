@@ -83,6 +83,29 @@ void checkScreenResources(XpLoadedFonts& owner, int id, const void* const* slot)
     assert(xp_font_screen_end(&owner) == (state == 2));
     assert(operations == ioBefore);
   }
+  for (int state = 0; state < 3; ++state) {
+    xp_font_cache_release(&owner, XP_FONT_CLEAR_RESIDENT);
+    if (state) xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, state == 1, false, true);
+    const auto before = operations;
+    assert(xp_font_screen_scan_pixels(&owner));
+    xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
+    assert(operations == before);
+    assert(xp_font_screen_load_pixels(&owner, false) ==
+           (state == 2 ? XP_FONT_SCREEN_RESIDENT : XP_FONT_SCREEN_RELOADED));
+    assert((operations > before) == (state != 2));
+    const auto loaded = operations;
+    assert(xp_font_screen_pin_resident(&owner));
+    xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
+    const auto glyph = xp_font_lookup(*slot, 65);
+    assert(glyph);
+    XpFontGlyphContext context{&owner, slot};
+    XpGlyphDraw draw{};
+    XpGlyphSource source{};
+    const auto bits = xp_font_glyph_miss(&context, 65, glyph, &draw, &source);
+    assert(bits.len == 8 && bits.data && bits.data[0] == 0xff);
+    assert(xp_font_screen_end(&owner));
+    assert(operations == loaded);
+  }
   assert(xp_font_screen_begin(&owner));
   xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
   assert(xp_font_screen_seal(&owner));

@@ -777,6 +777,8 @@ for name, row in spec["routes"].items():
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],
         "<xp_ffi::app::epub::book_owner::zip::Archive>::enumerate::<<xp_ffi::app::epub::book_owner::css::files::Context>::dedup::{closure#1}>": [],
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::book_owner::inflate::Inflater>>": [
+            "core::ptr::drop_glue::<xp_ffi::app::epub::book_owner::inflate::InflateStorage>"],
         "xp_ffi::page_render::images::dimensions": [],
         "xp_ffi::font_runtime::release": ["xp_ffi::font_runtime::presentation::release", "xp_ffi::font_runtime::release_now"],
         "HalClock::localTime(tm&) const": ["HalClock::localTime(tm&, bool) const"],
@@ -792,6 +794,17 @@ for name, row in spec["routes"].items():
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
         steps[i:i+1] = replacement
+slot_drop = "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop"
+section_close = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::close"
+if slot_drop not in by_name:
+    for name, row in spec["routes"].items():
+        steps = row["segments"]
+        if slot_drop in steps:
+            i = steps.index(slot_drop)
+            proof["folded_render"].setdefault(name, []).extend([
+                instruction_edge(steps[i-1], section_close), instruction_edge(section_close, steps[i+1])
+            ])
+            steps[i] = section_close
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)

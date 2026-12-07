@@ -1069,8 +1069,7 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
   auto& self = *static_cast<LibraryListActivity*>(ctx);
   const auto h = c.resource;
   if (h == XP_UI_LIBRARY_HEADER) {
-    HeaderSample sample{};
-    if (!presentation.currentStatus(sample)) return false;
+    const HeaderSample sample{};
     const auto fonts = uiScaleSpec();
     PreparedGfxTarget target(self.renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
     struct Header {
@@ -1079,17 +1078,14 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
       PreparedGfxTarget& target;
       bool first;
     } header{self, self.prepareHeader(c, &sample), target, true};
-    return presentation.stampHeader(
+    return presentation.captureHeader(
+        self.headerScratch.props, header.band,
         [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
           auto& header = *static_cast<Header*>(p);
           header.owner.drawHeader(header.band, header.target.targetForPass(), header.first);
           header.first = false;
         },
-        &header,
-        [](void* p, bool charging) {
-          static_cast<Header*>(p)->owner.headerScratch.props.status.battery.charging = charging;
-        },
-        c, clip);
+        &header, c, clip);
   }
   if (h == XP_UI_LIBRARY_FOOTER) return presentation.footer(c, clip, self.footerLabels());
   if (c.kind == XP_UI_BITMAP || h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN ||

@@ -178,6 +178,8 @@ enum ScanMode {
     CollectingScreen,
     ResidentScreen,
     CheckingPixels,
+    ScanningPixels,
+    MissingPixels,
     DeclinedScreen,
 }
 #[repr(C)]
@@ -213,7 +215,10 @@ impl Scan {
                 slot
             }
             None => {
-                if self.mode == ScanMode::CollectingScreen {
+                if matches!(
+                    self.mode,
+                    ScanMode::CollectingScreen | ScanMode::ScanningPixels | ScanMode::MissingPixels
+                ) {
                     self.warned = true;
                 }
                 return;
@@ -345,22 +350,63 @@ impl FontCacheOwner {
         true
     }
 
+    pub fn begin_pixel_scan(&self) -> bool {
+        if !self.begin_screen() {
+            return false;
+        }
+        unsafe { (*self.scan.get()).mode = ScanMode::ScanningPixels };
+        true
+    }
+
+    pub fn scanning_pixels(&self) -> bool {
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::ScanningPixels | ScanMode::MissingPixels
+        )
+    }
+
+    /// Preserve the recorded groups for the shallow prewarm after all glyph loans end.
+    pub fn take_pixel_scan(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        if matches!(
+            scan.mode,
+            ScanMode::ScanningPixels | ScanMode::MissingPixels
+        ) {
+            scan.mode = ScanMode::CollectingScreen;
+            return true;
+        }
+        false
+    }
+
     pub fn checking_pixels(&self) -> bool {
-        unsafe { (*self.scan.get()).mode == ScanMode::CheckingPixels }
+        (unsafe { (*self.scan.get()).mode == ScanMode::CheckingPixels }) || self.scanning_pixels()
     }
 
     pub fn reject_pixels(&self) {
-        unsafe { (*self.scan.get()).warned = true };
+        let scan = unsafe { &mut *self.scan.get() };
+        if matches!(
+            scan.mode,
+            ScanMode::ScanningPixels | ScanMode::MissingPixels
+        ) {
+            scan.mode = ScanMode::MissingPixels;
+        } else {
+            scan.warned = true;
+        }
     }
 
     pub fn pixels_valid(&self) -> bool {
-        !self.checking_pixels() || !unsafe { (*self.scan.get()).warned }
+        let scan = unsafe { &*self.scan.get() };
+        scan.mode != ScanMode::MissingPixels
+            && (scan.mode != ScanMode::CheckingPixels || !scan.warned)
     }
 
     pub fn screen_resident(&self) -> bool {
         matches!(
             unsafe { (*self.scan.get()).mode },
-            ScanMode::ResidentScreen | ScanMode::CheckingPixels
+            ScanMode::ResidentScreen
+                | ScanMode::CheckingPixels
+                | ScanMode::ScanningPixels
+                | ScanMode::MissingPixels
         )
     }
 
@@ -382,6 +428,8 @@ impl FontCacheOwner {
             ScanMode::CollectingScreen
                 | ScanMode::ResidentScreen
                 | ScanMode::CheckingPixels
+                | ScanMode::ScanningPixels
+                | ScanMode::MissingPixels
                 | ScanMode::DeclinedScreen
         ) {
             scan.mode = ScanMode::None;

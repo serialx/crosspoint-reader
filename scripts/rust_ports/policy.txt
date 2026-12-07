@@ -362,11 +362,15 @@ callback xp_native_home_band_prepare # The render task keeps the resource callba
 import xp_native_home_band_release # Home detaches the synchronous panel source before dropping its prepared resource owners.
 import xp_native_home_thumbnail_rows # The native Bitmap owns BMP row conversion and lends one packed row at a time.
 callback xp_native_home_thumbnail_rows # Home consumes each borrowed decoded BMP row synchronously during preparation.
+owned Legacy.create xp_font_screen_page_pixels font_runtime # Stage the primary preview font before capturing its paragraph.
 owned Legacy.create xp_font_screen_pin_resident font_runtime # File and library resource capture consults resident SD glyphs only.
+owned Legacy.create xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned Legacy.create xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
 owned Legacy.create xp_font_screen_end font_runtime # Release the file or library capture before panel installation or fallback.
 owned xp_native_home_band_prepare xp_font_screen_pin_resident font_runtime # Freeze Home text with physical SD misses disabled.
+owned xp_native_home_band_prepare xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned xp_native_home_band_prepare xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
 owned xp_native_home_band_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the Home scene.
-owned Legacy.create xp_hal_power_cached_gauge power # File and library headers require a fresh visible gauge before band admission.
 physical xp_native_home_band_release xp_display_execute xp_display_execute_source # Detach the borrowed UC8253 source through the panel driver.
 physical xp_native_home_band_prepare xp_display_execute xp_display_execute_source # Install the preflighted synchronous panel transport.
 owned xp_native_home_band_prepare xp_app_home_band_resource home # Bind a frozen Home resource or its decoded thumbnail.
@@ -374,7 +378,6 @@ owned xp_native_home_band_prepare xp_ui_render ui # Rasterize the validated scen
 owned Legacy.create xp_ui_replay_band ui # File and library replay keeps its validated row bindings through the last strip.
 owned xp_native_home_band_prepare xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
 owned xp_native_home_band_prepare xp_hal_power_battery power # Capture the visible header battery value.
-owned xp_native_home_band_prepare xp_hal_power_cached_gauge power # Refuse an expired visible gauge.
 owned xp_native_home_band_prepare xp_hal_clock_format clock # Format the visible header clock.
 owned xp_native_home_band_prepare xp_hal_clock_read clock # Capture the visible header clock.
 owned xp_native_home_band_prepare xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
@@ -436,6 +439,8 @@ owned xp_native_simple_band_prepare xp_font_registry_source font_registry # Bind
 owned xp_native_simple_band_prepare xp_font_scanning font_runtime # Validate the current glyph target.
 owned xp_native_simple_band_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
 owned xp_native_simple_band_prepare xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned xp_native_simple_band_prepare xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned xp_native_simple_band_prepare xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
 owned xp_native_simple_band_prepare xp_native_draw_pixels textm # Draw prepared label pixels.
 owned xp_native_simple_band_prepare xp_native_resolve textm # Resolve a label font.
 owned xp_native_simple_band_prepare xp_native_width textm # Measure the label.
@@ -452,14 +457,20 @@ owned xp_native_simple_band_prepare xp_ui_status_glyphs_drop ui # Release the pr
 owned xp_native_simple_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
 owned xp_native_simple_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
 owned Legacy.create xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_home_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
 owned Legacy.create xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_home_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
 owned Legacy.create xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_home_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
 owned Legacy.create xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_home_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
 owned xp_native_simple_band_prepare xp_assets_qr_plan qr # Size the compact QR module array before admission.
 owned xp_native_simple_band_prepare xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
 owned xp_native_simple_band_prepare xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
 owned EPUB.child_sync xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
 owned EPUB.child_sync xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_sync xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.child_sync xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
 owned EPUB.child_sync xp_hal_clock_format clock # Format the visible header clock.
 owned EPUB.child_sync xp_hal_clock_read clock # Capture the visible header clock.
 owned EPUB.child_sync xp_hal_power_battery power # Capture the visible header battery value.
@@ -473,7 +484,10 @@ owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independ
 owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
 owned Legacy.create xp_ui_status_preview_drop ui # Release the preview masks and prepared title.
 owned EPUB.child_text_settings xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_text_settings xp_font_screen_page_pixels font_runtime # Stage the primary preview font before capturing its paragraph.
 owned EPUB.child_text_settings xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_text_settings xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.child_text_settings xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
 owned EPUB.child_text_settings xp_hal_clock_format clock # Format the visible header clock.
 owned EPUB.child_text_settings xp_hal_clock_read clock # Capture the visible header clock.
 owned EPUB.child_text_settings xp_hal_power_battery power # Capture the visible header battery value.

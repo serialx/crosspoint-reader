@@ -48,6 +48,18 @@ mod plugin {
         panic!("unexpected reader session subscription query")
     }
 }
+mod font_registry {
+    pub(crate) enum Owner {}
+    impl Owner {
+        pub(crate) unsafe fn data(
+            _: *const Self,
+            _: i32,
+            _: u8,
+        ) -> *const xp_core::font::raw::FontData {
+            panic!("owner fixture must use its scene observer");
+        }
+    }
+}
 mod font_runtime {
     pub(crate) unsafe fn scanning(_: *const core::ffi::c_void) -> u8 {
         panic!("owner fixture must use its scene observer");
@@ -80,7 +92,10 @@ mod page_render {
             pub native: *mut c_void,
             pub inverted: u8,
         }
-        pub(crate) unsafe fn xp_native_render_target(_: *mut Target, _: *mut xp_ui::ffi::Paint) -> u8 {
+        pub(crate) unsafe fn xp_native_render_target(
+            _: *mut Target,
+            _: *mut xp_ui::ffi::Paint,
+        ) -> u8 {
             panic!("owner fixture must use its scene observer");
         }
         // Only the ownership contract is observed in this fixture.

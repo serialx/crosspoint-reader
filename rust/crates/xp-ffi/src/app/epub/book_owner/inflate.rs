@@ -40,52 +40,58 @@ impl InflateStorage {
         resources: &'static abi::Resources,
         leaves: &'static XpEpubLeaves,
         streaming: bool,
+        own_first: bool,
     ) -> Option<Self> {
         let state_layout = Layout::new::<InflateState>();
         let aligned = state_layout.pad_to_align().size();
         let needed = aligned + if streaming { WINDOW } else { 0 };
-        let lease = ScratchLease::claim(leaves, needed);
-        let heap_state = if lease.is_none() {
-            let Some(state) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
-            else {
-                unsafe {
-                    (leaves.inflate_oom_log)(
-                        abi::Text::from_terminated(c"state".to_bytes_with_nul()),
-                        state_layout.size() as u32,
-                    )
-                };
-                return None;
-            };
-            Some(state)
-        } else {
-            None
-        };
-        let state = if let Some(lease) = &lease {
-            // The renderer lends pointer-aligned framebuffer storage.
-            assert_eq!(lease.bytes.as_ptr() as usize % state_layout.align(), 0);
-            lease.bytes.cast()
-        } else {
-            NonNull::new(heap_state.as_ref()?.as_ptr().cast())?
-        };
+        let mut lease = None;
+        if !own_first {
+            lease = ScratchLease::claim(leaves, needed);
+        }
+        let mut heap_state = None;
         let mut heap_window = None;
-        let mut window = None;
-        if streaming {
-            window = if let Some(lease) = &lease {
-                NonNull::new(unsafe { lease.bytes.as_ptr().add(aligned) })
-            } else {
-                let Some(window) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW) else {
+        if lease.is_none() {
+            heap_state = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size());
+            if heap_state.is_some() && streaming {
+                heap_window = Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW);
+            }
+            if heap_state.is_none() || (streaming && heap_window.is_none()) {
+                let (name, bytes) = if heap_state.is_none() {
+                    (c"state", state_layout.size())
+                } else {
+                    (c"window", WINDOW)
+                };
+                if own_first {
+                    drop(heap_state.take());
+                    lease = ScratchLease::claim(leaves, needed);
+                }
+                if lease.is_none() {
                     unsafe {
                         (leaves.inflate_oom_log)(
-                            abi::Text::from_terminated(c"window".to_bytes_with_nul()),
-                            WINDOW as u32,
+                            abi::Text::from_terminated(name.to_bytes_with_nul()),
+                            bytes as u32,
                         )
                     };
                     return None;
-                };
-                heap_window = Some(window);
-                NonNull::new(heap_window.as_ref()?.as_ptr())
-            };
-            let window = window?;
+                }
+            }
+        }
+        let (state, window) = if let Some(lease) = &lease {
+            assert_eq!(lease.bytes.as_ptr() as usize % state_layout.align(), 0);
+            (
+                lease.bytes.cast(),
+                streaming.then(|| unsafe { lease.bytes.add(aligned) }),
+            )
+        } else {
+            (
+                NonNull::new(heap_state.as_ref()?.as_ptr().cast())?,
+                heap_window
+                    .as_ref()
+                    .and_then(|window| NonNull::new(window.as_ptr())),
+            )
+        };
+        if let Some(window) = window {
             unsafe { window.as_ptr().write_bytes(0, WINDOW) };
         }
         unsafe { InflateState::init_in_place(state.as_ptr(), false) };
@@ -150,8 +156,16 @@ impl Inflater {
         fill: xp_core::book_io::zip_read::FillFn,
         fill_context: *mut core::ffi::c_void,
     ) -> Option<Self> {
+        #[cfg(feature = "display-uc8253")]
+        let own_first = {
+            use super::super::render_resources::physical::{Physical, Query};
+            leaves.query(Query::IsUc8253) != 0
+        };
+        #[cfg(not(feature = "display-uc8253"))]
+        let own_first = false;
+
         Some(Self {
-            storage: InflateStorage::new(resources, leaves, streaming)?,
+            storage: InflateStorage::new(resources, leaves, streaming, own_first)?,
             input: core::ptr::null(),
             available: 0,
             fill,

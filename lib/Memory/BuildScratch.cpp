@@ -1,6 +1,9 @@
 #include "BuildScratch.h"
 
 #include <Logging.h>
+#if FREEINK_DEVICE_X3
+#include <BoardConfig.h>
+#endif
 
 #include <atomic>
 #include <cassert>
@@ -13,6 +16,10 @@ size_t blockLen = 0;
 // double-hand-out the block (single core, but FreeRTOS preempts).
 std::atomic<bool> claimed{false};
 }  // namespace
+
+#if FREEINK_DEVICE_X3
+bool preferOwned() { return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8253; }
+#endif
 
 void lend(uint8_t* buf, const size_t len) {
   if (block) {

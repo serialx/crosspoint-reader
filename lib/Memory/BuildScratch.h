@@ -15,6 +15,13 @@
 // logs an error) reads garbage, never freed memory.
 namespace buildscratch {
 
+// Only the shared X3/X4 image needs a runtime controller check.
+#if FREEINK_DEVICE_X3
+bool preferOwned();
+#else
+constexpr bool preferOwned() { return false; }
+#endif
+
 // Lender side (GfxRenderer only).
 void lend(uint8_t* buf, size_t len);
 void reclaim();

@@ -35,7 +35,7 @@ enum class SleepCanvas : uint8_t { Logical, NeedsInversion, Buffered };
 
 struct SleepCover {
   const Bitmap& bitmap;
-  const std::string& path;
+  const std::string& path;  // cppcheck-suppress unusedStructMember // UC8253 prepareCover reopens this path.
   const Bitmap* gray = nullptr;
 };
 
@@ -760,7 +760,7 @@ void SleepActivity::onEnter() {
       entry->previous.reset();
     }
 #endif
-    if (!painted) {
+    if (!painted) {  // cppcheck-suppress knownConditionTrueFalse // UC8253 sets painted from the band upload.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       normalizeBufferedCanvas(renderer, canvas);
 #endif

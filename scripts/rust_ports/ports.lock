@@ -1481,6 +1481,10 @@ Legacy.create xp_ui_status_draw
 Legacy.create xp_ui_status_glyphs
 Legacy.create xp_ui_status_glyphs_drop
 Legacy.create xp_ui_status_ink
+Legacy.create xp_ui_status_preview
+Legacy.create xp_ui_status_preview_commit
+Legacy.create xp_ui_status_preview_drop
+Legacy.create xp_ui_status_preview_paint
 Legacy.create xp_ui_text_choice
 Legacy.create xp_ui_text_edit
 Legacy.create xp_ui_text_init

@@ -1,4 +1,7 @@
 #include "RustEpubResources.h"
+#ifndef XP_APP_TEST
+#include "components/StatusLayout.h"
+#endif
 
 #include <BidiUtils.h>
 #include <BlePageTurner.h>
@@ -517,40 +520,7 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
       .status_facts =
           [](XpEpubStatusFacts* out, uint8_t phase) {
             if (phase != XP_EPUB_STATUS_COMMIT) {
-              *out = {};
-              const auto sb = SETTINGS.statusBarSpec();
-              const auto& theme = UITheme::getInstance();
-              const auto& metrics = theme.getMetrics();
-              int margins[4];
-              target->getOrientedViewableTRBL(&margins[0], &margins[1], &margins[2], &margins[3]);
-              out->margin_right = margins[1];
-              out->margin_bottom = margins[2];
-              out->margin_left = margins[3];
-              out->screen_width = target->getScreenWidth();
-              out->screen_height = target->getScreenHeight();
-              out->status_height = UITheme::getInstance().getStatusBarHeight();
-              out->progress_height = UITheme::getInstance().getProgressBarHeight();
-              out->status_margin = metrics.statusBarVerticalMargin;
-              out->horizontal_margin = metrics.statusBarHorizontalMargin;
-              out->corner = BoardConfig::ACTIVE.bottomCornerRadius ? BoardConfig::ACTIVE.bottomCornerRadius
-                                                                   : BoardConfig::ACTIVE.cornerRadius;
-              out->offset_y = BoardConfig::ACTIVE.statusBarOffsetY;
-              out->battery_width = metrics.batteryWidth;
-              out->battery_height = metrics.batteryHeight;
-              out->font = SMALL_FONT_ID;
-              out->estimate_font = UI_10_FONT_ID;
-              out->bookmark = BookmarkStatusIcon + 4;
-              out->show_count = sb.showChapterPageCount;
-              out->show_percent = sb.showBookProgressPercent;
-              out->title_mode = sb.titleMode;
-              out->show_battery = sb.showBattery;
-              out->show_battery_percent = sb.showBatteryPercent;
-              out->clock_mode = sb.clockMode;
-              out->bar_mode = sb.progressBarMode;
-              out->bar_height = sb.progressBarHeightPx;
-              out->clock_available = halClock.isAvailable();
-              out->clock_12h = sb.clock12h;
-              out->battery_style = GUI.batteryFillStyle();
+              captureStatusLayout(*target, out, BookmarkStatusIcon + 4);
             }
             if (phase == XP_EPUB_STATUS_PREPARE) return;
             out->clock_valid =

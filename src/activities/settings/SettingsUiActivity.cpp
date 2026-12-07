@@ -4,6 +4,7 @@
 #include <Memory.h>
 
 #include "CrossPointSettings.h"
+#include "StatusBarSettingsActivity.h"
 #include "components/SimpleScreenPresentation.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
@@ -298,6 +299,34 @@ void SettingsUiActivity::render(RenderLock&& lock) {
       break;
   }
 #else
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderBandList([](void* owner, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
+      auto& self = *static_cast<SettingsUiActivity*>(owner);
+      switch (command.resource) {
+        case 0x80000001u:
+          return frame.screenHeader(command, clip, self.headerTitle(), self.headerTrailing(), true);
+        case 0x80000002u:
+          return frame.footer(command, clip, self.footerLabels());
+        case 0x80000003u:
+          return frame.statusPreview(command, clip, StatusBarSettingsActivity::previewCaptionPadding);
+        case 0x80000004u:
+        case 0x80000005u:
+        case 0x80000006u:
+        case 0x80000007u:
+          return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, owner, command, clip,
+                             true);
+        default:
+          if (command.kind == XP_UI_BITMAP) {
+            return frame.stamp(command.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
+                               self.rustResources().resource, owner, command, clip);
+          }
+          return frame.text(command, clip, self.text(command.resource));
+      }
+    });
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 #endif
 }

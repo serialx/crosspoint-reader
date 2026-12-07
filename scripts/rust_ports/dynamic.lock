@@ -849,6 +849,10 @@ _ZTVN12_GLOBAL__N_112StatusTargetE@src/components/ScreenHeaderBands.cpp.o 8
 _ZTVN12_GLOBAL__N_112StatusTargetE@src/components/ScreenHeaderBands.cpp.o 9
 _ZTVN12_GLOBAL__N_113ReverseStreamE@KOReaderSync/ProgressMapper.cpp.o 4
 _ZTVN12_GLOBAL__N_113ReverseStreamE@KOReaderSync/ProgressMapper.cpp.o 5
+_ZTVN12_GLOBAL__N_113StatusPreviewE@src/components/StatusPreviewBands.cpp.o 2
+_ZTVN12_GLOBAL__N_113StatusPreviewE@src/components/StatusPreviewBands.cpp.o 3
+_ZTVN12_GLOBAL__N_113StatusPreviewE@src/components/StatusPreviewBands.cpp.o 4
+_ZTVN12_GLOBAL__N_113StatusPreviewE@src/components/StatusPreviewBands.cpp.o 5
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 2
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 4

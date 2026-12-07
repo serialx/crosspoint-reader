@@ -386,3 +386,8 @@ owned xp_native_simple_band_prepare xp_ui_status_draw ui # Draw the committed st
 owned xp_native_simple_band_prepare xp_assets_qr_plan qr # Size the compact QR module array before admission.
 owned xp_native_simple_band_prepare xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
 owned xp_native_simple_band_prepare xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
+
+owned Legacy.create xp_ui_status_preview ui # Prepare the settings preview using the same status painter as the reader.
+owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independent preview after the two stock percentage reads.
+owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
+owned Legacy.create xp_ui_status_preview_drop ui # Release the preview masks and prepared title.

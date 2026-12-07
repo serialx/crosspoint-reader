@@ -183,6 +183,7 @@ impl EpubSession {
         toolbar: NonNull<Toolbar>,
         mode: Overlay,
         model: &abi::XpEpubToolbarModel,
+        paint: &mut super::toolbar_view::ToolbarPaint<'_>,
     ) -> bool {
         let text = |wire: crate::app::abi::Text| {
             if wire.data.is_null() {
@@ -205,8 +206,10 @@ impl EpubSession {
         let physical = crate::app::app()
             .and_then(|app| app.child_drawing)
             .expect("child drawing installed");
-        unsafe { self.paint_owned_toolbar(access, toolbar.as_ref(), physical, mode, &content) }
-            .is_ok()
+        unsafe {
+            self.paint_owned_toolbar(access, toolbar.as_ref(), physical, mode, &content, paint)
+        }
+        .is_ok()
     }
 }
 

@@ -13,6 +13,8 @@ mod bands;
     not(feature = "app-test")
 ))]
 pub(in crate::app::epub) use bands::source_lost;
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(in crate::app::epub) use bands::FrozenPage;
 
 #[cfg(feature = "display-uc8253")]
 #[derive(Clone, Copy)]
@@ -87,6 +89,16 @@ pub(crate) trait Context {
 
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn prewarm_status(&self, target: &mut crate::page_render::direct::Target);
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn remember_status(
+        &self,
+        _: &Self::BandStatus,
+        _: u8,
+        _: u32,
+        _: u32,
+        _: Option<super::ImageReceipt>,
+    ) {
+    }
     fn now(&self) -> u32;
     fn has_images(&self) -> bool;
     #[cfg(feature = "display-uc8253")]
@@ -163,7 +175,7 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
                 return false;
             }
         }
-        if call.frame.owner.frame.page.get().placeholder_sent {
+        if call.frame.owner.frame.page().placeholder_sent {
             call.execute(Command::Clear(255));
         }
         render::render_buffered(&call, false);
@@ -247,7 +259,7 @@ impl<P: physical::Physical, C: Context> Call<'_, P, C> {
                 plan.freeze_image_page();
             }
         }
-        let page = self.frame.owner.frame.page.get();
+        let page = self.frame.owner.frame.page();
         unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };
         if plan.retry_packed() {
             unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };
@@ -272,15 +284,15 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
             Query::HasImages => {
                 let frame = &self.frame.owner.frame;
                 let images = context.has_images();
-                frame.page.set(PageGeometry {
+                frame.set_page(PageGeometry {
                     images,
-                    ..frame.page.get()
+                    ..frame.page()
                 });
                 return u32::from(images);
             }
             Query::ImagesNeedDecode => {
                 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-                if self.frame.owner.frame.page.get().placeholder_sent {
+                if self.frame.owner.frame.page().placeholder_sent {
                     return 0;
                 }
                 return u32::from(context.images_need_decode());
@@ -464,18 +476,21 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 return 0;
             }
             Command::Mark(index) => {
-                let times = &self.frame.owner.frame.times;
-                let mut value = times.get();
+                let frame = &self.frame.owner.frame;
+                let mut value = frame.times();
                 value[index as usize] = context.now();
-                times.set(value);
+                frame.usage.set(super::FrameUse::Drawing {
+                    times: value,
+                    page: frame.page(),
+                });
                 return 0;
             }
             Command::Log(message) => {
                 super::logging::log(
                     context,
                     message,
-                    self.frame.owner.frame.times.get(),
-                    self.frame.owner.frame.page.get().images,
+                    self.frame.owner.frame.times(),
+                    self.frame.owner.frame.page().images,
                     !self.frame.buffer(PlaneBuffer::Msb).is_null(),
                     physical.query(physical::Query::WidthBytes),
                 );
@@ -499,7 +514,7 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 if !cfg!(feature = "reader-strips")
                     && physical.query(physical::Query::IsUc8253) != 0
                     && context.text_aa()
-                    && !self.frame.owner.frame.page.get().inverted
+                    && !self.frame.owner.frame.page().inverted
                     && context.text_only()
                 {
                     op.kind = physical::Kind::GrayBase as u8;

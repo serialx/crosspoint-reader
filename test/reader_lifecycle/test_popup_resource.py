@@ -79,7 +79,7 @@ def definition(text, signature):
 
 def popup_class(text):
     result = definition(text, 'class OptionPopup {') + ';'
-    return replace_once(result, '\n private:\n', '\n public:\n')
+    return result.replace('\n private:\n', '\n public:\n')
 
 
 def native_leaf(text, name):

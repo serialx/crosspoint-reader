@@ -512,4 +512,9 @@ void RenderLock::unlock() {
  * @return true if renderingMutex is busy, otherwise false.
  *
  */
+bool RenderLock::heldByCaller() {
+  auto mutex = activityManager.renderingMutex;
+  return mutex && xSemaphoreGetMutexHolder(mutex) == xTaskGetCurrentTaskHandle();
+}
+
 bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };

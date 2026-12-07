@@ -15,11 +15,11 @@ impl PageResources {
         draw: impl FnOnce(),
     ) -> u32 {
         let frame = &self.frame;
-        assert!(frame.active.get());
+        assert!(frame.active());
         unsafe {
             paint(
                 physical,
-                frame.page.get(),
+                frame.page(),
                 &frame.strips.committed_rows,
                 (scratch, y, rows),
                 highlights,

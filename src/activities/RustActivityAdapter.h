@@ -4,7 +4,7 @@
 
 #include "Activity.h"
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-#include "components/ListBandPresentation.h"
+#include "components/SleepListSource.h"
 #endif
 
 // ActivityManager still owns navigation, results, and the one render task.
@@ -60,9 +60,23 @@ class RustActivityAdapter : public Activity {
   virtual void cancelRejectedInput(const XpUiInput& input);
   bool paintRustScene(const XpUiScene& scene, bool publish = true);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  void renderBandList(ListBandPresentation::Freeze freeze);
+ public:
+  static bool captureDialogUnderlay(const PresentationSource*, DetachedRows&);
+
+ protected:
+  void forgetListPresentation();
+  static bool replayRecordedList(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   std::unique_ptr<ListBandPresentation> prepareBandScene(const XpUiScene&, ListBandPresentation::Freeze);
   bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze);
+  void renderBandList(ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt = nullptr,
+                      PresentationSource::Replay replay = nullptr,
+                      const std::unique_ptr<XpUiCommand[]>* commands = nullptr, const uint16_t* capacity = nullptr,
+                      DescribeSleepLeaf describe = nullptr);
+  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
+                   PresentationSource::Replay replay);
+  bool replayList(const XpUiBuffer& buffer, const ListBandPresentation::Receipt& receipt,
+                  ListBandPresentation::Freeze freeze, PresentationSource::Use use, void* context,
+                  DetachedRows* serial);
 #endif
   void finishPaintedScene(const XpUiScene& scene, bool publish);
   void publishRustScene(const XpUiScene& scene);

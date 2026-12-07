@@ -119,7 +119,11 @@ unsafe impl Host for TestHost {
         f(&mut Metrics(self.0.build_ok.get()))
     }
     type Painted<'a> = ();
-    fn paint<'a>(&self, scene: &'a Scene<'_>) -> Option<Self::Painted<'a>> {
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        _: &mut [crate::scene::Command],
+    ) -> Option<Self::Painted<'a>> {
         self.0.event(Event::Paint);
         *self.0.commands.borrow_mut() = scene.commands.to_vec();
         self.0.reenter(self.0.during_paint.take());

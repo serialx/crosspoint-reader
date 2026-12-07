@@ -144,6 +144,9 @@ fn fill(index: i32, row: &mut ToolbarRow) -> bool {
     row.label.assign(format!("Row {index}").as_bytes()).is_ok()
         && row.value.assign(b"Value").is_ok()
 }
+fn paint_scene(view: &xp_ui::ffi::SceneView, bindings: &xp_ui::ffi::Paint) -> bool {
+    unsafe { crate::app::scene::paint(services(), view, bindings) != 0 }
+}
 #[test]
 fn toolbar_paints_native_resources_and_preserves_navigation_received_during_paint() {
     tests::reset(0);
@@ -156,7 +159,13 @@ fn toolbar_paints_native_resources_and_preserves_navigation_received_during_pain
     });
     unsafe {
         owner
-            .render(services(), &physical(), &content(true, 1000, 0), &mut fill)
+            .render(
+                services(),
+                &physical(),
+                &content(true, 1000, 0),
+                &mut fill,
+                &mut paint_scene,
+            )
             .unwrap();
     }
     owner.model.with(|m| {
@@ -170,7 +179,13 @@ fn toolbar_paints_native_resources_and_preserves_navigation_received_during_pain
     });
     unsafe {
         owner
-            .render(services(), &physical(), &content(false, 0, -1), &mut fill)
+            .render(
+                services(),
+                &physical(),
+                &content(false, 0, -1),
+                &mut fill,
+                &mut paint_scene,
+            )
             .unwrap();
     }
     RECORD.with(|r| {
@@ -189,20 +204,33 @@ fn toolbar_rejects_partial_rows_and_failed_paint_without_refresh() {
             &physical(),
             &content(true, 1000, 0),
             &mut |index, row| index != 3 && fill(index, row),
+            &mut paint_scene,
         )
     }
     .is_err());
     owner.model.with(|m| assert!(!m.ready));
     unsafe {
         owner
-            .render(services(), &physical(), &content(true, 1000, 0), &mut fill)
+            .render(
+                services(),
+                &physical(),
+                &content(true, 1000, 0),
+                &mut fill,
+                &mut paint_scene,
+            )
             .unwrap();
     }
     RECORD.with(|r| r.borrow_mut().fail = true);
-    assert!(
-        unsafe { owner.render(services(), &physical(), &content(true, 1000, 0), &mut fill) }
-            .is_err()
-    );
+    assert!(unsafe {
+        owner.render(
+            services(),
+            &physical(),
+            &content(true, 1000, 0),
+            &mut fill,
+            &mut paint_scene,
+        )
+    }
+    .is_err());
     owner.model.with(|m| {
         assert!(!m.ready);
         assert_eq!(m.contact.active, -1);

@@ -526,6 +526,6 @@ bool SettingsActivity::buildRustScene(XpUiScene& scene) {
 void SettingsActivity::render(RenderLock&& lock) {
   // Navigation publishes the section before its entry callback runs.
   if (!entryReady.load(std::memory_order_acquire)) return;
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
   SettingsUiActivity::render(std::move(lock));
 }

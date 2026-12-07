@@ -5,6 +5,8 @@
 #include <GfxRenderer.h>
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 #include <PreparedGfxTarget.h>
+
+#include "components/SleepListSource.h"
 #endif
 #include <HalStorage.h>
 #include <I18n.h>
@@ -95,7 +97,17 @@ void LibraryListActivity::onEnter() {
   requestUpdate(true);
 }
 
+LibraryListActivity::~LibraryListActivity() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&frame.receipt.source);
+#endif
+  vSemaphoreDelete(resourceMutex);
+}
+
 void LibraryListActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&frame.receipt.source);
+#endif
   index.close();
   Activity::onExit();
 }
@@ -573,10 +585,16 @@ const char* LibraryListActivity::headerTitle() const {
 // OptionPopup is a self-contained modal: it owns the whole frame (hints
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    renderBandList(freezeResource);
+    if (optionPopup.processListRender(renderer, mappedInput, this)) return;
+  } else
+#endif
+      if (optionPopup.processRender(renderer, mappedInput))
+    return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderBandList(freezeResource, &frame.receipt, withPresentationRows);
     return;
   }
 #endif
@@ -854,6 +872,9 @@ XpUiHomeRows LibraryListActivity::rows() {
 }
 
 bool LibraryListActivity::buildRustScene(XpUiScene& scene) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ::new (&frame.hits) XpUiHomeListHits;
+#endif
   ResourceLock resourcesLock(*this);
   frame.headerSearchTitle.clear();
   if (!query.empty()) frame.headerSearchTitle.append("“").append(query).append("”");
@@ -925,12 +946,12 @@ void LibraryListActivity::paintHeader(const XpUiCommand& command) {
   drawHeader(prepareHeader(command), textTarget, true);
 }
 
-fui::Rect LibraryListActivity::prepareHeader(const XpUiCommand& command, const HeaderSample* sample) {
+namespace {
+[[gnu::always_inline]] inline fui::Rect libraryHeaderProps(GfxRenderer& renderer, const XpUiCommand& command,
+                                                           const char* title, const HeaderSample* sample,
+                                                           fui::HeaderProps& header) {
   const auto& theme = *sharedUiThemeCell().load(std::memory_order_acquire);
-  // Reinitialize in place so each paint starts fresh without a large stack temporary.
-  std::destroy_at(&headerScratch.props);
-  auto& header = *std::construct_at(&headerScratch.props);
-  header.title = headerTitle();
+  header.title = title;
   header.titleText = theme.titleText;
   header.titleText.align = theme.headerTitleAlign;
   header.sidePadding = theme.headerSidePadding;
@@ -957,6 +978,13 @@ fui::Rect LibraryListActivity::prepareHeader(const XpUiCommand& command, const H
   }
   const auto& r = command.rect;
   return BaseTheme::headerBand(renderer, {r.x, r.y, r.w, r.h}, header);
+}
+
+}  // namespace
+
+fui::Rect LibraryListActivity::prepareHeader(const XpUiCommand& command, const HeaderSample* sample) {
+  std::destroy_at(&headerScratch.props);
+  return libraryHeaderProps(renderer, command, headerTitle(), sample, *std::construct_at(&headerScratch.props));
 }
 
 inline __attribute__((always_inline)) void LibraryListActivity::drawHeader(fui::Rect band, fui::DrawTarget& target,
@@ -1064,12 +1092,122 @@ bool LibraryListActivity::rustSceneCurrent() const {
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+namespace {
+bool librarySleepHeader(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                        const SleepListLeaf& leaf) {
+  const auto* sample = frame.savedHeader();
+  if (!sample) return false;
+  struct Chrome {
+    fui::HeaderProps props{};
+    fui::Rect band{};
+    PreparedGfxTarget target;
+    fui::DeviceContext device;
+    Chrome(GfxRenderer& renderer, const UIScaleSpec& fonts)
+        : target(renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID),
+          device(makeUiTarget(renderer).deviceContext()) {}
+  };
+  auto chrome = makeUniqueNoThrow<Chrome>(renderer, uiScaleSpec());
+  if (!chrome) return false;
+  chrome->band = libraryHeaderProps(renderer, c, leaf.labels[0], sample, chrome->props);
+  return frame.captureHeader(
+      chrome->props, chrome->band,
+      [](void* raw, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+        auto& chrome = *static_cast<Chrome*>(raw);
+        fui::InteractionBuffer<1> hits;
+        fui::InputSnapshot input{};
+        fui::Frame<1> surface(chrome.target.targetForPass(), chrome.device, input, hits);
+        fui::header(surface, chrome.band, chrome.props);
+      },
+      chrome.get(), c, clip);
+}
+
+bool librarySleepMark(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                      const SleepListLeaf& leaf) {
+  struct Mark {
+    GfxRenderer& renderer;
+    const SleepListLeaf& leaf;
+  } mark{renderer, leaf};
+  const bool help = leaf.labels[0];
+  return frame.stamp(
+      c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
+      [](void* raw, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect clip) {
+        const auto& mark = *static_cast<Mark*>(raw);
+        const auto r = cmd->rect;
+        if (mark.leaf.labels[0]) {
+          GUI.drawHelpText(mark.renderer, Rect{r.x, r.y, r.w, r.h}, mark.leaf.labels[0]);
+          return;
+        }
+        const auto saved = mark.renderer.getClipRect();
+        mark.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+        auto target = makeUiTarget(mark.renderer);
+        const auto ink = fui::Paint::solid(cmd->paint == 1 ? fui::Color::White : fui::Color::Black);
+        const int16_t right = r.x + 6, mid = r.x + 3, bottom = r.y + 6;
+        if (mark.leaf.back)
+          target.triangle({r.x, r.y}, {right, r.y}, {mid, bottom}, ink);
+        else
+          target.triangle({mid, r.y}, {r.x, bottom}, {right, bottom}, ink);
+        mark.renderer.setClipRect(saved[0], saved[1], saved[2], saved[3]);
+      },
+      &mark, c, clip, help);
+}
+}  // namespace
+
+bool LibraryListActivity::withPresentationRows(void* owner, PresentationSource::Use use, void* context,
+                                               DetachedRows* serial, bool repeat) {
+  auto& self = *static_cast<LibraryListActivity*>(static_cast<RustActivityAdapter*>(owner));
+  const auto buffer = self.frame.commands.buffer();
+  if (serial && repeat &&
+      captureSleepList(self.renderer, buffer.commands, buffer.command_capacity, self.frame.receipt, &self,
+                       describeSleepLeaf, *serial))
+    return true;
+  return self.replayList(self.frame.commands.buffer(), self.frame.receipt, freezeResource, use, context, serial);
+}
+
+bool LibraryListActivity::describeSleepLeaf(void* owner, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& self = *static_cast<LibraryListActivity*>(owner);
+  const auto h = c.resource;
+  if (h == XP_UI_LIBRARY_HEADER) {
+    leaf.kind = SleepListLeaf::Kind::Custom;
+    leaf.custom = librarySleepHeader;
+    leaf.labels[0] = self.headerTitle();
+  } else if (h == XP_UI_LIBRARY_FOOTER) {
+    leaf.kind = SleepListLeaf::Kind::Footer;
+    const auto labels = self.footerLabels();
+    leaf.labels[0] = labels.btn1;
+    leaf.labels[1] = labels.btn2;
+    leaf.labels[2] = labels.btn3;
+    leaf.labels[3] = labels.btn4;
+  } else if (h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN ||
+             (h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4)) {
+    leaf.kind = SleepListLeaf::Kind::Custom;
+    leaf.custom = librarySleepMark;
+    leaf.back = h == XP_UI_LIBRARY_DOWN;
+    if (h != XP_UI_LIBRARY_UP && h != XP_UI_LIBRARY_DOWN) {
+      leaf.labels[0] = self.text(h);
+      if (!leaf.labels[0]) return false;
+    }
+  } else if (c.kind == XP_UI_BITMAP) {
+    leaf.kind = SleepListLeaf::Kind::Icon;
+    if (h == XP_UI_READER_DELETE_ICON)
+      leaf.icon = fui::bitmapFromIcon(icon_trash_2_24);
+    else if (h && (h - 1) / 4 < self.winItems.size())
+      leaf.icon = self.winItems[(h - 1) / 4].icon;
+    else
+      return false;
+  } else {
+    leaf.labels[0] = self.text(h);
+    if (!leaf.labels[0]) return false;
+  }
+  return true;
+}
+
 bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presentation, const XpUiCommand& c,
                                          XpUiRect clip) {
   auto& self = *static_cast<LibraryListActivity*>(ctx);
   const auto h = c.resource;
   if (h == XP_UI_LIBRARY_HEADER) {
-    const HeaderSample sample{};
+    const HeaderSample initial{};
+    const auto* saved = presentation.savedHeader();
     const auto fonts = uiScaleSpec();
     PreparedGfxTarget target(self.renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
     struct Header {
@@ -1077,7 +1215,7 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
       fui::Rect band;
       PreparedGfxTarget& target;
       bool first;
-    } header{self, self.prepareHeader(c, &sample), target, true};
+    } header{self, self.prepareHeader(c, saved ? saved : &initial), target, !saved};
     return presentation.captureHeader(
         self.headerScratch.props, header.band,
         [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {

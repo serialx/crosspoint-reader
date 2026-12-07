@@ -84,8 +84,8 @@ class Xtc {
    * @return Number of bytes read
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) const;
-  XpResidentXtc* loadResidentPage(uint32_t pageIndex) const {
-    return loaded && parser ? parser->loadResidentPage(pageIndex) : nullptr;
+  XpResidentXtc* loadResidentPage(uint32_t pageIndex, uint32_t* generation = nullptr) const {
+    return loaded && parser ? parser->loadResidentPage(pageIndex, generation) : nullptr;
   }
 
   /**

@@ -24,7 +24,7 @@ struct Popup {
   bool isActive() const { return active; }
   void dismiss() { assert(!critical); active = false; ++dismissals; }
   template<class F> bool handleInput(int, F) { if(active) ++inputs; return active; }
-  bool processRender(int,int) { if(active) ++paints; return active; }
+  bool processOver(int, int, const void* owner) { assert(owner); if(active) ++paints; return active; }
 };
 struct SettingsUiActivity {
   bool failed = false;

@@ -15,13 +15,15 @@
 #include "components/OptionPopup.h"
 #include "components/UiAppHelpers.h"
 
+struct SleepListLeaf;
+
 // Index handles and one bounded window of strings stay in the facade; Rust owns
 // navigation, grouping state, layout and the published touch geometry.
 class LibraryListActivity final : public RustActivityAdapter {
  public:
   LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
-  ~LibraryListActivity() override { vSemaphoreDelete(resourceMutex); }
+  ~LibraryListActivity() override;
 
   void onEnter() override;
   void onExit() override;
@@ -31,6 +33,8 @@ class LibraryListActivity final : public RustActivityAdapter {
 
  private:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool withPresentationRows(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool);
+  static bool describeSleepLeaf(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
 #endif
   // Order: RenderLock -> ResourceLock -> ModelLock. ResourceLock ends before painting.
@@ -58,7 +62,14 @@ class LibraryListActivity final : public RustActivityAdapter {
     ReaderChromeCommands commands;
     XpUiLibraryState snapshot{};
     XpUiLibraryFeedback next{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    union {
+      XpUiHomeListHits hits{};
+      ListBandPresentation::Receipt receipt;
+    };
+#else
     XpUiHomeListHits hits{};
+#endif
     XpUiReaderControl headerControls[3]{};
     uint8_t headerCount = 0;
     char position[32]{};

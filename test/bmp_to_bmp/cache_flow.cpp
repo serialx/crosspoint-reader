@@ -65,10 +65,14 @@ struct SleepActivity {
   bool direct = false;
   bool original = false;
   enum class BmpProbe { Invalid, Rendered, NeedsConversion };
-  BmpProbe renderScreenReadyBmp(HalFile&) { return BmpProbe::NeedsConversion; }
+  BmpProbe renderScreenReadyBmp(HalFile&, const char* path) {
+    assert(std::string(path) == "/sleep.bmp");
+    return BmpProbe::NeedsConversion;
+  }
   enum class BmpSource { Cache, Original };
-  bool renderBmpFile(HalFile&, BmpSource source, bool thresholds = false) {
+  bool renderBmpFile(HalFile&, const char* path, BmpSource source, bool thresholds = false) {
     direct = source == BmpSource::Original;
+    assert(std::string(path) == (direct ? "/sleep.bmp" : Storage.cache));
     original = thresholds;
     return direct || Storage.valid;
   }

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 
+#include "components/ResidentImageFrame.h"
 #include "components/SimpleScreenPresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -134,6 +135,57 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
   return paintBootViewInto(XP_UI_BOOT_CRASH, refresh, data, flags, buffer, true);
 }
 
+[[gnu::noinline]] bool BootUiActivity::presentMoonScene(const XpUiScene& scene, DetachedRows& underlay) {
+  if (scene.command_count != 1 || scene.commands[0].resource != XP_UI_BOOT_MOON_ICON) return false;
+  struct Moon {
+    BootUiActivity& activity;
+    const XpUiCommand& icon;
+    DetachedRows& page;
+  } moon{*this, scene.commands[0], underlay};
+  ResidentImageFrame frame(
+      renderer,
+      [](void* context, const XpGlyphTarget& target, uint8_t) {
+        auto& m = *static_cast<Moon*>(context);
+        const auto* rows = m.page.band(target.originY, target.rows);
+        memcpy(target.buffer, rows, target.bufferLen);
+        m.activity.renderer.beginStripTarget(target.buffer, target.originY, target.rows);
+        auto paint = m.activity.rustResources();
+        paint.resource(paint.context, &target, &m.icon, m.icon.rect);
+        m.activity.renderer.endStripTarget();
+        return true;
+      },
+      &moon);
+  if (!frame.install(0, display.isInverted())) return false;
+  finishPaintedScene(scene, true);
+  renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
+  LOG_INF("SLP", "Quick Resume bands=%u", frame.bands());
+  return true;
+}
+
+[[gnu::noinline]] bool BootUiActivity::presentSleepScene(const XpUiScene& scene, const bool invert) {
+  {
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene, invert);
+    auto freeze = [](void* context, ListBandPresentation& target, const XpUiCommand& command, XpUiRect clip) {
+      auto& self = *static_cast<BootUiActivity*>(context);
+      if (command.resource == XP_UI_BOOT_LOGO) {
+        target.borrow(self.rustResources().resource, context);
+        return true;
+      }
+      return target.text(command, clip, self.resourceText(command.resource));
+    };
+    if (frame && frame->prepare(rustResources(), freeze) && frame->install(false)) {
+      finishPaintedScene(scene, true);
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      LOG_INF("SLP", "Sleep scene bands=%u", frame->bands());
+      return true;
+    }
+  }
+  if (!paintRustScene(scene)) return false;
+  if (invert) renderer.invertScreen();
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  return true;
+}
+
 [[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
@@ -207,6 +259,24 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
         })) {
       activeView = nullptr;
       return true;
+    }
+#endif
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (view == XP_UI_BOOT_MOON && data.underlay) {
+      result = presentMoonScene(scene, *data.underlay);
+      if (!result) {
+        data.underlay->reset();
+        result = paintRustScene(scene);
+        if (result) renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
+      }
+      activeView = nullptr;
+      return result;
+    }
+    if ((view == XP_UI_BOOT_SLEEP || view == XP_UI_BOOT_BLANK) && refresh == XP_UI_HALF) {
+      scene.refresh = XP_UI_NONE;
+      result = presentSleepScene(scene, flags & darkSleep);
+      activeView = nullptr;
+      return result;
     }
 #endif
 #if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE

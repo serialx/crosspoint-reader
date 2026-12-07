@@ -47,6 +47,22 @@ pub unsafe trait Host {
         scene: &'a Scene<'_>,
         resources: &mut impl Resources,
     ) -> Option<Self::Painted<'a>>;
+    fn begin_dialog(&self, _layout: *mut Layout) -> *const core::ffi::c_void {
+        core::ptr::null()
+    }
+    fn paint_dialog<'a, S: Spec>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        _owner: &Dialog<Self, S>,
+        _layout: *mut Layout,
+        _parent: *const core::ffi::c_void,
+    ) -> Option<Self::Painted<'a>>
+    where
+        Self: Sized,
+    {
+        self.paint(scene, resources)
+    }
     fn text(&self, command: &Command, clip: Rect, text: &CStr);
     /// Map these labels and preserve native footer clip/orientation handling.
     fn footer(&self, command: &Command, clip: Rect, labels: [Label; 4]);
@@ -146,6 +162,17 @@ impl<H: Host, S: Spec> Dialog<H, S> {
     }
     pub fn host(&self) -> &H {
         &self.host
+    }
+    /// Caller excludes render and teardown while consuming this completed frame's label.
+    pub unsafe fn with_frame_label<R>(&self, handle: u32, consume: impl FnOnce(&CStr) -> R) -> R {
+        if (super::FOOTER..super::FOOTER + 4).contains(&handle) {
+            return match S::hints()[(handle - super::FOOTER) as usize] {
+                Label::Translation(id) => self.host.with_translation(id, consume),
+                Label::Literal(text) => consume(text),
+            };
+        }
+        let labels = unsafe { &(*self.frame.get()).labels };
+        self.spec.text(&self.host, labels, handle, consume)
     }
     pub fn ready(&self) -> bool {
         self.model(|m| m.ready)
@@ -266,6 +293,7 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             return false;
         }
         let frame = unsafe { &mut *self.frame.get() };
+        let parent = self.host.begin_dialog(&raw mut frame.layout);
         let bank = self.model(|m| {
             frame.state = m.state;
             frame.feedback = m.feedback;
@@ -308,7 +336,10 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             return false;
         };
         let mut resources = resources;
-        let Some(_painted) = self.host.paint(&scene, &mut resources) else {
+        let Some(_painted) =
+            self.host
+                .paint_dialog(&scene, &mut resources, self, &raw mut frame.layout, parent)
+        else {
             self.host.log(Log::Paint);
             self.reject();
             return false;
@@ -336,6 +367,8 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             first
         });
         if first {
+            self.host
+                .begin_dialog(unsafe { &raw mut (*self.frame.get()).layout });
             unsafe { &mut *self.storage.get() }.clear();
             self.host.log(Log::Exit);
         }

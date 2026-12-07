@@ -56,7 +56,7 @@ pub unsafe extern "C" fn xp_epub_test_page_owner(
         assert!(file.open(leaves, &path, false, c"PGE"));
         // The file fixture has a four-byte prefix and trailing section data.
         assert!(file.seek(4));
-        Page::load(resources, leaves, &mut file, input.len as u32, visible)
+        Page::load(resources, leaves, &mut file, input.len as u32, visible).ok()
     };
     let Some(page) = page else { return 0 };
     assert_eq!(page.view().visible_offset(), visible);

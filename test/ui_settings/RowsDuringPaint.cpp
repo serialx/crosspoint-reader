@@ -101,6 +101,7 @@ struct SettingsActivity : SettingsUiActivity {
   MappedInputManager::Labels footerLabels() const;
   struct {
     bool processRender(int, const MappedInputManager&) const { return false; }
+    bool processOver(int, const MappedInputManager&, const void*) const { return false; }
   } optionPopup;
   int generation = 0;
   bool checkBorrow = false;

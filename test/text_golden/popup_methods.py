@@ -21,7 +21,14 @@ for name, file in [('base', 'BaseTheme.h'), ('lyra', 'lyra/LyraTheme.h'),
 parts += ['struct Rect {int x,y,width,height;};',
           'struct UITheme { ThemeMetrics metrics=baseMetrics; static UITheme& getInstance(){static UITheme t;return t;} const ThemeMetrics& getMetrics() const {return metrics;} };',
           '#define GUI UITheme::getInstance()',
-          'struct BaseTheme {Rect drawPopup(const GfxRenderer&,const char*)const; void fillPopupProgress(const GfxRenderer&,const Rect&,int)const;};',
+          '''struct BaseTheme {
+            static Rect popupBounds(const GfxRenderer&,const char*);
+            static void paintPopup(const GfxRenderer&,const char*,const Rect&);
+            static void paintPopupProgress(const GfxRenderer&,const Rect&,int);
+            Rect drawPopup(const GfxRenderer&,const char*)const; void fillPopupProgress(const GfxRenderer&,const Rect&,int)const;};''',
+          definition(source, 'Rect BaseTheme::popupBounds('),
+          definition(source, 'void BaseTheme::paintPopup('),
+          definition(source, 'void BaseTheme::paintPopupProgress('),
           definition(source, 'Rect BaseTheme::drawPopup('),
           definition(source, 'void BaseTheme::fillPopupProgress('),
           'static auto readFacts = '+native_leaf((root/'src/activities/RustAppResources.cpp').read_text(),'popup_facts')+';']

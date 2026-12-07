@@ -609,7 +609,121 @@ impl<H: Host> Drop for Keyboard<H> {
     }
 }
 
-struct PaintResources<'a, H: Host> {
+/// Drawing leaves that can be used after a keyboard has exited.
+pub trait KeyPainter {
+    fn draw_chrome(&self, command: &Command, clip: Rect, title: &[u8]);
+    fn draw_key(
+        &self,
+        command: &Command,
+        key: &PaintKey,
+        layout: u8,
+        symbols: bool,
+        mode_abc: bool,
+    );
+    fn draw_text(&self, command: &Command, clip: Rect, text: &[u8]);
+}
+impl<H: Host> KeyPainter for H {
+    fn draw_chrome(&self, c: &Command, r: Rect, title: &[u8]) {
+        self.chrome(c, r, title);
+    }
+    fn draw_key(&self, c: &Command, k: &PaintKey, l: u8, s: bool, abc: bool) {
+        self.key(c, k, l, s, abc);
+    }
+    fn draw_text(&self, c: &Command, r: Rect, text: &[u8]) {
+        self.text(c, r, text);
+    }
+}
+
+/// The last displayed edit and geometry, independent of input, locks and the activity.
+pub struct KeyboardImage<M: Memory> {
+    state: State,
+    layout: Layout,
+    title: Block<u8, M>,
+    text: Block<u8, M>,
+}
+impl<H: Host> Keyboard<H> {
+    /// Caller holds the render lock; no unpublished edit is copied.
+    pub fn last_image(&self) -> Option<Box<KeyboardImage<H::Memory>>> {
+        let layout = self.model(|p| p.ready.then_some(p.layout))?;
+        let render = unsafe { &*self.render.get() };
+        let raw = render
+            .raw
+            .as_slice()
+            .get(..render.snapshot.length as usize + 1)?;
+        let title = unsafe { &*self.title.get() }.as_slice();
+        let copy = |s: &[u8]| {
+            let mut dest = Block::<u8, H::Memory>::default();
+            if !dest.grow(s.len().try_into().ok()?, 0) {
+                return None;
+            }
+            dest.as_mut_slice().copy_from_slice(s);
+            Some(dest)
+        };
+        let (title, text) = (copy(title)?, copy(raw)?);
+        let pointer = H::Memory::owner(Allocation::new::<KeyboardImage<H::Memory>>())
+            .cast::<KeyboardImage<H::Memory>>();
+        if pointer.is_null() {
+            return None;
+        }
+        unsafe {
+            pointer.write(KeyboardImage {
+                state: render.snapshot,
+                layout,
+                title,
+                text,
+            });
+            Some(Box::from_raw(pointer))
+        }
+    }
+}
+impl<M: Memory> KeyboardImage<M> {
+    pub fn rebuild<R>(
+        &self,
+        layouts: &Layouts,
+        metrics: &Metrics,
+        painter: &impl KeyPainter,
+        use_scene: impl FnOnce(&Scene<'_>, &[u8], &mut dyn Resources) -> R,
+    ) -> Option<R> {
+        // Render scratch has the same zero-valid representation as in try_shell.
+        let ptr = M::owner(Allocation::new::<Render<M>>()).cast::<Render<M>>();
+        if ptr.is_null() {
+            return None;
+        }
+        let mut render = unsafe { Box::from_raw(ptr) };
+        render.snapshot = self.state;
+        if !render.raw.grow(self.text.capacity(), 0) {
+            return None;
+        }
+        render
+            .raw
+            .as_mut_slice()
+            .copy_from_slice(self.text.as_slice());
+        let (commands, text) = render.build(&self.layout, layouts, metrics)?;
+        let scene = Scene {
+            commands: &render.commands.as_slice()[..commands],
+            text: &render.scene_text.as_slice()[..text],
+            interactions: &[],
+            refresh: Refresh::Fast,
+            generation: 1,
+        };
+        let mut resources = PaintResources {
+            host: painter,
+            generation: 1,
+            layouts,
+            state: &self.state,
+            layout: &self.layout,
+            title: self.title.as_slice(),
+            raw: self.text.as_slice(),
+            display: render.display.as_slice(),
+            spans: render.spans.as_slice(),
+            text: render.paint_text.as_mut_slice(),
+            keys: &mut render.row_keys,
+        };
+        Some(use_scene(&scene, self.title.as_slice(), &mut resources))
+    }
+}
+
+struct PaintResources<'a, H: KeyPainter> {
     host: &'a H,
     generation: u32,
     layouts: &'a Layouts,
@@ -622,7 +736,7 @@ struct PaintResources<'a, H: Host> {
     text: &'a mut [u8],
     keys: &'a mut [PlacedKey; 16],
 }
-impl<H: Host> PaintResources<'_, H> {
+impl<H: KeyPainter> PaintResources<'_, H> {
     fn span(&self, resource: u32) -> Option<TextSpan> {
         let span = *self.spans.get(resource.checked_sub(0x200)? as usize)?;
         (span.raw <= 1
@@ -632,7 +746,7 @@ impl<H: Host> PaintResources<'_, H> {
         .then_some(span)
     }
 }
-impl<H: Host> Resources for PaintResources<'_, H> {
+impl<H: KeyPainter> Resources for PaintResources<'_, H> {
     fn valid(&mut self, resource: u32, generation: u32) -> bool {
         #[cfg(test)]
         tests::RESOURCE_VALID_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -659,7 +773,7 @@ impl<H: Host> Resources for PaintResources<'_, H> {
             return;
         }
         match command.resource {
-            1..=3 => self.host.chrome(command, clip, self.title),
+            1..=3 => self.host.draw_chrome(command, clip, self.title),
             0x100..=0x104 => {
                 let row = (command.resource - 0x100) as u8;
                 if usize::from(row) >= self.keys.len() {
@@ -680,7 +794,7 @@ impl<H: Host> Resources for PaintResources<'_, H> {
                         paint: placed.selected,
                         ..Command::default()
                     };
-                    self.host.key(
+                    self.host.draw_key(
                         &command,
                         &key,
                         self.state.layout,
@@ -708,7 +822,7 @@ impl<H: Host> Resources for PaintResources<'_, H> {
                 };
                 self.text[..n].copy_from_slice(bytes);
                 self.text[n] = 0;
-                self.host.text(command, clip, &self.text[..=n]);
+                self.host.draw_text(command, clip, &self.text[..=n]);
             }
         }
     }

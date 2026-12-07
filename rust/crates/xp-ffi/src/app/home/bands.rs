@@ -1,5 +1,6 @@
 use super::{
-    home_books, view, Bitmap, Command, GlyphTarget, Paint, PaintContext, Rect, Resource, SceneView,
+    home_books, view, Bitmap, Command, GlyphTarget, Home, Paint, PaintContext, Rect, Resource,
+    SceneView,
 };
 use crate::app::{
     home_thumbnail::Thumbnail,
@@ -9,6 +10,8 @@ use core::{
     ffi::{c_char, c_void},
     ptr::{self, NonNull},
 };
+
+mod sleep;
 
 type Draw = unsafe extern "C" fn(*mut c_void, *const GlyphTarget, *const Command, Rect);
 #[repr(C)]
@@ -20,8 +23,18 @@ struct Leaf {
 }
 
 extern "C" {
-    fn xp_native_home_band_prepare(scene: *const SceneView, resources: *const Paint)
-        -> *mut c_void;
+    fn xp_native_home_band_prepare(
+        scene: *const SceneView,
+        resources: *const Paint,
+        owner: *const c_void,
+        unused: *mut Command,
+    ) -> *mut c_void;
+    fn xp_native_home_band_forget(owner: *const c_void);
+    fn xp_native_home_band_replay(
+        replay: *mut c_void,
+        scene: *const SceneView,
+        resources: *const Paint,
+    ) -> u8;
     fn xp_native_home_band_release(owner: *mut c_void);
 }
 
@@ -42,29 +55,86 @@ impl Drop for Presentation {
 }
 
 /// The scene and its PaintContext are held by the render task through detach.
-pub(super) unsafe fn prepare(scene: &SceneView, original: &Paint) -> Option<Presentation> {
+fn bindings(source: *mut c_void) -> Option<StableOwner<Bindings>> {
     let bindings = unsafe {
         stable_owner::allocate(|out: *mut Bindings| {
-            ptr::addr_of_mut!((*out).source).write(original.context);
+            ptr::addr_of_mut!((*out).source).write(source);
             let covers = ptr::addr_of_mut!((*out).covers).cast::<Option<Thumbnail>>();
             for i in 0..3 {
                 covers.add(i).write(None);
             }
         })
     }?;
-    let bindings = StableOwner::from(bindings);
-    let resources = Paint {
+    Some(StableOwner::from(bindings))
+}
+
+fn resources(bindings: &StableOwner<Bindings>) -> Paint {
+    Paint {
         context: bindings.pointer().as_ptr().cast(),
         resource_valid: Some(valid),
         resource: Some(forward),
         text: None,
         clear: None,
-    };
-    let native = NonNull::new(unsafe { xp_native_home_band_prepare(scene, &resources) })?;
+    }
+}
+
+pub(super) fn forget(home: &Home) {
+    unsafe { xp_native_home_band_forget(ptr::from_ref(home).cast()) };
+}
+
+pub(super) unsafe fn prepare(
+    scene: &SceneView,
+    original: &Paint,
+    home: &Home,
+    unused: *mut Command,
+) -> Option<Presentation> {
+    let bindings = bindings(original.context)?;
+    let native = NonNull::new(unsafe {
+        xp_native_home_band_prepare(
+            scene,
+            &resources(&bindings),
+            ptr::from_ref(home).cast(),
+            unused,
+        )
+    })?;
     Some(Presentation {
         native,
         _bindings: bindings,
     })
+}
+
+/// The render lock holds the Home visit and its last command arena throughout this callback.
+#[no_mangle]
+unsafe extern "C" fn xp_app_home_band_replay(
+    owner: *const Home,
+    count: u16,
+    replay: *mut c_void,
+) -> u8 {
+    let home = unsafe { &*owner };
+    let frame = unsafe { &mut *home.render.get() };
+    if usize::from(count) >= frame.commands.len() {
+        return 0;
+    }
+    let scene = SceneView {
+        commands: frame.commands.as_ptr(),
+        text: ptr::null(),
+        interactions: ptr::null(),
+        generation: 1,
+        command_count: count,
+        text_len: 0,
+        interaction_count: 0,
+        refresh: 0,
+        reserved: 0,
+    };
+    let mut context = PaintContext {
+        state: &mut frame.paint,
+        identities: unsafe { &*home.identities.get() },
+        services: home.services,
+    };
+    let Some(bindings) = bindings(ptr::from_mut(&mut context).cast()) else {
+        return 0;
+    };
+    unsafe { xp_native_home_band_replay(replay, &scene, &resources(&bindings)) }
 }
 
 unsafe extern "C" fn forward(

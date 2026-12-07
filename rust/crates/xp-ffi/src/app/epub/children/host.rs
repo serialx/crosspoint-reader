@@ -160,6 +160,7 @@ pub unsafe extern "C" fn xp_epub_test_child_toolbar_render(raw: *mut c_void, sel
             &visit.physical,
             epub::state::Overlay::Contents,
             &content,
+            &mut |view, paint| crate::app::scene::paint(visit.parent.resources, view, paint) != 0,
         )
     }
     .unwrap_or(0)
@@ -264,19 +265,25 @@ pub unsafe extern "C" fn xp_epub_test_toolbar_render(
     let owner = unsafe { &*raw.cast::<Toolbar>() };
     u8::from(
         unsafe {
-            owner.render(services, physical, &content, &mut |index, row| {
-                if index == fail_row {
-                    return false;
-                }
-                row.toggle = index % 2 != 0;
-                row.checked = index % 3 == 0;
-                let label = [b'A' + (index % 26) as u8; 64];
-                let value = [b'a' + (index % 26) as u8; 32];
-                row.label
-                    .assign_parts(&[&b"    "[..(index % 5) as usize], &label])
-                    .is_ok()
-                    && row.value.assign(&value).is_ok()
-            })
+            owner.render(
+                services,
+                physical,
+                &content,
+                &mut |index, row| {
+                    if index == fail_row {
+                        return false;
+                    }
+                    row.toggle = index % 2 != 0;
+                    row.checked = index % 3 == 0;
+                    let label = [b'A' + (index % 26) as u8; 64];
+                    let value = [b'a' + (index % 26) as u8; 32];
+                    row.label
+                        .assign_parts(&[&b"    "[..(index % 5) as usize], &label])
+                        .is_ok()
+                        && row.value.assign(&value).is_ok()
+                },
+                &mut |view, bindings| crate::app::scene::paint(services, view, bindings) != 0,
+            )
         }
         .is_ok(),
     )

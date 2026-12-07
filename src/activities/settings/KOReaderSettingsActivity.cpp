@@ -223,6 +223,6 @@ void KOReaderSettingsActivity::render(RenderLock&& lock) {
     ModelLock modelLock(*this);
     discard = discardPopup;
   }
-  if (!discard && !uiSceneFailed() && optionPopup.processRender(renderer, mappedInput)) return;
+  if (!discard && !uiSceneFailed() && optionPopup.processOver(renderer, mappedInput, this)) return;
   SettingsUiActivity::render(std::move(lock));
 }

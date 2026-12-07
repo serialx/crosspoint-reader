@@ -6,7 +6,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "src/main.cpp").read_text()
 start = source.index("void mappedSnapshot(")
-body = source[start:source.index("\nconst XpAppRuntime& appRuntime()", start)]
+body = source[start:source.index("\n}", start) + 2]
 manager = (ROOT / "src/activities/ActivityManager.cpp").read_text()
 facts = manager.split(".facts = ", 1)[1].split(",\n      .with_result", 1)[0]
 ownership = (ROOT / 'src/activities/OwnedLegacyActivity.h').read_text()

@@ -171,6 +171,8 @@ impl Home {
     }
 
     pub fn exit(&self) {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        bands::forget(self);
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
     }
 
@@ -202,6 +204,8 @@ impl Home {
     /// Some records a render attempt, matching the native painted-visit counter.
     pub unsafe fn render(&self, widths: &mut view::Widths) -> Option<bool> {
         let snapshot = self.model.with(Model::begin_render)?;
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        bands::forget(self);
         let identities = unsafe { &*self.identities.get() };
         let frame = unsafe { &mut *self.render.get() };
         frame.paint.snapshot = snapshot;
@@ -214,7 +218,7 @@ impl Home {
             return Some(false);
         };
         if after == xp_ui::home::AfterPaint::LoadCovers {
-            self.load_covers(frame, identities);
+            self.load_covers(identities);
         }
         Some(true)
     }
@@ -380,7 +384,12 @@ impl Home {
         };
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         let band = if _redraw_cover {
-            let result = unsafe { bands::prepare(&scene, &resources) };
+            // Use two spare commands for the completed source and its popup descriptions.
+            let unused = frame
+                .commands
+                .get_mut(usize::from(command_count)..usize::from(command_count) + 2)
+                .map_or(core::ptr::null_mut(), |v| v.as_mut_ptr());
+            let result = unsafe { bands::prepare(&scene, &resources, self, unused) };
             if result.is_none() && snapshot.books != 0 {
                 // Rebuild the stock Snapshot/Restore scene, including Classic's optional cover decoration.
                 context.state.cover_rect = context.state.restore_rect;
@@ -429,39 +438,48 @@ impl Home {
     }
 
     #[inline(never)]
-    fn load_covers(&self, frame: &mut Frame, identities: &[Identity]) {
-        let snapshot = frame.paint.snapshot;
-        let height = if snapshot.grid {
-            if frame.paint.grid_height > 0 {
-                frame.paint.grid_height
+    fn load_covers(&self, identities: &[Identity]) {
+        // A progress popup can synchronously replay the committed Home scene.
+        // Release all borrows of that scene before invoking a book service.
+        let (grid, height, count) = {
+            let paint = unsafe { &(*self.render.get()).paint };
+            let height = if !paint.snapshot.grid {
+                view::thumbnail_height(paint.layout)
+            } else if paint.grid_height > 0 {
+                paint.grid_height
             } else {
                 400
-            }
-        } else {
-            view::thumbnail_height(frame.paint.layout)
+            };
+            (paint.snapshot.grid, height, paint.covers.len())
         };
-        let rendered = &mut frame.paint.cover_rendered;
-        let buffer = &mut frame.paint.buffer;
-        let stored = &mut frame.paint.buffer_stored;
-        home_books::load_covers(
-            self.services,
-            identities,
-            &mut frame.paint.covers,
-            height,
-            snapshot.grid,
-            || {
-                // Generation invalidates this backup before the next paint.
-                *buffer = None;
-                *stored = false;
-            },
-            || {
-                *rendered = false;
-                (self.request_update)();
-            },
-        );
+        let mut popup = None;
+        for (index, identity) in identities.iter().take(count).enumerate() {
+            let mut cover =
+                core::mem::take(&mut unsafe { &mut *self.render.get() }.paint.covers[index]);
+            home_books::load_cover(
+                self.services,
+                identity,
+                &mut cover,
+                height,
+                grid,
+                index,
+                identities.len(),
+                &mut popup,
+                || {
+                    let paint = unsafe { &mut (*self.render.get()).paint };
+                    paint.buffer = None;
+                    paint.buffer_stored = false;
+                },
+                || {
+                    unsafe { &mut (*self.render.get()).paint }.cover_rendered = false;
+                    (self.request_update)();
+                },
+            );
+            unsafe { &mut (*self.render.get()).paint }.covers[index] = cover;
+        }
         self.model.with(Model::loaded);
-        if snapshot.grid {
-            frame.paint.refresh_paths(self.services);
+        if grid {
+            unsafe { &mut (*self.render.get()).paint }.refresh_paths(self.services);
             (self.request_update)();
         }
     }
@@ -1345,17 +1363,20 @@ mod backup_lifetime_tests {
                 title: Text::default(),
                 author: Text::default(),
             }];
-            let mut frame = Frame {
-                commands: Vec::new(),
-                paint: PaintState {
-                    covers: vec![Text::copy(b"cover").unwrap()],
-                    buffer: Buffer::allocate(services, abi::MEMORY_DEFAULT, 14694),
-                    buffer_stored: true,
-                    cover_rendered: true,
-                    ..PaintState::default()
-                },
-            };
-            home.load_covers(&mut frame, &identities);
+            unsafe {
+                *home.render.get() = Frame {
+                    commands: Vec::new(),
+                    paint: PaintState {
+                        covers: vec![Text::copy(b"cover").unwrap()],
+                        buffer: Buffer::allocate(services, abi::MEMORY_DEFAULT, 14694),
+                        buffer_stored: true,
+                        cover_rendered: true,
+                        ..PaintState::default()
+                    },
+                };
+            }
+            home.load_covers(&identities);
+            let frame = unsafe { &*home.render.get() };
             let generated = mode >= 3;
             assert_eq!(GENERATED.load(Relaxed), generated);
             assert_eq!(RELEASED.load(Relaxed), generated);

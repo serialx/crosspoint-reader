@@ -22,6 +22,9 @@ struct SettingsUiRow {
 class SettingsUiActivity : public RustActivityAdapter {
  public:
   SettingsUiActivity(const char*, GfxRenderer&, MappedInputManager&, XpUiSettingsKind);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ~SettingsUiActivity() override { forgetListPresentation(); }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -70,6 +73,12 @@ class SettingsUiActivity : public RustActivityAdapter {
   int32_t renderingScroll = 0;
   int touchX = -1, touchY = -1;
   freeink::ui::GfxRendererTarget textTarget;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool describeSleepRow(void*, const XpUiCommand&, SleepListLeaf&);
+  void renderBandList(ListBandPresentation::Freeze freeze) {
+    RustActivityAdapter::renderBandList(freeze, nullptr, nullptr, &commands, &commandCapacity, describeSleepRow);
+  }
+#endif
   bool reserveCommands(uint16_t);
   const char* text(uint32_t) const;
   XpUiSettingsResources resources();

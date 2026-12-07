@@ -138,11 +138,40 @@ impl Percent {
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
         sample: impl FnOnce(&mut utility::Layout),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        page: Option<&super::super::EpubSession>,
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        Self::forget_source(&frame.layout);
         frame.layout = utility::Layout::default();
         sample(&mut frame.layout);
-        let result = unsafe { self.paint(services, log) };
+        let result = unsafe {
+            self.paint(
+                services,
+                log,
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test"),
+                    not(feature = "simple-band-compare")
+                ))]
+                page,
+            )
+        };
         if result.is_err() {
             self.model.with(|model| model.controls = None);
         }
@@ -154,9 +183,17 @@ impl Percent {
         &self,
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        page: Option<&super::super::EpubSession>,
     ) -> Result<u16, Error> {
         let (count, refresh) = unsafe { self.build_scene(services, log) }?;
-        let frame = unsafe { &*self.frame.get() };
+        let frame = unsafe { &mut *self.frame.get() };
         let mut labels = Labels {
             services,
             storage: &frame.labels,
@@ -179,7 +216,63 @@ impl Percent {
             resource_valid: Some(Labels::valid),
             resource: Some(Labels::paint),
         };
-        if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let scene = xp_ui::scene::Scene {
+            commands: &frame.commands[..count.into()],
+            text: &[],
+            interactions: &[],
+            refresh,
+            generation: 1,
+        };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let bands = page.and_then(|page| {
+            let mut args = crate::app::scene::DialogOperands {
+                layout: &raw mut frame.layout,
+                parent: core::ptr::from_ref(page).cast(),
+                owner: core::ptr::from_ref(self).cast(),
+                label: Self::label,
+            };
+            unsafe {
+                crate::app::scene::try_bands_with_owner(
+                    &scene,
+                    crate::app::scene::SimpleScreen::Percent,
+                    core::ptr::null(),
+                    0,
+                    &view,
+                    &paint,
+                    core::ptr::from_mut(&mut args).cast(),
+                )
+            }
+        });
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let buffered = bands.is_none();
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        )))]
+        let buffered = true;
+        if buffered && unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
             return Err(Error::Invalid);
         }
         self.publish(frame.controls);
@@ -236,4 +329,50 @@ unsafe fn report_overflow(log: unsafe extern "C" fn(u8, abi::Text, abi::Text), c
     let mut message = Fixed::<64>::new();
     let _ = write!(message, "Percent scene dropped {count} drawing commands");
     unsafe { log(1, abi::Text::from_terminated(b"RUI\0"), message.wire()) };
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test"),
+    not(feature = "simple-band-compare")
+))]
+impl Percent {
+    unsafe extern "C" fn label(
+        owner: *const c_void,
+        parent: *const c_void,
+        handle: u32,
+    ) -> *const u8 {
+        let page = unsafe { &*parent.cast::<super::super::EpubSession>() };
+        let owner = unsafe { &*owner.cast::<Percent>() };
+        if (utility::FOOTER..utility::FOOTER + 4).contains(&handle) {
+            return match handle - utility::FOOTER {
+                0 => unsafe { page.resources.translate(STR_BACK).data },
+                1 => unsafe { page.resources.translate(STR_SELECT).data },
+                2 => c"-".as_ptr().cast(),
+                _ => c"+".as_ptr().cast(),
+            };
+        }
+        let labels = Labels {
+            services: page.resources,
+            storage: unsafe { &(*owner.frame.get()).labels },
+        };
+        labels.text(handle).map_or(core::ptr::null(), |v| v.data)
+    }
+    fn forget_source(layout: &utility::Layout) {
+        crate::app::scene::forget_command_source((core::ptr::from_ref(layout).cast(), 1));
+    }
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test"),
+    not(feature = "simple-band-compare")
+))]
+impl Drop for Percent {
+    fn drop(&mut self) {
+        Self::forget_source(&self.frame.get_mut().layout);
+    }
 }

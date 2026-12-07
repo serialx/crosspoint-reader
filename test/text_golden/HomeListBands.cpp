@@ -129,6 +129,34 @@ struct Fixture {
             [](void* ctx, uint32_t, uint32_t g) -> uint8_t { return g == 1 && static_cast<Fixture*>(ctx)->valid; },
             resource};
   }
+  void compareInvertedList(const XpUiScene& scene) {
+    const auto source = bindings();
+    display.inverted = true;
+    assert(renderer.drawUiScene(scene, &source));
+    const auto logical = display.pixels;
+    resetClock();
+    display.pixels.fill(0x51);
+    {
+      ListBandPresentation frame(renderer, scene);
+      assert(frame.prepare(source, freeze, true) && frame.install());
+      auto& resident = *display.source;
+      for (unsigned repeat = 0; repeat < 2; ++repeat) {
+        for (int first = 480; first >= 0; first -= resident.rows) {
+          const int rows = std::min<int>(resident.rows, display.DISPLAY_HEIGHT - first);
+          assert(resident.paint(resident.ctx, resident.scratch, first, rows) == XP_DISPLAY_OK);
+          const size_t offset = first * display.DISPLAY_WIDTH_BYTES;
+          for (int i = 0; i < rows * display.DISPLAY_WIDTH_BYTES; ++i) {
+            assert(resident.scratch[i] == static_cast<uint8_t>(~logical[offset + i]));
+          }
+        }
+        assert(display.pixels == logical);
+      }
+    }
+    ListBandPresentation stale(renderer, scene);
+    assert(stale.prepare(source, freeze, true));
+    display.inverted = false;
+    assert(!stale.install() && !display.source);
+  }
   void compare(const XpUiScene& scene, bool faults) {
     const auto bindings = this->bindings();
     assert(renderer.drawUiScene(scene, &bindings));
@@ -371,6 +399,7 @@ void lists(Fixture& f) {
       XpUiScene scene{};
       assert(xp_ui_file_view(&file, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
       f.compare(scene, !books);
+      f.compareInvertedList(scene);
     }
   for (unsigned variant = 0; variant < 6; ++variant) {
     XpUiLibraryState state{};
@@ -390,6 +419,7 @@ void lists(Fixture& f) {
     XpUiScene scene{};
     assert(xp_ui_library_view(&state, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
     f.compare(scene, !facts.books);
+    f.compareInvertedList(scene);
   }
 }
 }  // namespace

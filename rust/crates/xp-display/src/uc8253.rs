@@ -555,6 +555,31 @@ impl Uc8253 {
         self.set(STATE_ABSOLUTE, false);
         self.set(STATE_DIRECT_PASS, false);
     }
+
+    fn resident_gray_plane(
+        &self,
+        bus: &mut impl Bus,
+        command: u8,
+        frame: &mut Frame<'_>,
+    ) -> Result<(), u32> {
+        if !frame.resident {
+            return Err(UNSUPPORTED);
+        }
+        let direct = self.has(STATE_DIRECT_PASS);
+        if direct {
+            if self.width != 792
+                || self.height != 528
+                || frame.source().map(|s| s.rows()) != Some(80)
+            {
+                return Err(UNSUPPORTED);
+            }
+            // A full-height direct plane uses the same gate window as one full-height strip.
+            self.full_window(bus);
+        }
+        self.frame_plane(bus, command, frame)?;
+        bus.cmd(if direct { 0x92 } else { 0x11 });
+        Ok(())
+    }
     fn cleanup(&mut self, bus: &mut impl Bus, bw: Option<&mut Frame<'_>>) -> Result<(), u32> {
         if self.has(STATE_DIRECT_PASS) || self.has(STATE_DIRECT_ON_PANEL) {
             self.set(STATE_ABSOLUTE, false);
@@ -681,11 +706,7 @@ impl Uc8253 {
             OP_GRAY_PRECONDITION => self.precondition(bus, r.x, r.y, r.width, r.height),
             OP_GRAY_LSB => {
                 if frame.is_streamed() {
-                    if !frame.resident || self.has(STATE_DIRECT_PASS) {
-                        return Err(UNSUPPORTED);
-                    }
-                    self.frame_plane(bus, 0x10, &mut frame)?;
-                    bus.cmd(0x11);
+                    self.resident_gray_plane(bus, 0x10, &mut frame)?;
                     self.set(STATE_LSB_VALID, true);
                 } else if self.has(STATE_DIRECT_PASS) {
                     self.strip(bus, r.data, false, 0, self.height)?;
@@ -699,11 +720,7 @@ impl Uc8253 {
             }
             OP_GRAY_MSB => {
                 if frame.is_streamed() && self.has(STATE_LSB_VALID) {
-                    if !frame.resident || self.has(STATE_DIRECT_PASS) {
-                        return Err(UNSUPPORTED);
-                    }
-                    self.frame_plane(bus, 0x13, &mut frame)?;
-                    bus.cmd(0x11);
+                    self.resident_gray_plane(bus, 0x13, &mut frame)?;
                 } else if let Some(data) = r.data.filter(|_| self.has(STATE_LSB_VALID)) {
                     if self.has(STATE_DIRECT_PASS) {
                         self.strip(bus, Some(data), true, 0, self.height)?;

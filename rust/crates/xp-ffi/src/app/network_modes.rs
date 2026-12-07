@@ -27,6 +27,18 @@ extern "C" {
     static XP_NETWORK_MODES_PHYSICAL: Physical;
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+struct NetworkCommandTail {
+    spare: *mut Command,
+    count: usize,
+    object: *mut c_void,
+}
+
 pub(super) type Modes = modes_owner::Modes<NativeHost>;
 #[repr(C)]
 pub(super) struct NativeHost {
@@ -115,7 +127,7 @@ unsafe impl Host for NativeHost {
     }
     type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint<'a>(&self, scene: &'a Scene<'_>) -> Option<Self::Painted<'a>> {
+    fn paint<'a>(&self, scene: &'a Scene<'_>, _spare: &mut [Command]) -> Option<Self::Painted<'a>> {
         unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
             unsafe { &*context.cast::<NativeHost>() }
                 .valid(handle, generation)
@@ -137,14 +149,37 @@ unsafe impl Host for NativeHost {
             resource_valid: Some(valid),
             resource: Some(paint),
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let mut storage = NetworkCommandTail {
+            spare: _spare.as_mut_ptr(),
+            count: _spare.len(),
+            object: self.object.as_ptr(),
+        };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let owner = core::ptr::from_mut(&mut storage).cast();
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        )))]
+        let owner = core::ptr::null_mut();
         unsafe {
-            super::scene::present(
+            super::scene::present_with_owner(
                 self.app.resources,
                 super::scene::SimpleScreen::NetworkModes,
                 core::ptr::null(),
                 scene,
                 &resources,
                 scene.refresh,
+                owner,
             )
         }
     }
@@ -211,7 +246,14 @@ pub(super) fn enter(target: NonNull<Modes>) {
 }
 #[inline(never)]
 pub(super) fn exit(target: NonNull<Modes>) {
-    unsafe { target.as_ref() }.exit();
+    let modes = unsafe { target.as_ref() };
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    super::scene::forget_command_source(modes.command_range());
+    modes.exit();
 }
 #[inline(never)]
 pub(super) fn input(target: NonNull<Modes>, input: xp_ui::model::Input) {
@@ -219,7 +261,14 @@ pub(super) fn input(target: NonNull<Modes>, input: xp_ui::model::Input) {
 }
 #[inline(never)]
 pub(super) fn render(target: NonNull<Modes>) -> bool {
-    unsafe { target.as_ref() }.render()
+    let modes = unsafe { target.as_ref() };
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    super::scene::forget_command_source(modes.command_range());
+    modes.render()
 }
 
 #[cfg(test)]

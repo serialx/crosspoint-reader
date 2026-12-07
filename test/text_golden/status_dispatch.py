@@ -125,7 +125,7 @@ mod committed {
         assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
     }
 }
-'''.replace('METHOD', method('sample', render))
+'''.replace('METHOD', method('sample', render[render.index('impl Context for RenderContext'):]))
 with tempfile.TemporaryDirectory(prefix='status-shipping-') as directory:
     root = Path(directory)
     source = root / 'dispatch.rs'

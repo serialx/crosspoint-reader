@@ -12,8 +12,8 @@ use super::{
 };
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-struct BandStatus {
-    facts: xp_ui::reader::status::Facts,
+pub(super) struct BandStatus {
+    pub(super) facts: xp_ui::reader::status::Facts,
     paint: Option<super::status_paint::prepared::Prepared>,
     operands: StatusOperands,
     publication: (Option<i32>, bool, u8),
@@ -23,10 +23,70 @@ struct StatusOperands {
     value: Option<super::abi::XpEpubStatus>,
     title: xp_ui::network::wifi_resources::SmallZ,
 }
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl BandStatus {
+    #[inline(never)]
+    fn sample(owner: &EpubSession, access: &ResourceAccess<'_>) -> Option<alloc::boxed::Box<Self>> {
+        let mut status = unsafe {
+            crate::app::stable_owner::allocate(|p: *mut BandStatus| {
+                p.write(BandStatus {
+                    facts: Default::default(),
+                    paint: None,
+                    publication: (None, false, 0),
+                    operands: StatusOperands {
+                        value: None,
+                        title: xp_ui::network::wifi_resources::SmallZ::new(),
+                    },
+                })
+            })
+        }?;
+        let BandStatus {
+            facts,
+            publication,
+            operands,
+            ..
+        } = &mut *status;
+        let mut copied = true;
+        let ready = owner.sample_status(
+            access,
+            true,
+            |f, p, shown, note| {
+                *facts = *f;
+                *publication = (p, shown, note);
+            },
+            &mut |_, v| {
+                let bytes = unsafe { v.title.bytes() }.unwrap_or_default();
+                copied = operands
+                    .title
+                    .try_reserve(bytes.len())
+                    .and_then(|_| operands.title.write_joined(&[bytes]))
+                    .is_ok();
+                operands.value = Some(super::abi::XpEpubStatus {
+                    title: app_abi::Text::from_bytes(&[]),
+                    ..*v
+                });
+            },
+        );
+        (ready && copied).then_some(status)
+    }
+
+    pub(super) unsafe fn painter(
+        &self,
+        target: &mut crate::page_render::direct::Target,
+    ) -> Option<Option<super::status_paint::prepared::Prepared>> {
+        let Some(mut value) = self.operands.value else {
+            return Some(None);
+        };
+        value.title = app_abi::Text::from_bytes(self.operands.title.as_bytes());
+        super::status_paint::prepared::Prepared::new(&self.facts, &value, target).map(Some)
+    }
+}
 struct RenderContext<'a, 'b> {
     access: &'a ResourceAccess<'b>,
     page: View<'a>,
     dither_images: bool,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    receipt: core::cell::Cell<Option<super::render_resources::PageReceipt>>,
 }
 impl RenderContext<'_, '_> {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -76,47 +136,7 @@ impl Context for RenderContext<'_, '_> {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
     fn freeze_status(&self) -> Option<Self::BandStatus> {
-        let mut status = unsafe {
-            crate::app::stable_owner::allocate(|p: *mut BandStatus| {
-                p.write(BandStatus {
-                    facts: Default::default(),
-                    paint: None,
-                    publication: (None, false, 0),
-                    operands: StatusOperands {
-                        value: None,
-                        title: xp_ui::network::wifi_resources::SmallZ::new(),
-                    },
-                })
-            })
-        }?;
-        let BandStatus {
-            facts,
-            publication,
-            operands,
-            ..
-        } = &mut *status;
-        let mut copied = true;
-        let ready = self.access.owner.sample_status(
-            self.access,
-            true,
-            |f, p, shown, note| {
-                *facts = *f;
-                *publication = (p, shown, note);
-            },
-            &mut |_, v| {
-                let bytes = unsafe { v.title.bytes() }.unwrap_or_default();
-                copied = operands
-                    .title
-                    .try_reserve(bytes.len())
-                    .and_then(|_| operands.title.write_joined(&[bytes]))
-                    .is_ok();
-                operands.value = Some(super::abi::XpEpubStatus {
-                    title: app_abi::Text::from_bytes(&[]),
-                    ..*v
-                });
-            },
-        );
-        (ready && copied).then_some(status)
+        BandStatus::sample(self.access.owner, self.access)
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
@@ -125,7 +145,7 @@ impl Context for RenderContext<'_, '_> {
         status: &mut Self::BandStatus,
         target: &mut crate::page_render::direct::Target,
     ) -> bool {
-        if let Some(mut value) = status.operands.value.take() {
+        if let Some(mut value) = status.operands.value {
             let title = core::mem::replace(
                 &mut status.operands.title,
                 xp_ui::network::wifi_resources::SmallZ::new(),
@@ -160,6 +180,61 @@ impl Context for RenderContext<'_, '_> {
         if let Some(paint) = &status.paint {
             unsafe { paint.paint(&status.facts, &target.glyphs) };
         }
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn remember_status(
+        &self,
+        status: &Self::BandStatus,
+        orientation: u8,
+        font_generation: u32,
+        status_crc: u32,
+        images: Option<super::render_resources::ImageReceipt>,
+    ) {
+        use super::render_resources::{PageReceipt, StatusCounters, StatusReading};
+        let g = self.geometry();
+        let (Ok(left), Ok(top), Ok(status_top)) =
+            (g.left.try_into(), g.top.try_into(), g.status_top.try_into())
+        else {
+            return;
+        };
+        let counters = match status.operands.value {
+            Some(v) => {
+                let (Ok(page), Ok(pages), Ok(y_offset)) =
+                    (v.page.try_into(), v.pages.try_into(), v.y_offset.try_into())
+                else {
+                    return;
+                };
+                Some(StatusCounters {
+                    page,
+                    pages,
+                    y_offset,
+                    book_progress: v.book_progress,
+                    building: v.building != 0,
+                    bookmarked: v.bookmarked,
+                })
+            }
+            None => None,
+        };
+        self.receipt.set(Some(PageReceipt {
+            messages: [core::ptr::null(); 2],
+            progress: [u8::MAX; 2],
+            images,
+            counters,
+            sample: StatusReading {
+                clock: status.facts.clock,
+                charging: status.facts.charging,
+                battery: status.facts.battery_percent,
+                clock_valid: status.facts.clock_valid,
+            },
+            source_crc: xp_core::crc32(self.page.arena()),
+            status_crc,
+            font_generation,
+            orientation,
+            font: g.font,
+            left,
+            top,
+            status_top,
+        }));
     }
     fn images_need_decode(&self) -> bool {
         self.page.info(self.access.owner.leaves).images_need_decode != 0
@@ -274,6 +349,123 @@ pub(super) fn log_page_status(leaves: &super::abi::XpEpubLeaves, status: u32) {
     }
 }
 impl EpubSession {
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    #[inline(never)]
+    pub(super) unsafe fn freeze_page(
+        &self,
+        access: &ResourceAccess<'_>,
+    ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
+        let receipt = self.page_resources(access).receipt()?;
+        let index = self.model(|state| state.current.page);
+        let page = self.load_page(self.section(access)?, index)?;
+        self.freeze_loaded_page(access, &page, receipt)
+    }
+
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) unsafe fn freeze_loaded_page(
+        &self,
+        access: &ResourceAccess<'_>,
+        page: &Page,
+        receipt: super::render_resources::PageReceipt,
+    ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
+        let view = page.borrow();
+        if view.has_images() != receipt.images.is_some() || self.has_clippings() {
+            return None;
+        }
+        let _scan = super::render_resources::PageFontScan::builtin(
+            self.leaves,
+            self.resources,
+            Some((
+                view.arena(),
+                receipt.font,
+                receipt.left.into(),
+                receipt.top.into(),
+            )),
+        )?;
+        let sample = self.previous_status(access, receipt)?;
+        renderer::FrozenPage::prepare(self.resources, view.arena(), receipt, &sample)
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        target_os = "none",
+        not(feature = "app-test")
+    ))]
+    #[inline(never)]
+    pub(super) unsafe fn paint_buffered_toolbar_base(
+        &self,
+        access: &ResourceAccess<'_>,
+        page: &Page,
+        receipt: super::render_resources::PageReceipt,
+    ) -> Result<(), super::page_owner::LoadError> {
+        use super::page_owner::LoadError;
+        use crate::page_render::{direct, gray};
+        let mut target = gray::snapshot().ok_or(LoadError::Source)?;
+        if target.glyphs.orientation != receipt.orientation
+            || target.glyphs.plane != 0
+            || target.glyphs.strip != 0
+            || target.inverted != 0
+            || self.has_clippings()
+        {
+            return Err(LoadError::Source);
+        }
+        // All fallible screen operands are acquired while the previous canvas is intact.
+        let sample = self
+            .previous_status(access, receipt)
+            .ok_or(LoadError::Memory)?;
+        let status = sample.painter(&mut target).ok_or(LoadError::Memory)?;
+        let view = page.borrow();
+        let request = direct::Request {
+            font: receipt.font,
+            x: receipt.left.into(),
+            y: receipt.top.into(),
+            mode: 0,
+            plan: core::ptr::null_mut(),
+            bounds: core::ptr::null_mut(),
+            count: 0,
+            prepare: 0,
+            dither_images: u8::from(receipt.images.is_some_and(|image| image.dither)),
+        };
+        target
+            .glyphs
+            .buffer
+            .write_bytes(255, target.glyphs.buffer_len as usize);
+        if direct::paint(view.arena(), &target, &request, false) != 0 {
+            return Err(LoadError::Source);
+        }
+        if let Some(status) = status {
+            status.paint(&sample.facts, &target.glyphs);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn previous_status(
+        &self,
+        access: &ResourceAccess<'_>,
+        receipt: super::render_resources::PageReceipt,
+    ) -> Option<alloc::boxed::Box<BandStatus>> {
+        let mut sample = BandStatus::sample(self, access)?;
+        match (sample.operands.value.as_mut(), receipt.counters) {
+            (Some(value), Some(saved)) => {
+                value.page = saved.page.into();
+                value.pages = saved.pages.into();
+                value.book_progress = saved.book_progress;
+                value.y_offset = saved.y_offset.into();
+                value.building = u8::from(saved.building);
+                value.bookmarked = saved.bookmarked;
+            }
+            (_, None) => sample.operands.value = None,
+            (None, Some(_)) => return None,
+        }
+        sample.facts.clock = receipt.sample.clock;
+        sample.facts.clock_valid = receipt.sample.clock_valid;
+        sample.facts.battery_percent = receipt.sample.battery;
+        sample.facts.charging = receipt.sample.charging;
+        Some(sample)
+    }
+
     pub(super) fn render_contents(
         &self,
         access: &ResourceAccess<'_>,
@@ -295,6 +487,8 @@ impl EpubSession {
             access,
             page: view,
             dither_images,
+            #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+            receipt: core::cell::Cell::new(None),
         };
         let geometry = PageGeometry {
             font,
@@ -318,6 +512,16 @@ impl EpubSession {
             geometry,
             strip_enabled,
         );
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if committed {
+            if let Some(receipt) = context.receipt.get() {
+                self.page_resources(access).remember(receipt);
+                #[cfg(all(target_os = "none", not(feature = "app-test")))]
+                unsafe {
+                    xp_native_reader_source(self as *const Self as *mut core::ffi::c_void, 1);
+                }
+            }
+        }
         // The run's frame lease detaches all Page/source loans before Page release.
         drop(page);
         committed
@@ -445,4 +649,134 @@ unsafe extern "C" fn legacy_highlights(
     let call = unsafe { &*context.cast::<RenderCall<'_, '_>>() };
     assert_eq!(call.page.fixture_pointer(), page);
     call.highlights(call.page, font, left, top);
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none",
+    not(feature = "app-test")
+))]
+extern "C" {
+    pub(super) fn xp_native_reader_source(owner: *mut core::ffi::c_void, operation: u8) -> bool;
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+mod replay {
+    use super::{renderer::FrozenPage, BandStatus, EpubSession};
+    use crate::app::{
+        abi::Resources,
+        epub::{
+            abi::XpEpubLeaves,
+            render_resources::{PageFontScan, PageReceipt},
+            section_owner::CachedSection,
+        },
+    };
+
+    struct SavedPage {
+        section: CachedSection,
+        index: u32,
+        receipt: PageReceipt,
+        status: Box<BandStatus>,
+        leaves: &'static XpEpubLeaves,
+        resources: &'static Resources,
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_page_operands(owner: &EpubSession) -> *mut SavedPage {
+        let access = owner.borrowed_resources();
+        let capture = || {
+            let receipt = owner.page_resources(&access).receipt()?;
+            let (spine, index) = owner.model(|s| (s.current.spine, s.current.page));
+            let section =
+                CachedSection::open(owner.book(&access)?, spine, owner.resources, owner.leaves)?;
+            let status = owner.previous_status(&access, receipt)?;
+            let index = index.try_into().ok()?;
+            crate::app::stable_owner::allocate(|out: *mut SavedPage| {
+                out.write(SavedPage {
+                    section,
+                    index,
+                    receipt,
+                    status,
+                    leaves: owner.leaves,
+                    resources: owner.resources,
+                });
+            })
+        };
+        capture().map_or(core::ptr::null_mut(), Box::into_raw)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_page_reopen(saved: &SavedPage) -> *mut FrozenPage {
+        let prepare = || {
+            let page = saved.section.page(saved.index)?;
+            let bytes = page.borrow().arena();
+            let r = saved.receipt;
+            let _scan = PageFontScan::builtin(
+                saved.leaves,
+                saved.resources,
+                Some((bytes, r.font, r.left.into(), r.top.into())),
+            )?;
+            FrozenPage::prepare(saved.resources, bytes, r, &saved.status)
+        };
+        prepare().map_or(core::ptr::null_mut(), Box::into_raw)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_page_operands_release(saved: *mut SavedPage) {
+        drop(Box::from_raw(saved));
+    }
+
+    use super::alloc::boxed::Box;
+
+    use super::super::render_resources::ActionLabels;
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_page_actions(
+        owner: &EpubSession,
+        out: &mut ActionLabels,
+        publish: bool,
+    ) -> bool {
+        let access = owner.borrowed_resources();
+        let resources = owner.page_resources(&access);
+        let Some(mut receipt) = resources.receipt() else {
+            return false;
+        };
+        if publish {
+            receipt.messages = out.messages;
+            receipt.progress = out.progress;
+            resources.remember(receipt);
+        } else {
+            out.messages = receipt.messages;
+            out.progress = receipt.progress;
+        }
+        true
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_freeze_page(owner: &EpubSession) -> *mut FrozenPage {
+        let access = owner.borrowed_resources();
+        owner
+            .freeze_page(&access)
+            .map_or(core::ptr::null_mut(), Box::into_raw)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_frozen_rows(
+        page: &mut FrozenPage,
+        dst: *mut u8,
+        first: u16,
+        rows: u16,
+    ) -> bool {
+        page.paint(dst, first, rows)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_release_page(page: *mut FrozenPage) {
+        drop(Box::from_raw(page));
+    }
 }

@@ -162,6 +162,13 @@ class OptionPopup {
     return true;
   }
 
+  bool processOver(GfxRenderer& renderer, const MappedInputManager& input, [[maybe_unused]] const void* owner) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (display.getController() == HalDisplay::Controller::UC8253) return processListRender(renderer, input, owner);
+#endif
+    return processRender(renderer, input);
+  }
+
   bool processRender(GfxRenderer& renderer, const MappedInputManager& input) const {
     if (!active.load()) return false;
     const auto popupLabels = input.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
@@ -171,8 +178,37 @@ class OptionPopup {
     return true;
   }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool processListRender(GfxRenderer& renderer, const MappedInputManager& input, const void* list) const;
+  void paintFrozen(GfxRenderer& renderer, int selection) const;
+  int currentSelection() const { return selectedIndex.load(); }
+  void paintFrozenDialog(GfxRenderer& renderer, int selection) const { paintDialog<true>(renderer, selection); }
+  void publishGeometry() const {
+    interactions.publish();
+    uiReady = true;
+  }
+#endif
+
   void render(const GfxRenderer& renderer) const {
-    if (!active.load()) return;
+    if (active.load()) paintDialog<false>(renderer, 0);
+  }
+
+ private:
+  friend class SavedOptionDialog;
+  size_t optionCount() const { return ownedStrings.size(); }
+  const char* optionLabel(unsigned i) const { return ownedStrings[i].c_str(); }
+  const char* caption() const { return title.empty() ? nullptr : title.c_str(); }
+  const char* subject() const { return headline.empty() ? nullptr : headline.c_str(); }
+  const char* body() const { return message.empty() ? nullptr : message.c_str(); }
+
+  template <bool frozen>
+  void paintDialog(const GfxRenderer& renderer, int selection) const {
+    paintContent<frozen>(renderer, selection, *this, interactions, this);
+  }
+
+  template <bool frozen, class Content, size_t capacity>
+  static void paintContent(const GfxRenderer& renderer, int selection, const Content& content,
+                           freeink::ui::InteractionBuffer<capacity>& interactions, const OptionPopup* live) {
     namespace fui = freeink::ui;
 
     // Per-render target: a GfxRendererTarget is a renderer reference plus
@@ -193,25 +229,26 @@ class OptionPopup {
     // this table mid-rebuild — see publish() below and
     // InteractionBuffer::beginPublishCycle().
     interactions.beginPublishCycle();
-    fui::Frame<INTERACTION_CAPACITY> frame(target, device, noInput, interactions);
+    fui::Frame<capacity> frame(target, device, noInput, interactions);
 
     const auto& metrics = UITheme::getInstance().getMetrics();
-    const int totalOptions = static_cast<int>(ownedStrings.size());
+    const int totalOptions = static_cast<int>(content.optionCount());
     const uint8_t count = static_cast<uint8_t>(totalOptions > MAX_OPTIONS ? MAX_OPTIONS : totalOptions);
 
     fui::DialogOption options[MAX_OPTIONS];
     for (uint8_t i = 0; i < count; ++i) {
-      options[i].label = ownedStrings[i].c_str();
+      options[i].label = content.optionLabel(i);
       options[i].action = ACTION_OPTION;
       options[i].value = static_cast<int16_t>(i);
-      options[i].state = (i == selectedIndex.load()) ? fui::StateFocused : fui::StateNormal;
+      options[i].state =
+          (i == (frozen ? selection : live->selectedIndex.load())) ? fui::StateFocused : fui::StateNormal;
     }
 
     fui::OptionDialogProps props;
-    props.title = title.empty() ? nullptr : title.c_str();
-    props.headline = headline.empty() ? nullptr : headline.c_str();
-    if (!message.empty()) {
-      props.message = message.c_str();
+    props.title = content.caption();
+    props.headline = content.subject();
+    if (const auto* message = content.body()) {
+      props.message = message;
       props.messageText.font = fui::GfxRendererTarget::FONT_BODY;
       props.messageText.align = fui::TextAlign::Center;
       props.messageText.maxLines = 6;
@@ -267,10 +304,13 @@ class OptionPopup {
     fui::optionDialog(frame, dialogRect, props);
     // Atomically make this generation the one handleInput() reads, now that
     // every hit() call for this frame is done.
-    interactions.publish();
-    uiReady = true;
+    if constexpr (!frozen) {
+      interactions.publish();
+      live->uiReady = true;
+    }
   }
 
+ public:
   bool isActive() const { return active.load(); }
 
   // Close without firing the callback (the surface under the popup is going
@@ -310,3 +350,22 @@ class OptionPopup {
   mutable freeink::ui::InteractionBuffer<INTERACTION_CAPACITY> interactions;
   mutable std::atomic<bool> uiReady{false};
 };
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+class SavedOptionDialog {
+ public:
+  static std::unique_ptr<SavedOptionDialog> capture(const OptionPopup&);
+  void paint(GfxRenderer&, int selection, bool hints = true) const;
+
+ private:
+  friend class OptionPopup;
+  const char* caption() const { return texts[0]; }
+  const char* subject() const { return texts[1]; }
+  const char* body() const { return texts[2]; }
+  size_t optionCount() const { return count; }
+  const char* optionLabel(unsigned i) const { return texts[3 + i]; }
+  const char* texts[3 + OptionPopup::MAX_OPTIONS]{};
+  size_t count = 0;
+  std::unique_ptr<char[]> storage;
+};
+#endif

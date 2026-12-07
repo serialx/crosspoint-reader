@@ -103,7 +103,7 @@ inline XpAppRuntime appTestRuntime() {
       .battery_capacity_step = [](void) -> uint8_t { return {}; },
       .fading_fix = [](uint8_t enabled) -> void {},
       .memory_diagnostic = [](void) -> void {},
-      .console_service = [](void) -> void {},
+      .console_service = [](uint8_t) -> uint8_t { return 0; },
       .screenshot = [](void) -> void {},
       .touch_feedback = [](uint8_t long_press) -> void {},
       .frontlight_present = [](void) -> uint8_t { return {}; },

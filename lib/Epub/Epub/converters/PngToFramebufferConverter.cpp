@@ -104,8 +104,9 @@ bool PngToFramebufferConverter::getDimensionsStatic(const std::string& imagePath
   return validateAndStoreDimensions(static_cast<int32_t>(width), static_cast<int32_t>(height), out, "PNG");
 }
 
-bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath, GfxRenderer& renderer,
-                                                    const RenderConfig& config) {
+namespace {
+template <typename Decode>
+bool decode(const std::string& imagePath, GfxRenderer& renderer, const RenderConfig& config, Decode run) {
   LOG_DBG("PNG", "Decoding PNG: %s", imagePath.c_str());
   Context context{{}, {}, renderer, config, imagePath.c_str(), millis()};
   if (!Storage.openFileForRead("PNG", imagePath, context.input) || context.input.size() > UINT32_MAX) {
@@ -124,10 +125,27 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
                               config.useDithering,
                               config.preserveAlpha,
                               0};
-  const XpPngServices services{&context,  read, target, write, progress, static_cast<uint32_t>(context.input.size()),
-                               diagnostic};
-  if (!xp_png_render(&services, &options, config.hasPixelOutput())) {
-    return false;
-  }
-  return true;
+  XpPngServices services{&context,  read, target, write, progress, static_cast<uint32_t>(context.input.size()),
+                         diagnostic};
+  return run(services, options);
 }
+
+}  // namespace
+
+bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& path, GfxRenderer& renderer,
+                                                    const RenderConfig& config) {
+  return decode(path, renderer, config, [&](XpPngServices& io, const XpImageConfig& options) {
+    return xp_png_render(&io, &options, config.hasPixelOutput());
+  });
+}
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool PngToFramebufferConverter::decodeOverlay(const std::string& path, GfxRenderer& renderer,
+                                              const RenderConfig& config, void* owner, uint8_t* (*row)(void*, int32_t),
+                                              uint8_t* (*coverage)(void*, int32_t)) {
+  return decode(path, renderer, config, [&](XpPngServices& io, const XpImageConfig& options) {
+    io.target = nullptr;
+    return xp_png_overlay(&io, &options, owner, row, coverage);
+  });
+}
+#endif

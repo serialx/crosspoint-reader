@@ -709,6 +709,89 @@ impl GrayPlan {
     }
 }
 
+// A detached reader update can outlive its activity and the font cache's read lease.
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(crate) struct OwnedGlyphs {
+    layout: GrayPlan,
+    _bytes: Option<Buffer>,
+}
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl OwnedGlyphs {
+    pub(crate) unsafe fn prepare(
+        resources: &'static abi::Resources,
+        arena: &[u8],
+        font: i32,
+        left: i32,
+        top: i32,
+        owner: *const Owner,
+        images: usize,
+    ) -> Option<Self> {
+        let mut layout = GrayPlan::new(resources)?;
+        layout.index_mut().records = if images == 0 {
+            Records::Packed
+        } else {
+            Records::Mixed
+        };
+        prepare(&mut layout, arena, font, left, top);
+        if !layout.current(owner)
+            || layout
+                .positions()
+                .iter()
+                .filter(|p| p.glyph == NONE)
+                .count()
+                != images
+        {
+            return None;
+        }
+        let byte_count = |b: Bitmap| {
+            if matches!(b.kind, PaintKind::Fill | PaintKind::Shade) {
+                return 0;
+            }
+            (usize::from(b.width) * usize::from(b.height) * if b.two_bit { 2 } else { 1 })
+                .div_ceil(8)
+        };
+        let n = layout.index().descriptors;
+        let total = (0..n).try_fold(0usize, |a, i| a.checked_add(byte_count(*layout.bitmap(i))))?;
+        let bytes = if total == 0 {
+            None
+        } else {
+            let bytes = Buffer::allocate(resources, abi::MEMORY_DEFAULT, total)?;
+            let mut dst = bytes.as_ptr();
+            for i in 0..n {
+                let b = &mut *layout.bitmap(i);
+                let len = byte_count(*b);
+                if len != 0 {
+                    ptr::copy_nonoverlapping(b.bits, dst, len);
+                    b.bits = dst;
+                    dst = dst.add(len);
+                }
+            }
+            Some(bytes)
+        };
+        Some(Self {
+            layout,
+            _bytes: bytes,
+        })
+    }
+    pub(crate) unsafe fn paint_images(
+        &self,
+        target: &direct::Target,
+        count: usize,
+        image: impl FnMut(usize),
+    ) -> bool {
+        self.layout.replay_images(target, count, image)
+    }
+    pub(crate) fn bottom(&self) -> i32 {
+        self.layout.body_bottom()
+    }
+    pub(crate) unsafe fn paint(&self, target: &xp_core::glyph::GlyphTarget) {
+        let bytes = slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
+        let mut surface = Surface::from_validated(target, bytes);
+        self.layout
+            .replay_packed(target, &mut surface, self.layout.positions());
+    }
+}
+
 pub(crate) unsafe fn snapshot() -> Option<direct::Target> {
     let mut out = core::mem::MaybeUninit::uninit();
     if direct::xp_native_render_target(out.as_mut_ptr(), ptr::null_mut()) == 0 {

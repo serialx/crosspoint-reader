@@ -59,12 +59,17 @@ impl EpubSession {
         physical: &Physical,
         mode: Overlay,
         content: &Content<'_>,
+        paint: &mut super::toolbar_view::ToolbarPaint<'_>,
     ) -> Result<u16, Error> {
         self.check_resources(access);
         unsafe {
-            toolbar.render(self.resources, physical, content, &mut |index, row| {
-                self.fill_owned_toolbar_row(access, mode, index, row)
-            })
+            toolbar.render(
+                self.resources,
+                physical,
+                content,
+                &mut |index, row| self.fill_owned_toolbar_row(access, mode, index, row),
+                paint,
+            )
         }
     }
 }

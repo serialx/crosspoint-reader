@@ -60,6 +60,15 @@
       "activity": "Boot"
     },
     {
+      "source": "src/activities/boot_sleep/SleepOverlayPixels.cpp",
+      "status": "shared-implementation",
+      "groups": [
+        "sleep-7",
+        "sleep-8"
+      ],
+      "reason": "Paints transparent sleep artwork over the displayed page or cover."
+    },
+    {
       "source": "src/activities/boot_sleep/SleepActivity.cpp",
       "status": "captured",
       "groups": [

@@ -211,6 +211,10 @@ def inlined_definition_drop(caller, target):
             name = re.search(r"^[0-9a-f]+ <(.+)>:$", lines[0])[1]
             assert name not in sites
             sites[name] = {"instructions": lines[i:i + 7], "frame": funcs[name]["frame"]}
+    if "xp_app_init" in sites:
+        # The constructor may inline destruction on its error return. Check the same ready flag,
+        # callback-table slot and reset as every other destructor above.
+        expected.add("xp_app_init")
     assert set(sites) == expected, sites.keys()
     return {
         "kind": "inlined callback",

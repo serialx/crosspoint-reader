@@ -12,6 +12,13 @@ use xp_ui::{
     scene::{Arena, Command, Error, Kind, Rect, Refresh},
 };
 
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+const SOURCE_BACKED: i32 = -2;
+
 struct Number<'a> {
     services: &'a abi::Resources,
     text: abi::Text,
@@ -37,6 +44,20 @@ impl Footnote {
         unsafe {
             (*self.frame.get()).snapshot = Buffer::allocate(services, abi::MEMORY_DEFAULT, 4096)
         };
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) unsafe fn enter_from_page(&self, leaves: &XpEpubLeaves) -> bool {
+        use crate::app::epub::render_resources::physical::{Physical, Query};
+        if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::Inverted) != 0 {
+            return false;
+        }
+        (*self.frame.get()).snapshot_index = SOURCE_BACKED;
+        true
     }
 
     pub(super) fn input(&self, input: Input) -> super::input::Update {
@@ -65,7 +86,7 @@ impl Footnote {
     /// Caller holds the render lock. All Page and number loans end before return.
     pub(super) unsafe fn render(
         &self,
-        services: &abi::Resources,
+        services: &'static abi::Resources,
         leaves: &XpEpubLeaves,
         screen: Rect,
         font: i32,
@@ -100,11 +121,40 @@ impl Footnote {
 
     unsafe fn draw(
         &self,
-        services: &abi::Resources,
+        services: &'static abi::Resources,
         leaves: &XpEpubLeaves,
         screen: Rect,
         font: i32,
     ) -> Result<(), Error> {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if (*self.frame.get()).snapshot_index == SOURCE_BACKED {
+            let highlight = || {
+                if self.count == 0 {
+                    return Ok(Rect::default());
+                }
+                self.highlight::<false>(services, leaves, screen, font)?;
+                Ok((*self.frame.get()).snapshot_rect)
+            };
+            if super::lookup_bands::footnote(
+                services,
+                leaves,
+                self.page.borrow().arena(),
+                font,
+                self.margins,
+                highlight,
+                || self.hints(services, leaves),
+            )
+            .is_some()
+            {
+                return Ok(());
+            }
+            (*self.frame.get()).snapshot_index = -1;
+            self.enter(services);
+        }
         let frame = unsafe { &mut *self.frame.get() };
         if frame.snapshot_index >= 0
             && self.count != 0
@@ -114,7 +164,7 @@ impl Footnote {
                 snapshot.write(frame.snapshot_rect, 0, 4096);
             }
             // A failed differential snapshot follows native full-page repaint.
-            let differential = unsafe { self.highlight(services, leaves, screen, font) };
+            let differential = unsafe { self.highlight::<true>(services, leaves, screen, font) };
             if differential.is_err() {
                 self.model.with(|model| model.gate.reject());
             }
@@ -142,7 +192,7 @@ impl Footnote {
             .borrow()
             .paint(leaves, font, self.margins[0], self.margins[1]);
         if self.count != 0 {
-            unsafe { self.highlight(services, leaves, screen, font) }?;
+            unsafe { self.highlight::<true>(services, leaves, screen, font) }?;
         }
         unsafe {
             self.hints(services, leaves);
@@ -151,7 +201,7 @@ impl Footnote {
         Ok(())
     }
 
-    unsafe fn highlight(
+    unsafe fn highlight<const SAVE: bool>(
         &self,
         services: &abi::Resources,
         leaves: &XpEpubLeaves,
@@ -190,14 +240,17 @@ impl Footnote {
             return Err(Error::Invalid);
         };
         let scene = arena.finish(Refresh::None, 1)?;
-        let saved = rect.w > 0
+        let saved = SAVE
+            && rect.w > 0
             && rect.h > 0
             && frame
                 .snapshot
                 .as_mut()
                 .is_some_and(|snapshot| snapshot.read(rect, 0, 4096));
         frame.snapshot_rect = rect;
-        frame.snapshot_index = if saved { frame.rendering_selected } else { -1 };
+        if SAVE {
+            frame.snapshot_index = if saved { frame.rendering_selected } else { -1 };
+        }
         let mut number = Number {
             services,
             text: abi::Text::from_terminated(&number[..=terminated_bytes(number).len()]),

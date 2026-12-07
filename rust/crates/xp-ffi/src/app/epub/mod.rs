@@ -67,6 +67,13 @@ mod sync;
 #[cfg(feature = "app-test")]
 mod test_support;
 mod text;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none",
+    not(feature = "app-test")
+))]
+mod toolbar_bands;
 mod view_values;
 
 use super::{abi as app_abi, resources::Text};

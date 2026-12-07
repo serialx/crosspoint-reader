@@ -10,6 +10,7 @@ class ListBandPresentation;
 namespace QrUtils {
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 bool freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t size);
+bool freezeForReplay(ListBandPresentation&, GfxRenderer&, const uint8_t*, size_t, const XpUiCommand&, XpUiRect);
 inline bool freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const char* text) {
   return freeze(presentation, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text));
 }

@@ -167,6 +167,13 @@ pub(super) struct State {
     // Published with the panel mode; render never queries live input for layout.
     pub(super) panel_dense: bool,
     pub(super) page_stored: bool,
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        target_os = "none",
+        not(feature = "app-test")
+    ))]
+    pub(super) toolbar_retry: super::toolbar_bands::Pending,
     pub(super) refresh_pending: bool,
     pub(super) auto_option: u8,
     pub(super) last_percent: u8,

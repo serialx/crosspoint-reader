@@ -63,6 +63,7 @@ pub trait Services<A: Activity> {
     fn missing_pop(&self);
     fn stack_allocation_failed(&self);
     fn prepare_sleep(&self, target: A::Target);
+    fn freeze_sleep_background(&self, _incoming: A::Target) {}
 }
 
 struct Navigation<A> {
@@ -202,9 +203,9 @@ impl<A: Activity> Application<A> {
         });
     }
 
-    fn install(&self, activity: A, push: bool, services: &impl Services<A>) {
+    fn install(&self, activity: A, kind: TransitionKind, services: &impl Services<A>) {
         let guard = services.render_lock();
-        if push {
+        if kind == TransitionKind::Push {
             let reserved = self.navigation.borrow_mut().parents.try_reserve(1).is_ok();
             if !reserved {
                 services.stack_allocation_failed();
@@ -221,6 +222,9 @@ impl<A: Activity> Application<A> {
             }
             services.clear_header();
         } else {
+            if kind == TransitionKind::Sleep {
+                services.freeze_sleep_background(activity.target());
+            }
             self.exit_current(services);
             self.exit_parents(services);
         }
@@ -251,13 +255,13 @@ impl<A: Activity> Application<A> {
                 return false;
             }
             let transition = self.pending.replace(Transition::None);
+            let kind = transition.kind();
             match transition {
                 Transition::None => {}
                 Transition::Pop => self.pop(services),
-                Transition::Push(activity) => self.install(activity, true, services),
-                Transition::Replace(activity) | Transition::Sleep(activity) => {
-                    self.install(activity, false, services)
-                }
+                Transition::Push(activity)
+                | Transition::Replace(activity)
+                | Transition::Sleep(activity) => self.install(activity, kind, services),
             }
         }
     }

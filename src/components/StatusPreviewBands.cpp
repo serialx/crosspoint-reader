@@ -28,7 +28,7 @@ class StatusPreview final : public ListBandPresentation::StatusLayer {
     xp_ui_status_preview_commit(status, &facts, 0);
     return true;
   }
-  void commit() override {
+  void commit(HeaderSample*) override {
     uint16_t layoutPercent = 0;
     if (facts.show_battery) {
       facts.battery_percent = powerManager.getBatteryPercentage();

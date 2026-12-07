@@ -47,6 +47,7 @@ release = source[source.index("struct SimpleBands {"):source.rindex("#endif")]
 release = "namespace {\n" + release
 release = release.replace("QrUtils::freeze(frame, renderer,", "QrUtils::freeze(frame, *fixtureRenderer,")
 release = release.replace("makeUniqueNoThrow<SimpleBands>(renderer,", "makeUniqueNoThrow<SimpleBands>(*fixtureRenderer,")
+release = release.replace("getHeaderRect(renderer,", "getHeaderRect(*fixtureRenderer,")
 output.with_name("release_simple.inc").write_text(release)
 screen_header = (components / "ScreenHeaderBands.cpp").read_text()
 output.with_name("screen_header.inc").write_text(screen_header[screen_header.index("namespace {"):screen_header.rindex("#endif")])

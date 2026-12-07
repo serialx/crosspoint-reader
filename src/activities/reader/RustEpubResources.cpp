@@ -831,7 +831,9 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             const auto action = static_cast<EndOfBookOptions*>(handle)->handleMenuInput(*mapped, &path);
             result(context, static_cast<uint8_t>(action), text(path));
           },
-      .end_paint = [](void* handle) { static_cast<EndOfBookOptions*>(handle)->render(*target, *mapped); },
+      .end_paint = [](void* handle) -> uint8_t {
+        return static_cast<EndOfBookOptions*>(handle)->render(*target, *mapped);
+      },
 
 #ifdef XP_APP_TEST
       .recents_remove = [](XpAppText path) -> uint8_t { return RECENT_BOOKS.removeByPath(owned(path)); },

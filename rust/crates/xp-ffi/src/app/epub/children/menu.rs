@@ -13,6 +13,7 @@ pub(crate) struct Flags {
     pub(crate) sync: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Items {
     actions: [Action; 19],
     count: u8,

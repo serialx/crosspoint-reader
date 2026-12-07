@@ -53,12 +53,12 @@ impl PercentLabels {
         }
     }
 }
-struct Labels<'a> {
+pub(super) struct Labels<'a> {
     services: &'a abi::Resources,
     storage: &'a PercentLabels,
 }
 impl Labels<'_> {
-    fn text(&self, handle: u32) -> Option<abi::Text> {
+    pub(super) fn text(&self, handle: u32) -> Option<abi::Text> {
         Some(match handle {
             utility::TITLE => unsafe { self.services.translate(STR_GO_TO_PERCENT) },
             utility::CONFIRM => unsafe { self.services.translate(STR_CONFIRM) },
@@ -72,11 +72,15 @@ impl Labels<'_> {
             _ => return None,
         })
     }
-    unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
+    pub(super) unsafe extern "C" fn valid(
+        context: *mut c_void,
+        handle: u32,
+        generation: u32,
+    ) -> u8 {
         let this = unsafe { &*context.cast::<Self>() };
         u8::from(generation == 1 && (handle == utility::FOOTER || this.text(handle).is_some()))
     }
-    unsafe extern "C" fn paint(
+    pub(super) unsafe extern "C" fn paint(
         context: *mut c_void,
         _: *const GlyphTarget,
         command: *const Command,
@@ -138,11 +142,28 @@ impl Percent {
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
         sample: impl FnOnce(&mut utility::Layout),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
         frame.layout = utility::Layout::default();
         sample(&mut frame.layout);
-        let result = unsafe { self.paint(services, log) };
+        let result = unsafe {
+            self.paint(
+                services,
+                log,
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                reader,
+            )
+        };
         if result.is_err() {
             self.model.with(|model| model.controls = None);
         }
@@ -154,6 +175,12 @@ impl Percent {
         &self,
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
     ) -> Result<u16, Error> {
         let (count, refresh) = unsafe { self.build_scene(services, log) }?;
         let frame = unsafe { &*self.frame.get() };
@@ -179,6 +206,19 @@ impl Percent {
             resource_valid: Some(Labels::valid),
             resource: Some(Labels::paint),
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if unsafe {
+            super::menu_underlay::present(reader.0, reader.1, &labels, &view, || {
+                self.publish(frame.controls);
+                (services.refresh)(refresh as u8);
+            })
+        } {
+            return Ok(count);
+        }
         if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
             return Err(Error::Invalid);
         }

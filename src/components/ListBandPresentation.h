@@ -19,6 +19,7 @@ namespace freeink::ui {
 struct HeaderProps;
 struct Rect;
 }  // namespace freeink::ui
+struct HeaderSample;
 class ListBandPresentation {
  public:
   using Paint = void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
@@ -42,7 +43,7 @@ class ListBandPresentation {
   class StatusLayer {
    public:
     virtual ~StatusLayer() = default;
-    virtual void commit() = 0;
+    virtual void commit(HeaderSample* observed) = 0;
     virtual void paint(const XpGlyphTarget&) const = 0;
 
    private:
@@ -55,14 +56,14 @@ class ListBandPresentation {
   bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding);
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
-                    const freeink::Icon* actionIcon = nullptr);
+                    const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
   bool captureHeader(freeink::ui::HeaderProps& props, freeink::ui::Rect bounds, Paint paint, void* owner,
                      const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   void borrow(Paint paint, void* owner, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
-  bool install();
+  bool install(HeaderSample* observed = nullptr);
   bool chooseHeaderVariant(unsigned index, int left, int right);
   unsigned bands() const { return calls; }
 

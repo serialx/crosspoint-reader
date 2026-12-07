@@ -169,12 +169,12 @@ impl Clippings {
         if let Err(error) =
             unsafe { physical.sample_theme(services, &mut frame.list.theme, ThemeMode::List) }
         {
-            self.model.with(|model| model.painted(&frame.list, false));
+            self.model.with(|model| model.painted(None));
             return Err(error);
         }
         if frame.initial && count > 0 {
             if let Err(error) = unsafe { loading(services, frame.list.theme.screen) } {
-                self.model.with(|model| model.painted(&frame.list, false));
+                self.model.with(|model| model.painted(None));
                 return Err(error);
             }
         }
@@ -195,13 +195,14 @@ impl Clippings {
                 &mut rows,
                 count,
                 ROWS as u16,
+                true,
             )
         };
         self.model
-            .with(|model| model.painted(&frame.list, result.is_ok()));
-        if let Ok(prepared) = result {
-            unsafe { (services.refresh)(prepared.refresh as u8) };
+            .with(|model| model.painted(result.as_ref().ok().map(|paint| paint.frame)));
+        if let Ok(prepared) = &result {
+            unsafe { (services.refresh)(prepared.list.refresh as u8) };
         }
-        result.map(|prepared| prepared.command_count)
+        result.map(|prepared| prepared.list.command_count)
     }
 }

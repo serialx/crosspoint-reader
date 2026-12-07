@@ -242,6 +242,11 @@ impl EpubSession {
         update(unsafe { &mut *self.state.get() })
     }
 
+    fn set_child_intent(&self, intent: state::ChildIntent) {
+        // The outgoing visit can own heap storage. Drop it outside the model lock.
+        drop(self.model(|state| core::mem::replace(&mut state.child, intent)));
+    }
+
     fn lock_resources(&self) -> ResourceAccess<'_> {
         let token = NonNull::new(unsafe { (self.runtime.render_lock)() })
             .expect("reader resource lock failed");

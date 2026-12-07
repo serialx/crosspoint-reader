@@ -501,7 +501,7 @@ typedef struct XpEpubLeaves {
   void (*end_load)(void* end, XpAppText path);
   uint8_t (*end_menu_active)(void* end);
   void (*end_input)(void* end, void (*result)(void* context, uint8_t action, XpAppText selected_path), void* context);
-  void (*end_paint)(void* end);
+  uint8_t (*end_paint)(void* end);
   // Fixture-only fields/signatures (HOST-RETIRE); absent from firmware.
 #ifdef XP_APP_TEST
   uint8_t (*recents_remove)(XpAppText path);

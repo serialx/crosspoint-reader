@@ -566,7 +566,7 @@ pub struct XpEpubLeaves {
         result: unsafe extern "C" fn(*mut core::ffi::c_void, u8, XpAppText),
         context: *mut core::ffi::c_void,
     ),
-    pub end_paint: unsafe extern "C" fn(r#end: *mut core::ffi::c_void),
+    pub end_paint: unsafe extern "C" fn(r#end: *mut core::ffi::c_void) -> u8,
 
     #[cfg(feature = "app-test")]
     pub recents_remove: unsafe extern "C" fn(path: XpAppText) -> u8,

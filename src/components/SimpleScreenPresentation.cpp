@@ -283,6 +283,8 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
 #endif
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <xp_ui_reader_chrome.h>
+
 #include "ListBandPresentation.h"
 
 namespace {
@@ -314,8 +316,9 @@ struct SimpleBands {
 };
 }  // namespace
 
-void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* title, size_t length, const XpUiScene* scene,
+void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, size_t length, const XpUiScene* scene,
                                     const XpUiPaint* resources) {
+  const auto* title = static_cast<const char*>(value);
   if (display.getController() != HalDisplay::Controller::UC8253 || !scene->command_count ||
       scene->commands[0].kind != XP_UI_CLEAR)
     return nullptr;
@@ -351,6 +354,35 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* title, si
       owner->title = tr(STR_WIFI_NETWORKS);
       owner->trailing = title;
       break;
+    case XP_SIMPLE_READER_LIST: {
+      if (!value || length != sizeof(XpReaderListResources)) return nullptr;
+      const auto& args = *static_cast<const XpReaderListResources*>(value);
+      struct Bindings {
+        const XpReaderListResources& args;
+        const XpUiPaint& resources;
+      } bindings{args, *resources};
+      auto freeze = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+        const auto& [args, source] = *static_cast<const Bindings*>(ctx);
+        if (c.resource == XP_UI_READER_HEADER) {
+          auto header = c;
+          if (args.kind == XP_UI_READER_MENU || args.kind == XP_UI_READER_CHAPTERS) {
+            const auto r = UITheme::getInstance().getHeaderRect(renderer, true, false);
+            header.rect = {static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
+                           static_cast<int16_t>(r.height)};
+          }
+          return frame.screenHeader(header, clip, args.text(source.context, c.resource), nullptr, true, nullptr,
+                                    args.frozen);
+        }
+        if (c.kind == XP_UI_TEXT_HANDLE) return frame.text(c, clip, args.text(source.context, c.resource));
+        return source.resource &&
+               frame.stamp(ListBandPresentation::Ink::Both, source.resource, source.context, c, clip, true);
+      };
+      if (!owner->frame.collect(*resources) || !owner->frame.freezeResources(freeze, &bindings) ||
+          !owner->frame.install(args.observed))
+        return nullptr;
+      owner->name = args.frozen ? "Menu percent" : "Reader list";
+      return owner.release();
+    }
     case XP_SIMPLE_DIALOG:
       owner->name = "Dialog";
       break;

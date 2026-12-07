@@ -25,6 +25,7 @@ pub(super) enum SimpleScreen {
     Dialog,
     Wifi,
     Qr,
+    ReaderList,
 }
 
 pub(super) struct Painted<'a> {
@@ -73,7 +74,7 @@ impl Drop for Painted<'_> {
 ))]
 #[inline(always)]
 pub(super) unsafe fn try_bands<'a>(
-    _scene: &'a xp_ui::scene::Scene<'_>,
+    _scene: &xp_ui::scene::Scene<'a>,
     screen: SimpleScreen,
     value: *const u8,
     length: usize,

@@ -154,6 +154,12 @@ impl ChildTarget {
                 if let Some(handle) = unsafe { (*owner.popup.get()).handle } {
                     if unsafe { (parent.leaves.popup_active)(handle.as_ptr()) } != 0 {
                         unsafe {
+                            #[cfg(all(
+                                feature = "display-uc8253",
+                                target_os = "none",
+                                not(feature = "simple-band-compare")
+                            ))]
+                            super::menu_underlay::obscured(parent);
                             (parent.leaves.popup_process_render)(handle.as_ptr());
                         }
                         return true;
@@ -169,6 +175,12 @@ impl ChildTarget {
                             bluetooth: settings.ble_enabled != 0,
                             frontlight: parent.runtime.frontlight_state() != 0,
                         },
+                        #[cfg(all(
+                            feature = "display-uc8253",
+                            target_os = "none",
+                            not(feature = "simple-band-compare")
+                        ))]
+                        parent,
                     )
                 }
                 .is_ok()
@@ -184,11 +196,19 @@ impl ChildTarget {
                 owner.as_ref().render_bookmarks(parent, &access, physical)
             },
             Self::Percent(owner) => unsafe {
-                owner
-                    .as_ref()
-                    .render(parent.resources, parent.leaves.log, |layout| {
+                owner.as_ref().render(
+                    parent.resources,
+                    parent.leaves.log,
+                    |layout| {
                         (physical.utility_layout)(layout);
-                    })
+                    },
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "simple-band-compare")
+                    ))]
+                    (parent, physical),
+                )
             }
             .is_ok(),
             Self::Footnote(owner) => unsafe { owner.as_ref().activity_render(parent) },

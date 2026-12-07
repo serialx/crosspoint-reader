@@ -764,6 +764,16 @@ for name, row in spec["routes"].items():
         assert any("jr\t" in line for line in edge["instructions"])
         proof["folded_render"].setdefault(name, []).append(edge)
         steps[-1] = owner
+    menu = "<xp_ffi::app::epub::EpubSession>::open_reader_menu"
+    progress = "xp_ffi::app::epub::children::launch::menu_progress"
+    if menu in steps and progress in by_name:
+        i = steps.index(menu)
+        if steps[i + 1:i + 2] in (["<xp_ffi::app::resources::Text>::assign_parts"], ["core::fmt::write"]):
+            target = steps[i + 1]
+            if not any(c["name"] == target for c in by_name[menu]["calls"]):
+                proof["folded_render"].setdefault(name, []).extend(
+                    (instruction_edge(menu, progress), instruction_edge(progress, target)))
+                steps.insert(i + 1, progress)
     clipping_log = "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log"
     if clipping_log in steps:
         i = steps.index(clipping_log)

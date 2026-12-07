@@ -36,7 +36,7 @@ impl EpubSession {
     }
 
     pub(super) fn push_child(&self, child: NonNull<c_void>, intent: ChildIntent) {
-        self.model(|state| state.child = intent);
+        self.set_child_intent(intent);
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.navigation_hooks {
             unsafe { (hooks.push)(hooks.context, child.as_ptr()) };

@@ -420,7 +420,7 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   return 0;
 }
 
-bool ListBandPresentation::install() {
+bool ListBandPresentation::install(HeaderSample* observed) {
   if (!complete || fontTableGeneration.load(std::memory_order_acquire) != fontGeneration) return false;
   source = {sizeof(source), this, scratch.get(), bandBytes, bandRows, width, feed};
   installed = display.setResidentTextSource(&source);
@@ -430,7 +430,7 @@ bool ListBandPresentation::install() {
     installed = false;
     return false;
   }
-  for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit();
+  for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit(observed);
   return true;
 }
 void ListBandPresentation::borrow(Paint paint, void* owner, Release release) {

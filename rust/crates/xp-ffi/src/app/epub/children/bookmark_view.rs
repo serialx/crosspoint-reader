@@ -12,7 +12,7 @@ use xp_core::i18n::ids::{
 use xp_ui::{
     reader_chrome::{
         list,
-        runtime::{PreparedList, RowSlot, ThemeMode},
+        runtime::{RowSlot, ThemeMode},
     },
     scene::{Command, Error, Kind, Rect},
 };
@@ -171,10 +171,11 @@ impl Bookmarks {
         details: &Details,
         records: &[Record<N>],
         toc: &mut dyn Toc,
-    ) -> Result<PreparedList, Error> {
+        allow_bands: bool,
+    ) -> Result<drawing::Presentation<'_>, Error> {
         let frame = unsafe { &mut *self.frame.get() };
         let Ok(count) = u16::try_from(records.len()) else {
-            self.model.with(|model| model.painted(&frame.list, false));
+            self.model.with(|model| model.painted(None));
             return Err(Error::Invalid);
         };
         let snapshot = self.model.with(|model| model.state);
@@ -196,10 +197,11 @@ impl Bookmarks {
                 &mut rows,
                 count,
                 ROWS as u16,
+                allow_bands,
             )
         });
         self.model
-            .with(|model| model.painted(&frame.list, result.is_ok()));
+            .with(|model| model.painted(result.as_ref().ok().map(|paint| paint.frame)));
         result
     }
     #[cfg(any(test, feature = "app-test"))]
@@ -211,8 +213,8 @@ impl Bookmarks {
         records: &[Record<N>],
         toc: &mut dyn Toc,
     ) -> Result<u16, Error> {
-        let prepared = unsafe { self.paint(services, physical, details, records, toc) }?;
-        unsafe { (services.refresh)(prepared.refresh as u8) };
-        Ok(prepared.command_count)
+        let prepared = unsafe { self.paint(services, physical, details, records, toc, true) }?;
+        unsafe { (services.refresh)(prepared.list.refresh as u8) };
+        Ok(prepared.list.command_count)
     }
 }

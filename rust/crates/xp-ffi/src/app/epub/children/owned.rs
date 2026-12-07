@@ -150,6 +150,7 @@ pub(crate) struct Menu {
     pub(super) popup: UnsafeCell<MenuPopup>,
 }
 impl Menu {
+    #[inline(never)]
     pub(super) fn try_new(
         runtime: &'static abi::Runtime,
         items: Items,

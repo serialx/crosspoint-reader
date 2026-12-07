@@ -41,7 +41,8 @@ class EndOfBookOptions {
   Action handleMenuInput(const MappedInputManager& input, std::string* openPath);
 
   // Draws the full end screen (plain title, or the suggestion menu) onto a cleared buffer.
-  void render(GfxRenderer& renderer, const MappedInputManager& input);
+  // True when the caller must skip its buffered refresh.
+  bool render(GfxRenderer& renderer, const MappedInputManager& input);
 
  private:
   GfxRenderer& renderer;
@@ -66,5 +67,9 @@ class EndOfBookOptions {
   const MappedInputManager* renderingInput = nullptr;
   const char* text(uint32_t handle) const;
   XpUiReaderRows resources();
+  void publish(bool valid, const XpUiReaderHitLayout& hits);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool presentBands(XpUiScene scene, XpUiPaint paint, const XpUiReaderHitLayout& hits);
+#endif
   std::string fullPath(size_t index) const;
 };

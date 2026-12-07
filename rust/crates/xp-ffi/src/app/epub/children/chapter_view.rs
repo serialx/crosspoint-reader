@@ -136,7 +136,7 @@ impl Chapters {
         let frame = unsafe { &mut *self.frame.get() };
         let total = book.count();
         let Some(count) = u16::try_from(total.unwrap_or(0)).ok() else {
-            self.model.with(|model| model.painted(&frame.list, false));
+            self.model.with(|model| model.painted(None));
             return Err(Error::Invalid);
         };
         let snapshot = self.model.with(|model| model.state);
@@ -161,14 +161,15 @@ impl Chapters {
                 &mut rows,
                 count,
                 ROWS as u16,
+                true,
             )
         });
         self.model
-            .with(|model| model.painted(&frame.list, result.is_ok()));
-        if let Ok(prepared) = result {
-            unsafe { (services.refresh)(prepared.refresh as u8) };
+            .with(|model| model.painted(result.as_ref().ok().map(|paint| paint.frame)));
+        if let Ok(prepared) = &result {
+            unsafe { (services.refresh)(prepared.list.refresh as u8) };
         }
-        result.map(|prepared| prepared.command_count)
+        result.map(|prepared| prepared.list.command_count)
     }
 }
 

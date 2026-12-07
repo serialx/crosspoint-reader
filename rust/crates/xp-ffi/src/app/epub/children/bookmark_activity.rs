@@ -120,6 +120,8 @@ impl Bookmarks {
         access: &ResourceAccess<'_>,
         physical: &Physical,
     ) -> bool {
+        let popup = unsafe { (*self.popup.get()).handle }
+            .filter(|handle| unsafe { (parent.leaves.popup_active)(handle.as_ptr()) != 0 });
         let painted = parent.with_bookmarks(access, |rows| unsafe {
             self.paint(
                 parent.resources,
@@ -130,6 +132,7 @@ impl Bookmarks {
                 },
                 rows,
                 &mut GuardedToc(access),
+                popup.is_none(),
             )
         });
         let Ok(prepared) = painted else {
@@ -138,13 +141,11 @@ impl Bookmarks {
             }
             return false;
         };
-        if let Some(handle) = unsafe { (*self.popup.get()).handle } {
-            if unsafe { (parent.leaves.popup_active)(handle.as_ptr()) } != 0 {
-                unsafe { (parent.leaves.popup_process_render)(handle.as_ptr()) };
-                return true;
-            }
+        if let Some(handle) = popup {
+            unsafe { (parent.leaves.popup_process_render)(handle.as_ptr()) };
+        } else {
+            unsafe { (parent.resources.refresh)(prepared.list.refresh as u8) };
         }
-        unsafe { (parent.resources.refresh)(prepared.refresh as u8) };
         true
     }
 }

@@ -21,13 +21,13 @@ pub(super) struct Toggles {
     pub(super) bluetooth: bool,
     pub(super) frontlight: bool,
 }
-struct MenuRows<'a> {
-    services: &'a abi::Resources,
-    items: &'a Items,
-    title: &'a Text,
-    progress: &'a Text,
-    state: menu::State,
-    toggles: Toggles,
+pub(super) struct MenuRows<'a> {
+    pub(super) services: &'a abi::Resources,
+    pub(super) items: &'a Items,
+    pub(super) title: &'a Text,
+    pub(super) progress: &'a Text,
+    pub(super) state: menu::State,
+    pub(super) toggles: Toggles,
 }
 impl Rows for MenuRows<'_> {
     fn text(&self, handle: u32) -> Option<abi::Text> {
@@ -122,6 +122,12 @@ impl Menu {
         services: &'static abi::Resources,
         physical: &Physical,
         toggles: Toggles,
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        parent: &super::super::EpubSession,
     ) -> Result<u16, Error> {
         let (snapshot, menu) = self.model.with(|model| (model.list.state, model.menu));
         let frame = unsafe { &mut *self.frame.get() };
@@ -145,13 +151,23 @@ impl Menu {
                 &mut rows,
                 self.items.actions().len() as u16,
                 19,
+                true,
             )
         });
-        self.model
-            .with(|model| model.list.painted(&frame.list, result.is_ok()));
-        if let Ok(prepared) = result {
-            unsafe { (services.refresh)(prepared.refresh as u8) };
+        self.model.with(|model| {
+            model
+                .list
+                .painted(result.as_ref().ok().map(|paint| paint.frame))
+        });
+        if let Ok(prepared) = &result {
+            unsafe { (services.refresh)(prepared.list.refresh as u8) };
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            super::menu_underlay::completed(parent, self, prepared, menu, toggles);
         }
-        result.map(|prepared| prepared.command_count)
+        result.map(|prepared| prepared.list.command_count)
     }
 }

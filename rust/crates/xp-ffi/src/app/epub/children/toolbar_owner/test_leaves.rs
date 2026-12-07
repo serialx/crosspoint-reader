@@ -98,7 +98,7 @@ unused_leaves! {
     end_load(_a0: *mut core::ffi::c_void, _a1: XpAppText) ;
     end_menu_active(_a0: *mut core::ffi::c_void) -> u8;
     end_input(_a0: *mut core::ffi::c_void, _a1: unsafe extern "C" fn(*mut core::ffi::c_void, u8, XpAppText), _a2: *mut core::ffi::c_void) ;
-    end_paint(_a0: *mut core::ffi::c_void) ;
+    end_paint(_a0: *mut core::ffi::c_void) -> u8;
     recents_remove(_a0: XpAppText) -> u8;
     recents_add(_a0: *const app_abi::Book) ;
     recents_update_path(_a0: XpAppText, _a1: XpAppText, _a2: XpAppText, _a3: XpAppText) ;

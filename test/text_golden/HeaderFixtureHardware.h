@@ -62,6 +62,9 @@ struct UITheme {
     return theme;
   }
   static inline const ThemeMetrics* metrics = &BaseMetrics::values;
+  Rect getHeaderRect(const GfxRenderer& renderer, bool, bool) const {
+    return Rect{0, metrics->topPadding, renderer.getScreenWidth(), metrics->headerHeight};
+  }
   const ThemeMetrics& getMetrics() const { return *metrics; }
 };
 static fui::ThemeTokens& fixtureHeaderTokens() {

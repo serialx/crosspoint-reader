@@ -26,17 +26,55 @@ pub(super) trait Rows: list::Resources {
         false
     }
 }
-struct Drawing<'a> {
-    rows: &'a mut dyn Rows,
-    services: &'a abi::Resources,
-    physical: &'a Physical,
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct HeaderSample {
+    pub percentage: u16,
+    pub charging: u8,
+    pub clock: [u8; 10],
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+pub(super) struct BandResources {
+    pub text: unsafe extern "C" fn(*mut c_void, u32) -> *const u8,
+    pub frozen: *const HeaderSample,
+    pub observed: *mut HeaderSample,
+    pub kind: list::Screen,
+}
+pub(super) struct Drawing<'a> {
+    pub(super) rows: &'a mut dyn Rows,
+    pub(super) services: &'a abi::Resources,
+    pub(super) physical: &'a Physical,
 }
 impl Drawing<'_> {
-    unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    pub(super) unsafe extern "C" fn label(context: *mut c_void, handle: u32) -> *const u8 {
+        let this = unsafe { &*context.cast::<Self>() };
+        this.rows.text(handle).map_or(core::ptr::null(), |t| t.data)
+    }
+    pub(super) unsafe extern "C" fn valid(
+        context: *mut c_void,
+        handle: u32,
+        generation: u32,
+    ) -> u8 {
         let this = unsafe { &*context.cast::<Self>() };
         u8::from(generation == 1 && (handle == list::FOOTER || this.rows.valid(handle)))
     }
-    unsafe extern "C" fn paint(
+    pub(super) unsafe extern "C" fn paint(
         context: *mut c_void,
         _: *const GlyphTarget,
         command: *const Command,
@@ -66,6 +104,22 @@ impl Drawing<'_> {
         }
     }
 }
+pub(super) struct Presentation<'a> {
+    pub(super) list: PreparedList,
+    pub(super) frame: &'a ListFrame,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    pub(super) header: Option<HeaderSample>,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    _source: crate::app::scene::Painted<'a>,
+}
 impl ListFrame {
     /// Exclusive render scratch; rows and callbacks remain borrowed for this paint.
     #[allow(clippy::too_many_arguments)]
@@ -79,11 +133,12 @@ impl ListFrame {
         rows: &mut dyn Rows,
         count: u16,
         capacity: u16,
-    ) -> Result<PreparedList, Error> {
+        allow_bands: bool,
+    ) -> Result<Presentation<'_>, Error> {
         let prepared =
             unsafe { self.build_scene(snapshot, kind, services, rows, count, capacity) }?;
         let view = SceneView {
-            commands: self.commands.as_mut_slice().as_ptr(),
+            commands: self.commands.as_slice().as_ptr(),
             text: core::ptr::null(),
             interactions: core::ptr::null(),
             generation: 1,
@@ -105,15 +160,73 @@ impl ListFrame {
             resource_valid: Some(Drawing::valid),
             resource: Some(Drawing::paint),
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if allow_bands {
+            let scene = xp_ui::scene::Scene {
+                commands: &self.commands.as_slice()[..usize::from(view.command_count)],
+                text: &[],
+                interactions: &[],
+                generation: 1,
+                refresh: Refresh::None,
+            };
+            let mut sample = HeaderSample::default();
+            let args = BandResources {
+                text: Drawing::label,
+                frozen: core::ptr::null(),
+                observed: if kind == list::Screen::Menu {
+                    &raw mut sample
+                } else {
+                    core::ptr::null_mut()
+                },
+                kind,
+            };
+            if let Some(source) = unsafe {
+                crate::app::scene::try_bands(
+                    &scene,
+                    crate::app::scene::SimpleScreen::ReaderList,
+                    core::ptr::from_ref(&args).cast(),
+                    core::mem::size_of_val(&args),
+                    &view,
+                    &paint,
+                )
+            } {
+                return Ok(Presentation {
+                    list: prepared,
+                    frame: self,
+                    header: (kind == list::Screen::Menu).then_some(sample),
+                    _source: source,
+                });
+            };
+        }
+        let _ = allow_bands;
         if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
             return Err(Error::Invalid);
         }
-        Ok(prepared)
+        Ok(Presentation {
+            list: prepared,
+            frame: self,
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            header: None,
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            _source: crate::app::scene::Painted::buffered(),
+        })
     }
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    unsafe fn build_scene(
+    pub(super) unsafe fn build_scene(
         &mut self,
         snapshot: reader_chrome::ListModel,
         kind: list::Screen,
@@ -148,9 +261,9 @@ impl ListFrame {
     }
 }
 impl ListPublication {
-    pub(super) fn painted(&mut self, frame: &ListFrame, success: bool) {
-        self.ready = success;
-        if success {
+    pub(super) fn painted(&mut self, result: Option<&ListFrame>) {
+        self.ready = result.is_some();
+        if let Some(frame) = result {
             self.gate.publish(true);
             self.state
                 .list

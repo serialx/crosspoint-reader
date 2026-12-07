@@ -127,13 +127,18 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
     }
     return true;
   }
-  void commit() override {
+  void commit(HeaderSample* observed) override {
     const auto level = powerManager.getBatteryPercentage();
     props.status.battery.percent = std::min<uint16_t>(100, level);
     props.status.battery.charging = gpio.isUsbConnected();
     if (props.status.battery.label) snprintf(percentage, sizeof(percentage), "%u%%", static_cast<unsigned>(level));
     if (clockEnabled && halClock.isAvailable() && halClock.formatTime(clock, sizeof(clock), twelve))
       props.status.clockText = clock;
+    if (observed) {
+      observed->percentage = level;
+      observed->charging = props.status.battery.charging;
+      memcpy(observed->clock, clock, sizeof(clock));
+    }
     if (shared) {
       const auto [left, right] = reserves(props.status.battery.label ? target.width(percentage) : 0,
                                           props.status.clockText ? target.width(clock) : 0);
@@ -167,7 +172,7 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
 }  // namespace
 
 bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, const char* title, const char* trailing,
-                                        bool back, const freeink::Icon* actionIcon) {
+                                        bool back, const freeink::Icon* actionIcon, const HeaderSample* frozen) {
   if (!title && GUI.homeThemeKind() == 3) return true;
   struct Chrome {
     GfxRenderer& renderer;
@@ -186,16 +191,17 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
     if (trailing) trailing = static_cast<char*>(memcpy(chrome->labels.get() + titleBytes, trailing, trailingBytes));
   }
   const HeaderSample initial{};
-  chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back, &initial);
+  chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back,
+                         frozen ? frozen : &initial);
   if (actionIcon) chrome->header.setTrailingIcon(fui::bitmapFromIcon(*actionIcon));
   auto* owned = chrome.release();
-  return captureHeader(
-      owned->header.properties(), owned->header.bounds(),
-      [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
-        const auto& chrome = *static_cast<Chrome*>(p);
-        chrome.header.paint(chrome.renderer);
-      },
-      owned, c, clip, [](void* p) { delete static_cast<Chrome*>(p); });
+  const auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+    const auto& chrome = *static_cast<Chrome*>(p);
+    chrome.header.paint(chrome.renderer);
+  };
+  const auto release = [](void* p) { delete static_cast<Chrome*>(p); };
+  if (frozen) return stamp(Ink::Both, paint, owned, c, clip, true, release);
+  return captureHeader(owned->header.properties(), owned->header.bounds(), paint, owned, c, clip, release);
 }
 
 bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect band, Paint paint, void* owner,

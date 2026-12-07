@@ -48,22 +48,31 @@ void xp_settings_shell_snapshot(XpUiSettingsLayout* layout) {
   layout->touch = input.hasTouch();
 }
 
-void xp_settings_shell_paint(const XpUiCommand* command, XpUiRect clip, const char* title, uint8_t icon) {
-  auto& renderer = activityManager.renderer;
-  const auto r = command->rect;
-  if (icon == 0) {
-    GUI.drawHeader(renderer, Rect{r.x, r.y, r.w, r.h}, title, CROSSPOINT_VERSION);
-    return;
-  }
+namespace {
+// Keep the icon target off the buffered header's render stack.
+[[gnu::noinline]] void drawSettingsIcon(const GfxRenderer& renderer, const XpUiCommand& command, XpUiRect clip,
+                                        uint8_t icon) {
   static constexpr const freeink::Icon* icons[] = {&icon_settings_32, &icon_smartphone_32, &icon_book_open_32,
                                                    &icon_pointer_32,  &icon_library_32,    &icon_wifi_32};
   if (icon > 6) return;
+  const auto r = command.rect;
   const auto old = renderer.getClipRect();
   renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
   auto target = makeUiTarget(renderer);
   target.bitmap({r.x, r.y, r.w, r.h}, freeink::ui::bitmapFromIcon(*icons[icon - 1]), freeink::ui::BitmapMode::Contain,
-                freeink::ui::Paint::solid(command->paint == 1 ? freeink::ui::Color::White : freeink::ui::Color::Black));
+                freeink::ui::Paint::solid(command.paint == 1 ? freeink::ui::Color::White : freeink::ui::Color::Black));
   renderer.setClipRect(old[0], old[1], old[2], old[3]);
+}
+}  // namespace
+
+void xp_settings_shell_paint(const XpUiCommand* command, XpUiRect clip, const char* title, uint8_t icon) {
+  auto& renderer = activityManager.renderer;
+  if (icon == 0) {
+    const auto r = command->rect;
+    GUI.drawHeader(renderer, Rect{r.x, r.y, r.w, r.h}, title, CROSSPOINT_VERSION);
+    return;
+  }
+  drawSettingsIcon(renderer, *command, clip, icon);
 }
 
 void xp_settings_shell_theme_reload(void) { UITheme::getInstance().reload(); }

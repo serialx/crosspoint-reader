@@ -103,16 +103,16 @@ XpUiPaint XtcReaderChapterSelectionActivity::rustResources() {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 void XtcReaderChapterSelectionActivity::render(RenderLock&& lock) {
-  if (display.getController() != HalDisplay::Controller::UC8253) {
+  // Publish a rejected scene's retry at the same point as the buffered renderer.
+  if (display.getController() != HalDisplay::Controller::UC8253 || rustSceneRejected()) {
     RustActivityAdapter::render(std::move(lock));
     return;
   }
   renderBandList([](void* ctx, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
     auto& owner = *static_cast<XtcReaderChapterSelectionActivity*>(ctx);
-    if (command.kind == XP_UI_HINT_TEXT) {
-      return frame.stamp(ListBandPresentation::Ink::Black, owner.rustResources().resource, ctx, command, clip, true);
-    }
-    return frame.text(command, clip, owner.text(command.resource));
+    const auto ink = command.kind != XP_UI_HINT_TEXT && command.paint == 1 ? ListBandPresentation::Ink::White
+                                                                           : ListBandPresentation::Ink::Black;
+    return frame.stamp(ink, owner.rustResources().resource, ctx, command, clip, true);
   });
 }
 #endif

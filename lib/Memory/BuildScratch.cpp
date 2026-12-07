@@ -46,6 +46,9 @@ void reclaim() {
 }
 
 uint8_t* claim(const size_t minLen, size_t* lenOut) {
+#if FREEINK_DEVICE_X3 && defined(ENABLE_SERIAL_LOG)
+  if (preferOwned()) LOG_DBG("SCR", "Trying stock scratch fallback for %zu bytes", minLen);
+#endif
   if (!block || blockLen < minLen) return nullptr;
   bool expected = false;
   if (!claimed.compare_exchange_strong(expected, true)) return nullptr;

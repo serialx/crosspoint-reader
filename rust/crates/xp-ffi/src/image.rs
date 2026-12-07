@@ -235,3 +235,32 @@ pub unsafe extern "C" fn xp_viewer_packed_rows(
         writer.packed_row(x, y + dy as i32, width, row);
     }
 }
+
+/// # Safety
+/// Each source row supplies ceil(width/4) packed bytes and ceil(width/8) coverage bytes.
+/// Both arrays remain readable and disjoint from the writable target for this call.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_sleep_overlay_rows(
+    t: &xp_core::image::frame::Target,
+    y: i32,
+    w: i32,
+    rows: i32,
+    pixels: *const u8,
+    coverage: *const u8,
+) {
+    let mut writer = xp_core::image::frame::Writer::new(*t);
+    let stride = (w as usize).div_ceil(4);
+    let mask_stride = (w as usize).div_ceil(8);
+    for dy in 0..rows as usize {
+        writer.begin_row(y + dy as i32);
+        let (left, right) = writer.columns(0, w);
+        for x in left..right {
+            let i = x as usize;
+            if *coverage.add(dy * mask_stride + i / 8) & (0x80 >> (i % 8)) != 0 {
+                let level = (*pixels.add(dy * stride + i / 4) >> (6 - 2 * (i % 4))) & 3;
+                writer.pixel(x, level, true);
+            }
+        }
+    }
+}

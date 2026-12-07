@@ -140,11 +140,19 @@ pub unsafe extern "C" fn xp_png_render(
     if services.is_null() || config.is_null() {
         return false;
     }
-    let mut input = *services;
-    let mut sink = *services;
-    if sink.target.is_none() {
+    if (*services).target.is_none() {
         return false;
     }
+    let mut sink = *services;
+    render(*services, *config, cache, &mut sink)
+}
+
+unsafe fn render(
+    mut input: Services,
+    config: image::Config,
+    cache: bool,
+    sink: &mut impl Sink,
+) -> bool {
     let Some(info) = png::info(&mut input, Mode::Frame) else {
         input.diagnostic(Diagnostic::Open, 0, 0, 0, 0);
         return false;
@@ -165,26 +173,26 @@ pub unsafe extern "C" fn xp_png_render(
         0,
         0,
     );
-    let Some(mut pipeline) = Pipeline::new(
-        *config,
-        info.width as i32,
-        info.height as i32,
-        false,
-        &mut sink,
-    ) else {
+    let Some(mut pipeline) =
+        Pipeline::new(config, info.width as i32, info.height as i32, false, sink)
+    else {
         return false;
     };
     let Some(mut decoder) = png::Decoder::new(info, Mode::Frame, &mut input) else {
         return false;
     };
-    if !pipeline.prepare(&mut sink) {
+    if !pipeline.prepare(sink) {
         return false;
     }
-    if cache && (*config).alpha == 0 && !pipeline.start_cache(&mut sink) {
+    if cache && config.alpha == 0 && !pipeline.start_cache(sink) {
         input.diagnostic(Diagnostic::Cache, 0, 0, 0, 0);
     }
     input.diagnostic(Diagnostic::DecodeStart, 0, 0, 0, 0);
-    let ok = decoder.decode(&mut input, |row, _| pipeline.row(row, &mut sink));
+    let mut paint_row = |row: image::Row<'_>, _: usize| pipeline.row(row, sink);
+    #[cfg(feature = "display-uc8253")]
+    let ok = decode_rows(&mut decoder, &mut input, &mut paint_row);
+    #[cfg(not(feature = "display-uc8253"))]
+    let ok = decoder.decode(&mut input, paint_row);
     input.diagnostic(
         if ok {
             Diagnostic::DecodeComplete
@@ -197,11 +205,117 @@ pub unsafe extern "C" fn xp_png_render(
         0,
     );
     if ok {
-        pipeline.finish(&mut sink);
+        pipeline.finish(sink);
     }
     let success = ok && pipeline.success();
-    pipeline.abort(&mut sink);
+    pipeline.abort(sink);
     success
+}
+
+// The panel and packed cover share one decoder. The pixel loop stays specialized per output.
+#[cfg(feature = "display-uc8253")]
+#[inline(never)]
+fn decode_rows(
+    decoder: &mut png::Decoder,
+    input: &mut Services,
+    output: &mut dyn FnMut(image::Row<'_>, usize) -> bool,
+) -> bool {
+    decoder.decode(input, output)
+}
+
+#[cfg(feature = "display-uc8253")]
+mod overlay {
+    use super::*;
+
+    type Row = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
+    struct Packed {
+        io: Services,
+        owner: *mut c_void,
+        row: Row,
+        coverage: Option<Row>,
+        mask_stride: usize,
+        stride: usize,
+        height: i32,
+        failed: bool,
+    }
+    impl ByteSink for Packed {
+        fn image_diagnostic(&mut self, event: image::Diagnostic, a: u32, b: u32, c: u32, d: u32) {
+            self.io.image_diagnostic(event, a, b, c, d);
+        }
+        fn open(&mut self) -> bool {
+            false
+        }
+        fn write(&mut self, _: &[u8]) -> bool {
+            false
+        }
+        fn close(&mut self) -> bool {
+            false
+        }
+        fn abort(&mut self) {}
+    }
+    // The cover owns the packed pixels for this synchronous decode. There is no framebuffer target.
+    unsafe impl Sink for Packed {
+        fn target(&mut self) -> Target {
+            self.io.target()
+        }
+        fn packed_row(&mut self, y: i32) -> Option<image::PackedRow<'_>> {
+            if y < 0 || y >= self.height {
+                return None;
+            }
+            let bytes = unsafe { (self.row)(self.owner, y) };
+            if bytes.is_null() {
+                self.failed = true;
+                return None;
+            }
+            let coverage = if let Some(row) = self.coverage {
+                let mask = unsafe { row(self.owner, y) };
+                if mask.is_null() {
+                    self.failed = true;
+                    return None;
+                }
+                Some(unsafe { slice::from_raw_parts_mut(mask, self.mask_stride) })
+            } else {
+                None
+            };
+            Some(image::PackedRow {
+                levels: unsafe { slice::from_raw_parts_mut(bytes, self.stride) },
+                coverage,
+            })
+        }
+    }
+
+    /// The two row callbacks lend disjoint, exclusive storage until the next row or return.
+    /// Levels use two bits per pixel and optional coverage uses one.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_png_overlay(
+        services: *const Services,
+        config: *const image::Config,
+        owner: *mut c_void,
+        row: Option<Row>,
+        coverage: Option<Row>,
+    ) -> bool {
+        let (Some(io), Some(config), Some(row)) = (services.as_ref(), config.as_ref(), row) else {
+            return false;
+        };
+        if io.target.is_some()
+            || config.alpha == 0
+            || config.screen_width <= 0
+            || config.screen_height <= 0
+        {
+            return false;
+        }
+        let mut dest = Packed {
+            io: *io,
+            owner,
+            row,
+            coverage,
+            mask_stride: (config.screen_width as usize).div_ceil(8),
+            height: config.screen_height,
+            stride: (config.screen_width as usize).div_ceil(4),
+            failed: false,
+        };
+        render(*io, *config, false, &mut dest) && !dest.failed
+    }
 }
 
 /// Bytes needed for an optional exclusive BMP scratch loan.

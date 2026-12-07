@@ -60,12 +60,21 @@ enum Kind {
     Gif,
 }
 
+pub struct PackedRow<'a> {
+    pub levels: &'a mut [u8],
+    pub coverage: Option<&'a mut [u8]>,
+}
+
 /// # Safety
 /// Each target lends exclusive writable memory until the next target call or the
 /// enclosing pipeline call returns. ByteSink operations must preserve that loan.
 pub unsafe trait Sink: ByteSink {
     /// The returned target remains exclusively writable until the next target callback; IO preserves it.
     fn target(&mut self) -> Target;
+    /// A packed destination already contains the background. Visible PNG pixels replace its two-bit samples.
+    fn packed_row(&mut self, _y: i32) -> Option<PackedRow<'_>> {
+        None
+    }
 }
 
 pub struct Row<'a> {
@@ -364,6 +373,7 @@ impl Pipeline {
                 self.failed = true;
                 return;
             }
+            let mut packed = sink.packed_row(out_y);
             let line = self.line.as_slice();
             let preserve_alpha = self.kind == Kind::Png && self.config.alpha != 0;
             let mut sx = self.crop_left;
@@ -391,7 +401,19 @@ impl Pipeline {
                     } else {
                         gray / 85
                     };
-                    writer.pixel(out_x, value, preserve_alpha);
+                    if let Some(row) = packed.as_mut() {
+                        if out_x >= 0 {
+                            if let Some(byte) = row.levels.get_mut(out_x as usize / 4) {
+                                let shift = 6 - (out_x as usize % 4) * 2;
+                                *byte = (*byte & !(3 << shift)) | (value << shift);
+                                if let Some(mask) = row.coverage.as_mut() {
+                                    mask[out_x as usize / 8] |= 0x80 >> (out_x as usize % 8);
+                                }
+                            }
+                        }
+                    } else {
+                        writer.pixel(out_x, value, preserve_alpha);
+                    }
                     if self.cache.active {
                         self.cache.pixel(x, y, value);
                     }

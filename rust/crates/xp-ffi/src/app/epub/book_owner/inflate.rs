@@ -40,62 +40,81 @@ impl InflateStorage {
         resources: &'static abi::Resources,
         leaves: &'static XpEpubLeaves,
         streaming: bool,
-        own_first: bool,
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))] attempt: ScratchAttempt<'_>,
     ) -> Option<Self> {
         let state_layout = Layout::new::<InflateState>();
         let aligned = state_layout.pad_to_align().size();
         let needed = aligned + if streaming { WINDOW } else { 0 };
-        let claim = || ScratchLease::claim(leaves, needed);
-        let prepare = |lease: Option<ScratchLease>| {
-            let state_error = (c"state", state_layout.size());
-            let window_error = (c"window", WINDOW);
-            let (state, heap_state) = if let Some(loan) = &lease {
-                assert_eq!(loan.bytes.as_ptr() as usize % state_layout.align(), 0);
-                (loan.bytes.cast(), None)
-            } else {
-                let buffer = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
-                    .ok_or(state_error)?;
-                let state = NonNull::new(buffer.as_ptr().cast()).ok_or(state_error)?;
-                (state, Some(buffer))
-            };
-            let (window, heap_window) = if !streaming {
-                (None, None)
-            } else if let Some(loan) = &lease {
-                (Some(unsafe { loan.bytes.add(aligned) }), None)
-            } else {
-                let buffer =
-                    Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW).ok_or(window_error)?;
-                let window = NonNull::new(buffer.as_ptr()).ok_or(window_error)?;
-                (Some(window), Some(buffer))
-            };
-            if let Some(window) = window {
-                unsafe { window.as_ptr().write_bytes(0, WINDOW) };
-            }
-            unsafe { InflateState::init_in_place(state.as_ptr(), false) };
-            Ok(Self {
-                state,
-                window,
-                _lease: lease,
-                _heap_state: heap_state,
-                _heap_window: heap_window,
-            })
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+        let lease = ScratchLease::claim(leaves, needed);
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        let lease = match &attempt {
+            ScratchAttempt::Stock => ScratchLease::claim(leaves, needed),
+            ScratchAttempt::Owned(_) => None,
+            ScratchAttempt::Loan => Some(ScratchLease::claim(leaves, needed)?),
         };
-        let result = if own_first {
-            prepare(None).or_else(|failure| match claim() {
-                Some(loan) => prepare(Some(loan)),
-                None => Err(failure),
-            })
+        let heap_state = if lease.is_none() {
+            let Some(state) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
+            else {
+                #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+                if let ScratchAttempt::Owned(failure) = attempt {
+                    *failure = (c"state", state_layout.size());
+                    return None;
+                }
+                unsafe {
+                    (leaves.inflate_oom_log)(
+                        abi::Text::from_terminated(c"state".to_bytes_with_nul()),
+                        state_layout.size() as u32,
+                    )
+                };
+                return None;
+            };
+            Some(state)
         } else {
-            prepare(claim())
+            None
         };
-        result
-            .map_err(|(name, bytes)| unsafe {
-                (leaves.inflate_oom_log)(
-                    abi::Text::from_terminated(name.to_bytes_with_nul()),
-                    bytes as u32,
-                )
-            })
-            .ok()
+        let state = if let Some(lease) = &lease {
+            // The renderer lends pointer-aligned framebuffer storage.
+            assert_eq!(lease.bytes.as_ptr() as usize % state_layout.align(), 0);
+            lease.bytes.cast()
+        } else {
+            NonNull::new(heap_state.as_ref()?.as_ptr().cast())?
+        };
+        let mut heap_window = None;
+        let mut window = None;
+        if streaming {
+            window = if let Some(lease) = &lease {
+                NonNull::new(unsafe { lease.bytes.as_ptr().add(aligned) })
+            } else {
+                let Some(window) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW) else {
+                    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+                    if let ScratchAttempt::Owned(failure) = attempt {
+                        *failure = (c"window", WINDOW);
+                        return None;
+                    }
+                    unsafe {
+                        (leaves.inflate_oom_log)(
+                            abi::Text::from_terminated(c"window".to_bytes_with_nul()),
+                            WINDOW as u32,
+                        )
+                    };
+                    return None;
+                };
+                heap_window = Some(window);
+                NonNull::new(heap_window.as_ref()?.as_ptr())
+            };
+            let window = window?;
+            unsafe { window.as_ptr().write_bytes(0, WINDOW) };
+        }
+        unsafe { InflateState::init_in_place(state.as_ptr(), false) };
+        // Avoid materializing the owner for cleanup during fallible allocation.
+        Some(Self {
+            state,
+            window,
+            _lease: lease,
+            _heap_state: heap_state,
+            _heap_window: heap_window,
+        })
     }
 
     pub(super) fn step(
@@ -149,16 +168,20 @@ impl Inflater {
         fill: xp_core::book_io::zip_read::FillFn,
         fill_context: *mut core::ffi::c_void,
     ) -> Option<Self> {
-        #[cfg(feature = "display-uc8253")]
-        let own_first = {
-            use super::super::render_resources::physical::{Physical, Query};
-            leaves.query(Query::IsUc8253) != 0
-        };
-        #[cfg(not(feature = "display-uc8253"))]
-        let own_first = false;
-
         Some(Self {
-            storage: InflateStorage::new(resources, leaves, streaming, own_first)?,
+            #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+            storage: InflateStorage::new(resources, leaves, streaming)?,
+            #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+            storage: {
+                #[cfg(feature = "display-uc8253")]
+                let prefer_owned = {
+                    use super::super::render_resources::physical::{Physical, Query};
+                    leaves.query(Query::IsUc8253) != 0
+                };
+                #[cfg(not(feature = "display-uc8253"))]
+                let prefer_owned = false;
+                InflateStorage::for_panel(resources, leaves, streaming, prefer_owned)?
+            },
             input: core::ptr::null(),
             available: 0,
             fill,
@@ -290,5 +313,44 @@ impl Inflater {
             }
         }
         true
+    }
+}
+
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+pub(super) enum ScratchAttempt<'a> {
+    Stock,
+    Owned(&'a mut (&'static core::ffi::CStr, usize)),
+    Loan,
+}
+
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+impl InflateStorage {
+    pub(super) fn for_panel(
+        resources: &'static abi::Resources,
+        leaves: &'static XpEpubLeaves,
+        streaming: bool,
+        prefer_owned: bool,
+    ) -> Option<Self> {
+        if !prefer_owned {
+            return Self::new(resources, leaves, streaming, ScratchAttempt::Stock);
+        }
+        let mut failure = (c"state", Layout::new::<InflateState>().size());
+        Self::new(
+            resources,
+            leaves,
+            streaming,
+            ScratchAttempt::Owned(&mut failure),
+        )
+        .or_else(|| Self::new(resources, leaves, streaming, ScratchAttempt::Loan))
+        .or_else(|| {
+            let (name, bytes) = failure;
+            unsafe {
+                (leaves.inflate_oom_log)(
+                    abi::Text::from_terminated(name.to_bytes_with_nul()),
+                    bytes as u32,
+                )
+            };
+            None
+        })
     }
 }

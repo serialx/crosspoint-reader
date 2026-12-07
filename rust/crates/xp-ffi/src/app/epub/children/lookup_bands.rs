@@ -229,6 +229,59 @@ struct Scan<'a> {
     leaves: &'a XpEpubLeaves,
     scan: crate::app::epub::render_resources::FontScan,
 }
+impl<'a> Scan<'a> {
+    unsafe fn builtin(
+        leaves: &'a XpEpubLeaves,
+        resources: &abi::Resources,
+        body: Option<(&[u8], i32, i32, i32)>,
+    ) -> Option<Self> {
+        let mut scope = Self {
+            leaves,
+            scan: crate::app::epub::render_resources::FontScan::EMPTY,
+        };
+        let Some((bytes, font, x, y)) = body else {
+            return Some(scope);
+        };
+        let owner = resources
+            .font_owner
+            .get()
+            .cast::<crate::font_registry::Owner>();
+        // Beginning a normal font scan clears SD minis. Keep the previous page's resident pixels for verification.
+        let registry = &(*owner).registry;
+        if (0..registry.len()).any(|i| {
+            crate::font_sd::control(owner)
+                .face(registry.at(i).unwrap().id)
+                .is_some()
+        }) {
+            return Some(scope);
+        }
+        if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
+            return None;
+        }
+        let status = crate::page_render::direct::paint_current(bytes, font, x, y, 0);
+        leaves.font_finish(&mut scope.scan);
+        (status == 0).then_some(scope)
+    }
+}
+
+struct PixelCheck(*const crate::font_registry::Owner);
+impl PixelCheck {
+    unsafe fn begin(resources: &abi::Resources) -> Option<Self> {
+        let owner = resources.font_owner.get().cast();
+        crate::font_runtime::screen::xp_font_screen_pin_resident(owner).then(|| Self(owner))
+    }
+    unsafe fn finish(self) -> Option<()> {
+        let guard = core::mem::ManuallyDrop::new(self);
+        crate::font_runtime::screen::xp_font_screen_end(guard.0).then_some(())
+    }
+}
+impl Drop for PixelCheck {
+    fn drop(&mut self) {
+        unsafe {
+            crate::font_runtime::screen::xp_font_screen_end(self.0);
+        }
+    }
+}
 impl Drop for Scan<'_> {
     fn drop(&mut self) {
         unsafe { self.leaves.font_end(&mut self.scan) };
@@ -266,6 +319,16 @@ pub(super) unsafe fn present(
         mirrored: 0,
         mirror,
     };
+    let [x, y] = drawing.owner.margins;
+    let page = (&*drawing.owner.page.get())
+        .as_ref()
+        .map(|p| p.borrow().arena());
+    let _scan = Scan::builtin(
+        leaves,
+        resources,
+        page.map(|b| (b, drawing.owner.font, x, y)),
+    )?;
+    let pixels = PixelCheck::begin(resources)?;
     if visible {
         let storage = drawing.owner.frame.get();
         (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(
@@ -287,19 +350,6 @@ pub(super) unsafe fn present(
             return refused(leaves, b"Band refusal: lookup popup");
         }
     }
-    let mut scan = Scan {
-        leaves,
-        scan: crate::app::epub::render_resources::FontScan::EMPTY,
-    };
-    if let Some(page) = &*drawing.owner.page.get() {
-        let view = page.borrow();
-        if !leaves.font_begin(&mut scan.scan, resources.font_owner) {
-            return refused(leaves, b"Band refusal: lookup prewarm");
-        }
-        let [x, y] = drawing.owner.margins;
-        view.paint(leaves, drawing.owner.font, x, y);
-        leaves.font_finish(&mut scan.scan);
-    }
     let owner = resources.font_owner.get().cast();
     let Some(lease) = FontReadLease::acquire(owner) else {
         return refused(leaves, b"Band refusal: font writer");
@@ -309,6 +359,7 @@ pub(super) unsafe fn present(
         let [x, y] = drawing.owner.margins;
         frame.prepare_page(resources, view.arena(), drawing.owner.font, x, y)?;
     }
+    pixels.finish()?;
     let _pin = lease.into_presentation();
     transfer(
         &mut frame,

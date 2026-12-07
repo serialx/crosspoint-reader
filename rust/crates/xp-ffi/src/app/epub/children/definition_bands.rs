@@ -264,6 +264,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let font = leaves.settings(resources.font_owner, true).font;
     let mut style = MaybeUninit::uninit();
     let mut body = abi::Text::from_bytes(&[]);
+    let layout_pixels = PixelCheck::begin(resources)?;
     let native = Native(NonNull::new(xp_native_definition_band_prepare(
         drawing.owner.payload.get(),
         title.rect,
@@ -273,6 +274,11 @@ pub(in crate::app::epub::children) unsafe fn present(
         style.as_mut_ptr(),
         &mut body,
     ))?);
+    layout_pixels.finish()?;
+    let bytes = body.bytes()?;
+    let (x, y) = (i32::from(body_cmd.rect.x), i32::from(body_cmd.rect.y));
+    let _scan = Scan::builtin(leaves, resources, Some((bytes, font, x, y)))?;
+    let pixels = PixelCheck::begin(resources)?;
     let style = style.assume_init();
     let (mirror, length) = leaves.framebuffer();
     if mirror.is_null() || length != STRIDE * HEIGHT || body.data.is_null() {
@@ -344,20 +350,10 @@ pub(in crate::app::epub::children) unsafe fn present(
         &scratch,
         resources,
     )?;
-    let mut scan = Scan {
-        leaves,
-        scan: crate::app::epub::render_resources::FontScan::EMPTY,
-    };
-    if !leaves.font_begin(&mut scan.scan, resources.font_owner) {
-        return None;
-    }
-    let (x, y) = (i32::from(body_cmd.rect.x), i32::from(body_cmd.rect.y));
-    (drawing.owner.physical.draw_body)(drawing.owner.payload.get(), font, x, y, state.page);
-    leaves.font_finish(&mut scan.scan);
     let fonts = resources.font_owner.get().cast();
     let lease = FontReadLease::acquire(fonts)?;
-    let bytes = body.bytes()?;
     frame.prepare_page(resources, bytes, font, x, y)?;
+    pixels.finish()?;
     let _pin = lease.into_presentation();
     transfer(
         &mut frame,

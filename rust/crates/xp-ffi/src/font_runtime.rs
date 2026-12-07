@@ -492,6 +492,17 @@ pub(crate) unsafe fn prewarm_text(
     if text.is_null() {
         return;
     }
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if (*(*owner).cache.get()).checking_pixels()
+        && crate::font_sd::control(owner).face(font).is_some()
+    {
+        for style in 0..4 {
+            if styles & (1 << style) != 0 {
+                screen::observe(owner, font, style, CStr::from_ptr(text).to_bytes());
+            }
+        }
+        return;
+    }
     (*(*owner).cache.get()).prewarm(
         ptr::addr_of!((*owner).registry),
         font,

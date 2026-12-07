@@ -535,15 +535,10 @@ struct ClipSelectionActivity::WordScenes {
   if (!scenes || !scenes->prepare(incremental)) return false;
   const int x = marginLeft + nextPainted.offset_x;
   const int y = marginTop + nextPainted.offset_y;
-  framePrewarm.emplace(*renderer.getFontCacheManager());
-  page.render(renderer, fontId, x, y);
-  framePrewarm->endScanAndPrewarm();
   const auto bytes = page.sourceBytes();
   const XpDictionaryBandPage source{bytes.data(), bytes.size(), fontId, x, y, layout.safe};
   const XpDictionaryWordScenes phases{scenes.get(), incremental, WordScenes::paint, WordScenes::commit};
-  const bool result = xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop);
-  if (!result) framePrewarm.reset();
-  return result;
+  return xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop);
 }
 #endif
 

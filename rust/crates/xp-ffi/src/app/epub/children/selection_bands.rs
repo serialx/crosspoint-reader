@@ -116,6 +116,9 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
             mirrored: 0,
             mirror,
         };
+        let bytes = slice::from_raw_parts(page.bytes, page.len);
+        let _scan = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
+        let pixels = PixelCheck::begin(resources)?;
         frame.freeze_overlay(|| scenes.phase(0), &scratch, resources)?;
         let absolute = if scenes.incremental != 0 {
             let absolute = core::mem::take(&mut frame.popup);
@@ -133,8 +136,8 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         };
         let fonts = resources.font_owner.get().cast();
         let lease = FontReadLease::acquire(fonts)?;
-        let bytes = slice::from_raw_parts(page.bytes, page.len);
         frame.prepare_page(resources, bytes, page.font, page.x, page.y)?;
+        pixels.finish()?;
         let _pin = lease.into_presentation();
         let reproducible = match absolute {
             Some(mask) => absolute_result(&mut frame, &scratch, &mask, resources)?,

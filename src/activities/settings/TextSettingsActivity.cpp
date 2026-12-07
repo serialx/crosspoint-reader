@@ -228,6 +228,10 @@ void TextSettingsActivity::render(RenderLock&& lock) {
                             self.mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_UP), tr(STR_DIR_DOWN)));
       }
       case XP_UI_TEXT_PREVIEW:
+        if (capture.preview && capture.preview->page && self.renderer.isSdCardFont(capture.preview->key.font_id) &&
+            !frame.pageFontPixels(capture.preview->key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT),
+                                  capture.preview->key.focus ? 0x03 : 0x01))
+          return true;  // Capture the page after the shallow font load.
         return capture.preview &&
                frame.stamp(
                    ListBandPresentation::Ink::Black,

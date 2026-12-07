@@ -792,6 +792,17 @@ for name, row in spec["routes"].items():
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
         steps[i:i+1] = replacement
+slot_drop = "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop"
+section_close = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::close"
+if slot_drop not in by_name:
+    for name, row in spec["routes"].items():
+        steps = row["segments"]
+        if slot_drop in steps:
+            i = steps.index(slot_drop)
+            proof["folded_render"].setdefault(name, []).extend([
+                instruction_edge(steps[i-1], section_close), instruction_edge(section_close, steps[i+1])
+            ])
+            steps[i] = section_close
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)

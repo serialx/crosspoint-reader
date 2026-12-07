@@ -25,6 +25,17 @@ class AdmissionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "admitted 7 frames"):
             check(self.stock, self.band, [("Keyboard", 8)], [])
 
+    def test_first_try_detects_fallback_with_identical_panel_data(self):
+        for reason in ("expired visible header", "SD font pixels unavailable"):
+            self.log.write_text(self.keyboard + "[1200] [INF] [FBF] List band refused: " + reason)
+            with self.assertRaisesRegex(ValueError, reason):
+                check(self.stock, self.band, [], [], [("Keyboard", 2)])
+        self.log.write_text(self.keyboard)
+        with self.assertRaisesRegex(ValueError, "admitted 1 of 2"):
+            check(self.stock, self.band, [], [], [("Keyboard", 2)])
+        self.log.write_text(self.keyboard * 2)
+        check(self.stock, self.band, [], [], [("Keyboard", 2)])
+
     def test_refusal_needs_an_injected_failure_and_stock_pixels(self):
         self.log.write_text("")
         fault = self.band / "fault.log"

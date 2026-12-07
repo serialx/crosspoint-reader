@@ -2,6 +2,8 @@
 
 struct Clock {
   uint32_t samples = 0;
+  bool valid = true;
+  int fixedMinute = -1;
   static inline uint32_t tick;
   XpHalClock state{};
   void reset() {
@@ -13,6 +15,7 @@ struct Clock {
   bool isAvailable() const { return true; }
   bool formatTime(char* out, size_t len, bool twelve) {
     ++samples;
+    if (fixedMinute >= 0) return valid && xp_hal_clock_format(out, len, twelve, fixedMinute / 60, fixedMinute % 60);
     const XpHalClockServices services{nullptr,
                                       [](void*, XpHalCalendar* date) {
                                         *date = {2026, 1, 1, 12, 35, 5};
@@ -20,6 +23,7 @@ struct Clock {
                                       },
                                       [] { return tick++; }};
     int64_t utc;
+    if (!valid) return false;
     assert(xp_hal_clock_read(&state, &services, &utc));
     return xp_hal_clock_format(out, len, twelve, utc / 3600 % 24, utc / 60 % 60);
   }
@@ -60,7 +64,8 @@ struct UITheme {
   static inline const ThemeMetrics* metrics = &BaseMetrics::values;
   const ThemeMetrics& getMetrics() const { return *metrics; }
 };
-const fui::ThemeTokens& refreshSharedUiThemeTokens(const fui::GfxRendererTarget&) {
-  static const auto tokens = fui::themeTokensForLineHeight(20);
+static fui::ThemeTokens& fixtureHeaderTokens() {
+  static auto tokens = fui::themeTokensForLineHeight(20);
   return tokens;
 }
+const fui::ThemeTokens& refreshSharedUiThemeTokens(const fui::GfxRendererTarget&) { return fixtureHeaderTokens(); }

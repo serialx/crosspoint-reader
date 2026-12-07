@@ -11,6 +11,7 @@
 #include <xp_ui_boot.h>
 #include <xp_ui_home.h>
 
+#include <bitset>
 #include <cassert>
 #include <fstream>
 #include <map>
@@ -44,7 +45,6 @@ static const struct {
 #undef GUI
 
 HalDisplay display;
-bool ListBandPresentation::readCharging() { return gpio.isUsbConnected(); }
 void textGoldenGlyph(const EpdFontFamily&, uint32_t, int, int, EpdFontFamily::Style) {}
 void textGoldenScaled(int, uint32_t, int, int, EpdFontFamily::Style) {}
 
@@ -54,7 +54,8 @@ struct Fixture {
   std::map<uint32_t, std::string> labels;
   bool valid = true;
   bool boot = false;
-  bool committedHeader = false;
+  const char* testTitle = nullptr;
+  const char* trailing = nullptr;
   size_t freezes = 0;
 
   unsigned theme = 0;
@@ -64,6 +65,7 @@ struct Fixture {
   }
   static bool footer(uint32_t id) { return id == 0x80000002u || id == XP_UI_FILE_FOOTER || id == XP_UI_LIBRARY_FOOTER; }
   const char* title(uint32_t id) const {
+    if (testTitle) return testTitle;
     if (id == 0x80000001u) return theme == 3 ? "Current book" : nullptr;
     return id == XP_UI_FILE_HEADER_PICKER ? "Select firmware file" : id == XP_UI_LIBRARY_HEADER ? "Library" : "Books";
   }
@@ -88,7 +90,7 @@ struct Fixture {
     if (header(c->resource)) {
       resetClock();
       const auto b = c->rect;
-      legacyDrawHeader(r, Rect{b.x, b.y, b.w, b.h}, self.title(c->resource), nullptr, c->resource != 0x80000001u);
+      legacyDrawHeader(r, Rect{b.x, b.y, b.w, b.h}, self.title(c->resource), self.trailing, c->resource != 0x80000001u);
       return;
     }
     if (footer(c->resource)) {
@@ -111,31 +113,8 @@ struct Fixture {
       frame.borrow(resource, ctx);
       return true;
     }
-    if (self.committedHeader && header(c.resource))
-      return frame.screenHeader(c, clip, self.title(c.resource), nullptr, c.resource != 0x80000001u);
-    if (header(c.resource)) {
-      struct Header {
-        GfxRenderer& renderer;
-        PreparedHeader header{};
-      };
-      auto h = makeUniqueNoThrow<Header>(self.renderer);
-      if (!h) return false;
-      resetClock();
-      HeaderSample sample{63, false, {}};
-      if (UITheme::metrics->headerShowsClock) halClock.formatTime(sample.clock, sizeof(sample.clock), false);
-      const auto b = c.rect;
-      h->header.capture(self.renderer, Rect{b.x, b.y, b.w, b.h}, self.title(c.resource), nullptr,
-                        c.resource != 0x80000001u, &sample);
-      const auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
-        const auto& h = *static_cast<Header*>(p);
-        h.header.paint(h.renderer);
-      };
-      const auto setCharging = [](void* p, bool charging) { static_cast<Header*>(p)->header.setCharging(charging); };
-      // Library's header owner is temporary. Its two charge states must survive as cropped pixel resources.
-      if (c.resource == XP_UI_LIBRARY_HEADER) return frame.stampHeader(paint, h.get(), setCharging, c, clip);
-      return frame.stampHeader(paint, h.release(), setCharging, c, clip,
-                               [](void* p) { delete static_cast<Header*>(p); });
-    }
+    if (header(c.resource))
+      return frame.screenHeader(c, clip, self.title(c.resource), self.trailing, c.resource != 0x80000001u);
     if (footer(c.resource)) {
       return frame.stamp(
           ListBandPresentation::Ink::Both,
@@ -227,9 +206,16 @@ struct Fixture {
   }
 };
 
+void setHeaderTheme(const ThemeMetrics& metrics) {
+  UITheme::metrics = &metrics;
+  auto& tokens = fixtureHeaderTokens();
+  tokens.headerSidePadding = metrics.headerSidePadding;
+  tokens.headerUnderline = metrics.headerUnderlineSize;
+  tokens.headerTitleAlign = static_cast<fui::TextAlign>(metrics.headerTitleAlign);
+}
+
 void committedHeader(Fixture& f) {
-  f.committedHeader = true;
-  UITheme::metrics = &BaseMetrics::values;
+  setHeaderTheme(BaseMetrics::values);
   XpUiCommand commands[2]{};
   commands[0].kind = XP_UI_CLEAR;
   commands[1].kind = XP_UI_BITMAP;
@@ -237,16 +223,45 @@ void committedHeader(Fixture& f) {
   commands[1].generation = 1;
   commands[1].rect = {0, 0, int16_t(f.renderer.getScreenWidth()), int16_t(UITheme::metrics->headerHeight)};
   const XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0};
-  for (unsigned level : {0u, 7u, 63u, 100u, 101u})
-    for (bool clock : {false, true}) {
-      powerManager.percent = level;
-      SETTINGS.clockShowInHeader = clock;
-      gpio.charging = clock;
+  // A short band forces the title and trailing text to share the strip with changing sensor labels.
+  f.testTitle = "A long title across the clock and the battery reserve";
+  f.trailing = "2/3";
+  commands[1].rect.w = 340;
+  commands[1].rect.h = 36;
+  for (const auto* theme : {&BaseMetrics::values, &LyraMetrics::values, &RoundedRaffMetrics::values}) {
+    auto metrics = *theme;
+    setHeaderTheme(metrics);
+    for (int side : {0, 1}) {
+      metrics.headerBatterySide = side;
+      for (unsigned level = 0; level <= 100; ++level) {
+        powerManager.percent = level;
+        for (bool charging : {false, true}) {
+          gpio.charging = charging;
+          SETTINGS.clockShowInHeader = true;
+          SETTINGS.clockFormat = charging;
+          halClock.valid = level != 1;
+          f.compare(scene, level == 100 && charging && side == 0);
+        }
+      }
+    }
+  }
+  setHeaderTheme(RoundedRaffMetrics::values);
+  // Each minute exercises the same retained alphabet that a committed RTC read uses.
+  for (unsigned minute = 0; minute < 24 * 60; ++minute) {
+    halClock.fixedMinute = minute;
+    for (bool twelve : {false, true}) {
+      SETTINGS.clockFormat = twelve;
       f.compare(scene, false);
     }
+  }
+  halClock.fixedMinute = -1;
+  f.testTitle = nullptr;
+  f.trailing = nullptr;
+  setHeaderTheme(BaseMetrics::values);
+  halClock.valid = true;
+  SETTINGS.clockFormat = 0;
   powerManager.percent = 63;
   SETTINGS.clockShowInHeader = true;
-  f.committedHeader = false;
 }
 
 void splash(Fixture& f) {
@@ -306,7 +321,7 @@ void home(Fixture& f, const char* file, int w) {
     f.theme = theme;
     const ThemeMetrics* metrics[] = {&BaseMetrics::values, &LyraMetrics::values, &Lyra3CoversMetrics::values,
                                      &RoundedRaffMetrics::values};
-    UITheme::metrics = metrics[theme];
+    setHeaderTheme(*metrics[theme]);
     const XpUiScene scene{commands.data(), nullptr, nullptr, 1, static_cast<uint16_t>(count), 0, 0, XP_UI_FAST, 0};
     f.compare(scene, !theme && !books);
     ++matched;
@@ -316,7 +331,7 @@ void home(Fixture& f, const char* file, int w) {
 
 void lists(Fixture& f) {
   f.theme = 0;
-  UITheme::metrics = &BaseMetrics::values;
+  setHeaderTheme(BaseMetrics::values);
   const auto w = static_cast<int16_t>(f.renderer.getScreenWidth()),
              h = static_cast<int16_t>(f.renderer.getScreenHeight());
   XpUiReaderTheme theme{};

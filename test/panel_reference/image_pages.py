@@ -68,9 +68,9 @@ VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 
           "viewer-invalid-bmp": 35, "viewer-invalid-png": 35, "viewer-scaled-bmp": 0}
 
 
-def stage(case, out, hide_battery=False):
+def stage(case, out, hide_battery=False, orientation=0):
     settings = json.loads((TESTS / "ui_screens/screens.json").read_text())["settings"]
-    settings.update(orientation=0, screenInverted=0, readerMenuStyle=0)
+    settings.update(orientation=orientation, screenInverted=0, readerMenuStyle=0)
     if case in ("mixed-bw", "dither-bw"):
         settings["textAntiAliasing"] = 0
     if case.startswith("dither-"):
@@ -270,7 +270,7 @@ def capture(a):
         pcs = counters(firmware / "firmware.elf", prefix, case)
         out = (a.out / case).resolve()
         out.mkdir(parents=True)
-        staged = stage(case, out, a.hide_battery)
+        staged = stage(case, out, a.hide_battery, getattr(a, "orientation", 0))
         cmd = [a.cli, "run", firmware, "--machine", "x3", "--qemu", a.qemu, "--sleep", "off", "--timeout", "900",
                "--rtc", "2026-01-01T09:00:00"]
         for path, dest in staged:
@@ -334,6 +334,12 @@ def compare(a):
             expected = list(SYNTHETIC[case])
         else:
             expected = [PUBLIC[case][2]]
+        log = (candidate / "emu/log.txt").read_text()
+        if case == "dictionary-words" and json.loads((base / "settings.json").read_text())["orientation"] & 1:
+            # The stock landscape delta leaves ink outside the absolute selection.
+            assert log.count("[DIC] Band refusal: word selection history") == 1
+            expected = [14, 0, 0, 0]
+        admissions = sum(bool(n) for n in expected)
         if a.stage == "warm":
             assert case == "inline"
             expected[0] = 0
@@ -343,7 +349,6 @@ def compare(a):
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
             expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) else [t["callbacks"] for t in read_turns(base)]
-        log = (candidate / "emu/log.txt").read_text()
         if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
             if case == "viewer-exit":
                 assert log.count("[BMP] Band refusal: source-install (exit)") == 1
@@ -355,7 +360,7 @@ def compare(a):
                 assert "XtcReaderChapterSelection bands=" not in log
             elif case in DICTIONARY:
                 role = "result" if case.startswith("dictionary-result") else case.split("-")[1]
-                assert log.count(f"[DIC] Band refusal: source-install ({role})") == sum(bool(n) for n in DICTIONARY[case]), (case, "source-install")
+                assert log.count(f"[DIC] Band refusal: source-install ({role})") == admissions, (case, "source-install")
             else:
                 assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []
@@ -385,6 +390,7 @@ if __name__ == "__main__":
     for key in ("firmware", "out", "cli", "qemu", "wire-plugin", "count-plugin", "tool-prefix"):
         cap.add_argument("--" + key, type=Path, required=True)
     cap.add_argument("--source", required=True)
+    cap.add_argument("--orientation", type=int, choices=range(4), default=0)
     comp = sub.add_parser("compare")
     comp.add_argument("--stage", choices=("warm", "cold", "full", "mixed", "refused"), default="mixed")
     for key in ("base", "candidate"):

@@ -48,6 +48,7 @@ PUBLIC = {
 CASES = (*SYNTHETIC, *PUBLIC)
 TEXT = {"txt": (49, 28)}
 XTC = {
+    "xtc-chapters": (1, 117, 171),
     "xtc-mono": (1, 117, 171),
     "xtc-mono-full": (1, 528, 792),
     "xtc-gray": (2, 117, 171),
@@ -128,6 +129,13 @@ def stage(case, out, hide_battery=False):
             "press:confirm\nwait-log:Rendered page\nwait-quiet:1\npress:right\n"
             "wait-log:Rendered page\nwait-quiet:1\nshot:turn\n"
         )
+        if case == "xtc-chapters":
+            (out / "script.txt").write_text(
+                "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+                "press:confirm\nwait-log:Rendered page\nwait-quiet:1\npress:confirm\n"
+                "wait-log:Entering activity: XtcReaderChapterSelection\nwait-quiet:1\nshot:chapters\n"
+                "press:down\nwait-quiet:1\nshot:move\n"
+            )
         return files + [(book, "/")]
     if case in TEXT:
         book = out / "Oracle.txt"
@@ -209,6 +217,11 @@ def counters(elf, prefix, case=None):
         name = "<xp_ffi::app::epub::children::lookup_bands::Frame>::feed"
         band = pc(re.escape(name)) if name in symbols else "0"
         return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
+    if case == "xtc-chapters":
+        name = r"XtcReaderChapterSelectionActivity::render\(RenderLock&&\)"
+        entry = pc(name if "XtcReaderChapterSelectionActivity::render(" in symbols else r"RustActivityAdapter::render\(RenderLock&&\)")
+        band = pc(r"ListBandPresentation::feed\(.*\)") if "ListBandPresentation::feed(" in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     if case in XTC or case in VIEWER:
         entry = pc(r"XtcReaderActivity::renderPage\(\)" if case in XTC else r"BmpViewerActivity::paintImageView\(\)")
         band = pc(r"ResidentImageFrame::feed\(.*\)") if "ResidentImageFrame::feed(" in symbols else "0"
@@ -278,6 +291,8 @@ def compare(a):
         turns = read_turns(candidate)
         if case in VIEWER:
             expected = [VIEWER[case]]
+        elif case == "xtc-chapters":
+            expected = [14, 14]
         elif case in XTC:
             expected = [35, 14] if XTC[case][0] == 1 else [63, 42]
         elif case in DICTIONARY:
@@ -299,7 +314,9 @@ def compare(a):
             expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) else [t["callbacks"] for t in read_turns(base)]
         log = (candidate / "emu/log.txt").read_text()
         if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
-            if case in DICTIONARY:
+            if case == "xtc-chapters":
+                assert "XtcReaderChapterSelection bands=" not in log
+            elif case in DICTIONARY:
                 role = "result" if case.startswith("dictionary-result") else case.split("-", 1)[1]
                 assert log.count(f"[DIC] Band refusal: source-install ({role})") == len(expected), (case, "source-install")
             else:
@@ -312,7 +329,7 @@ def compare(a):
             if "[ERS] Page render" in line or (case in XTC and "[XTR] Rendered page" in line):
                 samples.append(expired)
                 expired = 0
-        if case in VIEWER or case in DICTIONARY:
+        if case == "xtc-chapters" or case in VIEWER or case in DICTIONARY:
             samples = [0] * len(turns)
         assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
         assert not any(samples), (case, "status-sample refusal by turn", samples)

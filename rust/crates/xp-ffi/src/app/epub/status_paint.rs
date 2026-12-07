@@ -238,8 +238,5 @@ pub unsafe extern "C" fn xp_app_test_reader_status(
     ))
 }
 
-#[cfg(all(
-    feature = "display-uc8253",
-    any(feature = "app-test", not(feature = "reader-strips"))
-))]
+#[cfg(feature = "display-uc8253")]
 pub(crate) mod prepared;

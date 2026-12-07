@@ -32,6 +32,9 @@ class CrossPointWebServerActivity final : public RustActivityAdapter {
     ResourceLock& operator=(const ResourceLock&) = delete;
   };
   struct CallContext;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
   void run(uint8_t event, uint8_t value = 0);
   static uint32_t service(void*, uint32_t, uint32_t);
   void onNetworkModeSelected(NetworkMode);

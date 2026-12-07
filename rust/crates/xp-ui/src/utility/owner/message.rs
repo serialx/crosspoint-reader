@@ -80,11 +80,11 @@ impl<H: Host> Message<H> {
             generation: 0,
             refresh: self.refresh,
         };
-        if !self.host.paint(&scene, &mut Empty) {
+        let Some(_painted) = self.host.paint(&scene, &mut Empty) else {
             self.host.log(Log::Paint);
             unsafe { &mut *self.gate.get() }.reject();
             return false;
-        }
+        };
         unsafe { &mut *self.gate.get() }.publish(true);
         self.host.refresh(self.refresh);
         true

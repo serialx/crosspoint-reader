@@ -2,7 +2,7 @@ use super::{abi, app, App, StableOwner, Transition};
 use core::{cell::Cell, ffi::c_void, ptr::NonNull};
 use xp_core::glyph::GlyphTarget;
 use xp_ui::{
-    ffi::{Paint, SceneView},
+    ffi::Paint,
     network::{
         modes_owner::{self, Host},
         usb_view::{FOOTER, HEADER},
@@ -113,8 +113,9 @@ unsafe impl Host for NativeHost {
     fn with_resources<R>(&self, consume: impl FnOnce(&mut dyn Resources) -> R) -> R {
         consume(&mut self.resources())
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>) -> bool {
+    fn paint<'a>(&self, scene: &'a Scene<'_>) -> Option<Self::Painted<'a>> {
         unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
             unsafe { &*context.cast::<NativeHost>() }
                 .valid(handle, generation)
@@ -129,17 +130,6 @@ unsafe impl Host for NativeHost {
             let host = unsafe { &*context.cast::<NativeHost>() };
             unsafe { (XP_NETWORK_MODES_PHYSICAL.paint)(host.object.as_ptr(), command, clip) };
         }
-        let wire = SceneView {
-            commands: scene.commands.as_ptr(),
-            text: core::ptr::null(),
-            interactions: core::ptr::null(),
-            generation: scene.generation,
-            command_count: scene.commands.len() as u16,
-            text_len: 0,
-            interaction_count: 0,
-            refresh: scene.refresh as u8,
-            reserved: 0,
-        };
         let resources = Paint {
             context: (self as *const Self).cast_mut().cast(),
             clear: None,
@@ -148,13 +138,14 @@ unsafe impl Host for NativeHost {
             resource: Some(paint),
         };
         unsafe {
-            crate::app::scene::simple_screen(
+            super::scene::present(
                 self.app.resources,
                 super::scene::SimpleScreen::NetworkModes,
                 core::ptr::null(),
-                &wire,
+                scene,
                 &resources,
-            ) != 0
+                scene.refresh,
+            )
         }
     }
     fn refresh(&self, refresh: Refresh) {

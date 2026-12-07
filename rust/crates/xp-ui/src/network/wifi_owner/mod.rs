@@ -42,7 +42,14 @@ pub unsafe trait Host {
     fn haptic(&self, long: bool);
     fn complete(&self);
     fn keyboard(&self, hidden: bool) -> bool;
-    fn paint(&self, scene: &Scene<'_>, resources: &Paint) -> bool;
+    type Painted<'a>;
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &Paint,
+        count_text: *const u8,
+        refresh: Refresh,
+    ) -> Option<Self::Painted<'a>>;
     fn refresh(&self, refresh: Refresh);
 }
 struct ModelGuard<'a, H: Host>(&'a H);
@@ -561,7 +568,13 @@ impl<H: Host> Wifi<H> {
             refresh: Refresh::None,
             generation: 1,
         };
-        let painted = self.host.paint(&scene, &view::bindings(self));
+        let source = self.host.paint(
+            &scene,
+            &view::bindings(self),
+            unsafe { ptr::addr_of!((*frame).count_text).cast() },
+            refresh,
+        );
+        let painted = source.is_some();
         if painted {
             let current = self.model(|m| {
                 let source = unsafe { &(*frame).state };

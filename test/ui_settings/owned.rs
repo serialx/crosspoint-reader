@@ -86,10 +86,15 @@ unsafe impl Host for Platform {
     fn line(&self, _: i32) -> i32 {
         20
     }
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
         assert!(!self.0.locked.get());
         if self.0.fail_paint.replace(false) {
-            return false;
+            return None;
         }
         *self.0.commands.borrow_mut() = scene.commands.to_vec();
         self.0.labels.borrow_mut().clear();
@@ -102,7 +107,7 @@ unsafe impl Host for Platform {
         if let Some(f) = self.0.during_paint.borrow_mut().take() {
             f();
         }
-        true
+        Some(())
     }
     fn text(&self, _: &Command, _: Rect, text: &CStr) {
         self.0.labels.borrow_mut().push(text.to_bytes().to_vec());

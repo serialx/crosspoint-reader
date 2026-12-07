@@ -40,7 +40,16 @@ output.with_name("presentation_methods.inc").write_text(definition(header, "clas
 # The tests inject allocation and comparison faults at the leaves of the live
 # owner methods. The renderer and panel use the current fixture's hardware.
 owner = source[source.index("namespace {", source.index("extern MappedInputManager")):]
+owner = owner[:owner.index("#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3")]
 owner = owner[:owner.rindex("#endif")]
+# Keep the release owner and its screen dispatch in the native pixel fixture.
+release = source[source.index("struct SimpleBands {"):source.rindex("#endif")]
+release = "namespace {\n" + release
+release = release.replace("QrUtils::freeze(frame, renderer,", "QrUtils::freeze(frame, *fixtureRenderer,")
+release = release.replace("makeUniqueNoThrow<SimpleBands>(renderer,", "makeUniqueNoThrow<SimpleBands>(*fixtureRenderer,")
+output.with_name("release_simple.inc").write_text(release)
+screen_header = (components / "ScreenHeaderBands.cpp").read_text()
+output.with_name("screen_header.inc").write_text(screen_header[screen_header.index("namespace {"):screen_header.rindex("#endif")])
 owner = owner.replace("makeUniqueNoThrow<RustScreenPresentation>(renderer,", "makeUniqueNoThrow<RustScreenPresentation>(*fixtureRenderer,")
 for sig in ("void* xp_native_simple_screen", "void xp_native_simple_chrome", "void xp_native_simple_release",
             "uint8_t xp_native_simple_next_band"):

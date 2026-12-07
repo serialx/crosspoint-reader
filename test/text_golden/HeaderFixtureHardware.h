@@ -27,9 +27,10 @@ struct Clock {
 
 struct {
   unsigned samples = 0;
+  unsigned percent = 63;
   unsigned getBatteryPercentage() {
     ++samples;
-    return 63;
+    return percent;
   }
 } powerManager;
 struct {

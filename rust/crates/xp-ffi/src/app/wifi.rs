@@ -6,7 +6,7 @@ use core::{
 };
 use xp_core::i18n::{self, ids};
 use xp_ui::{
-    ffi::{Paint, SceneView},
+    ffi::Paint,
     model::{Input, TOUCH_RELEASED},
     network::{
         wifi_owner::{self, Host},
@@ -120,9 +120,17 @@ unsafe impl Host for NativeHost {
             input_type: 0,
         })
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>, resources: &Paint) -> bool {
-        let wire = SceneView {
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &Paint,
+        count_text: *const u8,
+        refresh: Refresh,
+    ) -> Option<Self::Painted<'a>> {
+        // A Wi-Fi scene has no inline labels or hit arena. Keep this descriptor small on cold SD text routes.
+        let view = xp_ui::ffi::SceneView {
             commands: scene.commands.as_ptr(),
             text: core::ptr::null(),
             interactions: core::ptr::null(),
@@ -133,7 +141,28 @@ unsafe impl Host for NativeHost {
             refresh: scene.refresh as u8,
             reserved: 0,
         };
-        unsafe { crate::app::scene::paint(self.app.resources, &wire, resources) != 0 }
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if refresh != Refresh::None {
+            if let Some(bands) = unsafe {
+                super::scene::try_bands(
+                    scene,
+                    super::scene::SimpleScreen::Wifi,
+                    count_text,
+                    0,
+                    &view,
+                    resources,
+                )
+            } {
+                return Some(bands);
+            }
+        }
+        let _ = (count_text, refresh);
+        (unsafe { super::scene::paint(self.app.resources, &view, resources) } != 0)
+            .then(super::scene::Painted::buffered)
     }
     fn refresh(&self, refresh: Refresh) {
         unsafe { (self.app.resources.refresh)(refresh as u8) };

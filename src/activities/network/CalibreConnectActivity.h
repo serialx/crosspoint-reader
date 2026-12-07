@@ -39,6 +39,9 @@ class CalibreConnectActivity final : public RustActivityAdapter {
   static void upload(void*, XpUiCalibreUpload*);
   static const char* text(uint32_t);
   void onWifiSelectionComplete(bool connected);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
   bool buildRustScene(XpUiScene&) override;
   bool rustSceneCurrent() const override;
   XpUiPaint rustResources() override;

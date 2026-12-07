@@ -13,14 +13,45 @@ UpdateUiActivity::ResourceLock::ResourceLock(UpdateUiActivity& owner) : mutex(ow
 }
 UpdateUiActivity::ResourceLock::~ResourceLock() { xSemaphoreGiveRecursive(mutex); }
 UpdateUiActivity::~UpdateUiActivity() { vSemaphoreDelete(resourceMutex); }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] std::unique_ptr<ListBandPresentation> UpdateUiActivity::prepareUpdateBands(const XpUiScene& scene) {
+  auto bands = prepareBandScene(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<UpdateUiActivity*>(p);
+    if (c.resource == 0x80000001u) return frame.screenHeader(c, clip, self.screenTitle(), self.headerSubtitle(), true);
+    if (c.resource == 0x80000002u)
+      return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+    if (c.resource == 0x80000003u) return true;
+    return frame.text(c, clip, self.text(c.resource));
+  });
+  if (bands) {
+    for (unsigned i = 0; i < scene.command_count; ++i) {
+      const auto& c = scene.commands[i];
+      if (c.resource == 0x80000001u) afterHeader();
+      if (c.resource == 0x80000003u) BaseTheme::logProgressBar(c.font, 100);
+    }
+  }
+  return bands;
+}
+#endif
 void UpdateUiActivity::render(RenderLock&&) {
   XpUiScene scene{};
   bool painted = false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::unique_ptr<ListBandPresentation> bands;
+#endif
   {
     ResourceLock resourceLock(*this);
     if (buildRustScene(scene)) {
-      const auto paint = rustResources();
-      painted = renderer.drawUiScene(scene, &paint);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      bands = prepareUpdateBands(scene);
+      if (bands)
+        painted = true;
+      else
+#endif
+      {
+        const auto paint = rustResources();
+        painted = renderer.drawUiScene(scene, &paint);
+      }
       if (!painted) LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
     } else {
       LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
@@ -45,6 +76,9 @@ void UpdateUiActivity::render(RenderLock&&) {
       renderer.displayBuffer(HalDisplay::FULL_REFRESH);
       break;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands) LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+#endif
 }
 UpdateUiActivity::UpdateUiActivity(const char* name, GfxRenderer& renderer, MappedInputManager& input,
                                    XpUiUpdateKind kind, bool recovery)
@@ -349,6 +383,20 @@ void UpdateUiActivity::hints(uint8_t kind) const {
   const auto labels = mappedInput.mapLabels(back, confirm, up, down);
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
+const char* UpdateUiActivity::screenTitle() const {
+  switch (painting.kind) {
+    case XP_UI_UPDATE_OTA:
+      return tr(STR_UPDATE);
+    case XP_UI_UPDATE_SD:
+      return painting.recovery ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
+    case XP_UI_UPDATE_FONTS:
+      return tr(STR_FONT_BROWSER);
+    case XP_UI_UPDATE_CACHE:
+      return tr(STR_CLEAR_READING_CACHE);
+  }
+  return "";
+}
+
 XpUiPaint UpdateUiActivity::rustResources() {
   return {this, nullptr, nullptr,
           [](void* p, uint32_t h, uint32_t g) -> uint8_t {
@@ -359,22 +407,7 @@ XpUiPaint UpdateUiActivity::rustResources() {
             auto& self = *static_cast<UpdateUiActivity*>(p);
             const auto r = c->rect;
             if (c->resource == 0x80000001) {
-              const char* title = "";
-              switch (self.painting.kind) {
-                case XP_UI_UPDATE_OTA:
-                  title = tr(STR_UPDATE);
-                  break;
-                case XP_UI_UPDATE_SD:
-                  title = self.painting.recovery ? tr(STR_RECOVERY_MODE) : tr(STR_SD_FIRMWARE_UPDATE);
-                  break;
-                case XP_UI_UPDATE_FONTS:
-                  title = tr(STR_FONT_BROWSER);
-                  break;
-                case XP_UI_UPDATE_CACHE:
-                  title = tr(STR_CLEAR_READING_CACHE);
-                  break;
-              }
-              GUI.drawHeader(self.renderer, Rect{r.x, r.y, r.w, r.h}, title, self.headerSubtitle());
+              GUI.drawHeader(self.renderer, Rect{r.x, r.y, r.w, r.h}, self.screenTitle(), self.headerSubtitle());
               self.afterHeader();
             } else if (c->resource == 0x80000002)
               self.hints(c->font);

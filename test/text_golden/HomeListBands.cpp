@@ -7,6 +7,8 @@
 #include <builtinFonts/all.h>
 #include <fontIds.h>
 #include <xp_hal.h>
+#include <xp_simple_screen.h>
+#include <xp_ui_boot.h>
 #include <xp_ui_home.h>
 
 #include <cassert>
@@ -25,6 +27,7 @@
 #include "components/icons/headerIcons.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#include "images/Logo120.h"
 
 namespace fui = freeink::ui;
 #include "HeaderFixtureHardware.h"
@@ -32,6 +35,13 @@ namespace fui = freeink::ui;
 #include "clock_methods.inc"
 constexpr int cornerRadius = 6, hPaddingInSelection = 8, kBottomRadius = 15, kGuideFontId = SMALL_FONT_ID;
 #include "theme_footers.inc"
+
+static const struct {
+  int homeThemeKind() const { return 0; }
+} headerTheme;
+#define GUI headerTheme
+#include "screen_header.inc"
+#undef GUI
 
 HalDisplay display;
 bool ListBandPresentation::readCharging() { return gpio.isUsbConnected(); }
@@ -43,6 +53,8 @@ struct Fixture {
   GfxRenderer renderer{display};
   std::map<uint32_t, std::string> labels;
   bool valid = true;
+  bool boot = false;
+  bool committedHeader = false;
   size_t freezes = 0;
 
   unsigned theme = 0;
@@ -69,6 +81,10 @@ struct Fixture {
   static void resource(void* ctx, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
     auto& self = *static_cast<Fixture*>(ctx);
     auto& r = self.renderer;
+    if (self.boot && c->resource == XP_UI_BOOT_LOGO) {
+      r.drawImage(Logo120, c->rect.x, c->rect.y, c->rect.w, c->rect.h);
+      return;
+    }
     if (header(c->resource)) {
       resetClock();
       const auto b = c->rect;
@@ -91,6 +107,12 @@ struct Fixture {
   static bool freeze(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
     auto& self = *static_cast<Fixture*>(ctx);
     ++self.freezes;
+    if (self.boot && c.resource == XP_UI_BOOT_LOGO) {
+      frame.borrow(resource, ctx);
+      return true;
+    }
+    if (self.committedHeader && header(c.resource))
+      return frame.screenHeader(c, clip, self.title(c.resource), nullptr, c.resource != 0x80000001u);
     if (header(c.resource)) {
       struct Header {
         GfxRenderer& renderer;
@@ -132,6 +154,7 @@ struct Fixture {
     const auto bindings = this->bindings();
     assert(renderer.drawUiScene(scene, &bindings));
     const auto oracle = display.pixels;
+    resetClock();
     display.pixels.fill(0xba);
     const auto previous = display.pixels;
     size_t attempts;
@@ -203,6 +226,51 @@ struct Fixture {
     assert(renderer.drawUiScene(scene, &bindings) && display.pixels == oracle);
   }
 };
+
+void committedHeader(Fixture& f) {
+  f.committedHeader = true;
+  UITheme::metrics = &BaseMetrics::values;
+  XpUiCommand commands[2]{};
+  commands[0].kind = XP_UI_CLEAR;
+  commands[1].kind = XP_UI_BITMAP;
+  commands[1].resource = XP_UI_LIBRARY_HEADER;
+  commands[1].generation = 1;
+  commands[1].rect = {0, 0, int16_t(f.renderer.getScreenWidth()), int16_t(UITheme::metrics->headerHeight)};
+  const XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0};
+  for (unsigned level : {0u, 7u, 63u, 100u, 101u})
+    for (bool clock : {false, true}) {
+      powerManager.percent = level;
+      SETTINGS.clockShowInHeader = clock;
+      gpio.charging = clock;
+      f.compare(scene, false);
+    }
+  powerManager.percent = 63;
+  SETTINGS.clockShowInHeader = true;
+  f.committedHeader = false;
+}
+
+void splash(Fixture& f) {
+  f.boot = true;
+  f.labels = {{XP_UI_BOOT_VERSION, "1.2.3"}, {XP_UI_BOOT_TITLE, "CrossPoint"}, {XP_UI_BOOT_SUBTITLE, "Booting…"}};
+  XpUiCommand commands[5]{};
+  XpUiBuffer buffer{commands, nullptr, 5, 0};
+  XpUiBootLayout layout{};
+  layout.view = XP_UI_BOOT_SPLASH;
+  layout.refresh = XP_UI_FAST;
+  layout.screen = {0, 0, int16_t(f.renderer.getScreenWidth()), int16_t(f.renderer.getScreenHeight())};
+  layout.title_font = UI_10_FONT_ID;
+  layout.small_font = SMALL_FONT_ID;
+  layout.line_height = f.renderer.getLineHeight(UI_10_FONT_ID);
+  const XpUiBootMetrics metrics{&f, [](void* p, uint32_t id, int32_t font, uint8_t style) -> int32_t {
+                                  auto& owner = *static_cast<Fixture*>(p);
+                                  return owner.renderer.getTextWidth(font, owner.label(id),
+                                                                     EpdFontFamily::Style(style));
+                                }};
+  XpUiScene scene{};
+  assert(xp_ui_boot_view(&layout, &metrics, &buffer, &scene));
+  f.compare(scene, true);
+  f.boot = false;
+}
 
 void home(Fixture& f, const char* file, int w) {
   std::ifstream source(file);
@@ -326,6 +394,8 @@ int main(int argc, char** argv) {
   for (int orientation = 0; orientation < 4; ++orientation) {
     f.renderer.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
     f.renderer.setClipRect(0, 0, f.renderer.getScreenWidth(), f.renderer.getScreenHeight());
+    splash(f);
+    committedHeader(f);
     for (bool charging : {false, true}) {
       gpio.charging = charging;
       home(f, argv[1], f.renderer.getScreenWidth());

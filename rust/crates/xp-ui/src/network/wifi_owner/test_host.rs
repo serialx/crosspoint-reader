@@ -167,7 +167,14 @@ unsafe impl Host for TestHost {
         self.0.data.borrow_mut().keyboard.push(hidden);
         !self.0.keyboard_fail.replace(false)
     }
-    fn paint(&self, scene: &Scene<'_>, paint: &Paint) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        paint: &Paint,
+        _: *const u8,
+        _: Refresh,
+    ) -> Option<()> {
         self.0.event("paint");
         let change = self.0.paint_change.replace(0);
         if change == 4 {
@@ -190,7 +197,7 @@ unsafe impl Host for TestHost {
             });
         }
         if !self.0.paint_ok.get() {
-            return false;
+            return None;
         }
         for command in scene.commands {
             if command.resource == 0 {
@@ -201,11 +208,11 @@ unsafe impl Host for TestHost {
                 paint.resource_valid.unwrap()(paint.context, command.resource, command.generation)
             } == 0
             {
-                return false;
+                return None;
             }
             unsafe { paint.resource.unwrap()(paint.context, ptr::null(), command, command.rect) };
         }
-        true
+        Some(())
     }
     fn refresh(&self, _: Refresh) {
         self.0.event("refresh");

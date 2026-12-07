@@ -11,3 +11,7 @@ void runAppOverlay(GfxRenderer&, HalDisplay&, const std::function<void()>&);
 extern "C" size_t xp_test_scene_publications();
 void checkAppPublicationBeforeRefresh();
 uint8_t paintAppFallback(const XpUiScene*, const XpUiPaint*);
+
+extern HalDisplay display;
+uint8_t paintReleaseOwner(unsigned screen, const XpUiScene*, const XpUiPaint*);
+void runReleaseOwner(GfxRenderer&, const std::function<void()>&);

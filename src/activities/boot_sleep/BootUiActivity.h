@@ -39,8 +39,9 @@ class BootUiActivity : public RustActivityAdapter {
   template <uint16_t Capacity>
   bool paintBootViewWithCapacity(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags);
   bool paintBootViewInto(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags,
-                         const XpUiBuffer& buffer);
+                         const XpUiBuffer& buffer, bool crashBands = false);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags);
   bool paintImageErrorBands(const XpUiScene& scene);
 #endif
   const ViewData* activeView = nullptr;

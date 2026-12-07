@@ -5,7 +5,7 @@
 #include "PreparedScreenText.h"
 
 // SDK widgets use the text positions and metric results saved during preparation.
-class PreparedGfxTarget final : public freeink::ui::DrawTarget {
+class PreparedGfxTarget : public freeink::ui::DrawTarget {
   using Target = freeink::ui::GfxRendererTarget;
   using Rect = freeink::ui::Rect;
   using Paint = freeink::ui::Paint;

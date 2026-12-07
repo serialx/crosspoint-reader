@@ -34,6 +34,9 @@ class DetailsActivity final : public UtilityActivity {
   bool utilityResourceValid(uint32_t) const override;
   void utilityResource(const XpUiCommand&) override;
   void applyUtilityEffect(const XpUiUtilityEffect&) override;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool tryDetailsBands(const XpUiScene&);
+#endif
   bool layoutPending = false;
   bool needsLayout() const;
   void layoutDescription();

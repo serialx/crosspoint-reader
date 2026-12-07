@@ -61,6 +61,7 @@ class RustActivityAdapter : public Activity {
   bool paintRustScene(const XpUiScene& scene, bool publish = true);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   void renderBandList(ListBandPresentation::Freeze freeze);
+  std::unique_ptr<ListBandPresentation> prepareBandScene(const XpUiScene&, ListBandPresentation::Freeze);
   bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze);
 #endif
   void finishPaintedScene(const XpUiScene& scene, bool publish);

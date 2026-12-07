@@ -154,7 +154,34 @@ impl Qr {
             resource_valid: Some(Drawing::valid),
             resource: Some(Drawing::paint),
         };
-        if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let bands = unsafe {
+            crate::app::scene::try_bands(
+                &scene,
+                crate::app::scene::SimpleScreen::Qr,
+                drawing.payload.data,
+                drawing.payload.len,
+                &view,
+                &paint,
+            )
+        };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let buffered = bands.is_none();
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        )))]
+        let buffered = true;
+        if buffered && unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
             return Err(Error::Invalid);
         }
         self.model.with(|model| model.state.publish(&snapshot));

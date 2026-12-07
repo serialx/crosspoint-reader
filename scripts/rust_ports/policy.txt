@@ -421,6 +421,69 @@ owned xp_native_render_target xp_book_bidi_should_shape textm # The checked labe
 owned xp_settings_shell_paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
 owned xp_settings_shell_snapshot xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
 owned xp_settings_shell_theme_reload xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+
+import xp_native_simple_band_prepare # Freeze the full-screen presentation before publication on the UC8253.
+callback xp_native_simple_band_prepare # Borrow immutable scene arrays through detach and use the resource callbacks only during preparation.
+import xp_native_simple_band_release # Detach the source after the synchronous refresh.
+owned xp_native_simple_band_prepare xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+physical xp_native_simple_band_prepare xp_display_execute xp_display_execute_source # Bind or detach the existing UC8253 source.
+owned xp_native_simple_band_prepare xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_simple_band_prepare xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_simple_band_prepare xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_simple_band_prepare xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_simple_band_prepare xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_simple_band_prepare xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_simple_band_prepare xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_simple_band_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned xp_native_simple_band_prepare xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned xp_native_simple_band_prepare xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_simple_band_prepare xp_native_resolve textm # Resolve a label font.
+owned xp_native_simple_band_prepare xp_native_width textm # Measure the label.
+owned xp_native_simple_band_prepare xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_simple_band_prepare xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned xp_native_simple_band_prepare xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+physical xp_native_simple_band_release xp_display_execute xp_display_execute_source # Bind or detach the existing UC8253 source.
+owned xp_native_simple_band_prepare xp_hal_clock_format clock # Format the visible header clock.
+owned xp_native_simple_band_prepare xp_hal_clock_read clock # Capture the visible header clock.
+owned xp_native_simple_band_prepare xp_hal_power_battery power # Capture the visible header battery value.
+owned xp_native_simple_band_prepare xp_i18n_get i18n # Resolve the frozen screen title before transfer.
+owned xp_native_simple_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_simple_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_simple_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_simple_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned Legacy.create xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned Legacy.create xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned Legacy.create xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_simple_band_prepare xp_assets_qr_plan qr # Size the compact QR module array before admission.
+owned xp_native_simple_band_prepare xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
+owned xp_native_simple_band_prepare xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
+owned EPUB.child_sync xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_sync xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_sync xp_hal_clock_format clock # Format the visible header clock.
+owned EPUB.child_sync xp_hal_clock_read clock # Capture the visible header clock.
+owned EPUB.child_sync xp_hal_power_battery power # Capture the visible header battery value.
+owned EPUB.child_sync xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_sync xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned EPUB.child_sync xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned EPUB.child_sync xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned EPUB.child_sync xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_ui_status_preview ui # Prepare the settings preview using the same status painter as the reader.
+owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independent preview after the two stock percentage reads.
+owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
+owned Legacy.create xp_ui_status_preview_drop ui # Release the preview masks and prepared title.
+owned EPUB.child_text_settings xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_text_settings xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_text_settings xp_hal_clock_format clock # Format the visible header clock.
+owned EPUB.child_text_settings xp_hal_clock_read clock # Capture the visible header clock.
+owned EPUB.child_text_settings xp_hal_power_battery power # Capture the visible header battery value.
+owned EPUB.child_text_settings xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_text_settings xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned EPUB.child_text_settings xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned EPUB.child_text_settings xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned EPUB.child_text_settings xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_page_screen_text_ready page_render # Check the catalog preview's image and font dependencies before its scan.
+
 owned xp_native_definition_band_battery xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
 owned xp_native_definition_band_prepare xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
 owned xp_native_definition_band_title xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.

@@ -5,6 +5,7 @@
 
 #include "PreparedStatusPreview.h"
 #include "UITheme.h"
+#include "util/QrUtils.h"
 
 SimpleScreenPresentation::SimpleScreenPresentation(GfxRenderer& renderer, const XpUiScene& scene, XpUiPaint source,
                                                    uint32_t headerId, uint32_t footerId, Footer footer)
@@ -279,4 +280,91 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
   return prepareText ? screen.beginComparison() : screen.nextComparisonBand();
 }
 #endif
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "ListBandPresentation.h"
+
+namespace {
+struct SimpleBands {
+  XpUiScene scene;
+  ListBandPresentation frame;
+  XpUiPaint resources;
+  uint32_t headerId = UINT32_MAX;
+  const char* title = nullptr;
+  const char* trailing = nullptr;
+  const char* name = nullptr;
+  const uint8_t* qr = nullptr;
+  size_t qrLength = 0;
+  SimpleBands(GfxRenderer& renderer, const XpUiScene& view, XpUiPaint paint)
+      : scene(view), frame(renderer, scene), resources(paint) {}
+
+  static uint8_t valid(void* p, uint32_t id, uint32_t generation) {
+    const auto& r = static_cast<SimpleBands*>(p)->resources;
+    return r.resource_valid && r.resource_valid(r.context, id, generation);
+  }
+  static bool freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& owner = *static_cast<SimpleBands*>(p);
+    if (c.resource == owner.headerId) return frame.screenHeader(c, clip, owner.title, owner.trailing, true);
+    if (owner.qr && c.resource == 1004) return QrUtils::freeze(frame, renderer, owner.qr, owner.qrLength);
+    const auto& r = owner.resources;
+    // The owner resolves the original labels, key definitions, and mapped footer clip during capture.
+    return r.resource && frame.stamp(ListBandPresentation::Ink::Both, r.resource, r.context, c, clip, true);
+  }
+};
+}  // namespace
+
+void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* title, size_t length, const XpUiScene* scene,
+                                    const XpUiPaint* resources) {
+  if (display.getController() != HalDisplay::Controller::UC8253 || !scene->command_count ||
+      scene->commands[0].kind != XP_UI_CLEAR)
+    return nullptr;
+  auto owner = makeUniqueNoThrow<SimpleBands>(renderer, *scene, *resources);
+  if (!owner) return nullptr;
+  switch (screen) {
+    case XP_SIMPLE_KEYBOARD:
+      owner->name = "Keyboard";
+      owner->headerId = 1;
+      owner->title = title;
+      break;
+    case XP_SIMPLE_SETTINGS_ROOT:
+      owner->name = "Settings root";
+      owner->headerId = 0x80000001u;
+      owner->title = tr(STR_SETTINGS_TITLE);
+      owner->trailing = CROSSPOINT_VERSION;
+      break;
+    case XP_SIMPLE_NETWORK_MODES:
+      owner->name = "Network modes";
+      owner->headerId = XP_UI_NETWORK_HEADER;
+      owner->title = tr(STR_FILE_TRANSFER);
+      break;
+    case XP_SIMPLE_QR:
+      owner->name = "QR";
+      owner->headerId = 1000;
+      owner->title = tr(STR_DISPLAY_QR);
+      owner->qr = reinterpret_cast<const uint8_t*>(title);
+      owner->qrLength = length;
+      break;
+    case XP_SIMPLE_WIFI:
+      owner->name = "Wi-Fi";
+      owner->headerId = XP_UI_WIFI_HEADER;
+      owner->title = tr(STR_WIFI_NETWORKS);
+      owner->trailing = title;
+      break;
+    case XP_SIMPLE_DIALOG:
+      owner->name = "Dialog";
+      break;
+    default:
+      return nullptr;
+  }
+  const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
+  if (!owner->frame.prepare(bindings, SimpleBands::freeze) || !owner->frame.install()) return nullptr;
+  return owner.release();
+}
+
+void xp_native_simple_band_release(void* ptr) {
+  auto* owner = static_cast<SimpleBands*>(ptr);
+  LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());
+  delete owner;
+}
 #endif

@@ -82,11 +82,11 @@ target_link_options(BootSplashPixels PRIVATE $<TARGET_PROPERTY:UiSceneTarget,LIN
 target_link_libraries(BootSplashPixels PRIVATE xp_ffi_host)
 add_test(NAME BootSplashPixels COMMAND BootSplashPixels)
 
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/clock_methods.inc ${CMAKE_CURRENT_BINARY_DIR}/theme_footers.inc ${CMAKE_CURRENT_BINARY_DIR}/sync_row.inc
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/release_simple.inc ${CMAKE_CURRENT_BINARY_DIR}/screen_header.inc ${CMAKE_CURRENT_BINARY_DIR}/clock_methods.inc ${CMAKE_CURRENT_BINARY_DIR}/theme_footers.inc ${CMAKE_CURRENT_BINARY_DIR}/sync_row.inc
   ${CMAKE_CURRENT_BINARY_DIR}/presentation_methods.inc ${CMAKE_CURRENT_BINARY_DIR}/simple_owners.inc ${CMAKE_CURRENT_BINARY_DIR}/app_keyboard.inc ${CMAKE_CURRENT_BINARY_DIR}/splash_owner.inc
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/clock_methods.py ${REPO_ROOT}
           ${CMAKE_CURRENT_BINARY_DIR}/clock_methods.inc
-  DEPENDS clock_methods.py ${REPO_ROOT}/src/components/themes/lyra/LyraTheme.cpp
+  DEPENDS clock_methods.py ${REPO_ROOT}/src/components/ScreenHeaderBands.cpp ${REPO_ROOT}/src/components/themes/lyra/LyraTheme.cpp
           ${REPO_ROOT}/src/components/themes/roundedraff/RoundedRaffTheme.cpp ${REPO_ROOT}/test/keyboard_oracle/layout_instrument.py
           ${REPO_ROOT}/src/activities/util/KeyboardEntryActivity.cpp ${REPO_ROOT}/src/activities/util/KeyboardLayoutSet.h ${REPO_ROOT}/src/activities/boot_sleep/BootActivity.cpp ${REPO_ROOT}/src/activities/RustActivityAdapter.cpp
           ${REPO_ROOT}/src/activities/settings/SettingsUiActivity.cpp ${REPO_ROOT}/src/activities/boot_sleep/BootUiActivity.cpp ${REPO_ROOT}/src/components/SimpleScreenPresentation.h
@@ -164,7 +164,12 @@ foreach(chrome ScreenBandChrome ScreenBandChromeX3)
   target_compile_options(${chrome} PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_OPTIONS> -UNDEBUG)
   target_link_libraries(${chrome} PRIVATE simple_compare_host)
 endforeach()
-target_compile_definitions(ScreenBandChromeX3 PUBLIC TEST_DISPLAY_WIDTH=792 TEST_DISPLAY_HEIGHT=528 PRIVATE APP_OWNER_PIXELS)
+target_sources(ScreenBandChromeX3 PRIVATE
+  ${CMAKE_CURRENT_BINARY_DIR}/release_simple.inc ${CMAKE_CURRENT_BINARY_DIR}/screen_header.inc
+  ${REPO_ROOT}/src/components/ListBandPresentation.cpp ${REPO_ROOT}/src/util/QrUtils.cpp
+  ${REPO_ROOT}/lib/QRCode/src/qrcode.c)
+target_include_directories(ScreenBandChromeX3 PRIVATE ${REPO_ROOT}/lib/QRCode/src)
+target_compile_definitions(ScreenBandChromeX3 PUBLIC XP_HOME_BAND_TEST TEST_DISPLAY_WIDTH=792 TEST_DISPLAY_HEIGHT=528 PRIVATE APP_OWNER_PIXELS)
 
 if(NOT APPLE)
   # ScreenHeap.cpp defines the __wrap_* hooks, so the flags go only where it is linked.
@@ -205,7 +210,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/status_spec.inc ${CMAKE_CU
     ${REPO_ROOT}/src/components/PreparedStatusPreview.h
     ${REPO_ROOT}/src/CrossPointSettings.h ${REPO_ROOT}/src/components/themes/BaseTheme.cpp
     ${REPO_ROOT}/src/components/themes/lyra/LyraTheme.cpp ${REPO_ROOT}/src/components/UITheme.cpp
-    ${REPO_ROOT}/src/activities/reader/RustEpubResources.cpp VERBATIM)
+    ${REPO_ROOT}/src/activities/reader/RustEpubResources.cpp ${REPO_ROOT}/src/components/StatusLayout.h VERBATIM)
 add_executable(ReaderStatusPixels StatusPixels.cpp ${TEXT_GOLDEN_SOURCES}
   ${CMAKE_CURRENT_BINARY_DIR}/status_spec.inc ${CMAKE_CURRENT_BINARY_DIR}/status_native.inc)
 target_include_directories(ReaderStatusPixels BEFORE PRIVATE status_stubs ${CMAKE_CURRENT_BINARY_DIR})
@@ -270,6 +275,9 @@ target_link_libraries(AppScreenOwners PRIVATE ScreenBandChromeX3 simple_compare_
 set(screen_id 0)
 foreach(screen Keyboard SettingsRoot NetworkModes Confirmation StartupMessage Crash Interval)
   add_test(NAME AppScreenOwner${screen} COMMAND AppScreenOwners ${screen_id})
+  if(screen_id LESS 5)
+    add_test(NAME ReleaseScreenOwner${screen} COMMAND AppScreenOwners ${screen_id} release)
+  endif()
   math(EXPR screen_id "${screen_id}+1")
 endforeach()
 if(TARGET SettingsTarget OR NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

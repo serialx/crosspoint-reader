@@ -15,7 +15,7 @@
 
 namespace {
 // One item per response: 4 KiB text may occupy 24 KiB when JSON-escaped.
-// Reuse one buffer for requests and responses; C3 borrows it from the framebuffer.
+// Requests and responses share one buffer.
 constexpr size_t BUFFER_SIZE = 32 * 1024;
 
 bool request(freeink::SecureHttpClient& http, const std::string& url, char* buffer, JsonDocument& doc,
@@ -141,14 +141,27 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
   } unload;
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
-  const auto releaseScratch = [](char* buffer) { buildscratch::release(reinterpret_cast<uint8_t*>(buffer)); };
-  std::unique_ptr<char[], decltype(releaseScratch)> buffer(reinterpret_cast<char*>(buildscratch::claim(BUFFER_SIZE)),
-                                                           releaseScratch);
+  auto owned = buildscratch::preferOwned() ? makeUniqueNoThrow<char[]>(BUFFER_SIZE) : nullptr;
+  const auto releaseScratch = [](char* bytes) { buildscratch::release(reinterpret_cast<uint8_t*>(bytes)); };
+  auto borrow = [] { return reinterpret_cast<char*>(buildscratch::claim(BUFFER_SIZE)); };
+  std::unique_ptr<char[], decltype(releaseScratch)> loan(owned ? nullptr : borrow(), releaseScratch);
+  char* buffer = owned ? owned.get() : loan.get();
 #else
-  auto buffer = makeUniqueNoThrow<char[]>(BUFFER_SIZE);
+  auto owned = makeUniqueNoThrow<char[]>(BUFFER_SIZE);
+  char* buffer = owned.get();
 #endif
   auto http = makeUniqueNoThrow<freeink::SecureHttpClient>();
-  const auto heap = HalMemory::getDefaultHeap();
+  auto heap = HalMemory::getDefaultHeap();
+#if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Leave the stock headroom for TLS and response parsing beside the permanent frame.
+  if (owned && (!http || heap.freeBytes < 40000 || heap.largestBlockBytes < 20000)) {
+    owned.reset();
+    loan.reset(borrow());
+    buffer = loan.get();
+    if (!http && buffer) http = makeUniqueNoThrow<freeink::SecureHttpClient>();
+    heap = HalMemory::getDefaultHeap();
+  }
+#endif
   if (!buffer || !http || heap.freeBytes < 40000 || heap.largestBlockBytes < 20000) {
     LOG_ERR("CLIP", "Insufficient heap for clipping sync");
     return false;
@@ -157,7 +170,7 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/clippings/" + documentHash;
   JsonDocument doc;
   // Probe the extension before any upload, even when the user explicitly enabled it.
-  if (!request(*http, url + "?cursor=0&limit=1&format=reader", buffer.get(), doc) ||
+  if (!request(*http, url + "?cursor=0&limit=1&format=reader", buffer, doc) ||
       doc["sync_version"].as<unsigned>() != 2) {
     LOG_ERR("CLIP", "Clipping sync requires a compatible crosspoint-sync server");
     return false;
@@ -173,7 +186,7 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
     JsonObject item = doc["items"].to<JsonArray>().add<JsonObject>();
     item["id"] = deletedId;
     item["deleted"] = 1;
-    if (!request(*http, url, buffer.get(), doc, true)) return false;
+    if (!request(*http, url, buffer, doc, true)) return false;
   }
   if (!ClippingStoreFacade::finishDeletions()) return false;
 
@@ -185,15 +198,14 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
     if (!ClippingStoreFacade::readClippingText(i, text)) return false;
     doc.clear();
     encode(doc["items"].to<JsonArray>().add<JsonObject>(), clipping, text);
-    if (!request(*http, url, buffer.get(), doc, true)) return false;
+    if (!request(*http, url, buffer, doc, true)) return false;
   }
   if (!ClippingStoreFacade::finishUploads()) return false;
 
   // ponytail: rescan one book per manual sync; persist an account-scoped cursor if histories grow large.
   uint64_t cursor = 0;
   do {
-    if (!request(*http, url + "?limit=1&format=reader&cursor=" + std::to_string(cursor), buffer.get(), doc))
-      return false;
+    if (!request(*http, url + "?limit=1&format=reader&cursor=" + std::to_string(cursor), buffer, doc)) return false;
     if (!doc["cursor"].is<uint64_t>() || !doc["more"].is<bool>() || !doc["items"].is<JsonArray>()) return false;
     const uint64_t next = doc["cursor"];
     const JsonArrayConst items = doc["items"].as<JsonArrayConst>();

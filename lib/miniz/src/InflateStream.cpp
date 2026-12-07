@@ -31,28 +31,28 @@ bool InflateStream::init(const bool streaming) {
   const size_t stateSize = xp_inflate_state_size();
   const size_t alignment = xp_inflate_state_align();
   const size_t stateAligned = (stateSize + alignment - 1) & ~(alignment - 1);
-  // State + window fit in the lent framebuffer. Absent or occupied scratch
-  // falls back to two heap blocks, both released in deinit().
   const size_t needed = stateAligned + (streaming ? WINDOW_SIZE : 0);
-  arenaBase = buildscratch::claim(needed);
-  if (arenaBase) {
-    state = arenaBase;
-    window = streaming ? arenaBase + stateAligned : nullptr;
-  } else {
-    // Opaque Rust state is caller-owned; deinit()/the destructor frees both blocks.
+  const bool ownFirst = buildscratch::preferOwned();
+  arenaBase = ownFirst ? nullptr : buildscratch::claim(needed);
+  if (!arenaBase) {
     state = malloc(stateSize);
-    if (!state) {
-      logAllocationFailure("state", stateSize);
-      return false;
-    }
-    if (streaming) {
-      window = static_cast<uint8_t*>(malloc(WINDOW_SIZE));
-      if (!window) {
-        logAllocationFailure("window", WINDOW_SIZE);
+    if (state && streaming) window = static_cast<uint8_t*>(malloc(WINDOW_SIZE));
+    if (!state || (streaming && !window)) {
+      const bool missingState = !state;
+      if (ownFirst) {
+        deinit();
+        arenaBase = buildscratch::claim(needed);
+      }
+      if (!arenaBase) {
+        logAllocationFailure(missingState ? "state" : "window", missingState ? stateSize : WINDOW_SIZE);
         deinit();
         return false;
       }
     }
+  }
+  if (arenaBase) {
+    state = arenaBase;
+    window = streaming ? arenaBase + stateAligned : nullptr;
   }
 
   // Rust slices require initialized bytes, including unused ring history.

@@ -141,7 +141,10 @@ inline XpEpubLeaves unexpectedEpubLeaves() {
   value.framebuffer_lend = &AppFixtureUnexpected<decltype(value.framebuffer_lend), 178>::call;
   value.framebuffer_restore = &AppFixtureUnexpected<decltype(value.framebuffer_restore), 179>::call;
   value.font_ascent = &AppFixtureUnexpected<decltype(value.font_ascent), 166>::call;
-  value.render_physical_query = &AppFixtureUnexpected<decltype(value.render_physical_query), 166>::call;
+  value.render_physical_query = [](uint8_t query) -> uint32_t {
+    if (query == XP_EPUB_RENDER_IS_UC8253) return 0;
+    return AppFixtureUnexpected<decltype(value.render_physical_query), 166>::call(query);
+  };
   value.render_physical_operation = &AppFixtureUnexpected<decltype(value.render_physical_operation), 166>::call;
   value.image_read_window = &AppFixtureUnexpected<decltype(value.image_read_window), 166>::call;
   value.display_source = &AppFixtureUnexpected<decltype(value.display_source), 166>::call;

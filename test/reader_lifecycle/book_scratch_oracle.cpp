@@ -174,5 +174,22 @@ int main(int argc, char**) {
   lent = false;
   expectBorrow = false;
   run(0, 0);
+  buildscratch::lend(block, sizeof(block));
+  lent = true;
+  constexpr uint8_t ownedStreaming = 6;
+  run(ownedStreaming, 0);
+  for (size_t fault : {0, 1}) {
+    expectBorrow = true;
+    nativeFailAfter = fault;
+    run(ownedStreaming, 0);
+    expectBorrow = false;
+    assert(buildscratch::claim(1) == block);
+    nativeFailAfter = fault;
+    run(ownedStreaming, 1);
+    assert(buildscratch::claim(1) == nullptr);
+    buildscratch::release(block);
+    run(ownedStreaming, 0);
+  }
+  buildscratch::reclaim();
   assert(claims > releases);
 }

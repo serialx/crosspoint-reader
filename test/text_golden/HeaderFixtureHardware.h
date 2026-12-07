@@ -34,9 +34,10 @@ struct {
 } powerManager;
 struct {
   unsigned samples = 0;
+  bool charging = true;
   bool isUsbConnected() {
     ++samples;
-    return true;
+    return charging;
   }
   bool touch = false;
   bool hasTouch() const { return touch; }

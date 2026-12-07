@@ -10,6 +10,9 @@
 #ifdef TEST_DISPLAY_CALLBACK
 void testDisplayCallback();
 #endif
+#ifdef XP_HOME_BAND_TEST
+#include <xp_display.h>
+#endif
 class HalDisplay {
  public:
   static constexpr uint16_t DISPLAY_WIDTH = TEST_DISPLAY_WIDTH, DISPLAY_HEIGHT = TEST_DISPLAY_HEIGHT,
@@ -18,6 +21,18 @@ class HalDisplay {
   enum class Controller { UC8253, Other };
   Controller controller = Controller::UC8253;
   Controller getController() const { return controller; }
+#ifdef XP_HOME_BAND_TEST
+  XpDisplaySource* source = nullptr;
+  bool refuseInstall = false;
+  void (*onInstall)() = nullptr;
+  bool setResidentTextSource(XpDisplaySource* pixels) {
+    if (pixels && refuseInstall) return false;
+    source = pixels;
+    if (pixels && onInstall) onInstall();
+    return true;
+  }
+  [[noreturn]] void abandonResidentText() { std::abort(); }
+#endif
   unsigned refreshes = 0;
   const uint8_t* expectedAtRefresh = nullptr;
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };

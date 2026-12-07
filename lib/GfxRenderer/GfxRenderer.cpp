@@ -1,5 +1,5 @@
 #include "GfxRenderer.h"
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
 #include "PreparedScreenText.h"
 #endif
 
@@ -430,7 +430,7 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
 
 void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* text, const bool black,
                                    const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir) const {
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (baseDir == BidiUtils::BidiBaseDir::AUTO && PreparedScreenText::replayNext(*this)) return;
 #endif
   const int x = (getScreenWidth() - getTextWidth(fontId, text, style, baseDir)) / 2;
@@ -440,7 +440,7 @@ void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* te
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (preparedText && baseDir == BidiUtils::BidiBaseDir::AUTO && !tracking) {
     preparedText->plain(fontId, x, y, text, black, style, false);
     return;
@@ -453,7 +453,7 @@ void GfxRenderer::drawGlyphRun(const int fontId, const int x, const int y, const
                                const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                                const int8_t tracking, const bool rotated) const {
   if (!text || !*text) return;
-#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
   const int resolved = resolveTextFontId(fontId, text, style);
   drawPositionedGlyphRun(resolved, resolved != fontId, x, y + glyphBaseline(fontId, resolved, rotated), text, black,
                          style, baseDir, tracking, rotated);
@@ -1056,7 +1056,7 @@ void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, co
   // The SDK rotates the placement only. The bitmap itself stays in physical row order.
   if (_stripActive) {
     if (rotatedX < 0 || rotatedY < 0) return;
-    const int first = std::max(rotatedY, _stripY0);
+    const int first = std::max<int>(rotatedY, _stripY0);
     const int end = std::min(rotatedY + height, _stripY0 + _stripRows);
     const int columns = std::min(width, static_cast<int>(panelWidth) - rotatedX);
     for (int row = first; row < end; ++row) {
@@ -1843,7 +1843,7 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
                                       const EpdFontFamily::Style style) const {
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (preparedText) {
     preparedText->plain(fontId, x, y, text, black, style, true);
     return;
@@ -2081,7 +2081,7 @@ void GfxRenderer::copyStatusToStrip(int top, const bool sourceInverted) const {
   rotateCoordinates(orientation, 0, top, &ax, &ay, panelWidth, panelHeight);
   rotateCoordinates(orientation, getScreenWidth() - 1, getScreenHeight() - 1, &bx, &by, panelWidth, panelHeight);
   const int left = std::min(ax, bx), right = std::max(ax, bx);
-  const int first = std::max(_stripY0, std::min(ay, by));
+  const int first = std::max<int>(_stripY0, std::min(ay, by));
   const int last = std::min(_stripY0 + _stripRows - 1, std::max(ay, by));
   for (int row = first; row <= last; ++row) {
     auto* out = _stripBuf + (row - _stripY0) * panelWidthBytes;

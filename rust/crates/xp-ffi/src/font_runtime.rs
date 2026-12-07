@@ -162,6 +162,19 @@ pub(crate) mod screen {
     /// Return true only while replay borrows the already resident glyph tables.
     pub(crate) unsafe fn observe(owner: *const Owner, font: i32, style: u8, text: &[u8]) -> bool {
         let cache = &*(*owner).cache.get();
+        if cache.checking_pixels() {
+            let data = Owner::data(owner, font, style);
+            let face = crate::font_sd::control(owner).face(font);
+            if data.is_null()
+                || !face.is_some_and(|face| {
+                    !(*data).glyph_miss_ctx.is_null()
+                        && face.contains_screen_pixels((*data).glyph_miss_ctx.addr() & 3, text)
+                })
+            {
+                cache.reject_pixels();
+            }
+            return true;
+        }
         if cache.collecting_screen() {
             let data = Owner::data(owner, font, style);
             // A clipped label can measure a vector fallback but draw only a bitmap prefix.
@@ -207,7 +220,7 @@ pub(crate) mod screen {
         text: *const c_char,
     ) -> bool {
         let cache = &*(*owner).cache.get();
-        if !cache.collecting_screen() {
+        if !cache.collecting_screen() && !cache.checking_pixels() {
             return cache.screen_resident();
         }
         observe(owner, font, style, CStr::from_ptr(text).to_bytes())
@@ -250,6 +263,17 @@ pub(crate) mod screen {
         sealed
     }
 
+    /// # Safety
+    /// The caller serializes font access through the matching screen end.
+    #[no_mangle]
+    pub unsafe extern "C" fn xp_font_screen_pin_resident(owner: *const Owner) -> bool {
+        if !(*(*owner).cache.get()).begin_pixel_check() {
+            return false;
+        }
+        guard_sd_misses(owner, true);
+        true
+    }
+
     unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
         let registry = &(*owner).registry;
         let mut valid = true;
@@ -267,7 +291,8 @@ pub(crate) mod screen {
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_end(owner: *const Owner) -> bool {
         let cache = &*(*owner).cache.get();
-        let valid = !cache.screen_resident() || guard_sd_misses(owner, false);
+        let valid =
+            (!cache.screen_resident() || guard_sd_misses(owner, false)) && cache.pixels_valid();
         cache.end_screen();
         valid
     }
@@ -546,7 +571,23 @@ pub(crate) unsafe fn bitmap(
                 len: u32::from((*glyph).data_length),
             };
         }
-        crate::font_sd::bitmap(font, glyph)
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).checking_pixels() {
+            let (face, style) =
+                xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx);
+            if let Some(data) = face.screen_glyph_bitmap(style, font, glyph) {
+                data
+            } else {
+                (*(*owner).cache.get()).reject_pixels();
+                ptr::null()
+            }
+        } else {
+            crate::font_sd::bitmap(font, glyph)
+        }
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+        {
+            crate::font_sd::bitmap(font, glyph)
+        }
     } else {
         (*font).bitmap.add((*glyph).data_offset as usize)
     };

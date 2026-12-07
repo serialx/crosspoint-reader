@@ -45,6 +45,15 @@ fn translated(rect: Rect, scope: Scope) -> Result<Rect, Error> {
 /// The caller serializes scene and resource lifetimes across validation/paint.
 pub fn render(scene: &Scene<'_>, screen: Rect, sink: &mut dyn Sink) -> Result<(), Error> {
     validate(scene, screen, sink)?;
+    paint_validated(scene, screen, sink)
+}
+
+/// Scene arrays, viewport and resource bindings must match their successful validation.
+pub(crate) fn paint_validated(
+    scene: &Scene<'_>,
+    screen: Rect,
+    sink: &mut dyn Sink,
+) -> Result<(), Error> {
     walk(scene, screen, Some(sink))
 }
 

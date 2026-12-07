@@ -177,6 +177,7 @@ enum ScanMode {
     Scanning,
     CollectingScreen,
     ResidentScreen,
+    CheckingPixels,
     DeclinedScreen,
 }
 #[repr(C)]
@@ -334,8 +335,33 @@ impl FontCacheOwner {
         true
     }
 
+    pub fn begin_pixel_check(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        if scan.mode != ScanMode::None {
+            return false;
+        }
+        scan.warned = false;
+        scan.mode = ScanMode::CheckingPixels;
+        true
+    }
+
+    pub fn checking_pixels(&self) -> bool {
+        unsafe { (*self.scan.get()).mode == ScanMode::CheckingPixels }
+    }
+
+    pub fn reject_pixels(&self) {
+        unsafe { (*self.scan.get()).warned = true };
+    }
+
+    pub fn pixels_valid(&self) -> bool {
+        !self.checking_pixels() || !unsafe { (*self.scan.get()).warned }
+    }
+
     pub fn screen_resident(&self) -> bool {
-        unsafe { (*self.scan.get()).mode == ScanMode::ResidentScreen }
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::ResidentScreen | ScanMode::CheckingPixels
+        )
     }
 
     pub fn collecting_screen(&self) -> bool {
@@ -353,7 +379,10 @@ impl FontCacheOwner {
         let scan = unsafe { &mut *self.scan.get() };
         if matches!(
             scan.mode,
-            ScanMode::CollectingScreen | ScanMode::ResidentScreen | ScanMode::DeclinedScreen
+            ScanMode::CollectingScreen
+                | ScanMode::ResidentScreen
+                | ScanMode::CheckingPixels
+                | ScanMode::DeclinedScreen
         ) {
             scan.mode = ScanMode::None;
         }

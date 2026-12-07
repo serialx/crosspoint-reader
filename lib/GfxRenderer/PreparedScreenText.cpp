@@ -5,7 +5,7 @@
 
 #include "PreparedGfxTarget.h"
 
-#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
 
 namespace {
 // A frozen pass consumes the same ordered SDK queries and labels in every strip.
@@ -39,6 +39,16 @@ class Sequence {
     ++size;
     return &block->values[slot];
   }
+  template <class Check>
+  bool every(Check check) {
+    Block* current = &first;
+    for (size_t i = 0; i < size; ++i) {
+      if (i && i % N == 0) current = current->next;
+      if (!check(current->values[i % N])) return false;
+    }
+    return true;
+  }
+
   void rewind() {
     cursor = 0;
     block = &first;
@@ -72,6 +82,11 @@ void PreparedScreenText::beginPreparation() {
   phase = Phase::Preparing;
   layout = makeUniqueNoThrow<Layout>();
   if (!layout) phase = Phase::Failed;
+}
+
+bool PreparedScreenText::prepareFlashPaint() {
+  return phase == Phase::Ready &&
+         layout->labels.every([this](PreparedUiLabel& label) { return label.prepareFlashPaint(renderer); });
 }
 
 bool PreparedScreenText::beginBand() {

@@ -30,6 +30,9 @@ class LibraryListActivity final : public RustActivityAdapter {
   void render(RenderLock&& lock) override;
 
  private:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
   // Order: RenderLock -> ResourceLock -> ModelLock. ResourceLock ends before painting.
   // Only scene construction borrows mutable index/filter data.
   StaticSemaphore_t resourceMutexStorage{};
@@ -73,12 +76,15 @@ class LibraryListActivity final : public RustActivityAdapter {
   void rustPublished() override;
   void rustSceneFailed() override;
   void cancelRejectedInput(const XpUiInput&) override;
+  MappedInputManager::Labels footerLabels() const;
   XpUiPaint rustResources() override;
   XpUiHomeRows rows();
   XpUiLibraryFacts facts(const XpUiLibraryState* model = nullptr) const;
   void event(uint8_t, int32_t value = 0, uint16_t count = 0);
   void prepareRows(uint16_t first, uint16_t capacity);
   const char* text(uint32_t) const;
+  freeink::ui::Rect prepareHeader(const XpUiCommand& command, const HeaderSample* sample = nullptr);
+  void drawHeader(freeink::ui::Rect band, freeink::ui::DrawTarget& target, bool publish);
   void paintHeader(const XpUiCommand&);
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books

@@ -70,6 +70,8 @@ void xp_font_registry_source(const XpLoadedFonts*, const void* font, XpGlyphSour
 // Native-origin cache scopes borrow their explicit Rust owner synchronously.
 // Begin starts scanning; finish prewarms; end finishes if needed and clears frame caches.
 // One serialized simple-screen paint borrows the existing font scan until its final band.
+// Check existing SD pixels without loading glyphs. End returns false for an incomplete source.
+bool xp_font_screen_pin_resident(const XpLoadedFonts*);
 bool xp_font_screen_begin(const XpLoadedFonts*);
 #ifdef XP_APP_TEST
 bool xp_font_screen_observe(const XpLoadedFonts*, int32_t font, uint8_t style, const char* text);

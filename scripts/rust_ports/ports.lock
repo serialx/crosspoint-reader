@@ -233,6 +233,7 @@ App.book_progress xp_xtc_owner_init
 App.book_progress xp_xtc_owner_open
 App.book_progress xp_xtc_owner_view
 App.book_thumb_path xp_book_path
+App.footer_draw xp_book_bidi_should_shape
 App.footer_draw xp_font_glyph_miss
 App.footer_draw xp_font_record_text
 App.footer_draw xp_font_registry_provider
@@ -243,6 +244,7 @@ App.footer_draw xp_native_draw_pixels
 App.footer_draw xp_native_resolve
 App.footer_draw xp_native_width
 App.footer_draw xp_sd_font_prewarm
+App.header_draw xp_book_bidi_should_shape
 App.header_draw xp_font_glyph_miss
 App.header_draw xp_font_lookup
 App.header_draw xp_font_record_text
@@ -311,6 +313,7 @@ App.refresh xp_display_execute_source
 App.refresh xp_display_init_v2
 App.refresh xp_hal_display_refresh
 App.refresh xp_hal_wake_reason
+App.text_box_height xp_book_bidi_should_shape
 App.text_box_height xp_font_glyph_miss
 App.text_box_height xp_font_lookup
 App.text_box_height xp_font_record_text
@@ -322,6 +325,7 @@ App.text_box_height xp_native_draw_pixels
 App.text_box_height xp_native_resolve
 App.text_box_height xp_native_width
 App.text_box_height xp_sd_font_prewarm
+App.text_draw xp_book_bidi_should_shape
 App.text_draw xp_font_glyph_miss
 App.text_draw xp_font_lookup
 App.text_draw xp_font_record_text
@@ -339,6 +343,7 @@ App.text_wrap xp_font_registry_provider
 App.text_wrap xp_native_width
 EPUB.build_metrics xp_font_registry_provider
 EPUB.build_metrics xp_sd_font_prepare_spans
+EPUB.child_definition_draw_body xp_book_bidi_should_shape
 EPUB.child_definition_draw_body xp_font_glyph_miss
 EPUB.child_definition_draw_body xp_font_record_text
 EPUB.child_definition_draw_body xp_font_registry_provider
@@ -449,6 +454,7 @@ EPUB.child_definition_selection_build xp_text_hangul
 EPUB.child_definition_selection_build xp_utf8_safe_truncate
 EPUB.child_definition_selection_child XpAppCompatibility.home_action
 EPUB.child_definition_selection_child xp_app_event
+EPUB.child_definition_selection_child xp_book_bidi_should_shape
 EPUB.child_definition_selection_child xp_dictionary_registry
 EPUB.child_definition_selection_child xp_display_abort
 EPUB.child_definition_selection_child xp_display_capabilities
@@ -494,6 +500,7 @@ EPUB.child_definition_selection_child xp_ui_selection_paint
 EPUB.child_definition_selection_child xp_ui_selection_poll
 EPUB.child_definition_selection_child xp_ui_selection_update
 EPUB.child_definition_selection_child xp_ui_selection_view
+EPUB.child_directional_hints xp_book_bidi_should_shape
 EPUB.child_directional_hints xp_font_glyph_miss
 EPUB.child_directional_hints xp_font_record_text
 EPUB.child_directional_hints xp_font_registry_provider
@@ -504,6 +511,7 @@ EPUB.child_directional_hints xp_native_draw_pixels
 EPUB.child_directional_hints xp_native_resolve
 EPUB.child_directional_hints xp_native_width
 EPUB.child_directional_hints xp_sd_font_prewarm
+EPUB.child_header xp_book_bidi_should_shape
 EPUB.child_header xp_font_glyph_miss
 EPUB.child_header xp_font_lookup
 EPUB.child_header xp_font_record_text
@@ -518,6 +526,7 @@ EPUB.child_header xp_native_draw_pixels
 EPUB.child_header xp_native_resolve
 EPUB.child_header xp_native_width
 EPUB.child_header xp_sd_font_prewarm
+EPUB.child_list_help xp_book_bidi_should_shape
 EPUB.child_list_help xp_font_glyph_miss
 EPUB.child_list_help xp_font_record_text
 EPUB.child_list_help xp_font_registry_provider
@@ -528,6 +537,7 @@ EPUB.child_list_help xp_native_draw_pixels
 EPUB.child_list_help xp_native_resolve
 EPUB.child_list_help xp_native_width
 EPUB.child_list_help xp_sd_font_prewarm
+EPUB.child_list_icon xp_book_bidi_should_shape
 EPUB.child_list_icon xp_font_glyph_miss
 EPUB.child_list_icon xp_font_lookup
 EPUB.child_list_icon xp_font_record_text
@@ -572,6 +582,7 @@ EPUB.child_qr_draw xp_assets_qr_plan
 EPUB.child_qr_draw xp_font_scanning
 EPUB.child_selection XpAppCompatibility.home_action
 EPUB.child_selection xp_app_event
+EPUB.child_selection xp_book_bidi_should_shape
 EPUB.child_selection xp_dictionary_registry
 EPUB.child_selection xp_display_abort
 EPUB.child_selection xp_display_capabilities
@@ -628,6 +639,7 @@ EPUB.child_sync XpEpubBookBorrow.toc
 EPUB.child_sync xp_app_dialog_push
 EPUB.child_sync xp_app_event
 EPUB.child_sync xp_app_keyboard_push
+EPUB.child_sync xp_book_bidi_should_shape
 EPUB.child_sync xp_book_css
 EPUB.child_sync xp_book_css_observe
 EPUB.child_sync xp_book_css_parse_files
@@ -796,6 +808,7 @@ EPUB.child_text_settings XpAppCompatibility.home_action
 EPUB.child_text_settings xp_app_event
 EPUB.child_text_settings xp_bidi_starts_rtl
 EPUB.child_text_settings xp_ble_write_json
+EPUB.child_text_settings xp_book_bidi_should_shape
 EPUB.child_text_settings xp_book_page_allocation
 EPUB.child_text_settings xp_display_abort
 EPUB.child_text_settings xp_display_capabilities
@@ -873,6 +886,7 @@ EPUB.child_text_settings xp_ui_text_preview_same
 EPUB.child_text_settings xp_ui_text_publish
 EPUB.child_text_settings xp_ui_text_update
 EPUB.child_text_settings xp_ui_text_view
+EPUB.child_toolbar_icon xp_book_bidi_should_shape
 EPUB.child_toolbar_icon xp_font_glyph_miss
 EPUB.child_toolbar_icon xp_font_lookup
 EPUB.child_toolbar_icon xp_font_record_text
@@ -884,6 +898,7 @@ EPUB.child_toolbar_icon xp_native_draw_pixels
 EPUB.child_toolbar_icon xp_native_resolve
 EPUB.child_toolbar_icon xp_native_width
 EPUB.child_toolbar_icon xp_sd_font_prewarm
+EPUB.child_utility_footer xp_book_bidi_should_shape
 EPUB.child_utility_footer xp_font_glyph_miss
 EPUB.child_utility_footer xp_font_record_text
 EPUB.child_utility_footer xp_font_registry_provider
@@ -894,6 +909,7 @@ EPUB.child_utility_footer xp_native_draw_pixels
 EPUB.child_utility_footer xp_native_resolve
 EPUB.child_utility_footer xp_native_width
 EPUB.child_utility_footer xp_sd_font_prewarm
+EPUB.child_utility_layout xp_book_bidi_should_shape
 EPUB.child_utility_layout xp_font_glyph_miss
 EPUB.child_utility_layout xp_font_lookup
 EPUB.child_utility_layout xp_font_record_text
@@ -906,6 +922,7 @@ EPUB.child_utility_layout xp_native_resolve
 EPUB.child_utility_layout xp_native_width
 EPUB.child_utility_layout xp_sd_font_prewarm
 EPUB.child_wifi xp_app_event
+EPUB.child_wifi xp_book_bidi_should_shape
 EPUB.child_wifi xp_font_glyph_miss
 EPUB.child_wifi xp_font_lookup
 EPUB.child_wifi xp_font_record_text
@@ -923,6 +940,7 @@ EPUB.end_input XpAppCompatibility.home_action
 EPUB.end_input xp_ui_reader_end_update
 EPUB.end_input xp_ui_reader_hit
 EPUB.end_load xp_i18n_get
+EPUB.end_open xp_book_bidi_should_shape
 EPUB.end_open xp_font_glyph_miss
 EPUB.end_open xp_font_lookup
 EPUB.end_open xp_font_record_text
@@ -935,6 +953,7 @@ EPUB.end_open xp_native_resolve
 EPUB.end_open xp_native_width
 EPUB.end_open xp_sd_font_prewarm
 EPUB.end_open xp_ui_reader_list_init
+EPUB.end_paint xp_book_bidi_should_shape
 EPUB.end_paint xp_font_glyph_miss
 EPUB.end_paint xp_font_lookup
 EPUB.end_paint xp_font_record_text
@@ -972,6 +991,7 @@ EPUB.input_raw_contact xp_hal_input_adc
 EPUB.local_calendar xp_hal_clock_read
 EPUB.paint_dither xp_font_scanning
 EPUB.popup_input XpAppCompatibility.home_action
+EPUB.popup_paint xp_book_bidi_should_shape
 EPUB.popup_paint xp_font_glyph_miss
 EPUB.popup_paint xp_font_lookup
 EPUB.popup_paint xp_font_record_text
@@ -983,6 +1003,7 @@ EPUB.popup_paint xp_native_draw_pixels
 EPUB.popup_paint xp_native_resolve
 EPUB.popup_paint xp_native_width
 EPUB.popup_paint xp_sd_font_prewarm
+EPUB.popup_process_render xp_book_bidi_should_shape
 EPUB.popup_process_render xp_display_abort
 EPUB.popup_process_render xp_display_capabilities
 EPUB.popup_process_render xp_display_drop
@@ -1078,6 +1099,7 @@ Legacy.create xp_ble_switch_off
 Legacy.create xp_ble_switch_on
 Legacy.create xp_ble_table_for
 Legacy.create xp_ble_write_json
+Legacy.create xp_book_bidi_should_shape
 Legacy.create xp_book_clear_cache
 Legacy.create xp_book_copy_available
 Legacy.create xp_book_cover
@@ -1167,6 +1189,8 @@ Legacy.create xp_font_registry_provider
 Legacy.create xp_font_registry_query
 Legacy.create xp_font_registry_source
 Legacy.create xp_font_scanning
+Legacy.create xp_font_screen_end
+Legacy.create xp_font_screen_pin_resident
 Legacy.create xp_gif_bmp
 Legacy.create xp_gif_frame
 Legacy.create xp_gif_inspect
@@ -1181,6 +1205,7 @@ Legacy.create xp_hal_light_on
 Legacy.create xp_hal_light_output
 Legacy.create xp_hal_percent
 Legacy.create xp_hal_power_battery
+Legacy.create xp_hal_power_cached_gauge
 Legacy.create xp_hal_read_string
 Legacy.create xp_hal_secret
 Legacy.create xp_hal_tilt_take
@@ -1417,6 +1442,7 @@ Legacy.create xp_ui_reader_theme_compose
 Legacy.create xp_ui_reader_touch
 Legacy.create xp_ui_reader_write_progress
 Legacy.create xp_ui_render
+Legacy.create xp_ui_replay_band
 Legacy.create xp_ui_scene_gate_input
 Legacy.create xp_ui_scene_gate_publish
 Legacy.create xp_ui_scene_gate_reject
@@ -1520,6 +1546,7 @@ Legacy.create xp_xtc_owner_load
 Legacy.create xp_xtc_owner_open
 Legacy.create xp_xtc_owner_page_info
 Legacy.create xp_xtc_owner_view
+Modes.paint xp_book_bidi_should_shape
 Modes.paint xp_font_glyph_miss
 Modes.paint xp_font_lookup
 Modes.paint xp_font_record_text
@@ -1672,6 +1699,7 @@ WiFi.line xp_font_registry_query
 WiFi.paint xp_assets_qr_bitmap
 WiFi.paint xp_assets_qr_draw
 WiFi.paint xp_assets_qr_plan
+WiFi.paint xp_book_bidi_should_shape
 WiFi.paint xp_font_glyph_miss
 WiFi.paint xp_font_lookup
 WiFi.paint xp_font_record_text
@@ -1773,6 +1801,7 @@ WiFi.store_save xp_store_rows_save
 WiFi.store_save xp_store_xor
 WiFi.width xp_font_registry_provider
 WiFi.width xp_native_width
+XP_NETWORK_MODES_PHYSICAL xp_book_bidi_should_shape
 XP_NETWORK_MODES_PHYSICAL xp_font_glyph_miss
 XP_NETWORK_MODES_PHYSICAL xp_font_lookup
 XP_NETWORK_MODES_PHYSICAL xp_font_record_text
@@ -1792,6 +1821,7 @@ XP_WIFI_PHYSICAL xp_assets_qr_bitmap
 XP_WIFI_PHYSICAL xp_assets_qr_draw
 XP_WIFI_PHYSICAL xp_assets_qr_plan
 XP_WIFI_PHYSICAL xp_ble_write_json
+XP_WIFI_PHYSICAL xp_book_bidi_should_shape
 XP_WIFI_PHYSICAL xp_book_document
 XP_WIFI_PHYSICAL xp_book_item_size
 XP_WIFI_PHYSICAL xp_book_metadata
@@ -1885,6 +1915,7 @@ XP_WIFI_PHYSICAL xp_xtc_owner_init
 XP_WIFI_PHYSICAL xp_xtc_owner_open
 XP_WIFI_PHYSICAL xp_xtc_owner_view
 xp_dialog_format xp_i18n_get
+xp_dialog_layout xp_book_bidi_should_shape
 xp_dialog_layout xp_font_glyph_miss
 xp_dialog_layout xp_font_lookup
 xp_dialog_layout xp_font_record_text
@@ -1900,6 +1931,7 @@ xp_dialog_metrics xp_font_registry_provider
 xp_dialog_metrics xp_font_registry_query
 xp_dialog_metrics xp_native_width
 xp_keyboard_chrome xp_i18n_get
+xp_keyboard_draw_key xp_book_bidi_should_shape
 xp_keyboard_draw_key xp_font_glyph_miss
 xp_keyboard_draw_key xp_font_lookup
 xp_keyboard_draw_key xp_font_record_text
@@ -1917,7 +1949,33 @@ xp_keyboard_metrics xp_font_registry_provider
 xp_keyboard_metrics xp_font_registry_query
 xp_keyboard_metrics xp_native_advance
 xp_keyboard_metrics xp_native_width
+xp_native_home_band_prepare xp_app_home_band_resource
+xp_native_home_band_prepare xp_book_bidi_should_shape
+xp_native_home_band_prepare xp_display_execute
+xp_native_home_band_prepare xp_display_execute_source
+xp_native_home_band_prepare xp_font_glyph_miss
+xp_native_home_band_prepare xp_font_lookup
+xp_native_home_band_prepare xp_font_record_text
+xp_native_home_band_prepare xp_font_registry_provider
+xp_native_home_band_prepare xp_font_registry_query
+xp_native_home_band_prepare xp_font_registry_source
+xp_native_home_band_prepare xp_font_scanning
+xp_native_home_band_prepare xp_font_screen_end
+xp_native_home_band_prepare xp_font_screen_pin_resident
+xp_native_home_band_prepare xp_hal_clock_format
+xp_native_home_band_prepare xp_hal_clock_read
+xp_native_home_band_prepare xp_hal_power_battery
+xp_native_home_band_prepare xp_hal_power_cached_gauge
+xp_native_home_band_prepare xp_native_draw_pixels
+xp_native_home_band_prepare xp_native_resolve
+xp_native_home_band_prepare xp_native_width
+xp_native_home_band_prepare xp_sd_font_prewarm
+xp_native_home_band_prepare xp_ui_render
+xp_native_home_band_prepare xp_ui_replay_band
+xp_native_home_band_release xp_display_execute
+xp_native_home_band_release xp_display_execute_source
 xp_native_page_jpeg xp_page_image_jpeg_row
+xp_native_render_target xp_book_bidi_should_shape
 xp_native_render_target xp_font_glyph_miss
 xp_native_render_target xp_font_lookup
 xp_native_render_target xp_font_record_text
@@ -1929,6 +1987,7 @@ xp_native_render_target xp_native_draw_pixels
 xp_native_render_target xp_native_resolve
 xp_native_render_target xp_native_width
 xp_native_render_target xp_sd_font_prewarm
+xp_settings_shell_paint xp_book_bidi_should_shape
 xp_settings_shell_paint xp_font_glyph_miss
 xp_settings_shell_paint xp_font_lookup
 xp_settings_shell_paint xp_font_record_text
@@ -1940,6 +1999,7 @@ xp_settings_shell_paint xp_native_draw_pixels
 xp_settings_shell_paint xp_native_resolve
 xp_settings_shell_paint xp_native_width
 xp_settings_shell_paint xp_sd_font_prewarm
+xp_settings_shell_snapshot xp_book_bidi_should_shape
 xp_settings_shell_snapshot xp_font_glyph_miss
 xp_settings_shell_snapshot xp_font_lookup
 xp_settings_shell_snapshot xp_font_record_text
@@ -1951,6 +2011,7 @@ xp_settings_shell_snapshot xp_native_draw_pixels
 xp_settings_shell_snapshot xp_native_resolve
 xp_settings_shell_snapshot xp_native_width
 xp_settings_shell_snapshot xp_sd_font_prewarm
+xp_settings_shell_theme_reload xp_book_bidi_should_shape
 xp_settings_shell_theme_reload xp_display_abort
 xp_settings_shell_theme_reload xp_display_capabilities
 xp_settings_shell_theme_reload xp_display_drop

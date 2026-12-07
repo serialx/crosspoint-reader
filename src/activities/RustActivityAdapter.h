@@ -3,6 +3,9 @@
 #include <xp_ui.h>
 
 #include "Activity.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "components/ListBandPresentation.h"
+#endif
 
 // ActivityManager still owns navigation, results, and the one render task.
 // Derived facades own Rust state and any bounded scene arena for their visit.
@@ -56,6 +59,10 @@ class RustActivityAdapter : public Activity {
   bool consumeRejectedInput();
   virtual void cancelRejectedInput(const XpUiInput& input);
   bool paintRustScene(const XpUiScene& scene, bool publish = true);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void renderBandList(ListBandPresentation::Freeze freeze);
+  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze);
+#endif
   void finishPaintedScene(const XpUiScene& scene, bool publish);
   void publishRustScene(const XpUiScene& scene);
   XpUiInput sampleRustInput() const;

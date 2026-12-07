@@ -277,6 +277,23 @@ if(TARGET SettingsTarget OR NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_D
     $<TARGET_FILE:AppScreenOwners> $<TARGET_FILE:SettingsTarget> $<TARGET_FILE:BootSplashPixels>)
 endif()
 
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  add_executable(HomeListBands HomeListBands.cpp ${TEXT_GOLDEN_SOURCES} ${REPO_ROOT}/src/components/ListBandPresentation.cpp
+    ${PREPARED_TEXT_SOURCES} ${INSTRUMENTED}/RustUiRenderer.cpp ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
+  target_sources(HomeListBands PRIVATE ${REPO_ROOT}/src/components/PreparedHeader.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/clock_methods.inc ${CMAKE_CURRENT_BINARY_DIR}/theme_footers.inc)
+  target_include_directories(HomeListBands PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+    ${REPO_ROOT}/freeink-sdk/libs/assets/Icons/include $<TARGET_PROPERTY:UiSceneTarget,INCLUDE_DIRECTORIES>)
+  target_compile_definitions(HomeListBands PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_DEFINITIONS>
+    XP_FFI_HOST_FAULT_INJECTION XP_FBF_COMPARE=1 XP_HOME_BAND_TEST TEST_DISPLAY_WIDTH=792 TEST_DISPLAY_HEIGHT=528)
+  target_compile_options(HomeListBands PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_OPTIONS>)
+  target_link_options(HomeListBands PRIVATE $<TARGET_PROPERTY:BootSplashPixels,LINK_OPTIONS>)
+  target_link_libraries(HomeListBands PRIVATE xp_ffi_host)
+  add_dependencies(HomeListBands home_test_bins)
+  add_test(NAME HomeListBands COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/home_band_pixels.py
+    ${CMAKE_BINARY_DIR}/home_ui/rust-bins/debug/home-view $<TARGET_FILE:HomeListBands>)
+endif()
+
 if(COMMAND xp_test_lanes)
   xp_test_lanes()
 endif()

@@ -18,6 +18,7 @@ class PreparedScreenText {
   PreparedScreenText& operator=(const PreparedScreenText&) = delete;
   void beginPreparation();
   bool beginBand();
+  bool prepareFlashPaint();
   static bool replayNext(const GfxRenderer& renderer);
   static bool replaying(const GfxRenderer& renderer);
   static bool preparingOrReplaying(const GfxRenderer& renderer);

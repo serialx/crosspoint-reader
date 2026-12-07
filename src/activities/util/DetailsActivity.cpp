@@ -144,9 +144,8 @@ struct DetailsCover {
     if (!capture.cover || !capture.cover->prepare(renderer, spec.coverPath, c->rect)) return false;
   }
   if (const auto* c = frame->collectedResource(Html); c && !pages.empty()) {
-    for (size_t i = 0; i < pages[0]->elementCount(); ++i)
-      if (pages[0]->element(i).getTag() == TAG_PageImage) return false;
     capture.font = SETTINGS.getReaderFontId();
+    if (!pages[0]->canScanScreenText(renderer, capture.font)) return false;
     auto* cache = renderer.getFontCacheManager();
     if (!cache) return false;
     scope.emplace(*cache);

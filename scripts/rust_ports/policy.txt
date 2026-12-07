@@ -409,3 +409,4 @@ owned EPUB.child_text_settings xp_ui_status_draw ui # Draw the committed status 
 owned EPUB.child_text_settings xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
 owned EPUB.child_text_settings xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
 owned EPUB.child_text_settings xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_page_screen_text_ready page_render # Check the catalog preview's image and font dependencies before its scan.

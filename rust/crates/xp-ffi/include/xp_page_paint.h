@@ -23,6 +23,8 @@ typedef struct {
   uint8_t prepare;
   uint8_t dither_images;
 } XpPagePaint;
+// True when the text scan can visit every element without loading a font face or decoding an image.
+bool xp_page_screen_text_ready(const uint8_t* arena, size_t, const XpLoadedFonts*, int32_t section);
 uint32_t xp_page_paint(const uint8_t* arena, size_t, const XpPageTarget*, const XpPagePaint*);
 // Lends UI clear/text services when requested; returns whether a font cache is bound.
 // Scan state is read directly from the Rust owner after this physical loan returns.

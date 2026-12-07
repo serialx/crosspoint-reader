@@ -1280,6 +1280,7 @@ Legacy.create xp_page_element
 Legacy.create xp_page_line
 Legacy.create xp_page_paint
 Legacy.create xp_page_position
+Legacy.create xp_page_screen_text_ready
 Legacy.create xp_para_destroy
 Legacy.create xp_para_dropped
 Legacy.create xp_para_init

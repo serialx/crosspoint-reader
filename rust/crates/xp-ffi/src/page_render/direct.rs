@@ -286,6 +286,46 @@ pub(crate) unsafe fn paint(
     )
 }
 
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+fn screen_text_ready(arena: &[u8], fonts: &Owner, section: i32) -> page::Result<bool> {
+    let page = page::Page::open(arena)?;
+    let loaded = |id| id == section || fonts.registry.contains(id);
+    for i in 0..page.element_count() {
+        let element = page.element(i)?;
+        match element.tag()? {
+            1 => {
+                let line = element.line()?;
+                if !loaded(line.block_font(section)?)
+                    || line
+                        .fonts()?
+                        .is_some_and(|ids| ids.iter().any(|&id| id != 0 && !loaded(id)))
+                {
+                    return Ok(false);
+                }
+            }
+            2 => return Ok(false),
+            4 if !loaded(element.record()?.values[2] as i32) => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+/// # Safety
+/// The caller lends a decoded page and its loaded-font owner for this check.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_page_screen_text_ready(
+    arena: *const u8,
+    len: usize,
+    fonts: &Owner,
+    section: i32,
+) -> bool {
+    !arena.is_null()
+        && len <= isize::MAX as usize
+        && screen_text_ready(slice::from_raw_parts(arena, len), fonts, section).unwrap_or(false)
+}
+
 /// # Safety
 /// Decoded arena, target and request obey xp_page_paint.h's synchronous loans.
 #[no_mangle]

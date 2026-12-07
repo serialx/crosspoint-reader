@@ -5,7 +5,7 @@ import prepare
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
 header=(ROOT/'src/activities/network/CalibreConnectActivity.h').read_text()
-header='\n'.join(line for line in header.splitlines() if not line.startswith('#'))
+header='\n'.join(line for line in header.splitlines() if not line.startswith(('#include', '#pragma once')))
 header=header.replace('class CalibreConnectActivity final','struct CalibreConnectActivity final')
 source=(HERE/'calibre_input.cpp').read_text().replace('// PRODUCTION_CLASS',header)
 production=(ROOT/'src/activities/network/CalibreConnectActivity.cpp').read_text()

@@ -264,7 +264,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let font = leaves.settings(resources.font_owner, true).font;
     let mut style = MaybeUninit::uninit();
     let mut body = abi::Text::from_bytes(&[]);
-    let layout_pixels = PixelCheck::begin(resources)?;
+    let layout_pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let native = Native(NonNull::new(xp_native_definition_band_prepare(
         drawing.owner.payload.get(),
         title.rect,
@@ -278,7 +278,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let bytes = body.bytes()?;
     let (x, y) = (i32::from(body_cmd.rect.x), i32::from(body_cmd.rect.y));
     let _scan = Scan::builtin(leaves, resources, Some((bytes, font, x, y)))?;
-    let pixels = PixelCheck::begin(resources)?;
+    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let style = style.assume_init();
     let (mirror, length) = leaves.framebuffer();
     if mirror.is_null() || length != STRIDE * HEIGHT || body.data.is_null() {

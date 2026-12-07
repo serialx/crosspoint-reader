@@ -342,6 +342,10 @@ impl Prepared {
         Some(out)
     }
 
+    pub(crate) fn has_title_ink(&self) -> bool {
+        self.titles.iter().any(|(_, ink)| !ink.bytes.is_empty())
+    }
+
     pub(crate) unsafe fn paint(&self, f: &Facts, target: &GlyphTarget) {
         self.progress.paint(target);
         let mut layout = self.layout;

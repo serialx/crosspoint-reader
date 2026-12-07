@@ -118,7 +118,7 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         };
         let bytes = slice::from_raw_parts(page.bytes, page.len);
         let _scan = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
-        let pixels = PixelCheck::begin(resources)?;
+        let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
         frame.freeze_overlay(|| scenes.phase(0), &scratch, resources)?;
         let absolute = if scenes.incremental != 0 {
             let absolute = core::mem::take(&mut frame.popup);

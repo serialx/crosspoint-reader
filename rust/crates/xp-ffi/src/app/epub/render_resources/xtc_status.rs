@@ -6,7 +6,7 @@ use crate::{
         epub::{abi::XpEpubStatus, status_paint::prepared::Prepared},
         stable_owner,
     },
-    font_runtime::{FontReadLease, PresentationFonts},
+    font_runtime::{screen::PixelCheck, FontReadLease, PresentationFonts},
 };
 use alloc::boxed::Box;
 use core::{ptr, slice};
@@ -48,7 +48,12 @@ pub unsafe extern "C" fn xp_xtc_status_prepare(
             stride * (end - first),
         )?);
         let lease = unsafe { FontReadLease::acquire(status.target.fonts)? };
+        let pixels = unsafe { PixelCheck::begin(status.target.fonts)? };
         let paint = unsafe { Prepared::new(&facts, value, &mut status.target)? };
+        if !unsafe { value.title.bytes()? }.is_ascii() {
+            unsafe { check_title_bounds(&facts, value, &status)? };
+        }
+        unsafe { pixels.finish()? };
         unsafe {
             stable_owner::allocate(|p: *mut XtcStatus| {
                 p.write(XtcStatus {
@@ -66,6 +71,31 @@ pub unsafe extern "C" fn xp_xtc_status_prepare(
     };
     (app.epub.status_facts)(facts, crate::app::epub::abi::StatusPhase::Prepare);
     prepare(app.resources, facts, value, overlay).map_or(ptr::null_mut(), Box::into_raw)
+}
+
+// A downloaded face or combining mark can extend beyond the normal footer metrics.
+// Reuse the scratch to check every possible title layout outside the retained rows.
+#[inline(never)]
+unsafe fn check_title_bounds(facts: &Facts, value: &XpEpubStatus, status: &Status) -> Option<()> {
+    let mut probe = ptr::read(&status.target);
+    let first = probe.glyphs.origin_y;
+    let capacity = probe.glyphs.rows;
+    if capacity <= 0 {
+        return None;
+    }
+    for (mut y, end) in [(0, first), (first + capacity, probe.glyphs.height)] {
+        while y < end {
+            let rows = capacity.min(end - y);
+            probe.glyphs.origin_y = y;
+            probe.glyphs.rows = rows;
+            probe.glyphs.buffer_len = (rows * probe.glyphs.stride) as u32;
+            if Prepared::new(facts, value, &mut probe)?.has_title_ink() {
+                return None;
+            }
+            y += rows;
+        }
+    }
+    Some(())
 }
 
 #[no_mangle]

@@ -12,7 +12,7 @@ use crate::{
         resources::Buffer,
     },
     display_source::DisplaySource,
-    font_runtime::FontReadLease,
+    font_runtime::{screen::PixelCheck, FontReadLease},
     page_render::{
         gray::{self, GrayPlan},
         images::resident::{Placement, ResidentImage},
@@ -264,24 +264,6 @@ impl<'a> Scan<'a> {
     }
 }
 
-struct PixelCheck(*const crate::font_registry::Owner);
-impl PixelCheck {
-    unsafe fn begin(resources: &abi::Resources) -> Option<Self> {
-        let owner = resources.font_owner.get().cast();
-        crate::font_runtime::screen::xp_font_screen_pin_resident(owner).then(|| Self(owner))
-    }
-    unsafe fn finish(self) -> Option<()> {
-        let guard = core::mem::ManuallyDrop::new(self);
-        crate::font_runtime::screen::xp_font_screen_end(guard.0).then_some(())
-    }
-}
-impl Drop for PixelCheck {
-    fn drop(&mut self) {
-        unsafe {
-            crate::font_runtime::screen::xp_font_screen_end(self.0);
-        }
-    }
-}
 impl Drop for Scan<'_> {
     fn drop(&mut self) {
         unsafe { self.leaves.font_end(&mut self.scan) };
@@ -328,7 +310,7 @@ pub(super) unsafe fn present(
         resources,
         page.map(|b| (b, drawing.owner.font, x, y)),
     )?;
-    let pixels = PixelCheck::begin(resources)?;
+    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     if visible {
         let storage = drawing.owner.frame.get();
         (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(

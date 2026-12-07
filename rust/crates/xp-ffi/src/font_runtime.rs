@@ -274,6 +274,24 @@ pub(crate) mod screen {
         true
     }
 
+    pub(crate) struct PixelCheck(*const Owner);
+    impl PixelCheck {
+        pub(crate) unsafe fn begin(owner: *const Owner) -> Option<Self> {
+            xp_font_screen_pin_resident(owner).then(|| Self(owner))
+        }
+        pub(crate) unsafe fn finish(self) -> Option<()> {
+            let guard = core::mem::ManuallyDrop::new(self);
+            xp_font_screen_end(guard.0).then_some(())
+        }
+    }
+    impl Drop for PixelCheck {
+        fn drop(&mut self) {
+            unsafe {
+                xp_font_screen_end(self.0);
+            }
+        }
+    }
+
     unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
         let registry = &(*owner).registry;
         let mut valid = true;

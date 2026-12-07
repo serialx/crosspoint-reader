@@ -110,6 +110,7 @@ struct Popup {
   static constexpr int MAX_OPTIONS = 4;
   std::function<void(int)> onSelectCallback;
   bool processRender(GfxRenderer&, int) { return active; }
+  bool processOver(GfxRenderer&, int, const void*) { return active; }
 #include "buttons.inc"
 };
 struct SettingsUiActivity {

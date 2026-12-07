@@ -7,6 +7,7 @@ extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
     Command(u8),
+    CommandData(u8, std::vec::Vec<u8>),
     Begin,
     Row(u16),
     End,
@@ -30,7 +31,10 @@ impl Bus for QuietBus {
     fn data_span(&mut self, _: &[u8]) {
         self.0 += 1;
     }
-    fn cmd_data(&mut self, _: u8, _: &[u8]) {
+    fn cmd_data(&mut self, command: u8, bytes: &[u8]) {
+        if self.4.is_some() {
+            self.record(Wire::CommandData(command, bytes.to_vec()));
+        }
         self.0 += 1;
     }
     fn txn_begin(&mut self) {
@@ -316,22 +320,43 @@ fn resident_cleanup_preserves_both_complete_data_frames_and_closes_partial_write
         band: [0; 7920],
         fail_at: None,
     };
-    for (operation, command) in [(OP_GRAY_LSB, 0x10), (OP_GRAY_MSB, 0x13)] {
-        bus.4 = Some(std::vec::Vec::new());
-        panel
-            .execute_source(
-                &mut bus,
-                Request {
-                    operation,
-                    flags: FLAG_RESIDENT_SOURCE,
-                    ..Request::default()
-                },
-                Some(&mut rows),
-            )
-            .unwrap();
-        let mut expected = std::vec![Wire::Command(command), Wire::Begin];
-        expected.extend((0..528).rev().map(Wire::Row));
-        expected.extend([Wire::End, Wire::Command(0x11)]);
-        assert_eq!(bus.4.take().unwrap(), expected);
+    for direct in [false, true] {
+        if direct {
+            panel
+                .execute(
+                    &mut bus,
+                    Request {
+                        operation: OP_GRAY_BEGIN,
+                        mode: 2,
+                        ..Request::default()
+                    },
+                )
+                .unwrap();
+        }
+        for (operation, command) in [(OP_GRAY_LSB, 0x10), (OP_GRAY_MSB, 0x13)] {
+            bus.4 = Some(std::vec::Vec::new());
+            panel
+                .execute_source(
+                    &mut bus,
+                    Request {
+                        operation,
+                        flags: FLAG_RESIDENT_SOURCE,
+                        ..Request::default()
+                    },
+                    Some(&mut rows),
+                )
+                .unwrap();
+            let mut expected = std::vec::Vec::new();
+            if direct {
+                expected.extend([
+                    Wire::Command(0x91),
+                    Wire::CommandData(0x90, std::vec![0, 0, 3, 23, 0, 0, 2, 15, 1]),
+                ]);
+            }
+            expected.extend([Wire::Command(command), Wire::Begin]);
+            expected.extend((0..528).rev().map(Wire::Row));
+            expected.extend([Wire::End, Wire::Command(if direct { 0x92 } else { 0x11 })]);
+            assert_eq!(bus.4.take().unwrap(), expected);
+        }
     }
 }

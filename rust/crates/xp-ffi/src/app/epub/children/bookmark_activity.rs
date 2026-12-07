@@ -122,6 +122,9 @@ impl Bookmarks {
     ) -> bool {
         let popup = unsafe { (*self.popup.get()).handle }
             .filter(|handle| unsafe { (parent.leaves.popup_active)(handle.as_ptr()) != 0 });
+        if popup.is_some_and(|h| unsafe { (*self.frame.get()).list.present_popup(parent, h) }) {
+            return true;
+        }
         let painted = parent.with_bookmarks(access, |rows| unsafe {
             self.paint(
                 parent.resources,
@@ -133,6 +136,12 @@ impl Bookmarks {
                 rows,
                 &mut GuardedToc(access),
                 popup.is_none(),
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                parent,
             )
         });
         let Ok(prepared) = painted else {
@@ -142,7 +151,7 @@ impl Bookmarks {
             return false;
         };
         if let Some(handle) = popup {
-            unsafe { (parent.leaves.popup_process_render)(handle.as_ptr()) };
+            unsafe { (parent.leaves.popup_process_render)(handle.as_ptr(), core::ptr::null()) };
         } else {
             unsafe { (parent.resources.refresh)(prepared.list.refresh as u8) };
         }

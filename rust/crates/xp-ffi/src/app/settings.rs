@@ -237,7 +237,63 @@ pub(super) fn input(root: &Settings, input: Input) {
 }
 #[inline(never)]
 pub(super) fn render(root: &Settings) -> bool {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    {
+        let (commands, count) = unsafe { root.command_storage() };
+        super::scene::forget_command_source((commands, count));
+    }
     root.render()
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+pub(super) struct CommandTail {
+    spare: *mut Command,
+    count: usize,
+    labels: [*const core::ffi::c_char; 6],
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) unsafe fn command_tail(view: &xp_ui::ffi::SceneView) -> Option<CommandTail> {
+    let super::Target::Settings(root) = super::app()?.signals.with(|state| state.target)? else {
+        return None;
+    };
+    let root = unsafe { root.as_ref() };
+    let (commands, capacity) = unsafe { root.command_storage() };
+    let used = usize::from(view.command_count);
+    if commands.is_null() || commands.cast_const() != view.commands || used > capacity {
+        return None;
+    }
+    Some(CommandTail {
+        spare: unsafe { commands.add(used) },
+        count: capacity - used,
+        labels: root.label_pointers(),
+    })
+}
+
+pub(super) fn exit(root: &Settings) {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    {
+        let (commands, count) = unsafe { root.command_storage() };
+        super::scene::forget_command_source((commands, count));
+    }
+    root.exit();
 }
 
 #[inline(never)]

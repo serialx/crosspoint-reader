@@ -207,7 +207,7 @@ impl EpubSession {
             return false;
         }
         self.render_operation(access, Command::Clear(255));
-        unsafe { (self.leaves.popup_process_render)(popup.as_ptr()) };
+        unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null()) };
         true
     }
 }

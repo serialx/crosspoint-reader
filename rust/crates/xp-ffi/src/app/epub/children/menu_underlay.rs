@@ -3,7 +3,7 @@ use super::{
     list::{BandResources, Drawing, HeaderSample, Presentation},
     menu::Items,
     menu_view::{MenuRows, Toggles},
-    owned::{allocate, ListFrame, Menu},
+    owned::{allocate, ListFrame, Menu, Percent},
     percent::Labels,
     physical::Physical,
 };
@@ -163,8 +163,11 @@ impl Layers<'_, '_> {
 pub(super) unsafe fn present(
     parent: &EpubSession,
     physical: &Physical,
+    owner: &Percent,
     labels: &Labels<'_>,
     overlay: &SceneView,
+    slot: *mut c_void,
+    delivery: *mut c_void,
     refresh: impl FnOnce(),
 ) -> bool {
     let Some(visit) = parent.model(|s| match &s.child {
@@ -207,6 +210,7 @@ pub(super) unsafe fn present(
         return false;
     }
     let mut rows = MenuRows {
+        owner: None,
         services: parent.resources,
         items: &saved.items,
         title: &title,
@@ -278,6 +282,16 @@ pub(super) unsafe fn present(
         frozen: &saved.header,
         observed: ptr::null_mut(),
         kind: list::Screen::Menu,
+        flags: 0,
+        storage: slot,
+        labels: super::list::ReplayLabels {
+            owner: ptr::from_ref(owner).cast(),
+            context: ptr::from_ref(parent).cast(),
+            text: None,
+        },
+        rebuild: Some(replay),
+        delivery,
+        overlay_count: overlay.command_count,
     };
     let Some(_source) = (unsafe {
         scene::try_bands(
@@ -293,4 +307,43 @@ pub(super) unsafe fn present(
     };
     refresh();
     true
+}
+
+// The retained Percent child owns the stock interval commands and labels. Its menu sibling has already exited.
+unsafe extern "C" fn replay(
+    owner: *const c_void,
+    parent: *const c_void,
+    count: u16,
+    request: *mut c_void,
+) -> bool {
+    let owner = unsafe { &*owner.cast::<Percent>() };
+    let parent = unsafe { &*parent.cast::<EpubSession>() };
+    let frame = unsafe { &*owner.frame.get() };
+    if usize::from(count) > frame.commands.len() {
+        return false;
+    }
+    let labels = Labels::new(parent.resources, &frame.labels);
+    let view = SceneView {
+        commands: frame.commands.as_ptr(),
+        command_count: count,
+        text: ptr::null(),
+        interactions: ptr::null(),
+        generation: 1,
+        text_len: 0,
+        interaction_count: 0,
+        refresh: Refresh::None as u8,
+        reserved: 0,
+    };
+    unsafe {
+        present(
+            parent,
+            &parent.leaves.child_drawing,
+            owner,
+            &labels,
+            &view,
+            ptr::null_mut(),
+            request,
+            || {},
+        )
+    }
 }

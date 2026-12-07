@@ -858,6 +858,9 @@ typedef struct {
 void xp_viewer_packed_rows(const XpImageTarget* target, int32_t x, int32_t y, int32_t width, int32_t height,
                            const uint8_t* pixels);
 
+void xp_sleep_overlay_rows(const XpImageTarget* target, int32_t y, int32_t width, int32_t rows, const uint8_t* pixels,
+                           const uint8_t* coverage);
+
 // Shared image events also travel through XpPngServices::diagnostic. All calls
 // are synchronous; nullable callbacks are silent and must not reenter Rust.
 // Unlisted arguments are zero. Dimension pairs put width in low 16 bits.
@@ -1574,6 +1577,9 @@ typedef struct {
 } XpPngBmpConfig;
 bool xp_png_dimensions(void*, XpPngRead, uint32_t size, uint32_t* width, uint32_t* height);
 bool xp_png_render(const XpPngServices*, const XpImageConfig*, bool cache);
+// The callback lends one packed 2-bit logical row for the duration of a decoder scanline.
+bool xp_png_overlay(const XpPngServices*, const XpImageConfig*, void* owner, uint8_t* (*row)(void*, int32_t),
+                    uint8_t* (*coverage)(void*, int32_t));
 // Optional exclusive framebuffer scratch loan, aligned to sizeof(uintptr_t).
 size_t xp_png_scratch_size(void);
 bool xp_png_bmp(const XpPngServices*, const XpPngBmpConfig*, uint8_t* scratch, size_t scratch_len);

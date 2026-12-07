@@ -75,6 +75,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/ListBandPresentation.h"
 #include "components/OptionPopup.h"
 #include "components/RustInputSnapshot.h"
 #include "components/UITheme.h"
@@ -432,6 +433,262 @@ void readMargins(GfxRenderer& renderer, int32_t* out) {
 }  // namespace
 
 extern GfxRenderer renderer;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+#include "components/ReaderActionPresentation.h"
+#include "components/SleepListSource.h"
+extern "C" {
+bool xp_epub_page_actions(void* owner, ReaderActionLabels*, bool publish);
+uint8_t* xp_epub_toolbar_spare(void* drawing, size_t* bytes, const void** labels);
+const char* xp_epub_toolbar_text(const void* labels, uint32_t handle);
+const OptionPopup* xp_epub_toolbar_popup(void* owner);
+struct XpFrozenEpubPage;
+XpFrozenEpubPage* xp_epub_freeze_page(void* owner);
+bool xp_epub_frozen_rows(XpFrozenEpubPage*, uint8_t* dest, uint16_t first, uint16_t count);
+void xp_epub_release_page(XpFrozenEpubPage*);
+struct XpSavedPage;
+XpSavedPage* xp_epub_page_operands(void* owner);
+XpFrozenEpubPage* xp_epub_page_reopen(const XpSavedPage*);
+void xp_epub_page_operands_release(XpSavedPage*);
+}
+
+namespace {
+struct EpubPageRows {
+  using Page = std::unique_ptr<XpFrozenEpubPage, decltype(&xp_epub_release_page)>;
+  Page page{nullptr, xp_epub_release_page};
+  std::unique_ptr<uint8_t[]> strip;
+
+  static const uint8_t* band(void* ctx, int first, int count) {
+    auto& self = *static_cast<EpubPageRows*>(ctx);
+    if (!xp_epub_frozen_rows(self.page.get(), self.strip.get(), first, count)) abort();
+    return self.strip.get();
+  }
+
+  struct Repeated {
+    std::unique_ptr<XpSavedPage, decltype(&xp_epub_page_operands_release)> operands{nullptr,
+                                                                                    xp_epub_page_operands_release};
+    std::unique_ptr<EpubPageRows> pixels;
+    GfxRenderer::Orientation orientation;
+
+    static bool prepare(void* p) {
+      auto& saved = *static_cast<Repeated*>(p);
+      if (saved.pixels) return true;
+      auto rows = makeUniqueNoThrow<EpubPageRows>();
+      if (!rows) return false;
+      const auto previous = renderer.getOrientation();
+      renderer.setOrientation(saved.orientation);
+      rows->page.reset(xp_epub_page_reopen(saved.operands.get()));
+      renderer.setOrientation(previous);
+      if (!rows->page) return false;
+      rows->strip = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
+      if (!rows->strip) return false;
+      saved.pixels = std::move(rows);
+      return true;
+    }
+  };
+
+  static bool replay(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool repeat) {
+    ReaderActionLabels labels;
+    if (!xp_epub_page_actions(owner, &labels, false)) return false;
+    auto remember = [](void* owner, const ReaderActionLabels& next) {
+      auto value = next;
+      return xp_epub_page_actions(owner, &value, true);
+    };
+    return ReaderActionPresentation::replay(renderer, {owner, replay}, replayPage, labels, remember, use, context,
+                                            detached, repeat);
+  }
+
+  static bool replayPage(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool repeat) {
+    Page page(xp_epub_freeze_page(owner), xp_epub_release_page);
+    if (!page) return false;
+    if (detached) {
+      auto rows = makeUniqueNoThrow<EpubPageRows>();
+      if (!rows) return false;
+      rows->page = std::move(page);
+      rows->strip = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
+      if (!rows->strip) return false;
+      static constexpr DetachedRows::Operations ops{band, [](void* p) { delete static_cast<EpubPageRows*>(p); }};
+      if (repeat) {
+        auto saved = makeUniqueNoThrow<Repeated>();
+        if (saved) saved->operands.reset(xp_epub_page_operands(owner));
+        if (saved && saved->operands) {
+          saved->orientation = renderer.getOrientation();
+          saved->pixels = std::move(rows);
+          static constexpr DetachedRows::Operations repeated{
+              [](void* p, int first, int count) { return band(static_cast<Repeated*>(p)->pixels.get(), first, count); },
+              [](void* p) { delete static_cast<Repeated*>(p); }, Repeated::prepare,
+              [](void* p) { static_cast<Repeated*>(p)->pixels.reset(); }};
+          detached->adopt(saved.release(), repeated);
+          return true;
+        }
+      }
+      detached->adopt(rows.release(), ops);
+      return true;
+    }
+    PresentationRows rows{page.get(), [](void* p, uint8_t* dst, int first, int count) {
+                            return xp_epub_frozen_rows(static_cast<XpFrozenEpubPage*>(p), dst, first, count);
+                          }};
+    use(context, rows);
+    return true;
+  }
+};
+
+// The command arena belongs to the open toolbar. It is invalidated before a new draw or teardown.
+struct ToolbarPresentation {
+  ListBandPresentation::Receipt receipt;
+  void* reader;
+  const XpUiCommand* commands;
+  const OptionPopup* dialog;
+  int selection;
+  struct Label {
+    uint32_t handle;
+    const char* text;
+  };
+  unsigned labelCount;
+
+  static void record(ListBandPresentation& frame, void* owner, const XpUiScene& scene, const XpUiPaint& paint,
+                     const OptionPopup* dialog) {
+    size_t bytes = 0;
+    const void* labels = nullptr;
+    uint8_t* spare = xp_epub_toolbar_spare(paint.context, &bytes, &labels);
+    if (bytes < sizeof(ToolbarPresentation)) return;
+    static_assert(alignof(ToolbarPresentation) <= alignof(XpUiCommand));
+    auto* item = new (spare) ToolbarPresentation{};
+    auto* end = spare + bytes;
+    auto* entries = reinterpret_cast<Label*>(item + 1);
+    for (unsigned i = 0; i < scene.command_count; ++i) {
+      const auto& c = scene.commands[i];
+      if (c.kind != XP_UI_TEXT_HANDLE) continue;
+      const auto* value = xp_epub_toolbar_text(labels, c.resource);
+      if (!value) return;
+      auto* entry = entries + item->labelCount;
+      if (static_cast<size_t>(end - reinterpret_cast<uint8_t*>(entry)) < sizeof(Label)) return;
+      // Row and pagination strings live with the command arena. The title and progress borrow render inputs.
+      if (c.resource == XP_UI_READER_TITLE || c.resource == XP_UI_READER_PROGRESS ||
+          c.resource == XP_UI_READER_HEADER) {
+        const size_t len = strlen(value) + 1;
+        if (static_cast<size_t>(end - reinterpret_cast<uint8_t*>(entry + 1)) < len) return;
+        end -= len;
+        memcpy(end, value, len);
+        value = reinterpret_cast<const char*>(end);
+      }
+      new (entry) Label{c.resource, value};
+      ++item->labelCount;
+    }
+    item->reader = owner;
+    item->commands = scene.commands;
+    item->dialog = dialog;
+    item->selection = dialog ? dialog->currentSelection() : 0;
+    item->receipt.commands = scene.command_count;
+    item->receipt.source = {item, replay};
+    frame.record(item->receipt);
+  }
+
+  static bool describe(void* p, const XpUiCommand& command, SleepListLeaf& leaf) {
+    const auto& item = *static_cast<ToolbarPresentation*>(p);
+    if (command.kind == XP_UI_BITMAP) {
+      if (command.resource < XP_UI_READER_TOOL_CONTENTS || command.resource > XP_UI_READER_TOOL_NEXT) return false;
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.iconId = command.resource - XP_UI_READER_TOOL_CONTENTS;
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& icon) {
+        auto copy = c;
+        copy.resource = XP_UI_READER_TOOL_CONTENTS + icon.iconId;
+        return frame.stamp(
+            ListBandPresentation::Ink::Both,
+            [](void* p, const XpGlyphTarget*, const XpUiCommand* icon, XpUiRect clip) {
+              drawReaderToolbarIcon(*static_cast<GfxRenderer*>(p), icon->resource, icon->rect, clip);
+            },
+            &renderer, copy, clip);
+      };
+      return true;
+    }
+    const auto* labels = reinterpret_cast<const Label*>(&item + 1);
+    for (unsigned i = 0; i < item.labelCount; ++i) {
+      if (labels[i].handle == command.resource) {
+        leaf.labels[0] = labels[i].text;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* detached, bool repeat) {
+    auto& self = *static_cast<ToolbarPresentation*>(p);
+    if (self.dialog && xp_epub_toolbar_popup(self.reader) != self.dialog) return false;
+    DetachedRows page, scene;
+    if (!EpubPageRows::replay(self.reader, nullptr, nullptr, &page, repeat) ||
+        !captureSleepList(renderer, self.commands, self.receipt.commands, self.receipt, p, describe, scene, &page,
+                          self.dialog, self.selection))
+      return false;
+    PresentationSource::deliver(scene, use, context, detached);
+    return true;
+  }
+};
+
+}  // namespace
+
+bool captureRestoredPercentPage(const void* reader, DetachedRows& rows, bool repeat) {
+  return EpubPageRows::replay(const_cast<void*>(reader), nullptr, nullptr, &rows, repeat);
+}
+
+extern "C" bool xp_native_reader_source(void* owner, uint8_t operation) {
+  switch (operation) {
+    case 0:
+      renderer.forgetDirectPresentation(owner);
+      return true;
+    case 1:
+      renderer.publishPresentation(owner, EpubPageRows::replay);
+      return true;
+    default:
+      const auto* source = renderer.presentationSource();
+      return source && source->owner == owner && source->replay == EpubPageRows::replay;
+  }
+}
+
+extern "C" void xp_native_restore_reader_labels(const ReaderActionLabels* labels) {
+  for (unsigned i = 0; i < 2 && labels->messages[i]; ++i) {
+    const auto box = BaseTheme::popupBounds(renderer, labels->messages[i]);
+    BaseTheme::paintPopup(renderer, labels->messages[i], box);
+    if (labels->progress[i] != ReaderActionLabels::noProgress)
+      BaseTheme::paintPopupProgress(renderer, box, labels->progress[i]);
+  }
+}
+
+extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, const XpUiScene* scene,
+                                           const XpUiPaint* paint, const OptionPopup* popup,
+                                           const ReaderActionLabels* labels) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
+  if (!frame) return nullptr;
+  auto paintPage = [](void* p, const XpGlyphTarget& band) {
+    return xp_epub_frozen_rows(static_cast<XpFrozenEpubPage*>(p), band.buffer, band.originY, band.rows);
+  };
+  if (labels) {
+    auto background = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
+    if (!background || !background->prepareRaster(paintPage, page, nullptr) ||
+        !ReaderActionPresentation::prepare(*background, *labels))
+      return nullptr;
+    if (!frame->prepareOverlay(
+            [](void* p, const XpGlyphTarget& band) {
+              return static_cast<ListBandPresentation*>(p)->paintRows(band.buffer, band.originY, band.rows);
+            },
+            background.release(), *paint, [](void* p) { delete static_cast<ListBandPresentation*>(p); }))
+      return nullptr;
+  } else if (!frame->prepareOverlay(paintPage, page, *paint)) {
+    return nullptr;
+  }
+  if ((popup && !frame->prepareReaderDialog(*popup)) || !frame->install()) return nullptr;
+  ToolbarPresentation::record(*frame, owner, *scene, *paint, popup);
+  if (popup) popup->publishGeometry();
+  return frame.release();
+}
+
+extern "C" void xp_native_toolbar_release(void* frame) {
+  std::unique_ptr<ListBandPresentation> finished(static_cast<ListBandPresentation*>(frame));
+  finished->publishRecord();
+  LOG_INF("FBF", "Reader toolbar bands=%u", finished->bands());
+}
+#endif
+
 extern "C" uint8_t xp_native_render_target(XpPageTarget* out, XpUiPaint* scenePaint) {
   renderer.pageTarget(*out, false);
   if (scenePaint) *scenePaint = renderer.uiPaint();
@@ -820,7 +1077,16 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->active = popup.isActive();
           },
       .popup_paint = [](void* handle) { static_cast<OptionPopup*>(handle)->render(*target); },
-      .popup_process_render = [](void* handle) { static_cast<OptionPopup*>(handle)->processRender(*target, *mapped); },
+      .popup_process_render = [](void* handle, const void* slot) -> uint8_t {
+        auto& popup = *static_cast<OptionPopup*>(handle);
+        if (!slot) return popup.processRender(*target, *mapped);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        const auto* source = target->presentationSource();
+        return source && source == slot && popup.processOver(*target, *mapped, source->owner);
+#else
+        return false;
+#endif
+      },
       .end_open = []() -> void* { return makeUniqueNoThrow<EndOfBookOptions>(*target).release(); },
       .end_close = [](void* handle) { delete static_cast<EndOfBookOptions*>(handle); },
       .end_load = [](void* handle, XpAppText path) { static_cast<EndOfBookOptions*>(handle)->loadOnce(owned(path)); },

@@ -27,6 +27,18 @@ impl CachedSection {
             leaves,
         })
     }
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) fn page(&self, index: u32) -> Option<super::super::page_owner::Page> {
+        CacheFile::new(&self.path, self.resources, self.leaves)
+            .with_page_file(index, |file, bytes, visible| {
+                file.load_page(self.resources, bytes, visible).ok()
+            })
+    }
+
     pub(in crate::app::epub) fn query(&self, operation: Query) -> Option<u16> {
         let mut file = CacheFile::new(&self.path, self.resources, self.leaves);
         let mut out = [0; 3];

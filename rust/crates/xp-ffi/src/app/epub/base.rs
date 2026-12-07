@@ -163,6 +163,18 @@ impl EpubSession {
     }
 
     pub(super) fn exit(&self, access: &ResourceAccess<'_>) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            super::render::xp_native_reader_source(
+                self as *const Self as *mut core::ffi::c_void,
+                0,
+            );
+        }
         self.activity_log(false);
         unsafe { self.leaves.font_release(self.resources.font_owner) };
         self.log_memory(false);

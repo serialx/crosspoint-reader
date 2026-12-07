@@ -4,6 +4,7 @@
 #include <Memory.h>
 
 #include "PreparedStatusPreview.h"
+#include "ReaderListPresentation.h"
 #include "UITheme.h"
 #include "util/QrUtils.h"
 
@@ -286,6 +287,17 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
 #include <xp_ui_reader_chrome.h>
 
 #include "ListBandPresentation.h"
+#include "MenuPresentation.h"
+#include "SleepListSource.h"
+#include "activities/OwnedLegacyActivity.h"
+#include "activities/RustActivityAdapter.h"
+#include "activities/reader/RustReaderDrawing.h"
+#include "activities/util/KeyboardEntryActivity.h"
+
+bool captureRestoredPercentPage(const void* reader, DetachedRows& rows, bool repeat);
+extern "C" void* xp_keyboard_last_image(void*);
+extern "C" bool xp_keyboard_image_rows(const void*, void*);
+extern "C" void xp_keyboard_release_image(void*);
 
 namespace {
 struct SimpleBands {
@@ -298,6 +310,9 @@ struct SimpleBands {
   const char* name = nullptr;
   const uint8_t* qr = nullptr;
   size_t qrLength = 0;
+#ifndef XP_HOME_BAND_TEST
+  DetachedRows underlay;
+#endif
   SimpleBands(GfxRenderer& renderer, const XpUiScene& view, XpUiPaint paint)
       : scene(view), frame(renderer, scene), resources(paint) {}
 
@@ -314,34 +329,275 @@ struct SimpleBands {
     return r.resource && frame.stamp(ListBandPresentation::Ink::Both, r.resource, r.context, c, clip, true);
   }
 };
+
+#ifndef XP_HOME_BAND_TEST
+struct DialogFrame {
+  void* layout;
+  const void* parent;
+  const void* owner;
+  const char* (*label)(const void*, const void*, uint32_t);
+};
+
+struct DialogPresentation {
+  ListBandPresentation::Receipt receipt;
+  const XpUiCommand* commands;
+  const void* parent;
+  const void* owner;
+  const char* (*label)(const void*, const void*, uint32_t);
+
+  bool reader;
+  static bool captureParent(bool reader, const void* parent, DetachedRows& rows, bool repeat) {
+    return reader ? captureRestoredPercentPage(parent, rows, repeat)
+                  : RustActivityAdapter::captureDialogUnderlay(static_cast<const PresentationSource*>(parent), rows);
+  }
+  static bool describe(void* p, const XpUiCommand& command, SleepListLeaf& leaf) {
+    auto& dialog = *static_cast<DialogPresentation*>(p);
+    if (command.resource != 1001) {
+      leaf.labels[0] = dialog.label(dialog.owner, dialog.parent, command.resource);
+      return leaf.labels[0] != nullptr;
+    }
+    leaf.kind = SleepListLeaf::Kind::Custom;
+    for (unsigned i = 0; i < 4; ++i) leaf.labels[i] = dialog.label(dialog.owner, dialog.parent, 1001 + i);
+    if (dialog.reader) {
+      const auto mapped = mappedInputManager.mapLabels(leaf.labels[0], leaf.labels[1], leaf.labels[2], leaf.labels[3]);
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      leaf.labels[0] = mapped.btn1;
+      leaf.labels[1] = mapped.btn2;
+      leaf.labels[2] = mapped.btn3;
+      leaf.labels[3] = mapped.btn4;
+      return true;
+    }
+    leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                     const SleepListLeaf& leaf) {
+      return frame.stamp(
+          ListBandPresentation::Ink::Both,
+          [](void* raw, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
+            const auto& leaf = *static_cast<const SleepListLeaf*>(raw);
+            XpAppText labels[4]{};
+            for (unsigned i = 0; i < 4; ++i) {
+              if (leaf.labels[i])
+                labels[i] = {reinterpret_cast<const uint8_t*>(leaf.labels[i]), strlen(leaf.labels[i])};
+            }
+            drawReaderUtilityFooter(renderer, mappedInputManager, clip, labels);
+          },
+          const_cast<SleepListLeaf*>(&leaf), c, clip, true);
+    };
+    return true;
+  }
+  static bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
+    auto& dialog = *static_cast<DialogPresentation*>(p);
+    DetachedRows base, result;
+    if (dialog.parent && !captureParent(dialog.reader, dialog.parent, base, true)) return false;
+    if (!captureSleepList(renderer, dialog.commands, dialog.receipt.commands, dialog.receipt, p, describe, result,
+                          base ? &base : nullptr))
+      return false;
+    PresentationSource::deliver(result, use, context, detached);
+    return true;
+  }
+  static bool record(SimpleBands& bands, const XpUiScene& scene, const DialogFrame& args, bool reader) {
+    static_assert(sizeof(DialogPresentation) <= sizeof(XpUiUtilityLayout));
+    static_assert(alignof(DialogPresentation) <= alignof(XpUiUtilityLayout));
+    const bool floating = scene.commands[0].kind != XP_UI_CLEAR;
+    if (floating) {
+      if (!args.parent || !captureParent(reader, args.parent, bands.underlay, false)) return false;
+      bands.frame.useDetachedUnderlay(bands.underlay);
+      bands.name = reader ? "Reader percent" : "Floating interval";
+    }
+    auto* dialog = new (args.layout) DialogPresentation{};
+    dialog->reader = reader;
+    dialog->parent = floating ? args.parent : nullptr;
+    dialog->commands = scene.commands;
+    dialog->owner = args.owner;
+    dialog->label = args.label;
+    dialog->receipt.commands = scene.command_count;
+    dialog->receipt.source = {dialog, replay};
+    bands.frame.record(dialog->receipt);
+    return true;
+  }
+};
+
+struct QrPresentation {
+  ListBandPresentation::Receipt receipt;
+  const XpUiCommand* commands;
+  const char* payload;
+  size_t length;
+
+  static bool describe(void* p, const XpUiCommand& command, SleepListLeaf& leaf) {
+    auto& qr = *static_cast<QrPresentation*>(p);
+    switch (command.resource) {
+      case 1000:
+        leaf.kind = SleepListLeaf::Kind::Header;
+        leaf.labels[0] = tr(STR_DISPLAY_QR);
+        leaf.back = true;
+        return true;
+      case 1001:
+        leaf.kind = SleepListLeaf::Kind::Custom;
+        leaf.labels[0] = tr(STR_BACK);
+        leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                         const SleepListLeaf& footer) {
+          return frame.stamp(
+              ListBandPresentation::Ink::Both,
+              [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
+                const auto* back = static_cast<const char*>(p);
+                const XpAppText labels[] = {{reinterpret_cast<const uint8_t*>(back), strlen(back)}, {}, {}, {}};
+                drawReaderUtilityFooter(renderer, mappedInputManager, clip, labels);
+              },
+              const_cast<char*>(footer.labels[0]), c, clip, true);
+        };
+        return true;
+      case 1004:
+        leaf.kind = SleepListLeaf::Kind::Bytes;
+        leaf.labels[0] = qr.payload;
+        leaf.byteCount = qr.length;
+        leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                         const SleepListLeaf& qr) {
+          return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(qr.labels[0]), qr.byteCount,
+                                          c, clip);
+        };
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  static bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
+    auto& self = *static_cast<QrPresentation*>(p);
+    DetachedRows scene;
+    if (!captureSleepList(renderer, self.commands, self.receipt.commands, self.receipt, p, describe, scene))
+      return false;
+    PresentationSource::deliver(scene, use, context, detached);
+    return true;
+  }
+
+  static void record(ListBandPresentation& frame, const XpUiScene& scene, const char* data, size_t size, void* layout) {
+    static_assert(sizeof(QrPresentation) <= sizeof(XpUiUtilityLayout));
+    static_assert(alignof(QrPresentation) <= alignof(XpUiUtilityLayout));
+    auto* item = new (layout) QrPresentation{};
+    item->commands = scene.commands;
+    item->payload = data;
+    item->length = size;
+    item->receipt.commands = scene.command_count;
+    item->receipt.source = {item, replay};
+    frame.record(item->receipt);
+  }
+};
+
+struct KeyboardReplay {
+  ListBandPresentation::Receipt original{};
+  std::unique_ptr<void, decltype(&xp_keyboard_release_image)> image{nullptr, xp_keyboard_release_image};
+  DetachedRows pixels;
+  GfxRenderer::Orientation orientation;
+
+  static bool prepare(void* raw) {
+    auto& self = *static_cast<KeyboardReplay*>(raw);
+    if (self.pixels) return true;
+    const auto saved = renderer.getOrientation();
+    renderer.setOrientation(self.orientation);
+    const bool ok = xp_keyboard_image_rows(self.image.get(), &self);
+    renderer.setOrientation(saved);
+    return ok;
+  }
+  static const uint8_t* band(void* raw, int first, int count) {
+    return static_cast<KeyboardReplay*>(raw)->pixels.band(first, count);
+  }
+  static bool capture(void* activity, PresentationSource::Use use, void* context, DetachedRows* out, bool) {
+    auto* keyboard = static_cast<KeyboardEntryActivity*>(nativeActivity(activity));
+    auto* saved = keyboard->lastKeyboard();
+    auto recipe = makeUniqueNoThrow<KeyboardReplay>();
+    if (!saved || !recipe) return false;
+    recipe->original = *saved;
+    recipe->orientation = renderer.getOrientation();
+    recipe->image.reset(xp_keyboard_last_image(activity));
+    if (!recipe->image || !prepare(recipe.get())) return false;
+    if (out) {
+      static constexpr DetachedRows::Operations ops{band, [](void* p) { delete static_cast<KeyboardReplay*>(p); },
+                                                    prepare,
+                                                    [](void* p) { static_cast<KeyboardReplay*>(p)->pixels.reset(); }};
+      out->adopt(recipe.release(), ops);
+    } else {
+      PresentationRows rows{recipe.get(), [](void* p, uint8_t* dest, int first, int count) {
+                              memcpy(dest, band(p, first, count), count * DetachedRows::stride);
+                              return true;
+                            }};
+      use(context, rows);
+    }
+    return true;
+  }
+};
+#endif
 }  // namespace
 
+#ifndef XP_HOME_BAND_TEST
+extern "C" const PresentationSource* xp_native_dialog_begin(void* layout) {
+  const auto* source = renderer.presentationSource();
+  if (source && static_cast<const void*>(source) == layout) {
+    const auto* parent = static_cast<const DialogPresentation*>(layout)->parent;
+    renderer.forgetPresentation(source);
+    return static_cast<const PresentationSource*>(parent);
+  }
+  return source;
+}
+
+extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUiScene* scene,
+                                        const XpUiPaint* resources) {
+  auto& replay = *static_cast<KeyboardReplay*>(raw);
+  auto owner = makeUniqueNoThrow<SimpleBands>(renderer, *scene, *resources);
+  if (!owner) return false;
+  owner->headerId = 1;
+  owner->title = title;
+  owner->frame.replay(replay.original, false);
+  const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
+  return owner->frame.ownScene() && owner->frame.prepare(bindings, SimpleBands::freeze) &&
+         owner->frame.reproducesOriginal() && owner->frame.releaseDetachedRows(replay.pixels);
+}
+
+#endif
+
 void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, size_t length, const XpUiScene* scene,
-                                    const XpUiPaint* resources) {
+                                    const XpUiPaint* resources, void* operands) {
   const auto* title = static_cast<const char*>(value);
   if (display.getController() != HalDisplay::Controller::UC8253 || !scene->command_count ||
-      scene->commands[0].kind != XP_UI_CLEAR)
+      (scene->commands[0].kind != XP_UI_CLEAR &&
+       ((screen != XP_SIMPLE_DIALOG && screen != XP_SIMPLE_PERCENT) || !operands)))
     return nullptr;
   auto owner = makeUniqueNoThrow<SimpleBands>(renderer, *scene, *resources);
   if (!owner) return nullptr;
   switch (screen) {
     case XP_SIMPLE_KEYBOARD:
+#ifndef XP_HOME_BAND_TEST
+      if (operands) {
+        if (auto* receipt = static_cast<KeyboardEntryActivity*>(nativeActivity(operands))->lastKeyboard()) {
+          *receipt = ListBandPresentation::Receipt{};
+          receipt->source = {operands, KeyboardReplay::capture};
+          owner->frame.record(*receipt);
+        }
+      }
+#endif
       owner->name = "Keyboard";
       owner->headerId = 1;
       owner->title = title;
       break;
     case XP_SIMPLE_SETTINGS_ROOT:
+#ifndef XP_HOME_BAND_TEST
+      if (operands) recordSettingsRoot(owner->frame, *scene, operands);
+#endif
       owner->name = "Settings root";
       owner->headerId = 0x80000001u;
       owner->title = tr(STR_SETTINGS_TITLE);
       owner->trailing = CROSSPOINT_VERSION;
       break;
     case XP_SIMPLE_NETWORK_MODES:
+#ifndef XP_HOME_BAND_TEST
+      if (operands) recordNetworkModes(owner->frame, *scene, operands);
+#endif
       owner->name = "Network modes";
       owner->headerId = XP_UI_NETWORK_HEADER;
       owner->title = tr(STR_FILE_TRANSFER);
       break;
     case XP_SIMPLE_QR:
+#ifndef XP_HOME_BAND_TEST
+      if (operands) QrPresentation::record(owner->frame, *scene, title, length, operands);
+#endif
       owner->name = "QR";
       owner->headerId = 1000;
       owner->title = tr(STR_DISPLAY_QR);
@@ -355,36 +611,29 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       owner->trailing = title;
       break;
     case XP_SIMPLE_READER_LIST: {
+#ifndef XP_HOME_BAND_TEST
       if (!value || length != sizeof(XpReaderListResources)) return nullptr;
       const auto& args = *static_cast<const XpReaderListResources*>(value);
-      struct Bindings {
-        const XpReaderListResources& args;
-        const XpUiPaint& resources;
-      } bindings{args, *resources};
-      auto freeze = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-        const auto& [args, source] = *static_cast<const Bindings*>(ctx);
-        if (c.resource == XP_UI_READER_HEADER) {
-          auto header = c;
-          if (args.kind == XP_UI_READER_MENU || args.kind == XP_UI_READER_CHAPTERS) {
-            const auto r = UITheme::getInstance().getHeaderRect(renderer, true, false);
-            header.rect = {static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
-                           static_cast<int16_t>(r.height)};
-          }
-          return frame.screenHeader(header, clip, args.text(source.context, c.resource), nullptr, true, nullptr,
-                                    args.frozen);
-        }
-        if (c.kind == XP_UI_TEXT_HANDLE) return frame.text(c, clip, args.text(source.context, c.resource));
-        return source.resource &&
-               frame.stamp(ListBandPresentation::Ink::Both, source.resource, source.context, c, clip, true);
-      };
-      if (!owner->frame.collect(*resources) || !owner->frame.freezeResources(freeze, &bindings) ||
-          !owner->frame.install(args.observed))
-        return nullptr;
-      owner->name = args.frozen ? "Menu percent" : "Reader list";
+      if (args.delivery) {
+        if (!deliverReaderList(*scene, *resources, args)) return nullptr;
+        owner->name = nullptr;
+      } else {
+        if (!prepareReaderList(owner->frame, *scene, *resources, args)) return nullptr;
+        owner->name = args.frozen ? "Menu percent" : "Reader list";
+      }
       return owner.release();
+#else
+      return nullptr;
+#endif
     }
+    case XP_SIMPLE_PERCENT:
     case XP_SIMPLE_DIALOG:
       owner->name = "Dialog";
+#ifndef XP_HOME_BAND_TEST
+      if (operands && !DialogPresentation::record(*owner, *scene, *static_cast<const DialogFrame*>(operands),
+                                                  screen == XP_SIMPLE_PERCENT))
+        return nullptr;
+#endif
       break;
     default:
       return nullptr;
@@ -396,7 +645,10 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
 
 void xp_native_simple_band_release(void* ptr) {
   auto* owner = static_cast<SimpleBands*>(ptr);
-  LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());
+#ifndef XP_HOME_BAND_TEST
+  owner->frame.publishRecord();
+#endif
+  if (owner->name) LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());
   delete owner;
 }
 #endif

@@ -107,6 +107,37 @@ bool BmpViewerActivity::canSetSleepCover() const {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 namespace {
+struct WhitePage {
+  std::unique_ptr<uint8_t[]> band;
+  static bool prepare(void* raw) {
+    auto& page = *static_cast<WhitePage*>(raw);
+    if (page.band) return true;
+    constexpr size_t bytes = DetachedRows::stride * DetachedRows::bandHeight;
+    page.band = makeUniqueNoThrow<uint8_t[]>(bytes);
+    if (page.band) memset(page.band.get(), 255, bytes);
+    return page.band != nullptr;
+  }
+};
+
+bool replayWhite(void*, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
+  if (detached) {
+    auto page = makeUniqueNoThrow<WhitePage>();
+    if (!page) return false;
+    static constexpr DetachedRows::Operations ops{
+        [](void* raw, int, int) -> const uint8_t* { return static_cast<WhitePage*>(raw)->band.get(); },
+        [](void* raw) { delete static_cast<WhitePage*>(raw); }, WhitePage::prepare,
+        [](void* raw) { static_cast<WhitePage*>(raw)->band.reset(); }};
+    detached->adopt(page.release(), ops);
+    return true;
+  }
+  PresentationRows rows{nullptr, [](void*, uint8_t* dst, int, int count) {
+                          memset(dst, 255, DetachedRows::stride * count);
+                          return true;
+                        }};
+  use(context, rows);
+  return true;
+}
+
 [[gnu::noinline]] bool showBlank(GfxRenderer& renderer) {
   if (display.isInverted()) return false;
   ResidentImageFrame frame(
@@ -121,17 +152,81 @@ namespace {
     return false;
   }
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  static constexpr PresentationSource white{nullptr, replayWhite};
+  renderer.publishPresentation(&white);
   return true;
 }
 }  // namespace
+struct ViewerUnderlay {
+  BmpViewerActivity& activity;
+  GfxRenderer& renderer;
+  const std::string& path;
+  uint8_t hints;
+  ListBandPresentation::Receipt receipt{{this, replay}, {}, 0, 0};
+  bool active = true;
+
+  std::unique_ptr<ViewerImagePresentation> bitmap() {
+    HalFile file;
+    if (!Storage.openFileForRead("BMP", path, file)) return {};
+    Bitmap source(file, true);
+    if (source.parseHeaders() != BmpReaderError::Ok) return {};
+    const auto position = xp_ui_image_place(source.getWidth(), source.getHeight(), renderer.getScreenWidth(),
+                                            renderer.getScreenHeight(), false);
+    auto page = makeUniqueNoThrow<ViewerImagePresentation>(renderer, position.x, position.y, source.getWidth(),
+                                                           source.getHeight(), source.hasGreyscale());
+    if (!page || !page->allocate() || !page->readBitmap(source)) return {};
+    return page;
+  }
+  std::unique_ptr<ViewerImagePresentation> image() {
+    if (FsHelpers::hasBmpExtension(path)) return bitmap();
+    const bool jpeg = FsHelpers::hasJpgExtension(path);
+    if (!jpeg && !FsHelpers::hasPngExtension(path)) return {};
+    JpegToFramebufferConverter jpg;
+    PngToFramebufferConverter png;
+    auto& decoder = jpeg ? static_cast<ImageToFramebufferDecoder&>(jpg) : static_cast<ImageToFramebufferDecoder&>(png);
+    ImageDimensions dims{};
+    if (!decoder.getDimensions(path, dims) || dims.width <= 0 || dims.height <= 0) return {};
+    auto config = fitImage(dims, renderer);
+    auto page = makeUniqueNoThrow<ViewerImagePresentation>(renderer, config.x, config.y, config.maxWidth,
+                                                           config.maxHeight, jpeg);
+    if (!page || !page->allocate()) return {};
+    config.resident = &page->output;
+    if (!decoder.decodeToFramebuffer(path, renderer, config) || !page->complete) return {};
+    return page;
+  }
+  static bool replay(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
+    auto& self = *static_cast<ViewerUnderlay*>(owner);
+    auto page = self.image();
+    if (!page || !page->captureHints(self.activity, self.hints, true)) return false;
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, XpUiScene{});
+    if (!frame) return false;
+    frame->replay(self.receipt, false);
+    if (!frame->prepareRaster(ViewerImagePresentation::paintLogical, page.release(),
+                              [](void* p) { delete static_cast<ViewerImagePresentation*>(p); }))
+      return false;
+    return ListBandPresentation::deliver(std::move(frame), use, context, detached);
+  }
+  bool submit(const char* message, const Rect& box, int progress) {
+    if (active) active = BaseTheme::drawPopupFrom(renderer, receipt.source, message, box, progress);
+    return active;
+  }
+};
+
+bool BmpViewerActivity::presentImage(ViewerImagePresentation& page) {
+  const auto hints = xp_ui_image_hints(&state);
+  if (!page.captureHints(*this, hints) || !page.show()) return false;
+  committedHints = hints;
+  committedImage = true;
+  return true;
+}
+
 [[gnu::noinline]] bool BmpViewerActivity::renderResidentFile(ImageToFramebufferDecoder& decoder,
                                                              const RenderConfig& fit, bool gray) {
   auto page = makeUniqueNoThrow<ViewerImagePresentation>(renderer, fit.x, fit.y, fit.maxWidth, fit.maxHeight, gray);
   if (!page || !page->allocate()) return false;
   auto config = fit;
   config.resident = &page->output;
-  return decoder.decodeToFramebuffer(filePath, renderer, config) && page->complete && page->captureHints(*this) &&
-         page->show();
+  return decoder.decodeToFramebuffer(filePath, renderer, config) && page->complete && presentImage(*page);
 }
 
 [[gnu::noinline]] bool BmpViewerActivity::renderResidentBitmap(const Bitmap& source, int x, int y) {
@@ -147,7 +242,7 @@ namespace {
         pixels.getHeight() != source.getHeight() || pixels.getBpp() != source.getBpp() || !page->readBitmap(pixels))
       return false;
   }
-  return page->captureHints(*this) && page->show();
+  return presentImage(*page);
 }
 #endif
 
@@ -204,7 +299,9 @@ bool BmpViewerActivity::renderImage() {
   return ready;
 }
 
-void BmpViewerActivity::onEnter() {
+void BmpViewerActivity::onEnter() { enterImage(nullptr); }
+
+void BmpViewerActivity::enterImage(ViewerUnderlay* outgoing) {
   Activity::onEnter();
 
   if (siblingImages.empty() && !filePath.empty()) {
@@ -213,15 +310,28 @@ void BmpViewerActivity::onEnter() {
 
   state.count = siblingImages.size();
   state.can_set_cover = canSetSleepCover();
-  paintImageView();
+  paintImageView(outgoing);
 }
 
-void BmpViewerActivity::paintImageView() {
+void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
   ViewPublication publication(*this);
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
-  Rect popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-  GUI.fillPopupProgress(renderer, popupRect, 20);  // Initial 20% progress
+  const char* loading = tr(STR_LOADING_POPUP);
+  Rect popupRect;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  committedImage = false;
+  if (outgoing) popupRect = BaseTheme::popupBounds(renderer, loading);
+  if (!outgoing || !outgoing->submit(loading, popupRect, 0))
+#endif
+    popupRect = GUI.drawPopup(renderer, loading);
+  const auto progress = [&](int percentage) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (outgoing && outgoing->submit(nullptr, popupRect, percentage)) return;
+#endif
+    GUI.fillPopupProgress(renderer, popupRect, percentage);
+  };
+  progress(20);
   if (FsHelpers::hasPngExtension(filePath) || FsHelpers::hasJpgExtension(filePath)) {
     renderer.clearScreen();
     if (!renderImage()) {
@@ -243,7 +353,7 @@ void BmpViewerActivity::paintImageView() {
       const auto placement = xp_ui_image_place(bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight, false);
       const int x = placement.x, y = placement.y;
 
-      GUI.fillPopupProgress(renderer, popupRect, 50);
+      progress(50);
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (display.getController() == HalDisplay::Controller::UC8253 && renderResidentBitmap(bitmap, x, y)) return;
@@ -482,6 +592,15 @@ XpUiEffect BmpViewerActivity::updateRust(const XpUiInput& input) {
   return xp_ui_image_update(&state, &event);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void BmpViewerActivity::selectSibling(const std::string& directory, int index) {
+  auto previous = std::move(filePath);
+  filePath = directory + siblingImages[index];
+  ViewerUnderlay outgoing{*this, renderer, previous, committedHints};
+  enterImage(&outgoing);
+}
+#endif
+
 void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
   switch (static_cast<XpUiEffectKind>(effect.kind)) {
     case XP_UI_EFFECT_NONE:
@@ -492,6 +611,10 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
     case XP_UI_SCROLL: {
       std::string dirPath = FsHelpers::extractFolderPath(filePath);
       if (dirPath.back() != '/') dirPath += "/";
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (committedImage && display.getController() == HalDisplay::Controller::UC8253)
+        return selectSibling(dirPath, effect.value);
+#endif
       filePath = dirPath + siblingImages[effect.value];
       onEnter();
       return;
@@ -515,8 +638,9 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
   }
 }
 
-void BmpViewerActivity::drawBootHints() {
-  const auto flags = xp_ui_image_hints(&state);
+void BmpViewerActivity::drawBootHints() { drawImageHints(xp_ui_image_hints(&state)); }
+
+void BmpViewerActivity::drawImageHints(const uint8_t flags) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), flags & 1 ? tr(STR_SET_SLEEP_COVER) : "",
                                             flags & 2 ? "<" : "", flags & 4 ? ">" : "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

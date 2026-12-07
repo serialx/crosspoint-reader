@@ -263,7 +263,7 @@ unsafe extern "C" fn runtime_fading_fix(_arg0: u8) {
 unsafe extern "C" fn runtime_memory_diagnostic() {
     panic!("unexpected runtime callback: memory_diagnostic")
 }
-unsafe extern "C" fn runtime_console_service() {
+unsafe extern "C" fn runtime_console_service(_pending: u8) -> u8 {
     panic!("unexpected runtime callback: console_service")
 }
 unsafe extern "C" fn runtime_screenshot() {

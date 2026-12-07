@@ -39,24 +39,66 @@ unsafe extern "C" fn prewarm_label(context: *const c_void, index: u32) -> abi::T
         .get(index as usize)
         .map_or(abi::Text::from_terminated(b"\0"), Text::wire)
 }
-impl Rows for ChapterRows<'_> {
-    fn text(&self, handle: u32) -> Option<abi::Text> {
-        match handle {
-            list::HEADER => Some(unsafe { self.services.translate(STR_SELECT_CHAPTER) }),
-            list::EMPTY => Some(if self.present {
-                unsafe { self.services.translate(STR_NO_CHAPTERS) }
-            } else {
-                abi::Text::from_terminated(b"\0")
-            }),
-            1..list::HEADER => {
-                let (index, slot) = RowSlot::decode(handle)?;
-                if slot != RowSlot::Label {
-                    return None;
-                }
-                self.window.label(i32::from(index)).map(Text::wire)
+fn chapter_text(
+    window: &Window,
+    services: &abi::Resources,
+    present: bool,
+    handle: u32,
+) -> Option<abi::Text> {
+    match handle {
+        list::HEADER => Some(unsafe { services.translate(STR_SELECT_CHAPTER) }),
+        list::EMPTY => Some(if present {
+            unsafe { services.translate(STR_NO_CHAPTERS) }
+        } else {
+            abi::Text::from_terminated(b"\0")
+        }),
+        1..list::HEADER => {
+            let (index, slot) = RowSlot::decode(handle)?;
+            if slot != RowSlot::Label {
+                return None;
             }
-            _ => None,
+            window.label(i32::from(index)).map(Text::wire)
         }
+        _ => None,
+    }
+}
+impl Rows for ChapterRows<'_> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn present(&self) -> bool {
+        self.present
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn replay_labels(&self) -> drawing::ReplayLabels {
+        unsafe extern "C" fn label(
+            p: *const c_void,
+            s: *const c_void,
+            h: u32,
+            flags: u8,
+        ) -> *const u8 {
+            drawing::data(chapter_text(
+                unsafe { &*p.cast::<Window>() },
+                unsafe { &*s.cast::<abi::Resources>() },
+                flags & 2 != 0,
+                h,
+            ))
+        }
+        drawing::ReplayLabels {
+            owner: core::ptr::from_ref(&*self.window).cast(),
+            context: core::ptr::from_ref(self.services).cast(),
+            text: Some(label),
+        }
+    }
+
+    fn text(&self, handle: u32) -> Option<abi::Text> {
+        chapter_text(self.window, self.services, self.present, handle)
     }
 }
 impl list::Resources for ChapterRows<'_> {
@@ -119,6 +161,7 @@ impl Chapters {
         physical: &Physical,
     ) -> bool {
         let frame = unsafe { &mut *self.frame.get() };
+        frame.list.forget_source();
         if !frame.list.commands.recover(services) {
             return false;
         }
@@ -134,6 +177,7 @@ impl Chapters {
         book: &mut dyn ChapterBook,
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
+        frame.list.forget_source();
         let total = book.count();
         let Some(count) = u16::try_from(total.unwrap_or(0)).ok() else {
             self.model.with(|model| model.painted(None));

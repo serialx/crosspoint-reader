@@ -190,7 +190,11 @@ static void bindOwnedBookmarks() {
       bookmarkPopup = false; out->changed = 1;
     }
   };
-  leaves.popup_process_render = [](void*) { assert(f().renderDepth == 1 && bookmarkPopup && bookmarkPaints); };
+  leaves.popup_process_render = [](void*, const void* source) -> uint8_t {
+    assert(!source);
+    assert(f().renderDepth == 1 && bookmarkPopup && bookmarkPaints);
+    return 1;
+  };
   leaves.child_list_help = [](XpUiRect, XpAppText value) { assert(f().renderDepth == 1 && value.len); };
   leaves.child_list_icon = [](uint8_t kind, XpUiRect, XpUiRect, uint8_t paint) {
     assert(f().renderDepth == 1 && kind <= 1 && paint <= 1);

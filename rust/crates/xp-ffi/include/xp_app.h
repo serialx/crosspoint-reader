@@ -24,9 +24,24 @@ typedef struct {
   void* owner;
   void (*paint)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
 } XpAppHomeBandLeaf;
+// Home's static service table and logical artwork operands survive activity exit.
+typedef struct {
+  const void* services;
+  int32_t value;
+  uint8_t kind;
+} XpHomeSleepArt;
+typedef bool (*XpHomeSleepStamp)(void*, void*, void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect));
+uint8_t xp_app_home_sleep_operand(void*, const XpUiCommand*, XpAppHomeBandLeaf*, XpHomeSleepArt*);
+bool xp_app_home_sleep_stamp(const XpHomeSleepArt*, const char* base, XpUiRect screen, const XpUiCommand*, void*,
+                             XpHomeSleepStamp);
 uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*);
-void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*);
+void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused);
+uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay);
+uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
+void xp_native_home_band_forget(const void* home);
 void xp_native_home_band_release(void*);
+// message is a terminated translation, or null to update the supplied progress bounds.
+bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent);
 
 // Theme/state snapshot only; no font queries or painting.
 typedef struct {
@@ -441,7 +456,7 @@ typedef struct {
   uint8_t (*battery_capacity_step)(void);
   void (*fading_fix)(uint8_t enabled);
   void (*memory_diagnostic)(void);
-  void (*console_service)(void);
+  uint8_t (*console_service)(uint8_t pending_screenshot);
   void (*screenshot)(void);
   void (*touch_feedback)(uint8_t long_press);
   uint8_t (*frontlight_present)(void);

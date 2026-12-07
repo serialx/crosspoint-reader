@@ -64,6 +64,26 @@ impl Drop for NativeHost {
 fn native_text(value: &CStr) -> abi::Text {
     abi::Text::from_terminated(value.to_bytes_with_nul())
 }
+unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
+    unsafe { &mut *p.cast::<R>() }.valid(h, g).into()
+}
+unsafe extern "C" fn paint<R: Resources>(
+    p: *mut c_void,
+    _: *const GlyphTarget,
+    c: *const Command,
+    clip: Rect,
+) {
+    unsafe { &mut *p.cast::<R>() }.paint(unsafe { &*c }, clip);
+}
+fn dialog_paint<R: Resources>(resources: &mut R) -> Paint {
+    Paint {
+        context: (resources as *mut R).cast(),
+        clear: None,
+        text: None,
+        resource_valid: Some(valid::<R>),
+        resource: Some(paint::<R>),
+    }
+}
 unsafe impl Host for NativeHost {
     type Memory = NativeMemory;
     fn lock(&self) {
@@ -114,34 +134,65 @@ unsafe impl Host for NativeHost {
         scene: &'a Scene<'_>,
         resources: &mut impl Resources,
     ) -> Option<Self::Painted<'a>> {
-        unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
-            unsafe { &mut *p.cast::<R>() }.valid(h, g).into()
-        }
-        unsafe extern "C" fn paint<R: Resources>(
-            p: *mut c_void,
-            _: *const GlyphTarget,
-            c: *const Command,
-            clip: Rect,
-        ) {
-            unsafe { &mut *p.cast::<R>() }.paint(unsafe { &*c }, clip);
-        }
-        fn bindings<R: Resources>(resources: &mut R) -> Paint {
-            Paint {
-                context: (resources as *mut R).cast(),
-                clear: None,
-                text: None,
-                resource_valid: Some(valid::<R>),
-                resource: Some(paint::<R>),
-            }
-        }
         unsafe {
             super::scene::present(
                 self.app.resources,
                 super::scene::SimpleScreen::Dialog,
                 core::ptr::null(),
                 scene,
-                &bindings(resources),
+                &dialog_paint(resources),
                 scene.refresh,
+            )
+        }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn begin_dialog(&self, layout: *mut Layout) -> *const c_void {
+        extern "C" {
+            fn xp_native_dialog_begin(layout: *mut Layout) -> *const c_void;
+        }
+        unsafe { xp_native_dialog_begin(layout) }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn paint_dialog<'a, S: owner::Spec>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        owner: &owner::Dialog<Self, S>,
+        layout: *mut Layout,
+        parent: *const c_void,
+    ) -> Option<Self::Painted<'a>> {
+        unsafe extern "C" fn label<S: owner::Spec>(
+            raw: *const c_void,
+            _: *const c_void,
+            handle: u32,
+        ) -> *const u8 {
+            // Native translations, literals and frame strings stay live under the render lock.
+            let owner = unsafe { &*raw.cast::<owner::Dialog<NativeHost, S>>() };
+            unsafe { owner.with_frame_label(handle, |s| s.as_ptr().cast()) }
+        }
+        let mut args = super::scene::DialogOperands {
+            layout,
+            parent,
+            owner: core::ptr::from_ref(owner).cast(),
+            label: label::<S>,
+        };
+        unsafe {
+            super::scene::present_with_owner(
+                self.app.resources,
+                super::scene::SimpleScreen::Dialog,
+                core::ptr::null(),
+                scene,
+                &dialog_paint(resources),
+                scene.refresh,
+                core::ptr::from_mut(&mut args).cast(),
             )
         }
     }

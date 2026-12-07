@@ -109,3 +109,11 @@ add_test(NAME QrModuleGoldens COMMAND ${Python3_EXECUTABLE}
 get_target_property(READER_HOST_INCLUDES xp_ffi_host INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(image_block_allocations PRIVATE ${READER_HOST_INCLUDES})
 target_include_directories(image_asset_failures PRIVATE ${READER_HOST_INCLUDES})
+
+add_executable(serial_screenshot_race SerialScreenshot.cpp)
+target_include_directories(serial_screenshot_race PRIVATE ${REPO_ROOT}/src/util ${REPO_ROOT}/lib/GfxRenderer)
+target_compile_options(serial_screenshot_race PRIVATE -UNDEBUG)
+find_package(Threads REQUIRED)
+target_link_libraries(serial_screenshot_race PRIVATE Threads::Threads)
+add_test(NAME SerialScreenshotRace COMMAND serial_screenshot_race)
+set_tests_properties(SerialScreenshotRace PROPERTIES TIMEOUT 10)

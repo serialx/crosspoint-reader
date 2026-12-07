@@ -49,6 +49,17 @@ impl EpubSession {
         if !self.model(|state| state.page_stored) {
             return;
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if self.page_resources(access).overlay_backing() {
+            self.page_resources(access).set_overlay_backing(false);
+            self.model(|state| state.page_stored = false);
+            return;
+        }
         unsafe { (self.leaves.render_discard_bw)() };
         self.model(|state| state.page_stored = false);
     }
@@ -106,6 +117,15 @@ impl EpubSession {
         }
         let access = self.lock_resources();
         self.settle_overlay_refresh(&access);
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if unsafe { self.toolbar_from_page(&access, false) } {
+            return;
+        }
         let popup = self.overlay_popup(&access).expect("overlay popup");
         unsafe { (self.leaves.popup_paint)(popup.as_ptr()) };
         self.push_overlay_refresh(&access);

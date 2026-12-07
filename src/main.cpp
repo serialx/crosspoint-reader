@@ -53,6 +53,7 @@
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
+#include "util/SerialScreenshot.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
 
@@ -528,6 +529,32 @@ void mappedSnapshot(uint8_t physical, uint8_t fullButtons, uint8_t consumeReleas
   snapshot->cpu_hold = pageturner::holdsCpu.load();
 }
 
+uint8_t serviceConsole(uint8_t pending) {
+  if (!pending) {
+    if (logSerial.available() <= 0) return 0;
+    String line = logSerial.readStringUntil('\n');
+    if (!line.startsWith("CMD:")) return 0;
+    String command = line.substring(4);
+    command.trim();
+    if (command != "SCREENSHOT") return 0;
+  }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253)
+    return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
+        display, logSerial,
+        [](DetachedRows& rows) {
+          auto* source = renderer.presentationSource();
+          return source && source->captureDetachedRows(rows);
+        },
+        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
+#endif
+  const uint32_t size = display.getBufferSize();
+  logSerial.printf("SCREENSHOT_START:%d\n", size);
+  logSerial.write(display.getFrameBuffer(), size);
+  logSerial.printf("SCREENSHOT_END\n");
+  return 0;
+}
+
 const XpAppRuntime& appRuntime() {
   static const XpAppRuntime runtime{
       .input_mapped_query = mappedSnapshot,
@@ -609,20 +636,7 @@ const XpAppRuntime& appRuntime() {
                     psram.freeBytes, psram.totalBytes, psram.minFreeBytes, psram.largestBlockBytes);
 #endif
           },
-      .console_service =
-          [] {
-            if (logSerial.available() <= 0) return;
-            String line = logSerial.readStringUntil('\n');
-            if (!line.startsWith("CMD:")) return;
-            String command = line.substring(4);
-            command.trim();
-            if (command == "SCREENSHOT") {
-              const uint32_t size = display.getBufferSize();
-              logSerial.printf("SCREENSHOT_START:%d\n", size);
-              logSerial.write(display.getFrameBuffer(), size);
-              logSerial.printf("SCREENSHOT_END\n");
-            }
-          },
+      .console_service = serviceConsole,
       .screenshot = [] { ScreenshotUtil::takeScreenshot(renderer); },
       .touch_feedback = [](uint8_t longPress) { haptic_feedback::touchAction(longPress != 0); },
       .frontlight_present = []() -> uint8_t { return Frontlight.present(); },

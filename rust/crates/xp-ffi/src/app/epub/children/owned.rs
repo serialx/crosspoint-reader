@@ -111,7 +111,51 @@ pub(super) struct ListFrame {
     pub(super) next_hits: hits::Layout,
     pub(super) consumed_scroll: i32,
 }
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Drop for ListFrame {
+    fn drop(&mut self) {
+        self.forget_source();
+    }
+}
 impl ListFrame {
+    pub(super) fn present_popup(
+        &self,
+        parent: &super::super::EpubSession,
+        handle: NonNull<c_void>,
+    ) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        unsafe {
+            return (parent.leaves.popup_process_render)(
+                handle.as_ptr(),
+                core::ptr::from_ref(&self.theme).cast(),
+            ) != 0;
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        )))]
+        {
+            let _ = (handle, parent);
+            false
+        }
+    }
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        crate::app::scene::forget_command_source((core::ptr::from_ref(&self.theme).cast(), 1));
+    }
     pub(super) unsafe fn initialize(out: *mut Self, start: u16) {
         ptr::addr_of_mut!((*out).commands).write(Commands::new(start));
         ptr::addr_of_mut!((*out).theme).write(list::Theme::default());

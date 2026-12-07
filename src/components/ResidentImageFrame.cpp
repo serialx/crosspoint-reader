@@ -24,7 +24,9 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
   return paint(context, band, pass);
 }
 
-bool ResidentImageFrame::install() {
+bool ResidentImageFrame::install(const uint8_t passToMirror, const bool invert) {
+  invertWire = invert;
+  mirrorPass = passToMirror;
   if (!target.buffer || target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
       target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
     return false;
@@ -44,9 +46,13 @@ uint32_t ResidentImageFrame::feed(void* ctx, uint8_t* dest, uint16_t y, uint16_t
     return XP_DISPLAY_INVALID;
   }
   self.firstBand = false;
-  if (self.pass == 0 && HEIGHT - y - rows == self.mirrored) {
+  ++self.calls;
+  if (self.pass == self.mirrorPass && HEIGHT - y - rows == self.mirrored) {
     memcpy(self.target.buffer + STRIDE * y, dest, STRIDE * rows);
     self.mirrored += rows;
+  }
+  if (self.invertWire) {
+    for (size_t i = 0; i < STRIDE * rows; ++i) dest[i] = ~dest[i];
   }
   return XP_DISPLAY_OK;
 }

@@ -495,7 +495,7 @@ typedef struct XpEpubLeaves {
   // Choice has already run synchronously. Handle changed last after this call returns.
   void (*popup_input)(void* popup, XpEpubPopupInput* out);
   void (*popup_paint)(void* popup);
-  void (*popup_process_render)(void* popup);
+  uint8_t (*popup_process_render)(void* popup, const void* source);
   void* (*end_open)(void);
   void (*end_close)(void* end);
   void (*end_load)(void* end, XpAppText path);

@@ -16,9 +16,23 @@ use xp_ui::{
 
 pub(super) trait Rows: list::Resources {
     fn text(&self, handle: u32) -> Option<abi::Text>;
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn present(&self) -> bool {
+        true
+    }
     fn valid(&self, handle: u32) -> bool {
         self.text(handle).is_some()
     }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn replay_labels(&self) -> ReplayLabels;
     fn header_list(&self) -> u8 {
         1
     }
@@ -50,6 +64,33 @@ pub(super) struct BandResources {
     pub frozen: *const HeaderSample,
     pub observed: *mut HeaderSample,
     pub kind: list::Screen,
+    pub flags: u8,
+    pub storage: *mut c_void,
+    pub labels: ReplayLabels,
+    pub rebuild:
+        Option<unsafe extern "C" fn(*const c_void, *const c_void, u16, *mut c_void) -> bool>,
+    pub delivery: *mut c_void,
+    pub overlay_count: u16,
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(super) struct ReplayLabels {
+    pub owner: *const c_void,
+    pub context: *const c_void,
+    pub text: Option<unsafe extern "C" fn(*const c_void, *const c_void, u32, u8) -> *const u8>,
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) fn data(text: Option<abi::Text>) -> *const u8 {
+    text.map_or(core::ptr::null(), |v| v.data)
 }
 pub(super) struct Drawing<'a> {
     pub(super) rows: &'a mut dyn Rows,
@@ -183,6 +224,12 @@ impl ListFrame {
                     core::ptr::null_mut()
                 },
                 kind,
+                flags: u8::from(count == 0) | (u8::from(drawing.rows.present()) << 1),
+                storage: (&raw mut self.theme).cast(),
+                labels: drawing.rows.replay_labels(),
+                rebuild: None,
+                delivery: core::ptr::null_mut(),
+                overlay_count: 0,
             };
             if let Some(source) = unsafe {
                 crate::app::scene::try_bands(

@@ -92,7 +92,7 @@ unused_leaves! {
     popup_dismiss(_a0: *mut core::ffi::c_void) ;
     popup_input(_a0: *mut core::ffi::c_void, _a1: *mut XpEpubPopupInput) ;
     popup_paint(_a0: *mut core::ffi::c_void) ;
-    popup_process_render(_a0: *mut core::ffi::c_void) ;
+    popup_process_render(_a0: *mut core::ffi::c_void, _a1: *const core::ffi::c_void) -> u8;
     end_open() -> *mut core::ffi::c_void;
     end_close(_a0: *mut core::ffi::c_void) ;
     end_load(_a0: *mut core::ffi::c_void, _a1: XpAppText) ;

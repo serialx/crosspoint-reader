@@ -37,6 +37,7 @@ mod physical;
 mod qr;
 mod toolbar_owner;
 mod toolbar_view;
+pub(in crate::app::epub) use toolbar_view::ToolbarPaint;
 
 pub(in crate::app) use child_result::ReaderChildResult;
 pub(in crate::app) use definition_owned::{DefinitionOwner as Definition, DefinitionSession};

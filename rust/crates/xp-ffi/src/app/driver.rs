@@ -9,7 +9,7 @@ pub(super) struct State {
     last_memory: u32,
     maximum_loop: u32,
     gauge_pending: bool,
-    screenshot_released: bool,
+    console_pending: u8,
     screenshot_active: bool,
     power_released_since_wake: bool,
     last_power_click: u32,
@@ -26,7 +26,7 @@ impl Default for State {
             last_memory: 0,
             maximum_loop: 0,
             gauge_pending: true,
-            screenshot_released: true,
+            console_pending: 0,
             screenshot_active: false,
             power_released_since_wake: false,
             last_power_click: 0,
@@ -160,7 +160,7 @@ fn iteration(app: &App, state: &mut State) {
         unsafe { (app.runtime.memory_diagnostic)() };
         state.last_memory = now(app);
     }
-    unsafe { (app.runtime.console_service)() };
+    state.console_pending = unsafe { (app.runtime.console_service)(state.console_pending) };
     let last_activity = state.last_activity.get_or_insert_with(|| now(app));
     if frame.any_pressed != 0
         || frame.any_released != 0
@@ -177,9 +177,8 @@ fn iteration(app: &App, state: &mut State) {
         return;
     }
     if frame.power_held != 0 && frame.physical_down != 0 {
-        state.screenshot_active = true;
-        if state.screenshot_released {
-            state.screenshot_released = false;
+        if !state.screenshot_active {
+            state.screenshot_active = true;
             let _guard = <App as xp_ui::app::Services<super::Owner>>::render_lock(app);
             unsafe { (app.runtime.screenshot)() };
         }
@@ -189,7 +188,6 @@ fn iteration(app: &App, state: &mut State) {
         if frame.power_held != 0 {
             return;
         }
-        state.screenshot_released = true;
         state.screenshot_active = false;
         if frame.power_released != 0 {
             return;

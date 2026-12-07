@@ -135,12 +135,20 @@ impl ReaderSection {
         raw: NonNull<Self>,
         page: i32,
     ) -> Option<super::super::page_owner::Page> {
+        unsafe { Self::load_page_result(raw, page) }.ok()
+    }
+
+    pub(in crate::app::epub) unsafe fn load_page_result(
+        raw: NonNull<Self>,
+        page: i32,
+    ) -> Result<super::super::page_owner::Page, super::super::page_owner::LoadError> {
         let resources = unsafe { (*raw.as_ptr()).resources };
         unsafe {
             Self::with_page_file(raw, page, |file, bytes, visible| {
-                file.load_page(resources, bytes, visible)
+                Some(file.load_page(resources, bytes, visible))
             })
         }
+        .unwrap_or(Err(super::super::page_owner::LoadError::Source))
     }
 
     pub(in crate::app::epub) unsafe fn with_page_file<T>(

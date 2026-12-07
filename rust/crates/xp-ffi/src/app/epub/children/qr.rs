@@ -97,6 +97,12 @@ impl Qr {
         sample: impl FnOnce(&mut utility::Layout),
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        Self::forget_layout(&frame.layout);
         frame.layout = utility::Layout::default();
         sample(&mut frame.layout);
         let result = unsafe { self.draw(services, physical) };
@@ -160,13 +166,14 @@ impl Qr {
             not(feature = "simple-band-compare")
         ))]
         let bands = unsafe {
-            crate::app::scene::try_bands(
+            crate::app::scene::try_bands_with_owner(
                 &scene,
                 crate::app::scene::SimpleScreen::Qr,
                 drawing.payload.data,
                 drawing.payload.len,
                 &view,
                 &paint,
+                core::ptr::from_mut(&mut frame.layout).cast(),
             )
         };
         #[cfg(all(
@@ -187,5 +194,30 @@ impl Qr {
         self.model.with(|model| model.state.publish(&snapshot));
         unsafe { (services.refresh)(refresh as u8) };
         Ok(view.command_count)
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Qr {
+    fn forget_layout(layout: &utility::Layout) {
+        // After the commands are built, their layout storage holds the native receipt.
+        const {
+            assert!(core::mem::size_of::<utility::Layout>() >= core::mem::size_of::<Command>());
+        }
+        crate::app::scene::forget_command_source((core::ptr::from_ref(layout).cast(), 1));
+    }
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Drop for Qr {
+    fn drop(&mut self) {
+        Self::forget_layout(&self.frame.get_mut().layout);
     }
 }

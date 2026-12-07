@@ -24,6 +24,12 @@ pub(super) struct Page {
     allocation: NonNull<Header>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app::epub) enum LoadError {
+    Source,
+    Memory,
+}
+
 impl Page {
     pub(super) fn borrow(&self) -> super::page_view::View<'_> {
         super::page_view::View::Arena(self.arena())
@@ -114,10 +120,10 @@ impl Page {
         file: &mut FileSlot,
         bytes: u32,
         visible: u32,
-    ) -> Option<Self> {
+    ) -> Result<Self, LoadError> {
         let start = file.physical_position();
         if bytes < 6 || start > file.size() || bytes > file.size() - start {
-            return None;
+            return Err(LoadError::Source);
         }
         let mut detail = Diagnostic::default();
         let sized = page::probe::probe_detailed(
@@ -133,12 +139,12 @@ impl Page {
             Ok(sized) => sized,
             Err(_) => {
                 diagnostics::decode(leaves, detail);
-                return None;
+                return Err(LoadError::Source);
             }
         };
         let Some(mut owner) = Self::allocate(resources, sized.arena_size) else {
             diagnostics::allocation(leaves);
-            return None;
+            return Err(LoadError::Memory);
         };
         let offset = sized.arena_size - sized.consumed;
         let arena = owner.arena_mut();
@@ -151,9 +157,9 @@ impl Page {
             && owner.validate().is_ok();
         if !decoded {
             diagnostics::decode(leaves, detail);
-            return None;
+            return Err(LoadError::Source);
         }
-        Some(owner)
+        Ok(owner)
     }
 
     #[cfg(feature = "app-test")]

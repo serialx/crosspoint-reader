@@ -310,9 +310,11 @@ static const XpEpubLeaves leaves = [] {
     locked(); assert(popup == &activeFixture->loadFailurePopup);
     return activeFixture->loadFailurePopup.isActive();
   };
-  table.popup_process_render = [](void* popup) {
+  table.popup_process_render = [](void* popup, const void* source) -> uint8_t {
+    assert(!source);
     locked(); assert(popup == &activeFixture->loadFailurePopup);
     activeFixture->loadFailurePopup.processRender(activeFixture->renderer, activeFixture->mappedInput);
+    return 1;
   };
   table.popup_show = [](void* popup, XpAppText title, XpAppText message, uint32_t count, int32_t selected,
                         uint8_t (*label)(void*, uint32_t, XpAppTextSink, void*), void* labelContext,

@@ -335,6 +335,14 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
   return BmpReaderError::Ok;
 }
 
+bool Bitmap::seekUnditheredRow(int fileRow) const {
+  if (dithering || fileRow < 0 || fileRow >= height || rowBytes <= 0) return false;
+  const uint64_t offset = bfOffBits + static_cast<uint64_t>(fileRow) * rowBytes;
+  if (offset > UINT32_MAX || !file.seek(static_cast<uint32_t>(offset))) return false;
+  prevRowY = fileRow - 1;
+  return true;
+}
+
 BmpReaderError Bitmap::rewindToData() const {
   if (!file.seek(bfOffBits)) {
     return BmpReaderError::SeekPixelDataFailed;

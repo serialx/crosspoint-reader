@@ -22,6 +22,9 @@ class EndOfBookOptions {
   static constexpr size_t MAX_SUGGESTIONS = 3;
 
   explicit EndOfBookOptions(GfxRenderer& renderer);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ~EndOfBookOptions();
+#endif
 
   // Scans the book's folder for suggestions; no-op when already loaded. Call ONLY from
   // the reader's render() (the render task, serialized by RenderLock) — the loaded flag

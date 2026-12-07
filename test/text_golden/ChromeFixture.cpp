@@ -190,7 +190,7 @@ uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPai
   const char* title = kind == XP_SIMPLE_KEYBOARD ? "Keyboard" : nullptr;
   freezingReleaseResources = true;
   auto* owner = static_cast<release_fixture::SimpleBands*>(
-      release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources));
+      release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources, nullptr));
   freezingReleaseResources = false;
   if (display.inverted) {
     assert(!owner && !display.source && display.pixels == prior);

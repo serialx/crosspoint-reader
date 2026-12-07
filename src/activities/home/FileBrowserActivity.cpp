@@ -17,6 +17,7 @@
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/SleepListSource.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -89,6 +90,9 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
 
 void FileBrowserActivity::loadFiles() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&frame.receipt.source);
+#endif
   files.clear();
   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
 
@@ -208,6 +212,9 @@ void FileBrowserActivity::onEnter() {
 
 void FileBrowserActivity::onExit() {
   Activity::onExit();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&frame.receipt.source);
+#endif
   files.clear();
   fileNameBuffer.reset();
 }
@@ -435,10 +442,16 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 }
 
 void FileBrowserActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    renderBandList(freezeResource);
+    if (optionPopup.processListRender(renderer, mappedInput, this)) return;
+  } else
+#endif
+      if (optionPopup.processRender(renderer, mappedInput))
+    return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderBandList(freezeResource, &frame.receipt, withPresentationRows);
     return;
   }
 #endif
@@ -679,6 +692,9 @@ XpUiHomeRows FileBrowserActivity::rows() {
 }
 
 bool FileBrowserActivity::buildRustScene(XpUiScene& scene) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ::new (&frame.hits) XpUiHomeListHits;
+#endif
   {
     ModelLock lock(*this);
     frame.snapshot = state;
@@ -784,21 +800,51 @@ void FileBrowserActivity::cancelRejectedInput(const XpUiInput& input) {
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-bool FileBrowserActivity::freezeResource(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-  auto& self = *static_cast<FileBrowserActivity*>(ctx);
+bool FileBrowserActivity::withPresentationRows(void* owner, PresentationSource::Use use, void* context,
+                                               DetachedRows* serial, bool repeat) {
+  auto& self = *static_cast<FileBrowserActivity*>(static_cast<RustActivityAdapter*>(owner));
+  const auto buffer = self.frame.commands.buffer();
+  if (serial && repeat &&
+      captureSleepList(self.renderer, buffer.commands, buffer.command_capacity, self.frame.receipt, &self, describeLeaf,
+                       *serial))
+    return true;
+  return self.replayList(self.frame.commands.buffer(), self.frame.receipt, freezeResource, use, context, serial);
+}
+
+bool FileBrowserActivity::describeLeaf(void* owner, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& self = *static_cast<FileBrowserActivity*>(owner);
   const auto h = c.resource;
   if (h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_HEADER_PICKER) {
-    const char* title = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
-                        : h == XP_UI_FILE_HEADER_ROOT ? tr(STR_SD_CARD)
-                                                      : self.basepath.c_str() + (self.basepath.rfind('/') + 1);
-    return frame.screenHeader(c, clip, title, nullptr, true);
+    leaf.kind = SleepListLeaf::Kind::Header;
+    leaf.labels[0] = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
+                     : h == XP_UI_FILE_HEADER_ROOT ? tr(STR_SD_CARD)
+                                                   : self.basepath.c_str() + (self.basepath.rfind('/') + 1);
+    leaf.back = true;
+  } else if (h == XP_UI_FILE_FOOTER) {
+    leaf.kind = SleepListLeaf::Kind::Footer;
+    const auto labels = self.footerLabels();
+    leaf.labels[0] = labels.btn1;
+    leaf.labels[1] = labels.btn2;
+    leaf.labels[2] = labels.btn3;
+    leaf.labels[3] = labels.btn4;
+  } else if (c.kind == XP_UI_BITMAP) {
+    leaf.kind = SleepListLeaf::Kind::Icon;
+    if (h == XP_UI_READER_DELETE_ICON)
+      leaf.icon = fui::bitmapFromIcon(icon_trash_2_24);
+    else if (h > 0 && (h - 1) / 4 < self.files.size())
+      leaf.icon = listIconFor(UITheme::getFileIcon(self.files[(h - 1) / 4]));
+    else
+      return false;
+  } else {
+    leaf.labels[0] = self.text(h);
+    if (!leaf.labels[0]) return false;
   }
-  if (h == XP_UI_FILE_FOOTER) return frame.footer(c, clip, self.footerLabels());
-  if (c.kind == XP_UI_BITMAP) {
-    const auto source = self.rustResources();
-    const auto ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
-    return frame.stamp(ink, source.resource, ctx, c, clip);
-  }
-  return frame.text(c, clip, self.text(h));
+  return true;
+}
+
+bool FileBrowserActivity::freezeResource(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  SleepListLeaf leaf;
+  return describeLeaf(ctx, c, leaf) &&
+         freezeListLeaf(static_cast<FileBrowserActivity*>(ctx)->renderer, frame, c, clip, leaf);
 }
 #endif

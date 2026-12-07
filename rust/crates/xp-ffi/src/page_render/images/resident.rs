@@ -163,6 +163,21 @@ impl ResidentImage {
         Ok(images)
     }
 
+    pub(crate) fn generation(images: &[Self]) -> u32 {
+        let mut hash = 2166136261u32;
+        for image in images {
+            for value in [image.width as u32, image.bottom as u32, image.stride as u32] {
+                hash = (hash ^ value).wrapping_mul(16_777_619);
+            }
+            for chunk in &image.chunks {
+                for byte in chunk {
+                    hash = (hash ^ u32::from(*byte)).wrapping_mul(16_777_619);
+                }
+            }
+        }
+        hash
+    }
+
     fn payload_bytes(&self) -> usize {
         self.stride * (self.bottom - self.y) as usize
     }

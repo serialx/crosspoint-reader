@@ -256,50 +256,7 @@ unsafe fn refused(leaves: &XpEpubLeaves, msg: &'static [u8]) -> Option<()> {
     None
 }
 
-struct Scan<'a> {
-    leaves: &'a XpEpubLeaves,
-    scan: crate::app::epub::render_resources::FontScan,
-}
-impl<'a> Scan<'a> {
-    unsafe fn builtin(
-        leaves: &'a XpEpubLeaves,
-        resources: &abi::Resources,
-        body: Option<(&[u8], i32, i32, i32)>,
-    ) -> Option<Self> {
-        let mut scope = Self {
-            leaves,
-            scan: crate::app::epub::render_resources::FontScan::EMPTY,
-        };
-        let Some((bytes, font, x, y)) = body else {
-            return Some(scope);
-        };
-        let owner = resources
-            .font_owner
-            .get()
-            .cast::<crate::font_registry::Owner>();
-        // Beginning a normal font scan clears SD minis. Keep the previous page's resident pixels for verification.
-        let registry = &(*owner).registry;
-        if (0..registry.len()).any(|i| {
-            crate::font_sd::control(owner)
-                .face(registry.at(i).unwrap().id)
-                .is_some()
-        }) {
-            return Some(scope);
-        }
-        if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
-            return None;
-        }
-        let status = crate::page_render::direct::paint_current(bytes, font, x, y, 0);
-        leaves.font_finish(&mut scope.scan);
-        (status == 0).then_some(scope)
-    }
-}
-
-impl Drop for Scan<'_> {
-    fn drop(&mut self) {
-        unsafe { self.leaves.font_end(&mut self.scan) };
-    }
-}
+use crate::app::epub::render_resources::PageFontScan as Scan;
 
 #[inline(never)]
 pub(super) unsafe fn present(
@@ -380,6 +337,105 @@ pub(super) unsafe fn present(
         b"Band refusal: source-install (lookup)",
         || (resources.refresh)(Refresh::Fast as u8),
     )
+}
+
+// Once a highlight is dismissed, stock restores its byte-aligned rectangle. A highlight
+// with ink outside that rectangle needs the buffered history for the rest of the visit.
+#[inline(never)]
+pub(super) unsafe fn footnote(
+    resources: &'static abi::Resources,
+    leaves: &XpEpubLeaves,
+    page: &[u8],
+    font: i32,
+    [x, y]: [i32; 2],
+    mut highlight: impl FnMut() -> Result<xp_ui::scene::Rect, xp_ui::scene::Error>,
+    hints: impl Fn(),
+) -> Option<()> {
+    if leaves.query(Query::Inverted) != 0 || leaves.query(Query::IsBw) == 0 {
+        return None;
+    }
+    let (mirror, length) = leaves.framebuffer();
+    if mirror.is_null() || length != HEIGHT * STRIDE {
+        return None;
+    }
+    let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+    let mut frame = Frame {
+        leaves,
+        body: None,
+        images: Vec::new(),
+        header: None,
+        body_clip: None,
+        popup: Default::default(),
+        scratch: scratch.as_ptr(),
+        mirrored: 0,
+        mirror,
+    };
+    let _scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
+    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
+    let mut bounds = xp_ui::scene::Rect::default();
+    frame.freeze_overlay(
+        || {
+            bounds = highlight()?;
+            Ok(())
+        },
+        &scratch,
+        resources,
+    )?;
+    let [left, top, right, bottom] =
+        selection_bands::physical_clip(bounds, gray::snapshot()?.glyphs.orientation)?;
+    let first_byte = left / 8;
+    let end_byte = right.div_ceil(8);
+    let would_store = (bottom - top) * (end_byte - first_byte) <= 4096;
+    let highlight_ink = core::mem::take(&mut frame.popup);
+    frame.freeze_overlay(
+        || {
+            highlight()?;
+            hints();
+            Ok(())
+        },
+        &scratch,
+        resources,
+    )?;
+    let lease = FontReadLease::acquire(resources.font_owner.get().cast())?;
+    frame.prepare_page(resources, page, font, x, y)?;
+    pixels.finish()?;
+    let _pin = lease.into_presentation();
+    if would_store {
+        for (band, ink) in highlight_ink.iter().enumerate() {
+            let first = band * ROWS;
+            let outside = |m: &&MaskByte| {
+                let row = first + usize::from(m.offset) / STRIDE;
+                let col = usize::from(m.offset) % STRIDE;
+                !(top..bottom).contains(&row) || !(first_byte..end_byte).contains(&col)
+            };
+            let mut spill = ink.iter().filter(outside).peekable();
+            if spill.peek().is_none() {
+                continue;
+            }
+            if !frame.raster_body(scratch.as_ptr(), first, ROWS.min(HEIGHT - first)) {
+                return None;
+            }
+            if spill.any(|m| {
+                let before = *scratch.as_ptr().add(usize::from(m.offset));
+                (before & m.white) | (!before & m.black) != before
+            }) {
+                return refused(leaves, b"Band refusal: footnote ink outside saved region");
+            }
+        }
+    }
+    drop(highlight_ink);
+    transfer(
+        &mut frame,
+        &scratch,
+        b"Band refusal: footnote source",
+        || (resources.refresh)(Refresh::Fast as u8),
+    )?;
+    (leaves.log)(
+        0,
+        abi::Text::from_bytes(b"FBF"),
+        abi::Text::from_bytes(b"Footnote bands complete"),
+    );
+    Some(())
 }
 
 #[inline(never)]

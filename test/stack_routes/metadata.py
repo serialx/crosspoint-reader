@@ -86,14 +86,14 @@ for side in ("candidate",):
             "sum": sum(frames[n] for n in names),
         }
 
-    slot = find(
-        r"\(anonymous namespace\)::appRuntime\(\)::\{lambda\(unsigned char\)#6\}::_FUN\(unsigned char\)"
-    )
     sleep = find(r"enterDeepSleep\(bool\)")
     emit = find(r"pluginevents::emit\(pluginevents::Event, pluginevents::Var const\*, unsigned int\)")
     # offsetof(XpAppRuntime, sleep_enter) is 0x64 in the X3 compiler.
     runtime_address = slot_address("(anonymous namespace)::appRuntime()::runtime", 0x64)
-    assert addresses[runtime_address] == slot
+    slot = addresses[runtime_address]
+    assert re.fullmatch(
+        r"\(anonymous namespace\)::appRuntime\(\)::\{lambda\(unsigned char\)#\d+\}::_FUN\(unsigned char\)", slot
+    ), slot
     # Dynamic Runtime.sleep_enter is locked to its verified native lambda, which tail-jumps to enterDeepSleep.
     start = disassembly.index(f"<{slot}>:")
     assert re.search(

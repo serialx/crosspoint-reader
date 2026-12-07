@@ -38,7 +38,11 @@ impl Clippings {
     ) -> bool {
         if let Some(handle) = unsafe { (*self.popup.get()).handle } {
             if unsafe { (parent.leaves.popup_active)(handle.as_ptr()) } != 0 {
-                unsafe { (parent.leaves.popup_process_render)(handle.as_ptr()) };
+                unsafe {
+                    if !(*self.frame.get()).list.present_popup(parent, handle) {
+                        (parent.leaves.popup_process_render)(handle.as_ptr(), core::ptr::null());
+                    }
+                };
                 return true;
             }
         }

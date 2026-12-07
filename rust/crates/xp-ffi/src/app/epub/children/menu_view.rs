@@ -15,13 +15,19 @@ use xp_ui::{
     scene::Error,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Toggles {
     pub(super) night: bool,
     pub(super) bluetooth: bool,
     pub(super) frontlight: bool,
 }
 pub(super) struct MenuRows<'a> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    pub(super) owner: Option<&'a Menu>,
     pub(super) services: &'a abi::Resources,
     pub(super) items: &'a Items,
     pub(super) title: &'a Text,
@@ -30,6 +36,39 @@ pub(super) struct MenuRows<'a> {
     pub(super) toggles: Toggles,
 }
 impl Rows for MenuRows<'_> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn replay_labels(&self) -> drawing::ReplayLabels {
+        unsafe extern "C" fn label(
+            p: *const core::ffi::c_void,
+            s: *const core::ffi::c_void,
+            h: u32,
+            _: u8,
+        ) -> *const u8 {
+            let menu = unsafe { &*p.cast::<Menu>() };
+            let rows = MenuRows {
+                owner: None,
+                services: unsafe { &*s.cast::<abi::Resources>() },
+                items: &menu.items,
+                title: &menu.title,
+                progress: &menu.progress,
+                state: unsafe { (*menu.frame.get()).menu },
+                toggles: Toggles::default(),
+            };
+            drawing::data(rows.text(h))
+        }
+        drawing::ReplayLabels {
+            owner: self
+                .owner
+                .map_or(core::ptr::null(), |p| core::ptr::from_ref(p).cast()),
+            context: core::ptr::from_ref(self.services).cast(),
+            text: Some(label),
+        }
+    }
+
     fn text(&self, handle: u32) -> Option<abi::Text> {
         match handle {
             list::HEADER => Some(self.title.wire()),
@@ -131,10 +170,17 @@ impl Menu {
     ) -> Result<u16, Error> {
         let (snapshot, menu) = self.model.with(|model| (model.list.state, model.menu));
         let frame = unsafe { &mut *self.frame.get() };
+        frame.list.forget_source();
         frame.menu = menu;
         let sampled =
             unsafe { physical.sample_theme(services, &mut frame.list.theme, ThemeMode::List) };
         let mut rows = MenuRows {
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            owner: Some(self),
             services,
             items: &self.items,
             title: &self.title,

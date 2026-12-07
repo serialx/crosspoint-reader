@@ -556,7 +556,8 @@ pub struct XpEpubLeaves {
     pub popup_input:
         unsafe extern "C" fn(popup: *mut core::ffi::c_void, out: *mut XpEpubPopupInput),
     pub popup_paint: unsafe extern "C" fn(popup: *mut core::ffi::c_void),
-    pub popup_process_render: unsafe extern "C" fn(popup: *mut core::ffi::c_void),
+    pub popup_process_render:
+        unsafe extern "C" fn(popup: *mut core::ffi::c_void, source: *const core::ffi::c_void) -> u8,
     pub end_open: unsafe extern "C" fn() -> *mut core::ffi::c_void,
     pub end_close: unsafe extern "C" fn(r#end: *mut core::ffi::c_void),
     pub end_load: unsafe extern "C" fn(r#end: *mut core::ffi::c_void, path: XpAppText),

@@ -972,6 +972,15 @@ impl EpubSession {
         self.book_notices();
         self.model(|state| state.facts.frame_stale = false);
         if self.model(|state| !matches!(state.overlay, Overlay::Page)) && self.book_uses_toolbar() {
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            if unsafe { self.toolbar_from_page(access, true) } {
+                return;
+            }
             let stored = self.render_operation(access, RenderCommand::StoreBw) != 0;
             self.model(|state| state.page_stored = stored);
             self.book_overlay(access);

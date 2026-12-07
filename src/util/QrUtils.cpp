@@ -54,7 +54,8 @@ void QrUtils::drawQrBytes(const GfxRenderer& renderer, const Rect& bounds, const
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 #include "components/ListBandPresentation.h"
 
-bool QrUtils::freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t count) {
+static bool prepareQr(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t count,
+                      const XpUiCommand* command, XpUiRect clip) {
   struct Bitmap {
     GfxRenderer& renderer;
     std::unique_ptr<uint8_t[]> bits;
@@ -69,13 +70,21 @@ bool QrUtils::freeze(ListBandPresentation& presentation, GfxRenderer& renderer, 
   qr->bits = makeUniqueNoThrow<uint8_t[]>(qr->bytes);
   if (!qr->bits || !xp_assets_qr_bitmap(data, count, qr->bits.get(), qr->bytes, &qr->modules, nullptr, encode))
     return false;
-  presentation.borrow(
-      [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
-        const auto& qr = *static_cast<Bitmap*>(p);
-        const auto& r = c->rect;
-        xp_assets_qr_draw(qr.bits.get(), qr.bytes, qr.modules, r.x, r.y, r.w, r.h, &qr.renderer, draw);
-      },
-      qr.release(), [](void* p) { delete static_cast<Bitmap*>(p); });
+  auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+    const auto& qr = *static_cast<Bitmap*>(p);
+    const auto& r = c->rect;
+    xp_assets_qr_draw(qr.bits.get(), qr.bytes, qr.modules, r.x, r.y, r.w, r.h, &qr.renderer, draw);
+  };
+  if (command) return presentation.stamp(ListBandPresentation::Ink::Black, paint, qr.get(), *command, clip);
+  presentation.borrow(paint, qr.release(), [](void* p) { delete static_cast<Bitmap*>(p); });
   return true;
+}
+bool QrUtils::freeze(ListBandPresentation& frame, GfxRenderer& renderer, const uint8_t* data, size_t size) {
+  return prepareQr(frame, renderer, data, size, nullptr, {});
+}
+
+bool QrUtils::freezeForReplay(ListBandPresentation& frame, GfxRenderer& renderer, const uint8_t* data, size_t size,
+                              const XpUiCommand& command, XpUiRect clip) {
+  return prepareQr(frame, renderer, data, size, &command, clip);
 }
 #endif

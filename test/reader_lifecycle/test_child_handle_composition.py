@@ -61,7 +61,7 @@ void* operator new(size_t bytes, const std::nothrow_t&) noexcept {
                           'struct ResultPage { int page; ~ResultPage(); };\nusing Page = ResultPage;')
     physical = (HERE / 'child_handle_composition.inc').read_text()
     xtc = (ROOT / 'src/activities/reader/XtcReaderActivity.h').read_text()
-    xtc_base = re.search(r'class XtcReaderActivity final : public (\w+)', xtc).group(1)
+    xtc_base = re.search(r'class XtcReaderActivity(?: final)? : public (\w+)', xtc).group(1)
     physical = replace_once(physical, '// ACTUAL_XTC_BASE',
                             f'struct XtcReaderActivity final : {xtc_base} {{ using {xtc_base}::{xtc_base}; }};')
     for marker, path, signature in [

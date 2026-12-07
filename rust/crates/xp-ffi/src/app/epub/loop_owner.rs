@@ -80,6 +80,15 @@ impl EpubSession {
     // Other activities must not pay for the EPUB loop frame.
     #[inline(never)]
     pub(in crate::app) fn loop_reader(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if self.retry_pending_toolbar() {
+            return;
+        }
         if self.try_idle_loop() || self.consume_rejected_input() {
             return;
         }

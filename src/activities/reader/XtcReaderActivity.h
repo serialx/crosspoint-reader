@@ -8,7 +8,9 @@
 
 #include "ReaderActivity.h"
 
-class XtcReaderActivity final : public ReaderActivity {
+struct XtcPresentation;
+
+class XtcReaderActivity : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   XpUiXtcState state{};
 
@@ -21,7 +23,13 @@ class XtcReaderActivity final : public ReaderActivity {
 
   void renderPage();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+ protected:
+  virtual XtcPresentation* displayedPage() { return nullptr; }
+
+ private:
   bool renderResidentPage();
+  static bool replayPage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayBarePage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
 #endif
   void openChapterSelection();
   void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position) const;
@@ -38,6 +46,9 @@ class XtcReaderActivity final : public ReaderActivity {
   void applyInitialOrientation() override;
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static std::unique_ptr<XtcReaderActivity> create(GfxRenderer&, MappedInputManager&, std::string, bool);
+#endif
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                              bool allowFastInitialRefresh)
       : ReaderActivity("XtcReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}

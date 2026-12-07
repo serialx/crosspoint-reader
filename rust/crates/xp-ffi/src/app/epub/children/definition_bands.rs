@@ -320,7 +320,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let bytes = page.bytes.bytes()?;
     let builtin = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
     // The built-in scan stays inactive when a registered SD face owns the page pixels.
-    if !builtin.scan.active {
+    if !builtin.active() {
         fonts::prepare(resources, bytes, page.font)?;
     }
     present_page(drawing, resources, native, &page)

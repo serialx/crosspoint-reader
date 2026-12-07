@@ -16,11 +16,13 @@ pub struct Resident {
 }
 
 /// # Safety
-/// The initialized owner and its HAL file are exclusively borrowed until return.
+/// The owner and its HAL file are exclusively borrowed. A non-null generation
+/// points to a writable seed, disjoint from the owner, for the source identity.
 #[no_mangle]
 pub unsafe extern "C" fn xp_xtc_resident_load(
     storage: *mut XpXtcOwnerStorage,
     index: u32,
+    generation: *mut u32,
 ) -> *mut Resident {
     let owner = storage.cast::<Owner>();
     let state = state(owner);
@@ -54,6 +56,19 @@ pub unsafe extern "C" fn xp_xtc_resident_load(
     });
     if read != size {
         return ptr::null_mut();
+    }
+    if let Some(seed) = generation.as_mut() {
+        let mut digest = *seed ^ index;
+        for byte in width
+            .to_le_bytes()
+            .into_iter()
+            .chain(height.to_le_bytes())
+            .chain([depth])
+            .chain(chunks.iter().flatten().copied())
+        {
+            digest = (digest ^ u32::from(byte)).wrapping_mul(16_777_619);
+        }
+        *seed = digest;
     }
     crate::app::stable_owner::allocate(|p: *mut Resident| {
         p.write(Resident {

@@ -69,7 +69,7 @@ void xp_xtc_owner_view(XpXtcOwnerStorage*, bool lazy, XpXtcView*);
 bool xp_xtc_owner_page_info(XpXtcOwnerStorage*, uint32_t index, XpXtcEntry*);
 size_t xp_xtc_owner_load(XpXtcOwnerStorage*, uint32_t index, uint8_t*, size_t);
 typedef struct XpResidentXtc XpResidentXtc;
-XpResidentXtc* xp_xtc_resident_load(XpXtcOwnerStorage*, uint32_t index);
+XpResidentXtc* xp_xtc_resident_load(XpXtcOwnerStorage*, uint32_t index, uint32_t* generation);
 bool xp_xtc_resident_paint(const XpResidentXtc*, const XpGlyphTarget*, uint8_t pass);
 void xp_xtc_resident_drop(XpResidentXtc*);
 int32_t xp_xtc_owner_stream(XpXtcOwnerStorage*, uint32_t index, size_t chunk_size, const XpXtcStream*);

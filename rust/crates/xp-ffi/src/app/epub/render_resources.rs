@@ -43,6 +43,84 @@ pub(crate) trait PhysicalResources {
     fn release_images(&self);
 }
 
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(in crate::app::epub) struct PageFontScan<'a> {
+    leaves: &'a super::abi::XpEpubLeaves,
+    scan: FontScan,
+}
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl<'a> PageFontScan<'a> {
+    pub(in crate::app::epub) fn active(&self) -> bool {
+        self.scan.active
+    }
+
+    pub(in crate::app::epub) unsafe fn builtin(
+        leaves: &'a super::abi::XpEpubLeaves,
+        resources: &abi::Resources,
+        body: Option<(&[u8], i32, i32, i32)>,
+    ) -> Option<Self> {
+        let mut scope = Self {
+            leaves,
+            scan: FontScan::EMPTY,
+        };
+        let Some((bytes, font, x, y)) = body else {
+            return Some(scope);
+        };
+        let owner = resources
+            .font_owner
+            .get()
+            .cast::<crate::font_registry::Owner>();
+        // Beginning a normal font scan clears SD minis. Keep the previous page's resident pixels for verification.
+        let registry = &(*owner).registry;
+        if (0..registry.len()).any(|i| {
+            crate::font_sd::control(owner)
+                .face(registry.at(i).unwrap().id)
+                .is_some()
+        }) {
+            return Some(scope);
+        }
+        if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
+            return None;
+        }
+        let status = crate::page_render::direct::paint_current(bytes, font, x, y, 0);
+        leaves.font_finish(&mut scope.scan);
+        (status == 0).then_some(scope)
+    }
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl Drop for PageFontScan<'_> {
+    fn drop(&mut self) {
+        unsafe { self.leaves.font_end(&mut self.scan) };
+    }
+}
+
+// Bundled face descriptors remain in flash while adjacent-page prewarm replaces their bitmap cache.
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(super) unsafe fn font_identity(owner: *const crate::font_registry::Owner) -> u32 {
+    let registry = &(*owner).registry;
+    let mut identity = 2166136261u32;
+    for i in 0..registry.len() {
+        let entry = registry.at(i).unwrap();
+        for value in [entry.id, entry.fallback, i32::from(entry.points)] {
+            identity = (identity ^ value as u32).wrapping_mul(16_777_619);
+        }
+        for &slot in &entry.slots {
+            if slot.is_null() {
+                continue;
+            }
+            let data = slot.read();
+            if let Some(face) = data.as_ref() {
+                if !face.glyph_miss_ctx.is_null() || face.vector_bitmap_handler.is_some() {
+                    return (*registry.generation).load(core::sync::atomic::Ordering::Acquire);
+                }
+            }
+            identity = (identity ^ data as usize as u32).wrapping_mul(16_777_619);
+        }
+    }
+    identity
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scan {
     Closed,
@@ -123,15 +201,87 @@ impl Slot {
     }
 }
 
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Clone, Copy)]
+pub(super) struct StatusReading {
+    pub(super) clock: [u8; 9],
+    pub(super) battery: u16,
+    pub(super) charging: u8,
+    pub(super) clock_valid: u8,
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+#[repr(C)]
+pub(super) struct ActionLabels {
+    pub(super) messages: [*const u8; 2],
+    pub(super) progress: [u8; 2],
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Clone, Copy)]
+pub(super) struct PageReceipt {
+    pub(super) messages: [*const u8; 2],
+    pub(super) progress: [u8; 2],
+    pub(super) sample: StatusReading,
+    pub(super) counters: Option<StatusCounters>,
+    pub(super) images: Option<ImageReceipt>,
+    pub(super) source_crc: u32,
+    pub(super) status_crc: u32,
+    pub(super) font_generation: u32,
+    pub(super) font: i32,
+    pub(super) left: i16,
+    pub(super) top: i16,
+    pub(super) status_top: i16,
+    pub(super) orientation: u8,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Clone, Copy)]
+pub(super) struct ImageReceipt {
+    pub(super) generation: u32,
+    pub(super) dither: bool,
+    pub(super) mixed: bool,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Clone, Copy)]
+pub(super) struct StatusCounters {
+    pub(super) page: u16,
+    pub(super) pages: u16,
+    pub(super) book_progress: f32,
+    pub(super) y_offset: i16,
+    pub(super) building: bool,
+    pub(super) bookmarked: u8,
+}
+
+// Keep the reader allocation unchanged on the shared X3/X4 image.
+#[repr(u32)]
+#[derive(Clone, Copy)]
+enum FrameUse {
+    Idle,
+    Drawing {
+        times: [u32; 10],
+        page: PageGeometry,
+    },
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Presented(PageReceipt),
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Overlay(PageReceipt),
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    PercentUnderlay(PageReceipt),
+}
+
 struct Frame {
     lsb: Slot,
     msb: Slot,
     scratch: Slot,
     borrowed_scratch: Cell<*mut u8>,
     prewarm: Prewarm,
-    active: Cell<bool>,
-    times: Cell<[u32; 10]>,
-    page: Cell<PageGeometry>,
+    usage: Cell<FrameUse>,
     #[cfg(feature = "reader-strips")]
     strips: StripFrame,
 }
@@ -191,11 +341,30 @@ impl Frame {
         ptr::addr_of_mut!((*out).scratch).write(Slot::empty());
         ptr::addr_of_mut!((*out).borrowed_scratch).write(Cell::new(ptr::null_mut()));
         Prewarm::initialize(ptr::addr_of_mut!((*out).prewarm));
-        ptr::addr_of_mut!((*out).active).write(Cell::new(false));
-        ptr::addr_of_mut!((*out).times).write(Cell::new([0; 10]));
-        ptr::addr_of_mut!((*out).page).write(Cell::new(PageGeometry::EMPTY));
+        ptr::addr_of_mut!((*out).usage).write(Cell::new(FrameUse::Idle));
         #[cfg(feature = "reader-strips")]
         StripFrame::initialize(ptr::addr_of_mut!((*out).strips));
+    }
+    fn active(&self) -> bool {
+        matches!(self.usage.get(), FrameUse::Drawing { .. })
+    }
+    fn times(&self) -> [u32; 10] {
+        match self.usage.get() {
+            FrameUse::Drawing { times, .. } => times,
+            _ => unreachable!("reader timing requires an active frame"),
+        }
+    }
+    fn page(&self) -> PageGeometry {
+        match self.usage.get() {
+            FrameUse::Drawing { page, .. } => page,
+            _ => unreachable!("reader geometry requires an active frame"),
+        }
+    }
+    fn set_page(&self, page: PageGeometry) {
+        self.usage.set(FrameUse::Drawing {
+            times: self.times(),
+            page,
+        });
     }
     fn buffer(&self, buffer: PlaneBuffer) -> &Slot {
         match buffer {
@@ -302,7 +471,7 @@ impl PageResources {
         ptr::addr_of_mut!((*out).pinned).write(PhantomPinned);
     }
     pub(crate) fn close(self: Pin<&Self>, physical: &dyn PhysicalResources) {
-        assert!(!self.frame.active.get());
+        assert!(!self.frame.active());
         assert!(self.frame.prewarm.state.get() == Scan::Closed);
         #[cfg(feature = "reader-strips")]
         {
@@ -313,24 +482,62 @@ impl PageResources {
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     pub(crate) fn take_cache_replay(self: Pin<&Self>) -> bool {
-        let page = self.frame.page.get();
+        let page = self.frame.page();
         if page.replay_without_cache {
-            self.frame.page.set(PageGeometry {
+            self.frame.set_page(PageGeometry {
                 replay_without_cache: false,
                 ..page
             });
         }
         page.replay_without_cache
     }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn remember(&self, receipt: PageReceipt) {
+        assert!(!self.frame.active());
+        self.frame.usage.set(FrameUse::Presented(receipt));
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn receipt(&self) -> Option<PageReceipt> {
+        match self.frame.usage.get() {
+            FrameUse::Presented(receipt)
+            | FrameUse::Overlay(receipt)
+            | FrameUse::PercentUnderlay(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn restored_percent(&self) -> bool {
+        matches!(self.frame.usage.get(), FrameUse::PercentUnderlay(_))
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn mark_restored_percent(&self) {
+        if let Some(receipt) = self.receipt() {
+            self.frame.usage.set(FrameUse::PercentUnderlay(receipt));
+        }
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn overlay_backing(&self) -> bool {
+        matches!(self.frame.usage.get(), FrameUse::Overlay(_))
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn set_overlay_backing(&self, from_source: bool) {
+        if let Some(r) = self.receipt() {
+            self.frame.usage.set(if from_source {
+                FrameUse::Overlay(r)
+            } else {
+                FrameUse::Presented(r)
+            });
+        }
+    }
     pub(crate) fn geometry(self: Pin<&Self>) -> PageGeometry {
-        assert!(self.frame.active.get());
-        self.frame.page.get()
+        assert!(self.frame.active());
+        self.frame.page()
     }
     #[cfg(feature = "reader-strips")]
     pub(crate) fn plan_loan(
         self: Pin<&Self>,
     ) -> Option<(*mut crate::page_render::Plan, *mut u8, bool)> {
-        assert!(self.frame.active.get());
+        assert!(self.frame.active());
         let phase = self.strips.plan_phase.get();
         (phase != PlanPhase::Idle).then(|| {
             (
@@ -345,14 +552,15 @@ impl PageResources {
         arena: &'a [u8],
         physical: &'a dyn PhysicalResources,
     ) -> FrameLease<'a> {
-        assert!(!self.frame.active.get());
+        assert!(!self.frame.active());
         assert!(self.idle_prewarm.state.get() == Scan::Closed);
-        self.frame.active.set(true);
-        self.frame.times.set([0; 10]);
-        self.frame.page.set(PageGeometry {
-            arena: arena.as_ptr(),
-            length: arena.len(),
-            ..PageGeometry::EMPTY
+        self.frame.usage.set(FrameUse::Drawing {
+            times: [0; 10],
+            page: PageGeometry {
+                arena: arena.as_ptr(),
+                length: arena.len(),
+                ..PageGeometry::EMPTY
+            },
         });
         #[cfg(feature = "reader-strips")]
         self.frame.strips.committed_rows.set(0);
@@ -367,7 +575,7 @@ impl PageResources {
         physical: &'a dyn PhysicalResources,
         owner: abi::FontOwner,
     ) -> Option<PrewarmLease<'a>> {
-        assert!(!self.frame.active.get());
+        assert!(!self.frame.active());
         self.idle_prewarm
             .begin(physical, owner)
             .then_some(PrewarmLease {
@@ -397,7 +605,7 @@ impl PageResources {
 }
 impl Drop for PageResources {
     fn drop(&mut self) {
-        assert!(!self.frame.active.get());
+        assert!(!self.frame.active());
         assert!(self.frame.prewarm.state.get() == Scan::Closed);
         #[cfg(feature = "reader-strips")]
         {
@@ -434,7 +642,7 @@ impl FrameLease<'_> {
         assert!(!self.owner.strips.loaned());
         geometry.arena = self.arena.as_ptr();
         geometry.length = self.arena.len();
-        self.owner.frame.page.set(geometry);
+        self.owner.frame.set_page(geometry);
     }
     pub(crate) fn allocate(
         &self,
@@ -537,8 +745,7 @@ impl Drop for FrameLease<'_> {
         }
         frame.prewarm.close(self.physical);
         self.physical.release_images();
-        frame.page.set(PageGeometry::EMPTY);
-        frame.active.set(false);
+        frame.usage.set(FrameUse::Idle);
     }
 }
 

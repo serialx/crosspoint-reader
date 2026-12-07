@@ -6,6 +6,9 @@
 #[path = "../children.rs"]
 pub(crate) mod children;
 
+// A reader-list popup borrows the parent only on the X3 firmware target.
+pub(crate) enum EpubSession {}
+
 pub mod abi {
     pub enum XpEpubLeaves {}
     #[repr(C)]

@@ -709,7 +709,12 @@ EPUB.child_sync xp_font_registry_provider
 EPUB.child_sync xp_font_registry_query
 EPUB.child_sync xp_font_registry_source
 EPUB.child_sync xp_font_scanning
+EPUB.child_sync xp_font_screen_end
+EPUB.child_sync xp_font_screen_pin_resident
+EPUB.child_sync xp_hal_clock_format
+EPUB.child_sync xp_hal_clock_read
 EPUB.child_sync xp_hal_display_refresh
+EPUB.child_sync xp_hal_power_battery
 EPUB.child_sync xp_hal_read_string
 EPUB.child_sync xp_hal_secret
 EPUB.child_sync xp_hal_time_now
@@ -791,9 +796,14 @@ EPUB.child_sync xp_ui_koreader_view
 EPUB.child_sync xp_ui_reader_progress_encode
 EPUB.child_sync xp_ui_reader_write_progress
 EPUB.child_sync xp_ui_render
+EPUB.child_sync xp_ui_replay_band
 EPUB.child_sync xp_ui_scene_gate_input
 EPUB.child_sync xp_ui_scene_gate_publish
 EPUB.child_sync xp_ui_scene_gate_reject
+EPUB.child_sync xp_ui_status_draw
+EPUB.child_sync xp_ui_status_glyphs
+EPUB.child_sync xp_ui_status_glyphs_drop
+EPUB.child_sync xp_ui_status_ink
 EPUB.child_sync xp_utf8_compose
 EPUB.child_sync xp_utf8_may_compose
 EPUB.child_sync xp_utf8_safe_truncate

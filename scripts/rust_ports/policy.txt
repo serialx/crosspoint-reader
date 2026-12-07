@@ -391,3 +391,14 @@ owned Legacy.create xp_ui_status_preview ui # Prepare the settings preview using
 owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independent preview after the two stock percentage reads.
 owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
 owned Legacy.create xp_ui_status_preview_drop ui # Release the preview masks and prepared title.
+
+owned EPUB.child_sync xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_sync xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_sync xp_hal_clock_format clock # Format the visible header clock.
+owned EPUB.child_sync xp_hal_clock_read clock # Capture the visible header clock.
+owned EPUB.child_sync xp_hal_power_battery power # Capture the visible header battery value.
+owned EPUB.child_sync xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_sync xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned EPUB.child_sync xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned EPUB.child_sync xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned EPUB.child_sync xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.

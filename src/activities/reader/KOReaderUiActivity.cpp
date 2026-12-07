@@ -174,6 +174,31 @@ bool KOReaderUiActivity::buildRustScene(XpUiScene& scene) {
                     2};
   return xp_ui_koreader_view(&painting, &layout, &buffer, &scene);
 }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+void KOReaderUiActivity::render(RenderLock&& lock) {
+  if (display.getController() != HalDisplay::Controller::UC8253) {
+    RustActivityAdapter::render(std::move(lock));
+    return;
+  }
+  renderBandList([](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& owner = *static_cast<KOReaderUiActivity*>(p);
+    if (c.resource == 1) return frame.screenHeader(c, clip, owner.resourceText(c.font), nullptr, true);
+    if (c.resource == 2)
+      return frame.stamp(ListBandPresentation::Ink::Both, owner.rustResources().resource, p, c, clip, true);
+    if (c.kind == XP_UI_BITMAP)
+      return frame.stamp(c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
+                         owner.rustResources().resource, p, c, clip);
+    auto placed = c;
+    const char* value = owner.resourceText(c.resource);
+    if (!value) return false;
+    if (!c.max_lines && c.align == 1)
+      placed.rect.x +=
+          (c.rect.w - owner.renderer.getTextWidth(c.font, value, static_cast<EpdFontFamily::Style>(c.style))) / 2;
+    return frame.text(placed, clip, value);
+  });
+}
+#endif
+
 XpUiPaint KOReaderUiActivity::rustResources() {
   return {
       this, nullptr, nullptr,

@@ -33,7 +33,7 @@ mod result;
 mod runtime_ports;
 mod scene;
 mod settings;
-mod stable_owner;
+pub(crate) mod stable_owner;
 #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
 mod status_glyphs;
 mod sync;

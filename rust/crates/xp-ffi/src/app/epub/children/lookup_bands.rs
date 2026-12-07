@@ -1,0 +1,425 @@
+//! Freeze the lookup's borrowed Page and its popup before the synchronous FAST refresh.
+extern crate alloc;
+
+use super::lookup_view::Drawing;
+use crate::{
+    app::{
+        abi,
+        epub::{
+            abi::XpEpubLeaves,
+            render_resources::physical::{Kind, Op, Physical, Query},
+        },
+        resources::Buffer,
+    },
+    display_source::DisplaySource,
+    font_runtime::{screen::PixelCheck, FontReadLease},
+    page_render::{
+        gray::{self, GrayPlan},
+        images::resident::{Placement, ResidentImage},
+    },
+};
+use alloc::vec::Vec;
+use core::{ffi::c_void, ptr, slice};
+use xp_ui::{
+    dictionary::popup,
+    scene::{Arena, Refresh},
+};
+
+const WIDTH: usize = 792;
+const HEIGHT: usize = 528;
+const STRIDE: usize = WIDTH / 8;
+const ROWS: usize = 80;
+const BYTES: usize = STRIDE * ROWS;
+
+#[repr(C)]
+struct MaskByte {
+    offset: u16,
+    white: u8,
+    black: u8,
+}
+
+struct Frame<'a> {
+    leaves: &'a XpEpubLeaves,
+    body: Option<GrayPlan>,
+    images: Vec<ResidentImage>,
+    header: Option<&'a mut definition_bands::Header>,
+    popup: [Vec<MaskByte>; 7],
+    body_clip: Option<[usize; 4]>,
+    scratch: *mut u8,
+    mirrored: usize,
+    mirror: *mut u8,
+}
+
+// Release the strip binding before entering a buffered fallback.
+fn with_band<T>(
+    leaves: &XpEpubLeaves,
+    pixels: *mut u8,
+    first: usize,
+    rows: usize,
+    draw: impl FnOnce() -> T,
+) -> T {
+    let mut op = Op::new(Kind::StripBegin);
+    op.y = first as u16;
+    op.rows = rows as u16;
+    op.buffer = pixels;
+    leaves.operation(&op);
+    let result = draw();
+    leaves.operation(&Op::new(Kind::StripEnd));
+    result
+}
+
+extern "C" {
+    fn xp_native_dictionary_labels_prepare() -> *mut c_void;
+    fn xp_native_dictionary_labels_next(labels: *mut c_void) -> bool;
+    fn xp_native_dictionary_labels_finish(labels: *mut c_void) -> bool;
+}
+
+struct Labels(ptr::NonNull<c_void>);
+
+impl Labels {
+    unsafe fn prepare() -> Option<Self> {
+        ptr::NonNull::new(xp_native_dictionary_labels_prepare()).map(Self)
+    }
+    unsafe fn next(&self) -> Option<()> {
+        xp_native_dictionary_labels_next(self.0.as_ptr()).then_some(())
+    }
+    unsafe fn finish(self) -> Option<()> {
+        let owner = core::mem::ManuallyDrop::new(self);
+        xp_native_dictionary_labels_finish(owner.0.as_ptr()).then_some(())
+    }
+}
+
+impl Drop for Labels {
+    fn drop(&mut self) {
+        unsafe { xp_native_dictionary_labels_finish(self.0.as_ptr()) };
+    }
+}
+
+impl Frame<'_> {
+    // A dictionary page uses ordinary BW image paint with dithering disabled.
+    unsafe fn prepare_page(
+        &mut self,
+        resources: &'static abi::Resources,
+        bytes: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+    ) -> Option<()> {
+        let mut plan = GrayPlan::new(resources)?;
+        if xp_core::page::Page::open(bytes)
+            .ok()?
+            .image_bounds()
+            .ok()?
+            .is_some()
+        {
+            let placements = Placement::read_page(bytes, x, y).ok()?;
+            self.images = ResidentImage::load_page(&placements, HEIGHT * STRIDE * 2).ok()?;
+            plan.freeze_image_page();
+        } else {
+            plan.freeze_bitmaps();
+        }
+        gray::prepare(&mut plan, bytes, font, x, y);
+        if plan.retry_packed() {
+            gray::prepare(&mut plan, bytes, font, x, y);
+        }
+        if !plan.current(resources.font_owner.get().cast()) {
+            return None;
+        }
+        self.body = Some(plan);
+        Some(())
+    }
+
+    unsafe fn raster_body(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        let n = rows * STRIDE;
+        buf.write_bytes(255, n);
+        if let Some(header) = &self.header {
+            header.paint(buf, first, rows);
+        }
+        if let Some(body) = &mut self.body {
+            if !with_band(self.leaves, buf, first, rows, || {
+                if self.images.is_empty() {
+                    return body.replay();
+                }
+                let Some(target) = gray::snapshot() else {
+                    return false;
+                };
+                body.replay_images(&target, self.images.len(), |i| {
+                    self.images[i].paint(&target, false)
+                })
+            }) {
+                return false;
+            }
+        }
+        let bytes = slice::from_raw_parts_mut(buf, n);
+        if let Some([left, top, right, bottom]) = self.body_clip {
+            for (i, row) in bytes.chunks_exact_mut(STRIDE).enumerate() {
+                if !(top..bottom).contains(&(first + i)) || left >= right {
+                    row.fill(255);
+                } else {
+                    row[..left / 8].fill(255);
+                    row[right.div_ceil(8)..].fill(255);
+                    if left % 8 != 0 {
+                        row[left / 8] |= 255 << (8 - left % 8);
+                    }
+                    if right % 8 != 0 {
+                        row[right / 8] |= 255 >> (right % 8);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn overlay(bytes: &mut [u8], mask: &[MaskByte]) {
+        for m in mask {
+            let b = &mut bytes[m.offset as usize];
+            *b = (*b & m.white) | (!*b & m.black);
+        }
+    }
+
+    unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        if !self.raster_body(buf, first, rows) {
+            return false;
+        }
+        Self::overlay(
+            slice::from_raw_parts_mut(buf, rows * STRIDE),
+            &self.popup[first / ROWS],
+        );
+        true
+    }
+
+    unsafe extern "C" fn feed(raw: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
+        let f = &mut *raw.cast::<Self>();
+        let (first, rows) = (first as usize, rows as usize);
+        if buf != f.scratch
+            || first >= HEIGHT
+            || first % ROWS != 0
+            || rows != ROWS.min(HEIGHT - first)
+            || (f.mirrored == 0 && first + rows != HEIGHT)
+            || (f.mirrored != 0 && !f.raster(buf, first, rows))
+        {
+            crate::app::epub::render_resources::renderer::source_lost()
+        }
+        if HEIGHT - first - rows == f.mirrored {
+            ptr::copy_nonoverlapping(buf, f.mirror.add(STRIDE * first), rows * STRIDE);
+            f.mirrored += rows;
+        }
+        0
+    }
+
+    unsafe fn freeze_overlay(
+        &mut self,
+        mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
+        scratch: &Buffer,
+        resources: &'static abi::Resources,
+    ) -> Option<()> {
+        let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+        let labels = Labels::prepare()?;
+        scratch.as_ptr().write_bytes(255, BYTES);
+        with_band(self.leaves, scratch.as_ptr(), 0, ROWS, &mut paint).ok()?;
+        for (band, mask) in self.popup.iter_mut().enumerate() {
+            let first = band * ROWS;
+            let rows = (HEIGHT - first).min(ROWS);
+            let count = rows * STRIDE;
+            let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
+            for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
+                labels.next()?;
+                ptr.write_bytes(bg, count);
+                with_band(self.leaves, ptr, first, rows, &mut paint).ok()?;
+            }
+            let pairs = || {
+                slice::from_raw_parts(hi, count)
+                    .iter()
+                    .copied()
+                    .zip(slice::from_raw_parts(lo, count).iter().copied())
+                    .enumerate()
+                    .filter(|(_, p)| *p != (255, 0))
+            };
+            let n = pairs().count();
+            if n > 8192 / core::mem::size_of::<MaskByte>() {
+                return None;
+            }
+            mask.try_reserve_exact(n).ok()?;
+            mask.extend(pairs().map(|(i, (white, black))| MaskByte {
+                offset: i as u16,
+                white,
+                black,
+            }));
+        }
+        labels.finish()
+    }
+}
+
+#[inline(never)]
+unsafe fn refused(leaves: &XpEpubLeaves, msg: &'static [u8]) -> Option<()> {
+    (leaves.log)(0, abi::Text::from_bytes(b"DIC"), abi::Text::from_bytes(msg));
+    None
+}
+
+struct Scan<'a> {
+    leaves: &'a XpEpubLeaves,
+    scan: crate::app::epub::render_resources::FontScan,
+}
+impl<'a> Scan<'a> {
+    unsafe fn builtin(
+        leaves: &'a XpEpubLeaves,
+        resources: &abi::Resources,
+        body: Option<(&[u8], i32, i32, i32)>,
+    ) -> Option<Self> {
+        let mut scope = Self {
+            leaves,
+            scan: crate::app::epub::render_resources::FontScan::EMPTY,
+        };
+        let Some((bytes, font, x, y)) = body else {
+            return Some(scope);
+        };
+        let owner = resources
+            .font_owner
+            .get()
+            .cast::<crate::font_registry::Owner>();
+        // Beginning a normal font scan clears SD minis. Keep the previous page's resident pixels for verification.
+        let registry = &(*owner).registry;
+        if (0..registry.len()).any(|i| {
+            crate::font_sd::control(owner)
+                .face(registry.at(i).unwrap().id)
+                .is_some()
+        }) {
+            return Some(scope);
+        }
+        if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
+            return None;
+        }
+        let status = crate::page_render::direct::paint_current(bytes, font, x, y, 0);
+        leaves.font_finish(&mut scope.scan);
+        (status == 0).then_some(scope)
+    }
+}
+
+impl Drop for Scan<'_> {
+    fn drop(&mut self) {
+        unsafe { self.leaves.font_end(&mut self.scan) };
+    }
+}
+
+#[inline(never)]
+pub(super) unsafe fn present(
+    drawing: &mut Drawing<'_>,
+    resources: &'static abi::Resources,
+    visible: bool,
+) -> Option<()> {
+    let leaves = drawing.leaves;
+    if leaves.query(Query::IsUc8253) == 0
+        || leaves.query(Query::Inverted) != 0
+        || leaves.query(Query::IsBw) == 0
+    {
+        return None;
+    }
+    let (mirror, size) = leaves.framebuffer();
+    if mirror.is_null() || size != HEIGHT * STRIDE {
+        return None;
+    }
+    let Some(scratch) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES) else {
+        return refused(leaves, b"Band refusal: scratch");
+    };
+    let mut frame = Frame {
+        leaves,
+        body: None,
+        images: Vec::new(),
+        header: None,
+        body_clip: None,
+        popup: Default::default(),
+        scratch: scratch.as_ptr(),
+        mirrored: 0,
+        mirror,
+    };
+    let [x, y] = drawing.owner.margins;
+    let page = (&*drawing.owner.page.get())
+        .as_ref()
+        .map(|p| p.borrow().arena());
+    let _scan = Scan::builtin(
+        leaves,
+        resources,
+        page.map(|b| (b, drawing.owner.font, x, y)),
+    )?;
+    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
+    if visible {
+        let storage = drawing.owner.frame.get();
+        (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(
+            (*storage).popup
+        ));
+        let mut arena = Arena::new(&mut (*storage).commands, &mut [], &mut []).ok()?;
+        popup::view(
+            &(*storage).popup,
+            drawing.message.bytes()?,
+            drawing,
+            &mut arena,
+        )
+        .ok()?;
+        let commands = arena.finish(Refresh::Fast, 1).ok()?.commands;
+        if frame
+            .freeze_overlay(|| drawing.paint(commands), &scratch, resources)
+            .is_none()
+        {
+            return refused(leaves, b"Band refusal: lookup popup");
+        }
+    }
+    let owner = resources.font_owner.get().cast();
+    let Some(lease) = FontReadLease::acquire(owner) else {
+        return refused(leaves, b"Band refusal: font writer");
+    };
+    if let Some(page) = &*drawing.owner.page.get() {
+        let view = page.borrow();
+        let [x, y] = drawing.owner.margins;
+        frame.prepare_page(resources, view.arena(), drawing.owner.font, x, y)?;
+    }
+    pixels.finish()?;
+    let _pin = lease.into_presentation();
+    transfer(
+        &mut frame,
+        &scratch,
+        b"Band refusal: source-install (lookup)",
+        || (resources.refresh)(Refresh::Fast as u8),
+    )
+}
+
+#[inline(never)]
+unsafe fn transfer(
+    frame: &mut Frame<'_>,
+    scratch: &Buffer,
+    install_refusal: &'static [u8],
+    commit: impl FnOnce(),
+) -> Option<()> {
+    let last = (HEIGHT - 1) / ROWS * ROWS;
+    if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+        return refused(frame.leaves, b"Band refusal: lookup band");
+    }
+    let mut source = DisplaySource {
+        struct_size: core::mem::size_of::<DisplaySource>() as u32,
+        ctx: ptr::from_mut(frame).cast(),
+        scratch: scratch.as_ptr(),
+        capacity: BYTES as u32,
+        rows: ROWS as u16,
+        width: WIDTH as u16,
+        paint: Some(Frame::feed),
+    };
+    if !frame.leaves.source(&mut source) {
+        return refused(frame.leaves, install_refusal);
+    }
+    if let Some(header) = &mut frame.header {
+        header.sample(frame.leaves, scratch);
+        if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+            crate::app::epub::render_resources::renderer::source_lost();
+        }
+    }
+    commit();
+    if !frame.leaves.source(ptr::null_mut()) {
+        crate::app::epub::render_resources::renderer::source_lost();
+    }
+    Some(())
+}
+
+#[path = "selection_bands.rs"]
+mod selection_bands;
+
+#[path = "definition_bands.rs"]
+pub(super) mod definition_bands;

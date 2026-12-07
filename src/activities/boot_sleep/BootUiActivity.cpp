@@ -133,6 +133,26 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
   const XpUiBuffer buffer{commands.get(), nullptr, capacity, 0};
   return paintBootViewInto(XP_UI_BOOT_CRASH, refresh, data, flags, buffer, true);
 }
+
+[[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<BootUiActivity*>(ctx);
+    auto ink = ListBandPresentation::Ink::Both;
+    if (c.kind == XP_UI_TEXT_HANDLE) {
+      ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
+    }
+    return target.stamp(ink, self.rustResources().resource, ctx, c, clip, true);
+  };
+  if (!frame || !frame->prepare(rustResources(), capture)) return false;
+  if (!frame->install()) {
+    LOG_DBG("BMP", "Band refusal: source-install (image error)");
+    return false;
+  }
+  finishPaintedScene(scene, !deferPublication);
+  LOG_DBG("BMP", "Image error bands=%u", frame->bands());
+  return true;
+}
 #endif
 
 bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefresh refresh, const ViewData& data,
@@ -217,7 +237,13 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
     } else
 #endif
     {
-      result = paintRustScene(scene, !deferPublication);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF &&
+          display.getController() == HalDisplay::Controller::UC8253)
+        result = paintImageErrorBands(scene) || paintRustScene(scene, !deferPublication);
+      else
+#endif
+        result = paintRustScene(scene, !deferPublication);
     }
   }
   activeView = nullptr;

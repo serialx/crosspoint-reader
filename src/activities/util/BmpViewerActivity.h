@@ -25,6 +25,10 @@ class BmpViewerActivity final : public BootUiActivity {
   void loadSiblingImages();
   void doSetSleepCover();
   bool canSetSleepCover() const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool renderResidentFile(class ImageToFramebufferDecoder& decoder, const struct RenderConfig& config, bool gray);
+  bool renderResidentBitmap(const Bitmap& source, int x, int y);
+#endif
   bool renderImage();
   void paintImageView();
   bool saveJpegSleepCover();

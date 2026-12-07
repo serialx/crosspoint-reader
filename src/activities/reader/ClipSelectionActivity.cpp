@@ -439,10 +439,108 @@ void ClipSelectionActivity::render(RenderLock&&) {
     LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
     return;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  if (isLookup() && display.getController() == HalDisplay::Controller::UC8253 && paintLookupBands(scene)) {
+    framePrewarm.reset();
+    painted = nextPainted;
+    return;
+  }
+#endif
   const bool complete = paintRustScene(scene);
   framePrewarm.reset();
-  if (complete) painted = nextPainted;
+  if (complete) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+    if (isLookup() && display.getController() == HalDisplay::Controller::UC8253) {
+      // A full paint establishes an absolute backdrop. A no-op keeps the previous proof.
+      if (scene.refresh == XP_UI_NONE) nextPainted.absolute_backdrop = painted.absolute_backdrop;
+      if (scene.command_count && scene.commands[0].kind == XP_UI_CLEAR) nextPainted.absolute_backdrop = 1;
+    }
+#endif
+    painted = nextPainted;
+  }
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+struct ClipSelectionActivity::WordScenes {
+  struct Absolute {
+    XpUiCommand commands[20]{};
+    XpUiScene scene{};
+
+    bool build(ClipSelectionActivity& owner, const XpUiSelectionState& state) {
+      const XpUiBuffer buffer{commands, nullptr, 20, 0};
+      XpUiSelectionPainted empty{}, ignored{};
+      if (!xp_ui_selection_view(&state, owner.wireWords(), owner.wordCount, &owner.layout, &empty, &buffer, &ignored,
+                                &scene))
+        return false;
+      // The reader plan supplies the page beneath the selector and the clear background.
+      uint16_t count = 0;
+      for (uint16_t i = 0; i < scene.command_count; ++i) {
+        if (commands[i].kind == XP_UI_CLEAR ||
+            (commands[i].kind == XP_UI_PAGE && commands[i].resource == XP_UI_DICT_PAGE))
+          continue;
+        commands[count++] = commands[i];
+      }
+      scene.command_count = count;
+      return true;
+    }
+  };
+  ClipSelectionActivity& owner;
+  const XpUiScene& original;
+  XpUiSelectionState current;
+  XpUiSelectionState previous;
+  Absolute absolute;
+  std::unique_ptr<Absolute> prior;
+  XpUiPaint resources;
+
+  WordScenes(ClipSelectionActivity& owner, const XpUiScene& original)
+      : owner(owner),
+        original(original),
+        current(owner.rendered),
+        previous(current),
+        resources(owner.rustResources()) {}
+
+  bool prepare(bool incremental) {
+    if (!absolute.build(owner, current)) return false;
+    if (!incremental) return true;
+    previous.selected = owner.painted.selected;
+    previous.range_start = owner.painted.range_start;
+    previous.page = owner.painted.page;
+    prior = makeUniqueNoThrow<Absolute>();
+    return prior && prior->build(owner, previous);
+  }
+  static bool paint(void* context, uint8_t phase) {
+    auto& self = *static_cast<WordScenes*>(context);
+    if (phase == 1) {
+      self.owner.rendered = self.previous;
+      const bool ok = self.owner.renderer.drawUiScene(self.prior->scene, &self.resources);
+      self.owner.rendered = self.current;
+      return ok;
+    }
+    return self.owner.renderer.drawUiScene(phase == 0 ? self.absolute.scene : self.original, &self.resources);
+  }
+  static void commit(void* context) {
+    auto& self = *static_cast<WordScenes*>(context);
+    self.owner.finishPaintedScene(self.original, true);
+  }
+};
+
+[[gnu::noinline]] bool ClipSelectionActivity::paintLookupBands(const XpUiScene& scene) {
+  if (display.isInverted() || scene.refresh != XP_UI_FAST || !scene.command_count) return false;
+  const bool incremental = scene.commands[0].kind != XP_UI_CLEAR;
+  if (incremental && !painted.absolute_backdrop) return false;
+  const auto& page = pageAt(rendered.page);
+  // A differential update retains the previously drawn image, whose on-card cache can change.
+  if (incremental && page.hasImages()) return false;
+  auto scenes = makeUniqueNoThrow<WordScenes>(*this, scene);
+  if (!scenes || !scenes->prepare(incremental)) return false;
+  const int x = marginLeft + nextPainted.offset_x;
+  const int y = marginTop + nextPainted.offset_y;
+  const auto bytes = page.sourceBytes();
+  const XpDictionaryBandPage source{bytes.data(), bytes.size(), fontId, x, y, layout.safe};
+  const XpDictionaryWordScenes phases{scenes.get(), incremental, WordScenes::paint, WordScenes::commit};
+  return xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop);
+}
+#endif
 
 XpUiSelectionLayout ClipSelectionActivity::sampleLayout() const {
   const auto& m = UITheme::getInstance().getMetrics();

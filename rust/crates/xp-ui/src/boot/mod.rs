@@ -243,6 +243,58 @@ pub fn xtc_pixels(
     if w == 0 || h == 0 || data.len() < needed || pass > 2 {
         return false;
     }
+    xtc_region(
+        target,
+        frame,
+        |i| data[i],
+        w,
+        h,
+        depth,
+        pass,
+        0..w,
+        0..h,
+        outside,
+    )
+}
+
+/// Paint the part of a validated packed page that intersects a physical band.
+pub fn xtc_band(
+    t: &xp_core::glyph::GlyphTarget,
+    frame: &mut [u8],
+    byte: impl Fn(usize) -> u8,
+    size: [u16; 2],
+    depth: u8,
+    pass: u8,
+) -> bool {
+    let first = t.origin_y as usize;
+    let end = first + t.rows as usize;
+    let height = t.height as usize;
+    let (w, h) = (usize::from(size[0]), usize::from(size[1]));
+    let (xs, ys) = match t.orientation {
+        0 => ((height - end).min(w)..(height - first).min(w), 0..h),
+        1 => (0..w, (height - end).min(h)..(height - first).min(h)),
+        2 => (first.min(w)..end.min(w), 0..h),
+        _ => (0..w, first.min(h)..end.min(h)),
+    };
+    xtc_region(t, frame, byte, w, h, depth, pass, xs, ys, &mut |_, _, _| {})
+}
+
+/// Paint a logical rectangle from a validated XTC page. The packed bytes can
+/// occupy multiple resident allocations on the reader.
+#[allow(clippy::too_many_arguments)]
+fn xtc_region(
+    target: &xp_core::glyph::GlyphTarget,
+    frame: &mut [u8],
+    byte: impl Fn(usize) -> u8,
+    w: usize,
+    h: usize,
+    depth: u8,
+    pass: u8,
+    xs: core::ops::Range<usize>,
+    ys: core::ops::Range<usize>,
+    outside: &mut dyn FnMut(i32, i32, bool),
+) -> bool {
+    let plane = w * h.div_ceil(8);
     let Some(mut surface) = xp_core::glyph::Surface::new(target, frame) else {
         return false;
     };
@@ -264,12 +316,12 @@ pub fn xtc_pixels(
             }
         }
     };
-    for y in 0..h {
-        for x in 0..w {
+    for y in ys {
+        for x in xs.clone() {
             if depth == 2 {
                 let offset = (w - 1 - x) * h.div_ceil(8) + y / 8;
                 let bit = 7 - y % 8;
-                let value = ((data[offset] >> bit) & 1) * 2 + ((data[plane + offset] >> bit) & 1);
+                let value = ((byte(offset) >> bit) & 1) * 2 + ((byte(plane + offset) >> bit) & 1);
                 let write = match pass {
                     0 => value >= 1,
                     1 => value == 1,
@@ -279,7 +331,7 @@ pub fn xtc_pixels(
                 if write {
                     draw(x as i32, y as i32, pass == 0);
                 }
-            } else if data[y * w.div_ceil(8) + x / 8] & (1 << (7 - x % 8)) == 0 {
+            } else if byte(y * w.div_ceil(8) + x / 8) & (1 << (7 - x % 8)) == 0 {
                 draw(x as i32, y as i32, true);
             }
         }

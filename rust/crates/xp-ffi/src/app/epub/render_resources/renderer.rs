@@ -7,6 +7,12 @@ use xp_ui::reader::render::{self, Buffer, Command, Plane, Query, Renderer};
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 mod bands;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+pub(in crate::app::epub) use bands::source_lost;
 
 #[cfg(feature = "display-uc8253")]
 #[derive(Clone, Copy)]

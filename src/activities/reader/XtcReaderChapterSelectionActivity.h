@@ -36,6 +36,9 @@ class XtcReaderChapterSelectionActivity final : public RustActivityAdapter {
  public:
   explicit XtcReaderChapterSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              const std::shared_ptr<Xtc>& xtc, uint32_t currentPage);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void render(RenderLock&& lock) override;
+#endif
   void onEnter() override;
   void onExit() override;
 };

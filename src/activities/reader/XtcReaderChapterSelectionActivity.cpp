@@ -101,6 +101,22 @@ XpUiPaint XtcReaderChapterSelectionActivity::rustResources() {
           }};
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+void XtcReaderChapterSelectionActivity::render(RenderLock&& lock) {
+  // Publish a rejected scene's retry at the same point as the buffered renderer.
+  if (display.getController() != HalDisplay::Controller::UC8253 || rustSceneRejected()) {
+    RustActivityAdapter::render(std::move(lock));
+    return;
+  }
+  renderBandList([](void* ctx, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
+    auto& owner = *static_cast<XtcReaderChapterSelectionActivity*>(ctx);
+    const auto ink = command.kind != XP_UI_HINT_TEXT && command.paint == 1 ? ListBandPresentation::Ink::White
+                                                                           : ListBandPresentation::Ink::Black;
+    return frame.stamp(ink, owner.rustResources().resource, ctx, command, clip, true);
+  });
+}
+#endif
+
 bool XtcReaderChapterSelectionActivity::buildRustScene(XpUiScene& scene) {
   if (!arena) return false;
   const auto& metrics = UITheme::getInstance().getMetrics();

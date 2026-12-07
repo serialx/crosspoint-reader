@@ -41,7 +41,7 @@ pub(crate) struct Alphabet {
 impl Alphabet {
     // Sensor labels are ASCII in SMALL_FONT_ID. That face is always the built-in Ubuntu 8.
     // Resolve its bitmap addresses and pair spacing before taking the presentation pin.
-    pub(crate) unsafe fn prepare(fonts: *const Owner, id: i32) -> Option<Box<Self>> {
+    pub(crate) unsafe fn from_fonts(fonts: *const Owner, id: i32) -> Option<Box<Self>> {
         let data = Owner::data(fonts, id, 0).as_ref()?;
         if data.bitmap.is_null()
             || data.glyph.is_null()
@@ -94,6 +94,25 @@ impl Alphabet {
     pub(crate) fn width(&self, text: &[u8]) -> i32 {
         self.label(text, |_, _, _| {})
     }
+    fn ink_bounds(&self, text: &[u8]) -> (i32, i32, i32) {
+        let mut top = i32::MAX;
+        let mut bottom = i32::MIN;
+        let width = self.label(text, |_, glyph, _| {
+            if glyph.height != 0 {
+                let y = self.ascender - i32::from(glyph.top);
+                top = top.min(y);
+                bottom = bottom.max(y + i32::from(glyph.height));
+            }
+        });
+        (width, top, bottom)
+    }
+    pub(crate) fn ink(&self, text: &[u8]) -> (i32, i32) {
+        let (_, top, bottom) = self.ink_bounds(text);
+        (top, bottom.max(0) - top)
+    }
+    pub(crate) fn tallest_ink(&self) -> i32 {
+        self.ink(CHARS).1
+    }
     // Largest possible ink width for a label with at most this many ASCII characters.
     pub(crate) fn max_width(&self, len: i32) -> i32 {
         let mut step = 0;
@@ -124,7 +143,7 @@ impl Alphabet {
 
 #[no_mangle]
 unsafe extern "C" fn xp_ui_status_glyphs(fonts: *const Owner, font: i32) -> *mut Alphabet {
-    Alphabet::prepare(fonts, font).map_or(ptr::null_mut(), Box::into_raw)
+    Alphabet::from_fonts(fonts, font).map_or(ptr::null_mut(), Box::into_raw)
 }
 
 #[no_mangle]
@@ -143,15 +162,7 @@ struct InkBounds {
 
 #[no_mangle]
 unsafe extern "C" fn xp_ui_status_ink(alphabet: &Alphabet, value: *const c_char) -> InkBounds {
-    let mut top = i32::MAX;
-    let mut bottom = i32::MIN;
-    let width = alphabet.label(CStr::from_ptr(value).to_bytes(), |_, glyph, _| {
-        if glyph.height != 0 {
-            let y = alphabet.ascender - i32::from(glyph.top);
-            top = top.min(y);
-            bottom = bottom.max(y + i32::from(glyph.height));
-        }
-    });
+    let (width, top, bottom) = alphabet.ink_bounds(CStr::from_ptr(value).to_bytes());
     InkBounds {
         width: width as i16,
         top: top as i16,

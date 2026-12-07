@@ -274,6 +274,24 @@ pub(crate) mod screen {
         true
     }
 
+    pub(crate) struct PixelCheck(*const Owner);
+    impl PixelCheck {
+        pub(crate) unsafe fn begin(owner: *const Owner) -> Option<Self> {
+            xp_font_screen_pin_resident(owner).then(|| Self(owner))
+        }
+        pub(crate) unsafe fn finish(self) -> Option<()> {
+            let guard = core::mem::ManuallyDrop::new(self);
+            xp_font_screen_end(guard.0).then_some(())
+        }
+    }
+    impl Drop for PixelCheck {
+        fn drop(&mut self) {
+            unsafe {
+                xp_font_screen_end(self.0);
+            }
+        }
+    }
+
     unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
         let registry = &(*owner).registry;
         let mut valid = true;
@@ -490,6 +508,17 @@ pub(crate) unsafe fn prewarm_text(
     accumulate: u8,
 ) {
     if text.is_null() {
+        return;
+    }
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if (*(*owner).cache.get()).checking_pixels()
+        && crate::font_sd::control(owner).face(font).is_some()
+    {
+        for style in 0..4 {
+            if styles & (1 << style) != 0 {
+                screen::observe(owner, font, style, CStr::from_ptr(text).to_bytes());
+            }
+        }
         return;
     }
     (*(*owner).cache.get()).prewarm(

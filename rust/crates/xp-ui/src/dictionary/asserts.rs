@@ -74,7 +74,7 @@ const _: () = {
     assert!(offset_of!(selection::Painted, offset_x) == 12);
     assert!(offset_of!(selection::Painted, offset_y) == 16);
     assert!(offset_of!(selection::Painted, valid) == 20);
-    assert!(offset_of!(selection::Painted, reserved) == 21);
+    assert!(offset_of!(selection::Painted, absolute_backdrop) == 21);
     assert!(size_of::<selection::Input>() == 44);
     assert!(align_of::<selection::Input>() == 4);
     assert!(offset_of!(selection::Input, input) == 0);

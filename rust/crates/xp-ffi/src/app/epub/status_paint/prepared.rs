@@ -1,8 +1,14 @@
 //! Footer operands that can be replayed after the hardware sample without font or storage access.
 extern crate alloc;
 use super::*;
-use crate::app::status_glyphs::Alphabet;
+pub(crate) use crate::app::status_glyphs::Alphabet;
 use alloc::{boxed::Box, vec::Vec};
+
+impl Alphabet {
+    pub(crate) unsafe fn prepare(target: &Target, id: i32) -> Option<Box<Self>> {
+        Self::from_fonts(target.fonts, id)
+    }
+}
 
 // Cropped, byte-aligned ink from the fallible native text run, at its final logical position.
 struct Ink {
@@ -88,7 +94,7 @@ impl Prepared {
         let percent = f.show_battery != 0 && f.show_battery_percent != 0;
         let clock = f.clock_available != 0 && f.clock_mode != 0;
         let alphabet = if percent || clock {
-            Some(Alphabet::prepare(target.fonts, f.font)?)
+            Some(Alphabet::prepare(target, f.font)?)
         } else {
             None
         };
@@ -211,6 +217,10 @@ impl Prepared {
             }
         }
         Some(out)
+    }
+
+    pub(crate) fn has_title_ink(&self) -> bool {
+        self.titles.iter().any(|(_, ink)| !ink.bytes.is_empty())
     }
 
     pub(crate) unsafe fn paint(&self, f: &Facts, target: &GlyphTarget) {

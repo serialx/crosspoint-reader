@@ -556,6 +556,10 @@ for original, checked, patch in (
                 i = chain.index(definition_drop)
                 proof["folded definition drop"] = instruction_edge(chain[i-1], stable_definition)
                 chain[i] = stable_definition
+            if label in proof["build_drop"] and old_build in chain:
+                i = chain.index(old_build)
+                assert proof["build_drop"][label] == [call_edge(chain[i - 1], new_build), call_edge(new_build, chain[i + 1])]
+                chain[i] = new_build
             if label in proof["font"] and font_old in chain:
                 i = chain.index(font_old)
                 assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
@@ -773,6 +777,7 @@ for name, row in spec["routes"].items():
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],
         "<xp_ffi::app::epub::book_owner::zip::Archive>::enumerate::<<xp_ffi::app::epub::book_owner::css::files::Context>::dedup::{closure#1}>": [],
+        "xp_ffi::page_render::images::dimensions": [],
         "xp_ffi::font_runtime::release": ["xp_ffi::font_runtime::presentation::release", "xp_ffi::font_runtime::release_now"],
         "HalClock::localTime(tm&) const": ["HalClock::localTime(tm&, bool) const"],
         "<xp_display::uc8253::Uc8253>::execute::<&xp_ffi::display::DisplayBus>": [

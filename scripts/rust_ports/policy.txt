@@ -348,3 +348,8 @@ owned xp_native_render_target xp_book_bidi_should_shape textm # The checked labe
 owned xp_settings_shell_paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
 owned xp_settings_shell_snapshot xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
 owned xp_settings_shell_theme_reload xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+
+owned Legacy.create xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned Legacy.create xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned Legacy.create xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.

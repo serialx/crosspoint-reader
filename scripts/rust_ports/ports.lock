@@ -1477,6 +1477,10 @@ Legacy.create xp_ui_settings_sync_update
 Legacy.create xp_ui_settings_view
 Legacy.create xp_ui_settings_visible
 Legacy.create xp_ui_sleep_plan
+Legacy.create xp_ui_status_draw
+Legacy.create xp_ui_status_glyphs
+Legacy.create xp_ui_status_glyphs_drop
+Legacy.create xp_ui_status_ink
 Legacy.create xp_ui_text_choice
 Legacy.create xp_ui_text_edit
 Legacy.create xp_ui_text_init

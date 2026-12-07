@@ -1,6 +1,7 @@
 #include "BootUiActivity.h"
 
 #include <I18n.h>
+#include <Memory.h>
 
 #include <cstddef>
 
@@ -111,6 +112,9 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
       return paintBootViewWithCapacity<1>(view, refresh, data, flags);
     case XP_UI_BOOT_CRASH:
       // Clear/header + 10 description lines + reason + 5 panic lines + hints.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+      if (display.getController() == HalDisplay::Controller::UC8253) return paintCrashView(refresh, data, flags);
+#endif
       return paintBootViewWithCapacity<19>(view, refresh, data, flags);
     case XP_UI_BOOT_IMAGE_ERROR:
       return paintBootViewWithCapacity<3>(view, refresh, data, flags);
@@ -120,8 +124,19 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
   return paintBootViewWithCapacity<1>(view, refresh, data, flags);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool BootUiActivity::paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags) {
+  // The panel calls the painter synchronously. Keep the 19 commands off its render-task stack.
+  constexpr uint16_t capacity = 19;
+  auto commands = makeUniqueNoThrow<XpUiCommand[]>(capacity);
+  if (!commands) return paintBootViewWithCapacity<capacity>(XP_UI_BOOT_CRASH, refresh, data, flags);
+  const XpUiBuffer buffer{commands.get(), nullptr, capacity, 0};
+  return paintBootViewInto(XP_UI_BOOT_CRASH, refresh, data, flags, buffer, true);
+}
+#endif
+
 bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefresh refresh, const ViewData& data,
-                                       const uint16_t flags, const XpUiBuffer& buffer) {
+                                       const uint16_t flags, const XpUiBuffer& buffer, const bool crashBands) {
   const auto& m = UITheme::getInstance().getMetrics();
   XpUiBootLayout layout{};
   layout.screen = {0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
@@ -150,6 +165,30 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
       }};
   bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene);
   if (result) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+    if (view == XP_UI_BOOT_SPLASH && display.getController() == HalDisplay::Controller::UC8253 &&
+        tryBandList(scene, [](void* context, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
+          auto& self = *static_cast<BootUiActivity*>(context);
+          if (command.resource == XP_UI_BOOT_LOGO) {
+            frame.borrow(self.rustResources().resource, context);
+            return true;
+          }
+          return frame.text(command, clip, self.resourceText(command.resource));
+        })) {
+      activeView = nullptr;
+      return true;
+    }
+    if (crashBands && tryBandList(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+          auto& self = *static_cast<BootUiActivity*>(p);
+          if (c.resource == XP_UI_BOOT_HEADER) return frame.screenHeader(c, clip, tr(STR_CRASH_TITLE), nullptr, false);
+          if (c.resource == XP_UI_BOOT_HINTS)
+            return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+          return frame.text(c, clip, self.resourceText(c.resource));
+        })) {
+      activeView = nullptr;
+      return true;
+    }
+#endif
 #if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
     if (view == XP_UI_BOOT_CRASH && display.getController() == HalDisplay::Controller::UC8253) {
       using Result = SimpleScreenPresentation::Result;

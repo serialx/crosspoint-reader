@@ -28,6 +28,22 @@ void PreparedHeader::capture(const GfxRenderer& renderer, Rect rect, const char*
   }
 }
 
+bool PreparedHeader::separateStatus(const GfxRenderer& renderer, fui::Rect& rect, fui::HeaderStatusProps& status) {
+  const auto fonts = uiScaleSpec();
+  fui::GfxRendererTarget target(renderer);
+  target.setFont(fui::GfxRendererTarget::FONT_BODY, fonts.bodyFontId);
+  target.setFont(fui::GfxRendererTarget::FONT_TITLE, fonts.titleFontId);
+  // On a shared line, the live status width changes the title and trailing-label layout.
+  if (props.title &&
+      (band.height - target.lineHeight(props.titleText.font)) / 2 + props.titleOffsetY < props.status.stripHeight)
+    return false;
+  rect = band;
+  status = props.status;
+  props.status.showBattery = false;
+  props.status.clockText = nullptr;
+  return true;
+}
+
 void PreparedHeader::paint(const GfxRenderer& renderer) const {
   const auto fonts = uiScaleSpec();
 #if XP_UI_PREPARED_TEXT

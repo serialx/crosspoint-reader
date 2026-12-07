@@ -151,7 +151,7 @@ struct BootUiActivity : RustActivityAdapter {
   const ViewData* activeView = nullptr;
   MappedInputManager mappedInput;
   const char* resourceText(uint32_t) const;
-  bool paintBootViewInto(XpUiBootView, XpUiRefresh, const ViewData&, uint16_t, const XpUiBuffer&);
+  bool paintBootViewInto(XpUiBootView, XpUiRefresh, const ViewData&, uint16_t, const XpUiBuffer&, bool = false);
 };
 static void logComparison(const char* tag, const char* format, ...) {
   if (strcmp(tag, "FBF") || strncmp(format, "Compared bands=", 15)) return;

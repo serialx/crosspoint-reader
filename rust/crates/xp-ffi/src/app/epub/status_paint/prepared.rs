@@ -1,122 +1,8 @@
 //! Footer operands that can be replayed after the hardware sample without font or storage access.
 extern crate alloc;
 use super::*;
-use crate::{app::stable_owner, font_registry::Owner};
+use crate::app::status_glyphs::Alphabet;
 use alloc::{boxed::Box, vec::Vec};
-use xp_core::{
-    font::{raw::Glyph, Font},
-    textm::to_pixel,
-};
-
-const CHARS: &[u8; 16] = b"0123456789%: APM";
-
-fn index(b: u8) -> usize {
-    match b {
-        b'0'..=b'9' => usize::from(b - b'0'),
-        b'%' => 10,
-        b':' => 11,
-        b' ' => 12,
-        b'A' => 13,
-        b'P' => 14,
-        b'M' => 15,
-        _ => unreachable!("RTC and percentage format alphabet"),
-    }
-}
-
-struct Digit {
-    glyph: *const Glyph,
-    pixels: *const u8,
-    steps: [i16; 16],
-}
-
-struct Alphabet {
-    digits: [Digit; 16],
-    ascender: i32,
-    two_bit: bool,
-}
-impl Alphabet {
-    // Sensor labels are ASCII in SMALL_FONT_ID. That face is always the built-in Ubuntu 8.
-    // Resolve its bitmap addresses and pair spacing before taking the presentation pin.
-    unsafe fn prepare(target: &Target, id: i32) -> Option<Box<Self>> {
-        let data = Owner::data(target.fonts, id, 0).as_ref()?;
-        if data.bitmap.is_null()
-            || data.glyph.is_null()
-            || !data.groups.is_null()
-            || data.vector_bitmap_handler.is_some()
-        {
-            return None;
-        }
-        let font = Font::new(data);
-        let mut table = stable_owner::allocate(|p: *mut Self| {
-            p.write_bytes(0, 1);
-            (*p).ascender = data.ascender;
-            (*p).two_bit = data.is2_bit;
-        })?;
-        for (i, &ch) in CHARS.iter().enumerate() {
-            let g = &*data.glyph.add(font.glyph_index(u32::from(ch))?);
-            let digit = &mut table.digits[i];
-            digit.glyph = g;
-            digit.pixels = data.bitmap.add(g.data_offset as usize);
-            for (j, &next) in CHARS.iter().enumerate() {
-                if font.ligature(ch.into(), next.into()) != 0 {
-                    return None;
-                }
-                let kern = font.kerning(ch.into(), next.into())?;
-                digit.steps[j] = to_pixel(i32::from(g.advance_x) + i32::from(kern))
-                    .try_into()
-                    .ok()?;
-            }
-        }
-        Some(table)
-    }
-    fn label(&self, text: &[u8], mut glyph: impl FnMut(&Digit, &Glyph, i32)) -> i32 {
-        let (mut min, mut max, mut x) = (0, 0, 0);
-        let mut prev: Option<&Digit> = None;
-        for &ch in text.iter().take_while(|&&b| b != 0) {
-            let i = index(ch);
-            if let Some(p) = prev {
-                x += i32::from(p.steps[i]);
-            }
-            let digit = &self.digits[i];
-            let g = unsafe { &*digit.glyph };
-            let left = x + i32::from(g.left);
-            min = left.min(min);
-            max = (left + i32::from(g.width)).max(max);
-            glyph(digit, g, left);
-            prev = Some(digit);
-        }
-        max - min
-    }
-    fn width(&self, text: &[u8]) -> i32 {
-        self.label(text, |_, _, _| {})
-    }
-    // Largest possible ink width for a label with at most this many ASCII characters.
-    fn max_width(&self, len: i32) -> i32 {
-        let mut step = 0;
-        let (mut left, mut right) = (0, 0);
-        for digit in &self.digits {
-            step = step.max(i32::from(*digit.steps.iter().max().unwrap()));
-            let g = unsafe { &*digit.glyph };
-            left = left.min(i32::from(g.left));
-            right = right.max(i32::from(g.left) + i32::from(g.width));
-        }
-        step * (len - 1) + right - left
-    }
-
-    fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
-        self.label(text, |digit, g, left| {
-            let bytes = unsafe { slice::from_raw_parts(digit.pixels, usize::from(g.data_length)) };
-            surface.draw_bitmap_at(
-                bytes,
-                (x + left) as i16,
-                (y + self.ascender - i32::from(g.top)) as i16,
-                g.width,
-                g.height,
-                self.two_bit,
-            );
-        });
-    }
-}
 
 // Cropped, byte-aligned ink from the fallible native text run, at its final logical position.
 struct Ink {
@@ -202,7 +88,7 @@ impl Prepared {
         let percent = f.show_battery != 0 && f.show_battery_percent != 0;
         let clock = f.clock_available != 0 && f.clock_mode != 0;
         let alphabet = if percent || clock {
-            Some(Alphabet::prepare(target, f.font)?)
+            Some(Alphabet::prepare(target.fonts, f.font)?)
         } else {
             None
         };
@@ -328,6 +214,15 @@ impl Prepared {
     }
 
     pub(crate) unsafe fn paint(&self, f: &Facts, target: &GlyphTarget) {
+        self.paint_with_layout_percent(f, target, f.battery_percent);
+    }
+
+    unsafe fn paint_with_layout_percent(
+        &self,
+        f: &Facts,
+        target: &GlyphTarget,
+        layout_percent: u16,
+    ) {
         self.progress.paint(target);
         let mut layout = self.layout;
         shapes(target, |s| {
@@ -342,7 +237,13 @@ impl Prepared {
                         layout.text_y,
                         percent.as_z(),
                     );
-                    alphabet.width(percent.as_z())
+                    if layout_percent == f.battery_percent {
+                        alphabet.width(percent.as_z())
+                    } else {
+                        let measured =
+                            status::progress_text(0, 0, f32::from(layout_percent), false, true);
+                        alphabet.width(measured.as_z())
+                    }
                 } else {
                     0
                 };
@@ -393,3 +294,5 @@ pub unsafe extern "C" fn xp_app_test_committed_status(
     status.paint(&*f, &target.glyphs);
     true
 }
+
+mod preview;

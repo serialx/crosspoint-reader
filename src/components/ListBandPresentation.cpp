@@ -82,21 +82,35 @@ void ListBandPresentation::resource(void* ctx, const XpGlyphTarget* target, cons
     self.complete = false;
     return;
   }
-  const auto& leaf = self.leafAt(self.cursor++);
+  const unsigned index = self.cursor++;
+  self.paintLeaf(self.leafAt(index), target, cmd, clip);
+  for (auto* layer = self.statusLayers.get(); layer; layer = layer->next.get())
+    if (layer->index == index) layer->paint(*target);
+}
+
+void ListBandPresentation::status(std::unique_ptr<StatusLayer> layer) {
+  layer->index = cursor;
+  auto* tail = &statusLayers;
+  while (*tail) tail = &(*tail)->next;
+  *tail = std::move(layer);
+}
+
+void ListBandPresentation::paintLeaf(const Leaf& leaf, const XpGlyphTarget* target, const XpUiCommand* cmd,
+                                     XpUiRect clip) {
   if (leaf.label) {
-    const auto previous = self.renderer.getClipRect();
-    self.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-    leaf.label->draw(self.renderer);
-    self.renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+    const auto previous = renderer.getClipRect();
+    renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+    leaf.label->draw(renderer);
+    renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
     return;
   }
   if (leaf.paint) {
     if (leaf.widget && !leaf.widget->beginBand()) {
-      self.complete = false;
+      complete = false;
       return;
     }
     leaf.paint(leaf.owner, target, cmd, clip);
-    if (leaf.widget && !leaf.widget->finishPass()) self.complete = false;
+    if (leaf.widget && !leaf.widget->finishPass()) complete = false;
     return;
   }
   for (Patch* p = leaf.first; p; p = p->next) {
@@ -257,9 +271,20 @@ bool ListBandPresentation::text(const XpUiCommand& command, XpUiRect clip, const
       },
       &label, command, clip, true);
 }
+XpUiPaint ListBandPresentation::services() {
+  // Both discovery and replay render into a physical strip. Inline text uses the same frozen leaves as handles.
+  return {this, [](void*, const XpGlyphTarget* t) { memset(t->buffer, 0xff, t->stride * t->rows); },
+          [](void* p, const XpGlyphTarget* t, const XpUiCommand* c, XpUiRect r, const char*) { resource(p, t, c, r); },
+          nullptr, nullptr};
+}
+
 bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture) {
-  if (!scene.commands || !capture || display.getController() != HalDisplay::Controller::UC8253 ||
-      display.isInverted() || scene.command_count == 0 || scene.commands[0].kind != XP_UI_CLEAR)
+  return capture && collect(bindings) && freezeResources(capture, bindings.context);
+}
+
+bool ListBandPresentation::collect(XpUiPaint bindings) {
+  if (!scene.commands || display.getController() != HalDisplay::Controller::UC8253 || display.isInverted() ||
+      scene.command_count == 0 || scene.commands[0].kind != XP_UI_CLEAR)
     return false;
   XpPageTarget page{};
   renderer.pageTarget(page);
@@ -270,7 +295,6 @@ bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture) {
   for (unsigned i = 0; i < scene.command_count; ++i) {
     switch (scene.commands[i].kind) {
       case XP_UI_TEXT:
-        return false;
       case XP_UI_BITMAP:
       case XP_UI_PAGE:
       case XP_UI_TEXT_HANDLE:
@@ -281,11 +305,10 @@ bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture) {
         break;
     }
   }
-  auto commands = makeUniqueNoThrow<Pending[]>(count);
+  commands = makeUniqueNoThrow<Pending[]>(count);
   leaves = makeUniqueNoThrow<Leaf[]>(count);
   scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
   if (!commands || !leaves || !scratch) return false;
-  fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
   resources = bindings;
   pending = commands.get();
   complete = true;
@@ -296,15 +319,35 @@ bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture) {
   collecting.rows = bandRows;
   collecting.strip = 1;
   const XpUiPaint callbacks{this, nullptr, nullptr, valid, resource};
-  const auto paint = renderer.uiPaint();
+  const auto paint = services();
   complete = xp_ui_render(&scene, &collecting, &paint, &callbacks) && complete;
   pending = nullptr;
-  if (!complete || cursor != count) return complete = false;
+  return complete = complete && cursor == count;
+}
+
+const XpUiCommand* ListBandPresentation::collectedResource(uint32_t handle) const {
+  if (complete && commands) {
+    for (unsigned i = 0; i < count; ++i)
+      if (commands[i].command.resource == handle) return &commands[i].command;
+  }
+  return nullptr;
+}
+
+bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* missingSdPixels) {
+  if (missingSdPixels) *missingSdPixels = false;
+  if (!complete || !commands || !capture) return false;
+  // Collection retained commands and clips only. A preview can prewarm its fonts before we pin them here.
+  fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
   const auto* fonts = renderer.getFontMap().raw();
   if (!xp_font_screen_pin_resident(fonts)) return complete = false;
-  for (cursor = 0; complete && cursor < count; ++cursor)
-    complete = capture(resources.context, *this, commands[cursor].command, commands[cursor].clip);
+  for (cursor = 0; complete && cursor < count; ++cursor) {
+    const auto& [command, clip] = commands[cursor];
+    complete = command.kind == XP_UI_TEXT
+                   ? text(command, clip, reinterpret_cast<const char*>(scene.text + command.text_start))
+                   : capture(owner, *this, command, clip);
+  }
   if (!xp_font_screen_end(fonts)) {
+    if (missingSdPixels) *missingSdPixels = true;
     LOG_INF("FBF", "List band refused: SD font pixels unavailable");
     complete = false;
   }
@@ -324,7 +367,7 @@ bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
   t.strip = 1;
   cursor = 0;
   const XpUiPaint callbacks{this, nullptr, nullptr, valid, resource};
-  const auto paint = renderer.uiPaint();
+  const auto paint = services();
   renderer.beginStripTarget(t.buffer, first, rows);
   const bool painted = xp_ui_replay_band(&scene, &t, &paint, &callbacks);
   renderer.endStripTarget();
@@ -337,7 +380,7 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   // Charging changes only resident header pixels. Replay the validated first band if its committed icon changed.
   if (dest != self.scratch.get() || !rows || rows > bandRows || first + rows > height ||
       (firstBand && (first != 480 || rows != 48)) ||
-      ((!firstBand || self.charging) && !self.paintRows(dest, first, rows))) {
+      ((!firstBand || self.charging || self.statusLayers) && !self.paintRows(dest, first, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
@@ -360,9 +403,11 @@ bool ListBandPresentation::install() {
     return false;
   }
   if (headerIndex != UINT32_MAX) selectCharging(readCharging());
+  for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit();
   return true;
 }
-void ListBandPresentation::borrow(Paint paint, void* owner) {
+void ListBandPresentation::borrow(Paint paint, void* owner, Release release) {
+  leaves[cursor].release = release;
   leaves[cursor].paint = paint;
   leaves[cursor].owner = owner;
 }

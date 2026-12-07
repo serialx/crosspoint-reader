@@ -33,7 +33,7 @@ mod result;
 mod runtime_ports;
 mod scene;
 mod settings;
-mod stable_owner;
+pub(crate) mod stable_owner;
 mod sync;
 #[cfg(test)]
 mod test_resources;

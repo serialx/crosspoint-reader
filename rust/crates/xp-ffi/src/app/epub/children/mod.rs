@@ -48,6 +48,12 @@ mod definition_text;
 mod definition_view;
 mod footnote;
 mod lookup;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+mod lookup_bands;
 mod lookup_view;
 mod selection_owned;
 pub(in crate::app::epub) mod selection_physical;

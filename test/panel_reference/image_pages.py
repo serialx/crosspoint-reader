@@ -1,17 +1,19 @@
-"""Compare complete reader image turns including upload bytes and band admission."""
+"""Compare complete reader turns including upload bytes and band admission."""
 import argparse
+import io
 import json
 import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
 
 from run import HERE, identity, media_hashes, records, sha, validate_steps
 from reference import wire
-from fixtures import cover_png, prepare
+from fixtures import bitmap, cover_png, mono_bitmap, prepare
 
 TESTS = HERE.parent
 # Positive counts are observed reader-task band callbacks, including panel repeats.
@@ -45,11 +47,30 @@ PUBLIC = {
     "long-cover-no-battery": ("test_tables", 0, 63),
 }
 CASES = (*SYNTHETIC, *PUBLIC)
+TEXT = {"txt": (49, 28)}
+XTC = {
+    "xtc-chapters": (1, 117, 171),
+    "xtc-mono": (1, 117, 171),
+    "xtc-mono-full": (1, 528, 792),
+    "xtc-gray": (2, 117, 171),
+    "xtc-gray-full": (2, 528, 792),
+}
+DICTIONARY = {
+    "dictionary-lookup": (14, 14),
+    "dictionary-lookup-image": (14, 14),
+    "dictionary-words-image": (14, 0, 0, 0),
+    "dictionary-words": (14, 14, 14, 14),
+    "dictionary-result": (14,),
+    "dictionary-result-clock": (14,),
+    "dictionary-result-styled": (14,),
+}
+VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 56, "viewer-exit": 35,
+          "viewer-invalid-bmp": 35, "viewer-invalid-png": 35, "viewer-scaled-bmp": 0}
 
 
-def stage(case, out, hide_battery=False):
+def stage(case, out, hide_battery=False, orientation=0):
     settings = json.loads((TESTS / "ui_screens/screens.json").read_text())["settings"]
-    settings.update(orientation=0, screenInverted=0, readerMenuStyle=0)
+    settings.update(orientation=orientation, screenInverted=0, readerMenuStyle=0)
     if case in ("mixed-bw", "dither-bw"):
         settings["textAntiAliasing"] = 0
     if case.startswith("dither-"):
@@ -58,11 +79,105 @@ def stage(case, out, hide_battery=False):
         settings["refreshFrequency"] = 0
     if case.endswith("-no-battery") or hide_battery:
         settings["statusBarBattery"] = 0
+    if case in DICTIONARY:
+        settings.update(dictionaryName="Oracle", xtcStatusBarMode=0)
+    if case == "dictionary-result-clock":
+        settings.update(clockShowHeader=1, clockFormat=1)
     files = []
     for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
         path = out / (name + ".json")
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
+    if case in DICTIONARY:
+        script = "dictionary-words" if case.startswith("dictionary-words") else "dictionary-lookup"
+        shutil.copyfile(HERE / "scenarios" / (script + ".txt"), out / "script.txt")
+        assets = prepare(out, "reader")
+        if case in ("dictionary-lookup-image", "dictionary-words-image"):
+            book = assets[0][0]
+            image = out / "picture.png"
+            cover_png(image)
+            original = book.read_bytes()
+            with zipfile.ZipFile(io.BytesIO(original)) as src, zipfile.ZipFile(book, "w") as dest:
+                for entry in src.infolist():
+                    data = src.read(entry)
+                    if entry.filename == "book.opf":
+                        data = data.replace(b"</manifest>", b'<item id="picture" href="picture.png" media-type="image/png"/></manifest>')
+                    if entry.filename == "one.xhtml":
+                        data = data.replace(b"</h1>", b'</h1><p><img src="picture.png" alt="pattern"/></p>')
+                    dest.writestr(entry, data)
+                dest.writestr(zipfile.ZipInfo("picture.png", (2026, 1, 1, 0, 0, 0)), image.read_bytes())
+        if case == "dictionary-result-styled":
+            directory = assets[1][0]
+            index = (directory / "Oracle.idx").read_bytes()
+            entries, definitions = bytearray(), bytearray()
+            at = 0
+            while at < len(index):
+                end = index.index(0, at)
+                word = index[at:end]
+                record = b"<p><b>" + word + b"</b> has a public <i>styled</i> definition.</p>"
+                entries.extend(word + b"\0" + struct.pack(">II", len(definitions), len(record)))
+                definitions.extend(record)
+                at = end + 9
+            (directory / "Oracle.idx").write_bytes(entries)
+            (directory / "Oracle.dict").write_bytes(definitions)
+            info = directory / "Oracle.ifo"
+            info.write_text(info.read_text().replace("sametypesequence=m", "sametypesequence=h"))
+        return files + assets
+    if case in VIEWER:
+        suffix = {"viewer-mono": "bmp", "viewer-bmp": "bmp", "viewer-png": "png", "viewer-jpeg": "jpg", "viewer-exit": "png",
+                  "viewer-invalid-png": "png", "viewer-invalid-bmp": "bmp", "viewer-scaled-bmp": "bmp"}[case]
+        book = out / ("Image." + suffix)
+        if case.startswith("viewer-invalid-"):
+            book.write_bytes(b"Invalid image header")
+        elif case == "viewer-scaled-bmp":
+            mono_bitmap(book, 700, 850)
+        elif case == "viewer-jpeg":
+            with tarfile.open(TESTS / "image_golden/corpus.tar.gz") as archive:
+                book.write_bytes(archive.extractfile("rgb-37x29-0-0.jpg").read())
+        else:
+            {"viewer-mono": mono_bitmap, "viewer-bmp": bitmap, "viewer-png": cover_png, "viewer-exit": cover_png}[case](book)
+        (out / "script.txt").write_text(
+            "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+            "press:confirm\nwait-log:Entering activity: BmpViewer\nwait-quiet:2\nshot:image\n"
+        )
+        if case == "viewer-scaled-bmp":
+            script = out / "script.txt"
+            script.write_text(script.read_text().replace("wait-quiet:2", "wait-quiet:12"))
+        if case == "viewer-exit":
+            with (out / "script.txt").open("a") as script:
+                script.write("press:back\nwait-quiet:1\nshot:back\n")
+        return files + [(book, "/")]
+    if case in XTC:
+        sys.path.insert(0, str(TESTS / "xtc_diff"))
+        from generate import book as xtc_book
+        depth, width, height = XTC[case]
+        book = out / "Oracle.xtc"
+        book.write_bytes(xtc_book(depth, width, height))
+        (out / "script.txt").write_text(
+            "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+            "press:confirm\nwait-log:Rendered page\nwait-quiet:1\npress:right\n"
+            "wait-log:Rendered page\nwait-quiet:1\nshot:turn\n"
+        )
+        if case == "xtc-chapters":
+            (out / "script.txt").write_text(
+                "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+                "press:confirm\nwait-log:Rendered page\nwait-quiet:1\npress:confirm\n"
+                "wait-log:Entering activity: XtcReaderChapterSelection\nwait-quiet:1\nshot:chapters\n"
+                "press:down\nwait-quiet:1\nshot:move\n"
+            )
+        return files + [(book, "/")]
+    if case in TEXT:
+        book = out / "Oracle.txt"
+        book.write_text("".join(
+            f"Paragraph {n}. This public reader fixture has ordinary words and numbers.\n\n"
+            for n in range(100)
+        ))
+        (out / "script.txt").write_text(
+            "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
+            "press:confirm\nwait-log:Page render\nwait-quiet:1\npress:right\n"
+            "wait-log:Page render\nwait-quiet:1\nshot:turn\n"
+        )
+        return files + [(book, "/")]
     assets = prepare(out, "reader")
     book = assets[0][0]
     script = (HERE / "scenarios/image.txt").read_text()
@@ -112,7 +227,7 @@ def stage(case, out, hide_battery=False):
     return files + assets
 
 
-def counters(elf, prefix):
+def counters(elf, prefix, case=None):
     symbols = subprocess.check_output([prefix + "nm", "-SC", elf], text=True)
 
     def pc(pattern):
@@ -121,6 +236,27 @@ def counters(elf, prefix):
 
     dis = subprocess.check_output([prefix + "objdump", "-dC", "--disassemble=_interrupt_handler", elf], text=True)
     ret, = re.findall(r"^\s*([a-f\d]+):.*\bmret\b", dis, re.M)
+    if case in DICTIONARY:
+        if case.startswith("dictionary-result"):
+            entry = pc(r"<xp_ffi::app::App>::definition_render")
+        elif case.startswith("dictionary-words"):
+            entry = pc(r"ClipSelectionActivity::render\(RenderLock&&\)")
+        else:
+            entry = pc(r"<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render")
+        name = "<xp_ffi::app::epub::children::lookup_bands::Frame>::feed"
+        band = pc(re.escape(name)) if name in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
+    if case == "xtc-chapters":
+        name = r"XtcReaderChapterSelectionActivity::render\(RenderLock&&\)"
+        entry = pc(name if "XtcReaderChapterSelectionActivity::render(" in symbols else r"RustActivityAdapter::render\(RenderLock&&\)")
+        band = pc(r"ListBandPresentation::feed\(.*\)") if "ListBandPresentation::feed(" in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
+    if case in XTC or case in VIEWER:
+        entry = pc(r"BmpViewerActivity::onExit\(\)") if case == "viewer-exit" else pc(r"XtcReaderActivity::renderPage\(\)" if case in XTC else r"BmpViewerActivity::paintImageView\(\)")
+        band = pc(r"ResidentImageFrame::feed\(.*\)") if "ResidentImageFrame::feed(" in symbols else "0"
+        if case.startswith("viewer-invalid-"):
+            band = pc(r"ListBandPresentation::feed\(.*\)") if "ListBandPresentation::feed(" in symbols else "0"
+        return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     entry = pc(r"<xp_ffi::app::epub::EpubSession>::render")
     band = pc(r"xp_ffi::app::epub::render_resources::renderer::bands::paint::<.*>")
     return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
@@ -130,11 +266,11 @@ def capture(a):
     firmware = a.firmware.resolve()
     prefix = str(a.tool_prefix)
     expected = identity(firmware, a.source, False, Path(prefix + "addr2line"))
-    pcs = counters(firmware / "firmware.elf", prefix)
     for case in a.cases:
+        pcs = counters(firmware / "firmware.elf", prefix, case)
         out = (a.out / case).resolve()
         out.mkdir(parents=True)
-        staged = stage(case, out, a.hide_battery)
+        staged = stage(case, out, a.hide_battery, getattr(a, "orientation", 0))
         cmd = [a.cli, "run", firmware, "--machine", "x3", "--qemu", a.qemu, "--sleep", "off", "--timeout", "900",
                "--rtc", "2026-01-01T09:00:00"]
         for path, dest in staged:
@@ -184,7 +320,26 @@ def compare(a):
         right, _, actual = wire(candidate / "wire.txt")
         assert (left, refreshes) == (right, actual), f"{case}: controller stream differs"
         turns = read_turns(candidate)
-        expected = list(SYNTHETIC[case]) if case in SYNTHETIC else [PUBLIC[case][2]]
+        if case in VIEWER:
+            expected = [VIEWER[case]]
+        elif case == "xtc-chapters":
+            expected = [14, 14]
+        elif case in XTC:
+            expected = [35, 14] if XTC[case][0] == 1 else [63, 42]
+        elif case in DICTIONARY:
+            expected = list(DICTIONARY[case])
+        elif case in TEXT:
+            expected = list(TEXT[case])
+        elif case in SYNTHETIC:
+            expected = list(SYNTHETIC[case])
+        else:
+            expected = [PUBLIC[case][2]]
+        log = (candidate / "emu/log.txt").read_text()
+        if case == "dictionary-words" and json.loads((base / "settings.json").read_text())["orientation"] & 1:
+            # The stock landscape delta leaves ink outside the absolute selection.
+            assert log.count("[DIC] Band refusal: word selection history") == 1
+            expected = [14, 0, 0, 0]
+        admissions = sum(bool(n) for n in expected)
         if a.stage == "warm":
             assert case == "inline"
             expected[0] = 0
@@ -193,16 +348,31 @@ def compare(a):
         elif a.stage == "full":
             assert case in ("jpeg", "cover", "long-cover", "long-cover-no-battery", "no-cache")
         elif a.stage == "refused":
-            expected = [t["callbacks"] for t in read_turns(base)]
-        log = (candidate / "emu/log.txt").read_text()
+            expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) else [t["callbacks"] for t in read_turns(base)]
+        if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
+            if case == "viewer-exit":
+                assert log.count("[BMP] Band refusal: source-install (exit)") == 1
+            elif case.startswith("viewer-invalid-"):
+                assert log.count("[BMP] Band refusal: source-install (image error)") == 1
+            elif case == "viewer-scaled-bmp":
+                assert "[BMP] Band refusal: source-install" not in log
+            elif case == "xtc-chapters":
+                assert "XtcReaderChapterSelection bands=" not in log
+            elif case in DICTIONARY:
+                role = "result" if case.startswith("dictionary-result") else case.split("-")[1]
+                assert log.count(f"[DIC] Band refusal: source-install ({role})") == admissions, (case, "source-install")
+            else:
+                assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []
         expired = 0
         for line in log.splitlines():
             if "Band refusal: status-sample" in line:
                 expired += 1
-            if "[ERS] Page render" in line:
+            if "[ERS] Page render" in line or (case in XTC and "[XTR] Rendered page" in line):
                 samples.append(expired)
                 expired = 0
+        if case == "xtc-chapters" or case in VIEWER or case in DICTIONARY:
+            samples = [0] * len(turns)
         assert len(samples) == len(turns) and expired == 0, (case, samples, turns)
         assert not any(samples), (case, "status-sample refusal by turn", samples)
         assert [t["callbacks"] for t in turns] == expected, (case, turns, expected)
@@ -220,12 +390,13 @@ if __name__ == "__main__":
     for key in ("firmware", "out", "cli", "qemu", "wire-plugin", "count-plugin", "tool-prefix"):
         cap.add_argument("--" + key, type=Path, required=True)
     cap.add_argument("--source", required=True)
+    cap.add_argument("--orientation", type=int, choices=range(4), default=0)
     comp = sub.add_parser("compare")
     comp.add_argument("--stage", choices=("warm", "cold", "full", "mixed", "refused"), default="mixed")
     for key in ("base", "candidate"):
         comp.add_argument("--" + key, type=Path, required=True)
     for cmd in (cap, comp):
         cmd.add_argument("--hide-battery", action="store_true", help="require full admission with the gauge hidden")
-        cmd.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+        cmd.add_argument("--cases", nargs="+", choices=(*CASES, *TEXT, *XTC, *VIEWER, *DICTIONARY), default=CASES)
     args = parser.parse_args()
     (capture if args.action == "capture" else compare)(args)

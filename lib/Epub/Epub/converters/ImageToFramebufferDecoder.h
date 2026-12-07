@@ -12,6 +12,12 @@ struct ImageDimensions {
   int16_t height;
 };
 
+// Receives the ordinary packed image stream during a synchronous viewer decode.
+struct ResidentPixelOutput {
+  void* context;
+  bool (*io)(void*, uint32_t, const uint8_t*, size_t);
+};
+
 struct RenderConfig {
   int x, y;
   int maxWidth, maxHeight;
@@ -21,6 +27,15 @@ struct RenderConfig {
   float sourceCropY = 0.0f;         // Fraction cropped equally from the top and bottom edges
   bool preserveAlpha = false;       // Skip transparent pixels instead of compositing them against white
   std::string cachePath;            // If non-empty, decoder will write pixel cache to this path
+#if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3
+  const ResidentPixelOutput* resident = nullptr;
+#endif
+  bool hasPixelOutput() const {
+#if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (resident) return true;
+#endif
+    return !cachePath.empty();
+  }
 };
 
 class ImageToFramebufferDecoder {

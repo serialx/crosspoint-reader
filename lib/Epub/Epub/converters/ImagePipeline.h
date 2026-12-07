@@ -70,11 +70,21 @@ class ImagePipeline {
     logImageDiagnostic(event, a, b, c, d, self.config.cachePath.c_str(), self.path);
   }
   static void target(void* context, XpImageTarget* out) {
-    *out = imageWriteTarget(static_cast<ImagePipeline*>(context)->renderer);
+    auto& self = *static_cast<ImagePipeline*>(context);
+    *out = imageWriteTarget(self.renderer);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (self.config.resident) {
+      out->rows = 0;
+      out->len = 0;
+    }
+#endif
   }
   enum class Operation : uint32_t { Open, Write, Close, Abort };
   static bool io(void* context, uint32_t operation, const uint8_t* bytes, size_t len) {
     auto& self = *static_cast<ImagePipeline*>(context);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (self.config.resident) return self.config.resident->io(self.config.resident->context, operation, bytes, len);
+#endif
     switch (static_cast<Operation>(operation)) {
       case Operation::Open:
         return Storage.openFileForWrite("IMG", self.config.cachePath, self.file);

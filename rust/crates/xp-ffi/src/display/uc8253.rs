@@ -113,6 +113,8 @@ pub(super) unsafe fn execute_source(
             | OP_DISPLAY_FINISH
             | OP_GRAY_BASE
             | OP_GRAY_BEGIN
+            | OP_GRAY_LSB
+            | OP_GRAY_MSB
             | OP_GRAY_CLEANUP
     ) {
         return Err(UNSUPPORTED);

@@ -50,6 +50,8 @@ class ClipSelectionActivity final : public RustActivityAdapter {
   bool extractWords();
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
+  struct WordScenes;
+  bool paintLookupBands(const XpUiScene& scene);
   bool isLookup() const { return mode != Mode::Clip; }
   void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip);
   void loopButtons();

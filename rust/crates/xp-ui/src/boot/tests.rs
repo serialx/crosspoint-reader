@@ -449,9 +449,9 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
     for orientation in 0..4 {
         for depth in [1, 2] {
             for pass in 0..if depth == 2 { 3 } else { 1 } {
-                let width = 40;
-                let height = 32;
-                let stride = 5;
+                let width = 312;
+                let height = 264;
+                let stride = width / 8;
                 let (w, h) = if orientation & 1 == 0 {
                     (height, width)
                 } else {
@@ -465,6 +465,7 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
                 let data: Vec<u8> = (0..bytes).map(|n| (n * 73 + 41) as u8).collect();
                 let mut full = std::vec![if pass==0 {255} else {0};(stride*height) as usize];
                 let mut strips = full.clone();
+                let chunks: Vec<_> = data.chunks(8192).collect();
                 let mut target = GlyphTarget {
                     buffer: full.as_mut_ptr(),
                     buffer_len: full.len() as u32,
@@ -502,14 +503,13 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
                     target.origin_y = y;
                     target.rows = rows;
                     target.strip = 1;
-                    assert!(xtc_pixels(
+                    assert!(xtc_band(
                         &target,
                         band,
-                        &data,
+                        |i| chunks[i / 8192][i % 8192],
                         [w as u16, h as u16],
                         depth,
                         pass,
-                        &mut |_, _, _| {}
                     ));
                 }
                 assert_eq!(

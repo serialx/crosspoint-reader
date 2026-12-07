@@ -178,12 +178,58 @@ def data_for(a, b):
     return proof
 
 
+def inlined_definition_drop(caller, target):
+    stable = (
+        "<xp_ffi::app::stable_owner::StableOwner<xp_ffi::app::epub::children::definition_owned::"
+        "DefinitionSession> as core::ops::drop::Drop>::drop"
+    )
+    assert (stable, target) in edges and "XpDefinitionPayloadStorage*)#1" in target
+    expected = {
+        "<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_input",
+        "core::ptr::drop_glue::<xp_ffi::app::Owner>",
+        "xp_app_definition_open_native",
+        "<xp_ffi::app::epub::children::owned::Clippings>::open_clipping_detail",
+    }
+    # DefinitionOwner::drop tests the ready flag, calls DefinitionPhysical.payload_drop, then clears the flag.
+    sites = {}
+    for block in dis.split("\n\n"):
+        if "1100(" not in block:
+            continue
+        lines = block.splitlines()
+        for i, line in enumerate(lines):
+            flag = re.search(r"\blbu\s+(\w+),1100\((\w+)\)$", line)
+            if not flag or i + 6 >= len(lines):
+                continue
+            reg, owner = flag.groups()
+            physical = re.search(rf"\blw\s+(\w+),1096\({owner}\)$", lines[i + 2])
+            if not physical or not re.search(rf"\bbeqz\s+{reg},", lines[i + 1]):
+                continue
+            callback = re.search(rf"\blw\s+(\w+),12\({physical[1]}\)$", lines[i + 3])
+            if not callback or not re.search(rf"\bjalr\s+{callback[1]}$", lines[i + 5]):
+                continue
+            assert re.search(rf"\bsb\s+zero,1100\({owner}\)$", lines[i + 6])
+            name = re.search(r"^[0-9a-f]+ <(.+)>:$", lines[0])[1]
+            assert name not in sites
+            sites[name] = {"instructions": lines[i:i + 7], "frame": funcs[name]["frame"]}
+    assert set(sites) == expected, sites.keys()
+    return {
+        "kind": "inlined callback",
+        "caller": caller,
+        "target_set": [{"name": target, "address": funcs[target]["address"], "frame": funcs[target]["frame"]}],
+        "inlined": sites,
+        "failed_construction_frame": funcs[stable]["frame"],
+    }
+
+
 bindings = json.loads((Path(__file__).parent / "data/sync-bindings.json").read_text())
 proof = []
 for binding in bindings:
     caller, target = binding["caller"], binding["callee"]
     if caller == "<xp_ffi::app::epub::book_owner::Protection>::stream" and (caller, target) not in edges:
         caller = "xp_ffi::app::epub::book_owner::protection::stream"
-    proof.append(data_for(caller, target))
+    if caller.endswith("::definition_owned::DefinitionOwner>") and (caller, target) not in edges:
+        proof.append(inlined_definition_drop(caller, target))
+    else:
+        proof.append(data_for(caller, target))
 (out / "sync-binding-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 print(len(proof), "sync bindings verified")

@@ -310,4 +310,28 @@ fn resident_cleanup_preserves_both_complete_data_frames_and_closes_partial_write
         }
         assert_eq!(bus.4.unwrap(), expected);
     }
+    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
+    let mut bus = QuietBus::default();
+    let mut rows = Rows {
+        band: [0; 7920],
+        fail_at: None,
+    };
+    for (operation, command) in [(OP_GRAY_LSB, 0x10), (OP_GRAY_MSB, 0x13)] {
+        bus.4 = Some(std::vec::Vec::new());
+        panel
+            .execute_source(
+                &mut bus,
+                Request {
+                    operation,
+                    flags: FLAG_RESIDENT_SOURCE,
+                    ..Request::default()
+                },
+                Some(&mut rows),
+            )
+            .unwrap();
+        let mut expected = std::vec![Wire::Command(command), Wire::Begin];
+        expected.extend((0..528).rev().map(Wire::Row));
+        expected.extend([Wire::End, Wire::Command(0x11)]);
+        assert_eq!(bus.4.take().unwrap(), expected);
+    }
 }

@@ -44,6 +44,7 @@ class RustXtcParser {
   std::span<const XpXtcChapterRow> getChapters();
   bool getPageInfo(uint32_t index, PageInfo& info);
   size_t loadPage(uint32_t index, uint8_t* bytes, size_t capacity);
+  XpResidentXtc* loadResidentPage(uint32_t index) { return xp_xtc_resident_load(&owner, index); }
   XtcError loadPageStreaming(uint32_t index, std::function<void(const uint8_t*, size_t, size_t)> callback,
                              size_t chunkSize = 1024);
   static bool isValidXtcFile(const char* path);

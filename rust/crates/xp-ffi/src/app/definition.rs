@@ -63,6 +63,14 @@ impl App {
     }
     #[inline(never)]
     pub(super) fn definition_render(&self, target: NonNull<DefinitionSession>) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if unsafe { target.as_ref().render_bands(self.resources, self.epub) } {
+            return true;
+        }
         unsafe { target.as_ref().render(self.resources, self.epub) }.is_ok()
     }
     #[inline(never)]

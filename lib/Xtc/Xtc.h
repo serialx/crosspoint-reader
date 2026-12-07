@@ -57,6 +57,7 @@ class Xtc {
 
   // Metadata
   std::string getTitle() const;
+  std::string_view residentTitle() const;
   std::string getAuthor() const;
   bool hasChapters() const;
   std::span<const XpXtcChapterRow> getChapters();
@@ -83,6 +84,9 @@ class Xtc {
    * @return Number of bytes read
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) const;
+  XpResidentXtc* loadResidentPage(uint32_t pageIndex) const {
+    return loaded && parser ? parser->loadResidentPage(pageIndex) : nullptr;
+  }
 
   /**
    * Load page with streaming callback

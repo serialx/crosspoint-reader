@@ -18,8 +18,16 @@ def required_count(value):
     return screen, int(count) if separator else 1
 
 
-def check(stock, candidate, required, refused):
-    counts = admissions((candidate / "emu/log.txt").read_text())
+def check(stock, candidate, required, refused, first_try=()):
+    log = (candidate / "emu/log.txt").read_text()
+    counts = admissions(log)
+    if first_try:
+        for message in ("expired visible header", "SD font pixels unavailable"):
+            if message in log:
+                raise ValueError(f"Unexpected pre-upload refusal: {message}")
+        for screen, eligible in first_try:
+            if counts[screen] != eligible:
+                raise ValueError(f"{screen} admitted {counts[screen]} of {eligible} eligible frames")
     if refused and "FBF11 denied install" not in (candidate / "fault.log").read_text():
         raise ValueError("Missing pre-upload source-install refusal")
     for screen, minimum in required:
@@ -46,10 +54,12 @@ def main():
     parser.add_argument("--require", action="append", default=[], type=required_count,
                         metavar="SCREEN[=MINIMUM]", help="minimum number of complete band admissions")
     parser.add_argument("--refused", action="append", default=[], metavar="SCREEN")
+    parser.add_argument("--first-try", action="append", default=[], type=required_count, metavar="SCREEN=ELIGIBLE",
+                        help="require an exact admission count and zero expired-header or cold-font refusals")
     args = parser.parse_args()
-    if not (args.require or args.refused):
+    if not (args.require or args.refused or args.first_try):
         parser.error("name a required or refused screen")
-    print(dict(check(args.stock, args.candidate, args.require, args.refused)))
+    print(dict(check(args.stock, args.candidate, args.require, args.refused, args.first_try)))
 
 
 if __name__ == "__main__":

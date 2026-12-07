@@ -791,7 +791,7 @@ bool FileBrowserActivity::freezeResource(void* ctx, ListBandPresentation& frame,
     const char* title = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
                         : h == XP_UI_FILE_HEADER_ROOT ? tr(STR_SD_CARD)
                                                       : self.basepath.c_str() + (self.basepath.rfind('/') + 1);
-    return frame.header(c, title, true);
+    return frame.screenHeader(c, clip, title, nullptr, true);
   }
   if (h == XP_UI_FILE_FOOTER) return frame.footer(c, clip, self.footerLabels());
   if (c.kind == XP_UI_BITMAP) {

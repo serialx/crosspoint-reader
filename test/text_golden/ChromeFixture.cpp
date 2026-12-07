@@ -9,6 +9,7 @@
 #include <xp_ui_boot.h>
 #include <xp_ui_network.h>
 
+#include <bitset>
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
@@ -155,7 +156,6 @@ void setOwnerTestRenderer(GfxRenderer& renderer) { presentation_fixture::fixture
 
 HalDisplay display;
 static bool freezingReleaseResources;
-bool ListBandPresentation::readCharging() { return gpio.isUsbConnected(); }
 #define GUI presentation_fixture::theme
 #include "screen_header.inc"
 #undef GUI

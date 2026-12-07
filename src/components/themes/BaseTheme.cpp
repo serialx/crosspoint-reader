@@ -516,19 +516,6 @@ freeink::ui::Rect BaseTheme::prepareHeader(const GfxRenderer& renderer, Rect rec
                          sample);
 }
 
-// Token construction and header layout each use large SDK values on the render stack.
-static __attribute__((noinline)) void paintHeader(const GfxRenderer& renderer, Rect rect, const char* title,
-                                                  const char* subtitle, bool backButton,
-                                                  const freeink::ui::ThemeTokens& tokens,
-                                                  freeink::ui::GfxRendererFrame<1>& ui) {
-  namespace fui = freeink::ui;
-  ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
-  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
-  fui::HeaderProps props;
-  const auto band = configureHeader(renderer, rect, title, subtitle, backButton, tokens, props);
-  fui::header(ui.frame, band, props);
-}
-
 void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                            const bool backButton) const {
   // Every activity header renders through the FreeInkUI header + battery
@@ -538,7 +525,11 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   const auto spec = uiScaleSpec();
   fui::GfxRendererFrame<1> ui(renderer, spec.smallFontId, spec.bodyFontId, spec.titleFontId);
   const auto& tokens = refreshSharedUiThemeTokens(ui.target);
-  paintHeader(renderer, rect, title, subtitle, backButton, tokens, ui);
+  ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
+  ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
+  fui::HeaderProps props;
+  const auto band = configureHeader(renderer, rect, title, subtitle, backButton, tokens, props);
+  fui::header(ui.frame, band, props);
 }
 
 void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {

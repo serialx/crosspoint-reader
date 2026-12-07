@@ -5,6 +5,8 @@
 #include <I18n.h>
 
 #include <atomic>
+#include <new>
+#include <type_traits>
 
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
@@ -48,7 +50,9 @@ inline const freeink::ui::ThemeTokens& refreshSharedUiThemeTokens(const freeink:
   auto& cell = sharedUiThemeCell();
   const auto* current = cell.load(std::memory_order_relaxed);
   freeink::ui::ThemeTokens* next = (current == &pool[0]) ? &pool[1] : &pool[0];
-  *next = uiThemeTokens(target);
+  // Build directly in the inactive slot so the renderer needs no temporary token set.
+  static_assert(std::is_trivially_destructible_v<freeink::ui::ThemeTokens>);
+  ::new (next) freeink::ui::ThemeTokens(uiThemeTokens(target));
   cell.store(next, std::memory_order_release);
   return *next;
 }

@@ -6,6 +6,9 @@ static void* clippingReader;
 #include <atomic>
 static std::atomic<unsigned> clippingRenderDepth{0};
 #include <ArduinoJson.h>
+#if FREEINK_DEVICE_X3
+#include <BoardConfig.h>
+#endif
 #include <ClippingStore.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
@@ -60,6 +63,7 @@ bool runSync() {
     result = clippingSync::run(book, "hash");
     syncInProgress = false;
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+    assert(!fake::syncBufferAllocated);
     assert(syncLockTakes == takes + 1 && syncLockGives == gives);
     assert(clippingRenderDepth == 1 && syncLoanActive);
 #endif
@@ -254,6 +258,29 @@ int main() {
     assert(clippingRenderDepth == 1);
   }
   assert(fake::requests == 0);
+#endif
+#if FREEINK_DEVICE_X3
+  BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8253;
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    reset();
+    add("pending edit");
+    fake::syncHeap = scenario == 2 ? 68000 : 100000;
+    if (scenario == 1) fake::failAlloc = 0;
+    assert(runSync());
+    assert(fake::uploads.size() == 1);
+    released();
+  }
+  reset();
+  add("retry this edit");
+  fake::failAlloc = 0;
+  {
+    RenderLock outer;
+    SyncFrameBufferLoan shortLoan(framebuffer.data(), 1);
+    assert(!clippingSync::run(book, "hash"));
+  }
+  assert(fake::requests == 0);
+  assert(runSync());
+  assert(fake::uploads.size() == 1 && fake::uploads[0].find("retry this edit") != std::string::npos);
 #endif
   xp_epub_test_read_folder_destroy(clippingReader);
   assert(storage.files.empty() && !clippingRenderDepth && !retirement_fixture::modelDepth);

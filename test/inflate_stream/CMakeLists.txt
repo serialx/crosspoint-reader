@@ -4,7 +4,9 @@ add_executable(InflateStreamTest
   ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
   ${REPO_ROOT}/lib/hal/HalMemory.cpp
 )
+target_compile_definitions(InflateStreamTest PRIVATE FREEINK_DEVICE_X3=1)
 target_include_directories(InflateStreamTest PRIVATE
+  ${REPO_ROOT}/test/build_scratch/stubs
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/hal

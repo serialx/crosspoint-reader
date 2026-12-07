@@ -29,8 +29,9 @@ class SecureHttpClient {
     if (fake::onRequest) fake::onRequest();
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
     // The transfer must hold the exclusive scratch claim until its response is parsed.
-    assert(buildscratch::claim(32768) == nullptr);
-    assert(!fake::syncBufferAllocated);
+    auto* loan = buildscratch::claim(32768);
+    assert(bool(loan) == fake::syncBufferAllocated);
+    buildscratch::release(loan);
 #endif
     if (fake::requests++ == fake::failHttpAt) return 500;
     const bool upload = std::string(method) == "PUT";

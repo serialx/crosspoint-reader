@@ -1,3 +1,4 @@
+#include <BoardConfig.h>
 #include <BuildScratch.h>
 #include <gtest/gtest.h>
 
@@ -57,6 +58,7 @@ class InflateStreamTest : public ::testing::Test {
   alignas(8) inline static std::array<uint8_t, 48000> framebuffer{};
 
   void SetUp() override {
+    BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::Other;
     allocationAttempts = 0;
     liveAllocations = 0;
     failOnAttempt = 0;
@@ -93,6 +95,32 @@ TEST_F(InflateStreamTest, BorrowedFramebufferDecodesAcrossWindowWrapsWithoutHeap
   EXPECT_EQ(allocationAttempts, 0u);
   EXPECT_EQ(buildscratch::claim(framebuffer.size()), framebuffer.data());
   buildscratch::release(framebuffer.data());
+}
+
+TEST_F(InflateStreamTest, Uc8253ReleasesOwnedStateAndWindowOrUsesTheLoan) {
+  BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8253;
+  buildscratch::lend(framebuffer.data(), framebuffer.size());
+  for (size_t failure : {0, 1, 2}) {
+    allocationAttempts = 0;
+    failOnAttempt = failure;
+    framebuffer.fill(0xa5);
+    {
+      InflateStream stream;
+      ASSERT_TRUE(stream.init(true));
+      EXPECT_EQ(liveAllocations, failure ? 0u : 2u);
+      verifyOutput(stream);
+    }
+    EXPECT_EQ(liveAllocations, 0u);
+    EXPECT_EQ(std::all_of(framebuffer.begin(), framebuffer.end(), [](auto b) { return b == 0xa5; }), failure == 0);
+  }
+  ASSERT_EQ(buildscratch::claim(1), framebuffer.data());
+  failOnAttempt = allocationAttempts + 2;
+  InflateStream stream;
+  EXPECT_FALSE(stream.init(true));
+  EXPECT_EQ(liveAllocations, 0u);
+  buildscratch::release(framebuffer.data());
+  ASSERT_TRUE(stream.init(true));
+  verifyOutput(stream);
 }
 
 TEST_F(InflateStreamTest, StateAllocationFailureCanRetry) {

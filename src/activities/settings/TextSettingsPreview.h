@@ -19,8 +19,8 @@ struct Preview {
   int lineHeight = 0;
   const Page* page = nullptr;
   Preview(const GfxRenderer&, int padding, int labelGap, Rect bounds);
-  void layOut(GfxRenderer&, PreviewLayout&);
-  void drawCaption(GfxRenderer&, const char* caption) const;
+  void layOut(const GfxRenderer&, PreviewLayout&);
+  void drawCaption(const GfxRenderer&, const char* caption) const;
   bool drawPage(GfxRenderer&) const;
 };
 void renderPreview(GfxRenderer&, PreviewLayout&, int previewPadding, int labelGap, Rect bounds, const char* caption);

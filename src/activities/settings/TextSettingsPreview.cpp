@@ -65,10 +65,10 @@ Preview::Preview(const GfxRenderer& renderer, int padding, int labelGap, Rect bo
   key.width = geometry.text.w;
   key.height = geometry.text.h;
 }
-void Preview::drawCaption(GfxRenderer& renderer, const char* caption) const {
+void Preview::drawCaption(const GfxRenderer& renderer, const char* caption) const {
   if (geometry.caption_visible) renderer.drawText(UI_10_FONT_ID, geometry.caption.x, geometry.caption.y, caption);
 }
-void Preview::layOut(GfxRenderer& renderer, PreviewLayout& layout) {
+void Preview::layOut(const GfxRenderer& renderer, PreviewLayout& layout) {
   if (!geometry.text_visible) return;
   if (!xp_ui_text_preview_same(&key, &layout.key) || !layout.page) {
     if (auto* cache = renderer.getFontCacheManager())

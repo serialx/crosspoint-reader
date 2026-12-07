@@ -21,7 +21,7 @@ class PreparedHeader {
   PreparedHeader(const PreparedHeader&) = delete;
   PreparedHeader& operator=(const PreparedHeader&) = delete;
   void setCharging(bool charging) { props.status.battery.charging = charging; }
-  void setTrailingIcon(freeink::ui::BitmapRef icon) {
+  void setTrailingIcon(const freeink::ui::BitmapRef& icon) {
     props.trailingIcon = icon;
     props.trailingAction = 1;
     props.trailingStyles = freeink::ui::plainStyles(freeink::ui::Paint::solid(freeink::ui::Color::Black));

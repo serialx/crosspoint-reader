@@ -260,6 +260,9 @@ unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
     let (mut face, style) = FaceOwner::from_context(context);
     #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
     if face.screen_replay() {
+        if let Some(glyph) = face.resident_overflow(style, cp) {
+            return glyph;
+        }
         face.note_screen_miss(style, cp);
         return ptr::null();
     }
@@ -479,10 +482,7 @@ pub unsafe extern "C" fn xp_sd_font_prewarm(
     #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
     {
         let cache = &*(*owner).cache.get();
-        if cache.screen_resident() {
-            return 0;
-        }
-        if cache.collecting_screen() {
+        if cache.collecting_screen() || cache.checking_pixels() {
             for index in 0..count {
                 let text = getter(context, index);
                 if !text.is_null() {
@@ -494,6 +494,9 @@ pub unsafe extern "C" fn xp_sd_font_prewarm(
                     }
                 }
             }
+        }
+        if cache.screen_resident() {
+            return 0;
         }
     }
     let Some(face) = control(owner).face(id) else {

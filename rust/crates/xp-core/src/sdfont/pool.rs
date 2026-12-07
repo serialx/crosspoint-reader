@@ -279,7 +279,7 @@ unsafe fn relocate<T>(p: &mut *mut T, capacity: u32, count: u32, io: &Services) 
     *p = replacement;
 }
 impl Resident {
-    unsafe fn index(&self, cp: u32) -> Option<u32> {
+    pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
         let mut lo = 0usize;
         let mut hi = self.header.interval_count as usize;
         while lo < hi {

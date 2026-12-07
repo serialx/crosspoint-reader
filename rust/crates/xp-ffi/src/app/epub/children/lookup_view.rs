@@ -114,6 +114,7 @@ impl LookupData {
         leaves: &XpEpubLeaves,
         screen: Rect,
     ) -> Result<(), Error> {
+        self.forget_source();
         let state = self.model.with(|model| model.state);
         let messages = [
             STR_DICT_LOOKING_UP,

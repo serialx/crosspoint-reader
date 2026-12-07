@@ -38,6 +38,7 @@ class ViewerImagePresentation {
   void setPackedPixel(int x, int y, uint8_t level);
   bool captureHints(BmpViewerActivity& activity, uint8_t flags, bool monoOnly = false);
   static bool paintLogical(void* raw, const XpGlyphTarget& band) { return paint(raw, band, 0); }
+  uint32_t imageGeneration() const;
   bool show();
   bool showSleep(bool invert);
   ResidentPixelOutput output;

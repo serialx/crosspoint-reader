@@ -118,11 +118,12 @@ unsafe impl Host for TestHost {
     fn with_resources<R>(&self, f: impl FnOnce(&mut dyn Resources) -> R) -> R {
         f(&mut Metrics(self.0.build_ok.get()))
     }
-    fn paint(&self, scene: &Scene<'_>) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(&self, scene: &'a Scene<'_>) -> Option<Self::Painted<'a>> {
         self.0.event(Event::Paint);
         *self.0.commands.borrow_mut() = scene.commands.to_vec();
         self.0.reenter(self.0.during_paint.take());
-        self.0.paint_ok.get()
+        self.0.paint_ok.get().then_some(())
     }
     fn refresh(&self, _: Refresh) {
         self.0.event(Event::Refresh);

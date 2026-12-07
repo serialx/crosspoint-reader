@@ -1,6 +1,8 @@
 #include "ViewerImagePresentation.h"
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <PreparedScreenText.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -87,6 +89,17 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity) {
   if (!scratch) return false;
   const auto clip = renderer.getClipRect();
   for (unsigned pass = 0; pass < (gray ? 3u : 1u); ++pass) {
+    PreparedScreenText labels(renderer);
+    labels.beginPreparation();
+    memset(scratch.get(), 255, 80 * 99);
+    {
+      GfxRenderer::PreparedPlane target(renderer, scratch.get(), 0, 80, static_cast<GfxRenderer::RenderMode>(pass),
+                                        pass != 0);
+      renderer.setClipRect(0, 0, renderer.getScreenWidth(), renderer.getScreenHeight());
+      activity.drawBootHints();
+      renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
+    }
+    if (!labels.finishPass()) return false;
     for (unsigned light = 0; light < 2; ++light) {
       auto& mask = hints[pass][light];
       mask = makeUniqueNoThrow<uint8_t[]>(528 * EDGE);
@@ -94,6 +107,7 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity) {
       const uint8_t bg = light ? 255 : 0;
       for (int first = 0; first < 528; first += 80) {
         const int count = std::min(80, 528 - first);
+        if (!labels.beginBand()) return false;
         memset(scratch.get(), bg, count * 99);
         {
           GfxRenderer::PreparedPlane target(renderer, scratch.get(), first, count,
@@ -102,6 +116,7 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity) {
           activity.drawBootHints();
           renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
         }
+        if (!labels.finishPass()) return false;
         for (int r = 0; r < count; ++r) {
           const uint8_t* src = scratch.get() + 99 * r;
           if (!std::all_of(src, src + 99 - EDGE, [bg](uint8_t v) { return v == bg; })) return false;

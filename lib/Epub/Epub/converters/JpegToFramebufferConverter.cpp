@@ -216,6 +216,18 @@ struct JpegRenderContext : JpegDimensionsContext {
   static uint32_t operation(void* raw, uint32_t operation, uint32_t argument) {
     auto& c = *static_cast<JpegRenderContext*>(raw);
     switch (static_cast<XpBookJpegOperation>(operation)) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      case XP_BOOK_JPEG_OPEN: {
+        if (!c.config.resident) return JpegDimensionsContext::operation(&c, operation, argument);
+        auto file = makeUniqueNoThrow<HalFile>();
+        if (!file || !Storage.openFileForRead("JPG", c.path, *file)) return 0;
+        const auto size = file->size();
+        c.result =
+            c.jpeg->open(file.release(), size, jpegClose, jpegRead, jpegSeek, argument ? jpegDrawCallback : nullptr);
+        c.opened = true;
+        return c.result == 1;
+      }
+#endif
       case XP_BOOK_JPEG_DRAWING:
         c.drawing.emplace(c.renderer, c.config);
         break;

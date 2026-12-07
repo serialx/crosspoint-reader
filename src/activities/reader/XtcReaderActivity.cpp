@@ -3,6 +3,9 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <esp_heap_caps.h>
+#endif
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
 #include <HalClock.h>
 #include <HalGPIO.h>
@@ -303,19 +306,17 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const Stat
 #endif
 
 void XtcReaderActivity::renderPage() {
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 && renderResidentPage()) return;
-#endif
   const uint16_t pageWidth = xtc->getPageWidth();
   const uint16_t pageHeight = xtc->getPageHeight();
   const uint8_t bitDepth = xtc->getBitDepth();
-
-  size_t pageBufferSize;
-  if (bitDepth == 2) {
-    pageBufferSize = static_cast<size_t>(pageWidth) * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2;
-  } else {
-    pageBufferSize = ((pageWidth + 7) / 8) * pageHeight;
-  }
+  const size_t pageBufferSize = bitDepth == 2 ? pageWidth * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2
+                                              : ((static_cast<size_t>(pageWidth) + 7) / 8) * pageHeight;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // A fragmented heap must still produce the stock memory-error page and progress file.
+  if (display.getController() == HalDisplay::Controller::UC8253 &&
+      heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT) >= pageBufferSize && renderResidentPage())
+    return;
+#endif
 
   uint8_t* pageBuffer = static_cast<uint8_t*>(malloc(pageBufferSize));
   if (!pageBuffer) {

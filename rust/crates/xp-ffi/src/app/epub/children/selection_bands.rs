@@ -108,6 +108,7 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         let mut frame = Frame {
             leaves,
             body: None,
+            images: Vec::new(),
             header: None,
             body_clip: Some(clip),
             popup: Default::default(),
@@ -132,17 +133,8 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         };
         let fonts = resources.font_owner.get().cast();
         let lease = FontReadLease::acquire(fonts)?;
-        let mut plan = GrayPlan::new(resources)?;
-        plan.freeze_bitmaps();
         let bytes = slice::from_raw_parts(page.bytes, page.len);
-        gray::prepare(&mut plan, bytes, page.font, page.x, page.y);
-        if plan.retry_packed() {
-            gray::prepare(&mut plan, bytes, page.font, page.x, page.y);
-        }
-        if !plan.current(fonts) {
-            return None;
-        }
-        frame.body = Some(plan);
+        frame.prepare_page(resources, bytes, page.font, page.x, page.y)?;
         let _pin = lease.into_presentation();
         let reproducible = match absolute {
             Some(mask) => absolute_result(&mut frame, &scratch, &mask, resources)?,

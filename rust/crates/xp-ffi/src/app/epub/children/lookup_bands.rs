@@ -13,7 +13,10 @@ use crate::{
     },
     display_source::DisplaySource,
     font_runtime::FontReadLease,
-    page_render::gray::{self, GrayPlan},
+    page_render::{
+        gray::{self, GrayPlan},
+        images::resident::{Placement, ResidentImage},
+    },
 };
 use alloc::vec::Vec;
 use core::{ffi::c_void, ptr, slice};
@@ -38,6 +41,7 @@ struct MaskByte {
 struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
     body: Option<GrayPlan>,
+    images: Vec<ResidentImage>,
     header: Option<&'a mut definition_bands::Header>,
     popup: [Vec<MaskByte>; 7],
     body_clip: Option<[usize; 4]>,
@@ -65,6 +69,39 @@ fn with_band<T>(
 }
 
 impl Frame<'_> {
+    // A dictionary page uses ordinary BW image paint with dithering disabled.
+    unsafe fn prepare_page(
+        &mut self,
+        resources: &'static abi::Resources,
+        bytes: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+    ) -> Option<()> {
+        let mut plan = GrayPlan::new(resources)?;
+        if xp_core::page::Page::open(bytes)
+            .ok()?
+            .image_bounds()
+            .ok()?
+            .is_some()
+        {
+            let placements = Placement::read_page(bytes, x, y).ok()?;
+            self.images = ResidentImage::load_page(&placements, HEIGHT * STRIDE * 2).ok()?;
+            plan.freeze_image_page();
+        } else {
+            plan.freeze_bitmaps();
+        }
+        gray::prepare(&mut plan, bytes, font, x, y);
+        if plan.retry_packed() {
+            gray::prepare(&mut plan, bytes, font, x, y);
+        }
+        if !plan.current(resources.font_owner.get().cast()) {
+            return None;
+        }
+        self.body = Some(plan);
+        Some(())
+    }
+
     unsafe fn raster_body(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
         let n = rows * STRIDE;
         buf.write_bytes(255, n);
@@ -72,7 +109,17 @@ impl Frame<'_> {
             header.paint(buf, first, rows);
         }
         if let Some(body) = &mut self.body {
-            if !with_band(self.leaves, buf, first, rows, || unsafe { body.replay() }) {
+            if !with_band(self.leaves, buf, first, rows, || {
+                if self.images.is_empty() {
+                    return body.replay();
+                }
+                let Some(target) = gray::snapshot() else {
+                    return false;
+                };
+                body.replay_images(&target, self.images.len(), |i| {
+                    self.images[i].paint(&target, false)
+                })
+            }) {
                 return false;
             }
         }
@@ -211,6 +258,7 @@ pub(super) unsafe fn present(
     let mut frame = Frame {
         leaves,
         body: None,
+        images: Vec::new(),
         header: None,
         body_clip: None,
         popup: Default::default(),
@@ -245,9 +293,6 @@ pub(super) unsafe fn present(
     };
     if let Some(page) = &*drawing.owner.page.get() {
         let view = page.borrow();
-        if view.has_images() {
-            return refused(leaves, b"Band refusal: lookup images");
-        }
         if !leaves.font_begin(&mut scan.scan, resources.font_owner) {
             return refused(leaves, b"Band refusal: lookup prewarm");
         }
@@ -261,19 +306,8 @@ pub(super) unsafe fn present(
     };
     if let Some(page) = &*drawing.owner.page.get() {
         let view = page.borrow();
-        let Some(mut plan) = GrayPlan::new(resources) else {
-            return refused(leaves, b"Band refusal: lookup plan allocation");
-        };
-        plan.freeze_bitmaps();
         let [x, y] = drawing.owner.margins;
-        gray::prepare(&mut plan, view.arena(), drawing.owner.font, x, y);
-        if plan.retry_packed() {
-            gray::prepare(&mut plan, view.arena(), drawing.owner.font, x, y);
-        }
-        if !plan.current(owner) {
-            return refused(leaves, b"Band refusal: lookup plan");
-        }
-        frame.body = Some(plan);
+        frame.prepare_page(resources, view.arena(), drawing.owner.font, x, y)?;
     }
     let _pin = lease.into_presentation();
     transfer(

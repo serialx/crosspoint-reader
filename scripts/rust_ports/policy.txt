@@ -298,7 +298,6 @@ owned Legacy.create xp_viewer_packed_rows VIEWER-IMAGE # The synchronous viewer 
 # Definition result presentation. These direct functions do not receive callback parameters.
 import xp_native_definition_band_prepare # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_book_page_allocation DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
-owned xp_native_definition_band_prepare xp_book_page_images DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_font_glyph_miss DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_font_lookup DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_font_record_text DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.

@@ -529,7 +529,8 @@ struct ClipSelectionActivity::WordScenes {
   const bool incremental = scene.commands[0].kind != XP_UI_CLEAR;
   if (incremental && !painted.absolute_backdrop) return false;
   const auto& page = pageAt(rendered.page);
-  if (page.hasImages()) return false;
+  // A differential update retains the previously drawn image, whose on-card cache can change.
+  if (incremental && page.hasImages()) return false;
   auto scenes = makeUniqueNoThrow<WordScenes>(*this, scene);
   if (!scenes || !scenes->prepare(incremental)) return false;
   const int x = marginLeft + nextPainted.offset_x;

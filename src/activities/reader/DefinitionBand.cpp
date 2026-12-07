@@ -42,7 +42,7 @@ extern "C" DefinitionBand* xp_native_definition_band_prepare(const XpDefinitionP
   } else {
     source = slot.pages[page].get();
   }
-  if (!source || source->hasImages()) return nullptr;
+  if (!source) return nullptr;
   const auto bytes = source->sourceBytes();
   *body = {bytes.data(), bytes.size()};
 

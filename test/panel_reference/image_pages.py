@@ -1,5 +1,6 @@
 """Compare complete reader turns including upload bytes and band admission."""
 import argparse
+import io
 import json
 import re
 import shutil
@@ -56,6 +57,8 @@ XTC = {
 }
 DICTIONARY = {
     "dictionary-lookup": (14, 14),
+    "dictionary-lookup-image": (14, 14),
+    "dictionary-words-image": (14, 0, 0, 0),
     "dictionary-words": (14, 14, 14, 14),
     "dictionary-result": (14,),
     "dictionary-result-clock": (14,),
@@ -85,9 +88,23 @@ def stage(case, out, hide_battery=False):
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
     if case in DICTIONARY:
-        script = "dictionary-words" if case == "dictionary-words" else "dictionary-lookup"
+        script = "dictionary-words" if case.startswith("dictionary-words") else "dictionary-lookup"
         shutil.copyfile(HERE / "scenarios" / (script + ".txt"), out / "script.txt")
         assets = prepare(out, "reader")
+        if case in ("dictionary-lookup-image", "dictionary-words-image"):
+            book = assets[0][0]
+            image = out / "picture.png"
+            cover_png(image)
+            original = book.read_bytes()
+            with zipfile.ZipFile(io.BytesIO(original)) as src, zipfile.ZipFile(book, "w") as dest:
+                for entry in src.infolist():
+                    data = src.read(entry)
+                    if entry.filename == "book.opf":
+                        data = data.replace(b"</manifest>", b'<item id="picture" href="picture.png" media-type="image/png"/></manifest>')
+                    if entry.filename == "one.xhtml":
+                        data = data.replace(b"</h1>", b'</h1><p><img src="picture.png" alt="pattern"/></p>')
+                    dest.writestr(entry, data)
+                dest.writestr(zipfile.ZipInfo("picture.png", (2026, 1, 1, 0, 0, 0)), image.read_bytes())
         if case == "dictionary-result-styled":
             directory = assets[1][0]
             index = (directory / "Oracle.idx").read_bytes()
@@ -210,7 +227,7 @@ def counters(elf, prefix, case=None):
     if case in DICTIONARY:
         if case.startswith("dictionary-result"):
             entry = pc(r"<xp_ffi::app::App>::definition_render")
-        elif case == "dictionary-words":
+        elif case.startswith("dictionary-words"):
             entry = pc(r"ClipSelectionActivity::render\(RenderLock&&\)")
         else:
             entry = pc(r"<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render")
@@ -317,8 +334,8 @@ def compare(a):
             if case == "xtc-chapters":
                 assert "XtcReaderChapterSelection bands=" not in log
             elif case in DICTIONARY:
-                role = "result" if case.startswith("dictionary-result") else case.split("-", 1)[1]
-                assert log.count(f"[DIC] Band refusal: source-install ({role})") == len(expected), (case, "source-install")
+                role = "result" if case.startswith("dictionary-result") else case.split("-")[1]
+                assert log.count(f"[DIC] Band refusal: source-install ({role})") == sum(bool(n) for n in DICTIONARY[case]), (case, "source-install")
             else:
                 assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []

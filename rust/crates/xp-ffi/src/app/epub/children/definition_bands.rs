@@ -320,6 +320,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let mut frame = Frame {
         leaves,
         body: None,
+        images: Vec::new(),
         body_clip: None,
         header: Some(&mut header),
         popup: Default::default(),
@@ -356,16 +357,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     let fonts = resources.font_owner.get().cast();
     let lease = FontReadLease::acquire(fonts)?;
     let bytes = body.bytes()?;
-    let mut plan = GrayPlan::new(resources)?;
-    plan.freeze_bitmaps();
-    gray::prepare(&mut plan, bytes, font, x, y);
-    if plan.retry_packed() {
-        gray::prepare(&mut plan, bytes, font, x, y);
-    }
-    if !plan.current(fonts) {
-        return None;
-    }
-    frame.body = Some(plan);
+    frame.prepare_page(resources, bytes, font, x, y)?;
     let _pin = lease.into_presentation();
     transfer(
         &mut frame,

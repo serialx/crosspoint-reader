@@ -4,6 +4,8 @@
 
 namespace screenHeap {
 void measured(const char* operation);
+void beginSource(size_t denied);
+size_t endSource();
 void beginSequence();
 void printSequence();
 void beginBand();

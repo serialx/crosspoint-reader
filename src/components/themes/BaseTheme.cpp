@@ -1,9 +1,9 @@
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#include <GfxRenderer.h>
+#if XP_UI_PREPARED_TEXT
 #include <PreparedScreenText.h>
 #endif
 #include <BoardConfig.h>
 #include <FreeInkUIGfxRenderer.h>
-#include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
@@ -219,7 +219,7 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
   constexpr int textPadding = 4;  // keeps a wrapped label off the button's border
   const int maxTextWidth = boxWidth - (textPadding * 2);
 
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (PreparedScreenText::native(renderer, fontId, label, maxTextWidth, {x, boxTop, boxWidth - 1, boxHeight})) return;
 #endif
   const int textHeight = renderer.getTextHeight(fontId);
@@ -271,9 +271,17 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
     if (labels[i] != nullptr && labels[i][0] != '\0') {
       const int x = buttonPositions[i];
       // Zero gray-plane bits leave the monochrome hint from the base pass intact.
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, grayscale);
-      if (grayscale) continue;
-      renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
+#if XP_UI_PREPARED_TEXT
+      if (PreparedScreenText::replaying(renderer) && !grayscale) {
+        renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, true);
+        renderer.fillRect(x + 1, pageHeight - buttonY + 1, buttonWidth - 2, buttonHeight - 2, false);
+      } else
+#endif
+      {
+        renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, grayscale);
+        if (grayscale) continue;
+        renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
+      }
       drawHintLabel(renderer, UI_10_FONT_ID, labels[i], x, buttonWidth, pageHeight - buttonY, buttonHeight);
     }
   }
@@ -360,7 +368,8 @@ void BaseTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
 // looks like it overhangs the content columns.
 int BaseTheme::headerStatusInset() { return UITheme::getInstance().getMetrics().headerSidePadding + 4; }
 
-void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props) {
+void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props,
+                                  const HeaderSample* sample) {
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
   auto& status = props.status;
 
@@ -370,9 +379,9 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   status.battery.text.font = freeink::ui::GfxRendererTarget::FONT_LABEL;
 
   status.showBattery = true;
-  const uint16_t percentage = powerManager.getBatteryPercentage();
+  const uint16_t percentage = sample ? sample->percentage : powerManager.getBatteryPercentage();
   status.battery.percent = static_cast<uint8_t>(percentage > 100 ? 100 : percentage);
-  status.battery.charging = gpio.isUsbConnected();
+  status.battery.charging = sample ? sample->charging : gpio.isUsbConnected();
   // Static label buffers: headers draw on the single render task, and the
   // strings only need to outlive the fui::header() call that consumes them.
   static char percentText[8];
@@ -418,8 +427,10 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   // (SETTINGS.clockShowInHeader). Themes whose title layout has no room for
   // the clock's left reserve opt out via headerShowsClock.
   static char clockText[10];
-  if (metrics.headerShowsClock && SETTINGS.clockShowInHeader && halClock.isAvailable() &&
-      halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
+  if (sample) {
+    status.clockText = sample->clock[0] ? sample->clock : nullptr;
+  } else if (metrics.headerShowsClock && SETTINGS.clockShowInHeader && halClock.isAvailable() &&
+             halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
     status.clockText = clockText;
   }
 }
@@ -440,17 +451,15 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
 }
 
 // Keep the ordinary header's properties in the SDK paint frame, as on the buffered path.
-[[gnu::always_inline]] static inline freeink::ui::Rect configureHeader(const GfxRenderer& renderer, Rect rect,
-                                                                       const char* title, const char* subtitle,
-                                                                       bool backButton,
-                                                                       const freeink::ui::ThemeTokens& tokens,
-                                                                       freeink::ui::HeaderProps& props) {
+[[gnu::always_inline]] static inline freeink::ui::Rect configureHeader(
+    const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle, bool backButton,
+    const freeink::ui::ThemeTokens& tokens, freeink::ui::HeaderProps& props, const HeaderSample* sample = nullptr) {
   namespace fui = freeink::ui;
   props.title = title;
   props.rightLabel = subtitle;  // firmware headers right-align the secondary text
   // Battery + clock chrome and their title reserves live in the FreeInkUI
   // header component; this only fills the values from settings and metrics.
-  BaseTheme::applyHeaderStatus(renderer, props);
+  BaseTheme::applyHeaderStatus(renderer, props, sample);
   // Callers pass a full-width header rect; headerBand fits it to the board's bezel.
   const fui::Rect band =
       BaseTheme::headerBand(renderer,
@@ -494,8 +503,10 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
 
 freeink::ui::Rect BaseTheme::prepareHeader(const GfxRenderer& renderer, Rect rect, const char* title,
                                            const char* subtitle, bool backButton,
-                                           freeink::ui::GfxRendererTarget& target, freeink::ui::HeaderProps& props) {
-  return configureHeader(renderer, rect, title, subtitle, backButton, refreshSharedUiThemeTokens(target), props);
+                                           freeink::ui::GfxRendererTarget& target, freeink::ui::HeaderProps& props,
+                                           const HeaderSample* sample) {
+  return configureHeader(renderer, rect, title, subtitle, backButton, refreshSharedUiThemeTokens(target), props,
+                         sample);
 }
 
 void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
@@ -867,7 +878,7 @@ void PreparedStatusPreview::paint(GfxRenderer& renderer) {
 
 void BaseTheme::drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (PreparedScreenText::native(renderer, SMALL_FONT_ID, label, rect.width - metrics.contentSidePadding * 2,
                                  {0, rect.y, renderer.getScreenWidth(), 0}))
     return;

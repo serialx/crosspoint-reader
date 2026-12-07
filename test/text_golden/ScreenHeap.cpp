@@ -18,6 +18,8 @@ extern "C" size_t xp_test_text_measurements();
 
 namespace {
 bool band, preparing, failed;
+bool trackingSource;
+size_t sourceAttempts, sourceDenied;
 size_t totalBytes, requests, allowed = std::numeric_limits<size_t>::max(), rustBefore;
 
 struct Request {
@@ -62,6 +64,7 @@ void* allocate(size_t bytes, bool checked) {
     std::fprintf(stderr, "C++ allocation of %zu bytes during band paint\n", bytes);
     std::abort();
   }
+  if (trackingSource && checked && sourceAttempts++ == sourceDenied) return nullptr;
   if (preparing) {
     if (!checked) {
       std::fprintf(stderr, "Unchecked allocation of %zu bytes during preparation\n", bytes);
@@ -73,7 +76,7 @@ void* allocate(size_t bytes, bool checked) {
     }
   }
   void* p = rawMalloc(bytes ? bytes : 1);
-  if (preparing && p) {
+  if ((preparing || (trackingSource && checked)) && p) {
     if (liveCount == std::size(outstanding)) std::abort();
     outstanding[liveCount++] = p;
     totalBytes += bytes;
@@ -88,6 +91,15 @@ void measured(const char* operation) {
     std::fprintf(stderr, "%s measurement during band paint\n", operation);
     std::abort();
   }
+}
+void beginSource(size_t denied) {
+  sourceAttempts = 0;
+  sourceDenied = denied;
+  trackingSource = true;
+}
+size_t endSource() {
+  trackingSource = false;
+  return sourceAttempts;
 }
 void beginSequence() {
   sequenceSize = 0;

@@ -3,6 +3,9 @@
 #include <BoardConfig.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <PreparedGfxTarget.h>
+#endif
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
@@ -571,6 +574,12 @@ const char* LibraryListActivity::headerTitle() const {
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
   if (optionPopup.processRender(renderer, mappedInput)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderBandList(freezeResource);
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 }
 
@@ -913,6 +922,10 @@ void LibraryListActivity::rustPublished() {
 }
 
 void LibraryListActivity::paintHeader(const XpUiCommand& command) {
+  drawHeader(prepareHeader(command), textTarget, true);
+}
+
+fui::Rect LibraryListActivity::prepareHeader(const XpUiCommand& command, const HeaderSample* sample) {
   const auto& theme = *sharedUiThemeCell().load(std::memory_order_acquire);
   // Reinitialize in place so each paint starts fresh without a large stack temporary.
   std::destroy_at(&headerScratch.props);
@@ -929,7 +942,7 @@ void LibraryListActivity::paintHeader(const XpUiCommand& command) {
   }
   header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
   header.borderEdges = fui::EdgeBottom;
-  GUI.applyHeaderStatus(renderer, header);
+  GUI.applyHeaderStatus(renderer, header, sample);
   if (command.style & 1) {
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     header.leadingAction = 6;
@@ -943,19 +956,34 @@ void LibraryListActivity::paintHeader(const XpUiCommand& command) {
     header.trailingAdjacentAction = 5;
   }
   const auto& r = command.rect;
-  const auto band = BaseTheme::headerBand(renderer, {r.x, r.y, r.w, r.h}, header);
+  return BaseTheme::headerBand(renderer, {r.x, r.y, r.w, r.h}, header);
+}
+
+inline __attribute__((always_inline)) void LibraryListActivity::drawHeader(fui::Rect band, fui::DrawTarget& target,
+                                                                           bool publish) {
+  const auto& header = headerScratch.props;
   const auto device = textTarget.deviceContext();
   const fui::InputSnapshot input{};
   std::destroy_at(&headerScratch.controls);
   auto& controls = *std::construct_at(&headerScratch.controls);
-  fui::Frame<24> surface(textTarget, device, input, controls);
+  fui::Frame<24> surface(target, device, input, controls);
   paintUiHeader(surface, band, header);
+  if (!publish) return;
   frame.headerCount = std::min<size_t>(controls.count(), 3);
   for (uint8_t i = 0; i < frame.headerCount; ++i) {
     const auto& c = controls.data()[i];
     frame.headerControls[i] = {
         {c.rect.x, c.rect.y, c.rect.width, c.rect.height}, c.value, static_cast<uint8_t>(c.action), {0, 0, 0}};
   }
+}
+
+MappedInputManager::Labels LibraryListActivity::footerLabels() const {
+  const auto& n = frame.next;
+  return mappedInput.mapLabels(n.back_home ? tr(STR_HOME) : tr(STR_BACK),
+                               n.confirm == 0   ? tr(STR_TOGGLE)
+                               : n.confirm == 1 ? tr(STR_SELECT)
+                                                : tr(STR_OPEN),
+                               n.search ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
 }
 
 XpUiPaint LibraryListActivity::rustResources() {
@@ -978,13 +1006,7 @@ XpUiPaint LibraryListActivity::rustResources() {
               return;
             }
             if (h == XP_UI_LIBRARY_FOOTER) {
-              const auto& n = self.frame.next;
-              const auto labels =
-                  self.mappedInput.mapLabels(n.back_home ? tr(STR_HOME) : tr(STR_BACK),
-                                             n.confirm == 0   ? tr(STR_TOGGLE)
-                                             : n.confirm == 1 ? tr(STR_SELECT)
-                                                              : tr(STR_OPEN),
-                                             n.search ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+              const auto labels = self.footerLabels();
               GUI.drawButtonHints(self.renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
               return;
             }
@@ -1040,3 +1062,43 @@ void LibraryListActivity::cancelRejectedInput(const XpUiInput& input) {
 bool LibraryListActivity::rustSceneCurrent() const {
   return !resourcesChanged && state.active_tab == frame.snapshot.active_tab;
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presentation, const XpUiCommand& c,
+                                         XpUiRect clip) {
+  auto& self = *static_cast<LibraryListActivity*>(ctx);
+  const auto h = c.resource;
+  if (h == XP_UI_LIBRARY_HEADER) {
+    HeaderSample sample{};
+    if (!presentation.currentStatus(sample)) return false;
+    const auto fonts = uiScaleSpec();
+    PreparedGfxTarget target(self.renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
+    struct Header {
+      LibraryListActivity& owner;
+      fui::Rect band;
+      PreparedGfxTarget& target;
+      bool first;
+    } header{self, self.prepareHeader(c, &sample), target, true};
+    return presentation.stampHeader(
+        [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+          auto& header = *static_cast<Header*>(p);
+          header.owner.drawHeader(header.band, header.target.targetForPass(), header.first);
+          header.first = false;
+        },
+        &header,
+        [](void* p, bool charging) {
+          static_cast<Header*>(p)->owner.headerScratch.props.status.battery.charging = charging;
+        },
+        c, clip);
+  }
+  if (h == XP_UI_LIBRARY_FOOTER) return presentation.footer(c, clip, self.footerLabels());
+  if (c.kind == XP_UI_BITMAP || h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN ||
+      (h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4)) {
+    auto source = self.rustResources();
+    const auto ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
+    return presentation.stamp(ink, source.resource, ctx, c, clip,
+                              h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4);
+  }
+  return presentation.text(c, clip, self.text(h));
+}
+#endif

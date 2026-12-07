@@ -5,6 +5,11 @@
 #include <EpdFontFamily.h>
 #include <FontTableGeneration.h>
 #include <HalDisplay.h>
+#if (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE) || (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+#define XP_UI_PREPARED_TEXT 1
+#else
+#define XP_UI_PREPARED_TEXT 0
+#endif
 #include <xp_ffi.h>
 
 namespace BidiUtils {
@@ -39,7 +44,7 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
   friend class PreparedUiLabel;
   friend uint8_t xp_native_sd_font_load(void*, int32_t);
-#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
   friend class PreparedScreenText;
   mutable PreparedScreenText* preparedText = nullptr;
 #endif
@@ -101,8 +106,14 @@ class GfxRenderer {
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
   mutable uint8_t* _stripBuf = nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Panel dimensions are uint16_t. Packing the band bounds leaves room for the scoped text owner.
+  mutable uint16_t _stripY0 = 0;
+  mutable uint16_t _stripRows = 0;
+#else
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
+#endif
   mutable bool _stripActive = false;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
@@ -161,7 +172,7 @@ class GfxRenderer {
   void glyphSource(const EpdFontData* font, XpGlyphSource& source) const;
   void drawGlyphRun(int fontId, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                     BidiUtils::BidiBaseDir baseDir, int8_t tracking, bool rotated) const;
-#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
   int glyphBaseline(int fontId, int resolvedFontId, bool rotated) const;
   void drawPositionedGlyphRun(int resolvedFontId, bool fallback, int x, int baselineY, const char* text, bool black,
                               EpdFontFamily::Style style, BidiUtils::BidiBaseDir baseDir, int8_t tracking,

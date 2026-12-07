@@ -78,6 +78,26 @@ struct AppTarget {
 };
 }  // namespace
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+extern "C" bool xp_native_home_thumbnail_rows(void* object, int32_t top, int32_t screenHeight, void* context,
+                                              void (*consume)(void*, int32_t, const uint8_t*)) {
+  const Bitmap& bitmap = static_cast<BitmapReader*>(object)->bitmap;
+  const size_t packed = (static_cast<size_t>(bitmap.getWidth()) + 3) / 4;
+  const size_t rowBytes = bitmap.getRowBytes();
+  if (rowBytes > SIZE_MAX - packed) return false;
+  auto row = makeUniqueNoThrow<uint8_t[]>(packed + rowBytes);
+  if (!row) return false;
+  for (int i = 0; i < bitmap.getHeight(); ++i) {
+    const int y = top + (bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i);
+    // Match drawBitmap's bottom-up clipping and drawBitmap1Bit's sequential scan.
+    if (y >= screenHeight && !bitmap.is1Bit()) break;
+    if (bitmap.readNextRow(row.get(), row.get() + packed) != BmpReaderError::Ok) return false;
+    consume(context, y, row.get());
+  }
+  return true;
+}
+#endif
+
 const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager& input) {
   static const AppTarget target{renderer, renderer.getFontMap().raw()};
   static MappedInputManager* const mapped = &input;

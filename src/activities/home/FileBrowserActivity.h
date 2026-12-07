@@ -16,6 +16,9 @@ class FileBrowserActivity final : public RustActivityAdapter {
   enum class Mode { Books, PickFirmware };
 
  private:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
   // File actions
   bool removeDirFile(const std::string& fullPath);
   void showEntryActions();
@@ -67,6 +70,7 @@ class FileBrowserActivity final : public RustActivityAdapter {
   void rustPublished() override;
   void rustSceneFailed() override;
   void cancelRejectedInput(const XpUiInput&) override;
+  MappedInputManager::Labels footerLabels() const;
   XpUiPaint rustResources() override;
   XpUiHomeRows rows();
   XpUiFileFacts facts(int selected) const;

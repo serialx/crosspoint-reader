@@ -9,7 +9,6 @@ dispatch simple.standard_labels _ZN24SimpleScreenPresentation11paintChromeERK11X
 dispatch simple.keyboard_labels _ZN24SimpleScreenPresentation11paintChromeERK11XpUiCommand8XpUiRect _ZZ23xp_native_simple_screenENUlPKvE0_4_FUNES0_ # 1607c1cf1: keyboard presentation reads mapped left and right hints.
 
 owned Legacy.create xp_font_screen_begin font_runtime # 1607c1cf1 / 88a8aea60: open the scoped font capture.
-owned Legacy.create xp_font_screen_end font_runtime # 1607c1cf1 / 88a8aea60: release the scoped font capture.
 owned Legacy.create xp_font_screen_seal font_runtime # 1607c1cf1 / 88a8aea60: pin the collected glyphs for replay.
 owned xp_native_simple_chrome xp_font_glyph_miss font_runtime # 1607c1cf1 / 88a8aea60: record a missing glyph.
 owned xp_native_simple_chrome xp_font_lookup font # 1607c1cf1 / 88a8aea60: read a glyph from the selected face.

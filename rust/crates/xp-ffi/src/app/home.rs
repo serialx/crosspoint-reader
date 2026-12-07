@@ -23,6 +23,9 @@ use xp_ui::{
     scene::{Arena, Command, Error, Kind, Rect, Refresh},
 };
 
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+mod bands;
+
 pub struct Home {
     identities: UnsafeCell<Vec<Identity>>,
     model: ModelCell<Model>,
@@ -202,7 +205,12 @@ impl Home {
         let identities = unsafe { &*self.identities.get() };
         let frame = unsafe { &mut *self.render.get() };
         frame.paint.snapshot = snapshot;
-        let Some(after) = self.paint_frame(frame, identities, widths) else {
+        let mut retry = false;
+        let mut after = self.paint_frame(frame, identities, widths, &mut retry);
+        if retry {
+            after = self.paint_frame(frame, identities, widths, &mut retry);
+        }
+        let Some(after) = after else {
             return Some(false);
         };
         if after == xp_ui::home::AfterPaint::LoadCovers {
@@ -219,14 +227,26 @@ impl Home {
         identities: &[Identity],
         widths: &mut view::Widths,
         prepared_geometry: &mut Geometry,
-    ) -> Option<usize> {
+        buffered_retry: &mut bool,
+    ) -> Option<(u16, bool)> {
         let snapshot = frame.paint.snapshot;
         let theme = self.theme();
         frame.paint.texts.body_bold = theme.body_bold != 0;
         let prepared = if !snapshot.grid {
             frame.paint.layout = standard_layout(theme);
-            let available = unsafe { (self.runtime.display_geometry)() }.frame_available != 0;
-            frame.paint.prepare_covers(self.services, widths, available)
+            let display = unsafe { (self.runtime.display_geometry)() };
+            let redraw = cfg!(all(feature = "display-uc8253", target_os = "none"))
+                && display.uc8253 != 0
+                && !*buffered_retry;
+            let Some(covers) = frame
+                .paint
+                .prepare_covers(self.services, widths, display, redraw)
+            else {
+                frame.paint.cover_rect = frame.paint.restore_rect;
+                *buffered_retry = true;
+                return None;
+            };
+            covers
         } else {
             view::Prepared::default()
         };
@@ -241,7 +261,12 @@ impl Home {
                     .try_reserve_exact(capacity - frame.commands.len())
                     .is_err()
                 {
-                    self.reject();
+                    if prepared.redraw_cover {
+                        frame.paint.cover_rect = frame.paint.restore_rect;
+                        *buffered_retry = true;
+                    } else {
+                        self.reject();
+                    }
                     return None;
                 }
                 frame.commands.resize(capacity, Command::default());
@@ -302,7 +327,7 @@ impl Home {
             }
         };
         *prepared_geometry = geometry;
-        Some(command_count)
+        Some((command_count as u16, prepared.redraw_cover))
     }
 
     #[inline(never)]
@@ -311,9 +336,11 @@ impl Home {
         frame: &mut Frame,
         identities: &[Identity],
         widths: &mut view::Widths,
+        buffered_retry: &mut bool,
     ) -> Option<xp_ui::home::AfterPaint> {
         let mut geometry = Geometry::Unpublished;
-        let command_count = self.prepare_scene(frame, identities, widths, &mut geometry)?;
+        let (command_count, _redraw_cover) =
+            self.prepare_scene(frame, identities, widths, &mut geometry, buffered_retry)?;
         let snapshot = frame.paint.snapshot;
         let mut changed = false;
         if let Geometry::Grid(geometry) = geometry {
@@ -333,7 +360,7 @@ impl Home {
             text: core::ptr::null(),
             interactions: core::ptr::null(),
             generation: 1,
-            command_count: command_count as u16,
+            command_count,
             text_len: 0,
             interaction_count: 0,
             refresh: 0,
@@ -351,7 +378,24 @@ impl Home {
             resource_valid: Some(PaintContext::valid),
             resource: Some(PaintContext::paint),
         };
-        if unsafe { crate::app::scene::paint(self.services, &scene, &resources) } == 0 {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let band = if _redraw_cover {
+            let result = unsafe { bands::prepare(&scene, &resources) };
+            if result.is_none() && snapshot.books != 0 {
+                // Rebuild the stock Snapshot/Restore scene, including Classic's optional cover decoration.
+                context.state.cover_rect = context.state.restore_rect;
+                *buffered_retry = true;
+                return None;
+            }
+            result
+        } else {
+            None
+        };
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let buffered = band.is_none();
+        #[cfg(not(all(feature = "display-uc8253", target_os = "none")))]
+        let buffered = true;
+        if buffered && unsafe { crate::app::scene::paint(self.services, &scene, &resources) } == 0 {
             self.reject();
             return None;
         }
@@ -364,6 +408,13 @@ impl Home {
             Refresh::Fast
         };
         unsafe { (self.services.refresh)(refresh as u8) };
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if band.is_some() {
+            drop(band);
+            frame.paint.buffer = None;
+            frame.paint.buffer_stored = false;
+            frame.paint.cover_rendered = false;
+        }
         if changed {
             // Paths already match this geometry; invalidate the first paint's snapshots.
             if let Some(cache) = &mut frame.paint.grid_cache {
@@ -459,16 +510,22 @@ impl PaintState {
         &mut self,
         services: &'static abi::Resources,
         widths: &mut view::Widths,
-        frame_available: bool,
-    ) -> view::Prepared {
+        display: abi::DisplayGeometry,
+        redraw_cover: bool,
+    ) -> Option<view::Prepared> {
         self.restore_rect = self.cover_rect;
-        let restore_bytes = unsafe { (services.region_size)(self.cover_rect) };
+        let restore_bytes = if redraw_cover {
+            0
+        } else {
+            unsafe { (services.region_size)(self.cover_rect) }
+        };
         let mut prepared = view::Prepared {
-            rendered: u8::from(self.cover_rendered),
+            redraw_cover,
+            rendered: u8::from(!redraw_cover && self.cover_rendered),
             restored: u8::from(
                 self.cover_rendered
                     && self.buffer_stored
-                    && frame_available
+                    && display.frame_available != 0
                     && restore_bytes > 0
                     && self
                         .buffer
@@ -484,27 +541,36 @@ impl PaintState {
             h: self.layout.tile_height,
         };
         let height = view::thumbnail_height(self.layout);
-        if !self.cover_rendered || self.layout.theme == 0 {
+        if redraw_cover || !self.cover_rendered || self.layout.theme == 0 {
             for (index, cover) in self.covers.iter().take(3).enumerate() {
                 if cover.is_empty() {
                     continue;
                 }
                 prepared.covers[index].status = 1;
                 let Some(path) = home_books::thumbnail(services, cover, height) else {
+                    if redraw_cover {
+                        return None;
+                    }
                     continue;
                 };
                 if let Some(bitmap) = Bitmap::open(services, &path) {
                     let info = bitmap.info();
+                    if redraw_cover && info.valid == 0 {
+                        return None;
+                    }
                     prepared.covers[index] = view::Cover {
                         width: info.width,
                         height: info.height,
                         status: if info.valid != 0 { 2 } else { 0 },
                     };
+                } else if redraw_cover && unsafe { (services.path_exists)(path.wire()) } != 0 {
+                    return None;
                 }
             }
         }
         widths.prepare(self.snapshot, self.layout, &mut prepared);
-        if !self.cover_rendered
+        if !redraw_cover
+            && !self.cover_rendered
             && !self.covers.is_empty()
             && (self.layout.theme != 0 || prepared.covers[0].status == 2)
         {
@@ -516,7 +582,7 @@ impl PaintState {
                 prepared.can_snapshot = u8::from(self.buffer.is_some());
             }
         }
-        prepared
+        Some(prepared)
     }
 }
 
@@ -527,6 +593,25 @@ struct PaintContext<'a> {
 }
 
 impl PaintContext<'_> {
+    fn footer_labels(&self) -> [abi::Text; 4] {
+        let tr = |id| unsafe { self.services.translate(id) };
+        let state = self.state.snapshot;
+        [
+            if state.continuing {
+                tr(STR_RESUME)
+            } else {
+                abi::Text::from_terminated(b"\0")
+            },
+            tr(STR_SELECT),
+            tr(if state.grid { STR_DIR_LEFT } else { STR_DIR_UP }),
+            tr(if state.grid {
+                STR_DIR_RIGHT
+            } else {
+                STR_DIR_DOWN
+            }),
+        ]
+    }
+
     fn text(&mut self, handle: TextResource) -> Option<abi::Text> {
         Texts {
             identities: self.identities,
@@ -626,27 +711,7 @@ impl PaintContext<'_> {
                 };
             }
             Resource::Footer => {
-                let translate = |id| unsafe { this.services.translate(id) };
-                let labels = {
-                    [
-                        if this.state.snapshot.continuing {
-                            translate(STR_RESUME)
-                        } else {
-                            abi::Text::from_bytes(&b"\0"[..0])
-                        },
-                        translate(STR_SELECT),
-                        translate(if this.state.snapshot.grid {
-                            STR_DIR_LEFT
-                        } else {
-                            STR_DIR_UP
-                        }),
-                        translate(if this.state.snapshot.grid {
-                            STR_DIR_RIGHT
-                        } else {
-                            STR_DIR_DOWN
-                        }),
-                    ]
-                };
+                let labels = this.footer_labels();
                 unsafe { (this.services.footer_draw)(labels.as_ptr()) };
             }
             Resource::Restore => {
@@ -847,6 +912,7 @@ mod tests {
             height: 800,
             orientation: 0,
             frame_available: 0,
+            uc8253: 0,
         }
     }
     unsafe extern "C" fn settings() -> abi::HomeSettings {

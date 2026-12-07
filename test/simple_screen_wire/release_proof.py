@@ -17,6 +17,9 @@ capture = ('GfxRenderer::compareUiBands(', 'SimpleScreenPresentation::nextCompar
            'GfxRenderer::glyphBaseline(', 'GfxRenderer::drawPositionedGlyphRun(',
            'BootActivity::paintSplash()', 'SimpleScreenPresentation::paintBuffered()', 'xp_native_simple_screen',
            'xp_native_simple_chrome', 'xp_native_simple_release', 'xp_ffi::app::scene::simple::try_paint')
+# These painters are also used by the production X3 Home and list band source.
+shared_paint = ('PreparedScreenText::beginPreparation()', 'PreparedTextLines::emit(', 'PreparedUiLabel::draw(',
+                'PreparedScreenText::widgetMetric(', 'GfxRenderer::glyphBaseline(', 'GfxRenderer::drawPositionedGlyphRun(')
 release_owners = ('BootActivity::onEnter()', 'SettingsUiActivity::render(RenderLock&&)', 'xp_ffi::app::scene::paint')
 required = {
     owners[0]: 'GfxRenderer::compareUiBands(',
@@ -35,7 +38,7 @@ for image, enabled in [(a.release,False),(a.comparison,True)]:
     print(image, hashlib.sha256(image.read_bytes()).hexdigest(), 'comparison', enabled)
     for prefix in capture:
         names = [n for n in found if n.startswith(prefix)]
-        if bool(names) != enabled:
+        if bool(names) != (enabled or prefix in shared_paint and 'xp_native_home_band_prepare' in found):
             raise ValueError((image, prefix, names))
         print(prefix, len(names))
     section = 'SettingsActivity::render(RenderLock&&)'

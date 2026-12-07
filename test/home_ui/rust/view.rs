@@ -81,13 +81,17 @@ impl home::view::Texts for Texts {
     }
 }
 fn main() {
+    let bands = std::env::args().nth(1).as_deref() == Some("--bands");
     for width in [480, 528, 792, 800] {
+        if bands && !matches!(width, 528 | 792) { continue; }
+        let height = if bands && width == 792 { 528 } else if bands { 792 } else { 800 };
         for theme in 0..4 {
             for books in [0, 1, 3] {
                 for selected in [0, 1, 3, 5] {
                     for status in 0..3 {
                         for snapshot in 0..3 {
-                            println!("view {width} {theme} {books} {selected} {status} {snapshot}");
+                            if bands && (snapshot != 0 || status != 2 || selected != i32::from(books != 0)) { continue; }
+                            if !bands { println!("view {width} {theme} {books} {selected} {status} {snapshot}"); }
                             let mut state = HomeState::new(books, false, true, false, books != 0);
                             state.selected = selected;
                             let layout = Layout {
@@ -95,13 +99,13 @@ fn main() {
                                     x: 0,
                                     y: 0,
                                     w: width,
-                                    h: 800,
+                                    h: height,
                                 },
                                 content: Rect {
                                     x: 6,
                                     y: 0,
                                     w: width - 12,
-                                    h: 800,
+                                    h: height,
                                 },
                                 title_font: 12,
                                 small_font: 10,
@@ -135,6 +139,7 @@ fn main() {
                                 rendered: u8::from(snapshot == 2),
                                 restored: u8::from(snapshot == 2),
                                 can_snapshot: u8::from(snapshot != 0),
+                                redraw_cover: bands,
                             };
                             let mut texts = Texts {
                                 strings: Vec::new(),
@@ -143,6 +148,19 @@ fn main() {
                             let mut arena = Arena::new(&mut commands, &mut [], &mut []).unwrap();
                             standard(&mut arena, state, &layout, &prepared, &mut texts).unwrap();
                             let scene = arena.finish(Refresh::Fast, 1).unwrap();
+                            if bands {
+                                println!("scene {width} {theme} {books} {}", scene.commands.len());
+                                for c in scene.commands {
+                                    let r = c.rect;
+                                    let label = match Resource::decode(c.resource) {
+                                        Some(Resource::Text(text)) => texts.get(text),
+                                        _ => String::new(),
+                                    };
+                                    println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} |{}", c.kind, r.x, r.y, r.w, r.h,
+                                        c.resource, c.generation, c.font, c.paint, c.radius, c.width, c.style, c.align, c.max_lines, c.corners, label);
+                                }
+                                continue;
+                            }
                             for c in scene.commands {
                                 if c.kind == 10 {
                                     println!(

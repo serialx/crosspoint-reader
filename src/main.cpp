@@ -580,7 +580,13 @@ const XpAppRuntime& appRuntime() {
           },
       .display_geometry = []() -> XpAppDisplayGeometry {
         return {renderer.getScreenWidth(), renderer.getScreenHeight(), renderer.getOrientation(),
-                static_cast<uint8_t>(renderer.hasFrameBuffer())};
+                static_cast<uint8_t>(renderer.hasFrameBuffer()),
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+                static_cast<uint8_t>(display.getController() == HalDisplay::Controller::UC8253)
+#else
+                0
+#endif
+        };
       },
       .header_back_clear = [] { HeaderBackTapTarget::clear(); },
       .now_ms = []() -> uint32_t { return millis(); },

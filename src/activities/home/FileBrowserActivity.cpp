@@ -436,6 +436,12 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 
 void FileBrowserActivity::render(RenderLock&& lock) {
   if (optionPopup.processRender(renderer, mappedInput)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderBandList(freezeResource);
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 }
 
@@ -707,48 +713,52 @@ void FileBrowserActivity::rustPublished() {
   publishedHits = frame.hits;
 }
 
+MappedInputManager::Labels FileBrowserActivity::footerLabels() const {
+  const auto& next = frame.next;
+  return mappedInput.mapLabels(next.back_home ? tr(STR_HOME) : tr(STR_BACK),
+                               next.has_rows ? (next.select_file ? tr(STR_SELECT) : tr(STR_OPEN)) : "",
+                               next.has_rows ? tr(STR_DIR_UP) : "", next.has_rows ? tr(STR_DIR_DOWN) : "");
+}
+
 XpUiPaint FileBrowserActivity::rustResources() {
-  return {
-      this, nullptr, nullptr,
-      [](void* p, uint32_t h, uint32_t generation) -> uint8_t {
-        auto& self = *static_cast<FileBrowserActivity*>(p);
-        if (generation != 1) return false;
-        if ((h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_FOOTER) || h == XP_UI_READER_DELETE_ICON) return true;
-        if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3) return (h - 1) / 4 < self.files.size();
-        return self.text(h) != nullptr;
-      },
-      [](void* p, const XpGlyphTarget*, const XpUiCommand* command, XpUiRect clip) {
-        auto& self = *static_cast<FileBrowserActivity*>(p);
-        const auto& r = command->rect;
-        const uint32_t h = command->resource;
-        if (h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_HEADER_PICKER) {
-          const std::string title = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
-                                    : h == XP_UI_FILE_HEADER_ROOT ? tr(STR_SD_CARD)
-                                                                  : self.basepath.substr(self.basepath.rfind('/') + 1);
-          GUI.drawHeader(self.renderer, Rect{r.x, r.y, r.w, r.h}, title.c_str());
-          return;
-        }
-        if (h == XP_UI_FILE_FOOTER) {
-          const auto& next = self.frame.next;
-          const auto labels =
-              self.mappedInput.mapLabels(next.back_home ? tr(STR_HOME) : tr(STR_BACK),
-                                         next.has_rows ? (next.select_file ? tr(STR_SELECT) : tr(STR_OPEN)) : "",
-                                         next.has_rows ? tr(STR_DIR_UP) : "", next.has_rows ? tr(STR_DIR_DOWN) : "");
-          GUI.drawButtonHints(self.renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-          return;
-        }
-        if (command->kind == XP_UI_BITMAP) {
-          const auto icon = h == XP_UI_READER_DELETE_ICON ? fui::bitmapFromIcon(icon_trash_2_24)
-                                                          : listIconFor(UITheme::getFileIcon(self.files[(h - 1) / 4]));
-          const auto previous = self.renderer.getClipRect();
-          self.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-          fui::GfxRendererTarget target(self.renderer);
-          target.bitmap({r.x, r.y, r.w, r.h}, icon, fui::BitmapMode::Contain,
-                        fui::Paint::solid(command->paint == 1 ? fui::Color::White : fui::Color::Black));
-          self.renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
-        } else
-          self.renderer.drawUiText(*command, clip, self.text(h));
-      }};
+  return {this, nullptr, nullptr,
+          [](void* p, uint32_t h, uint32_t generation) -> uint8_t {
+            auto& self = *static_cast<FileBrowserActivity*>(p);
+            if (generation != 1) return false;
+            if ((h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_FOOTER) || h == XP_UI_READER_DELETE_ICON) return true;
+            if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3) return (h - 1) / 4 < self.files.size();
+            return self.text(h) != nullptr;
+          },
+          [](void* p, const XpGlyphTarget*, const XpUiCommand* command, XpUiRect clip) {
+            auto& self = *static_cast<FileBrowserActivity*>(p);
+            const auto& r = command->rect;
+            const uint32_t h = command->resource;
+            if (h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_HEADER_PICKER) {
+              const std::string title = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
+                                        : h == XP_UI_FILE_HEADER_ROOT
+                                            ? tr(STR_SD_CARD)
+                                            : self.basepath.substr(self.basepath.rfind('/') + 1);
+              GUI.drawHeader(self.renderer, Rect{r.x, r.y, r.w, r.h}, title.c_str());
+              return;
+            }
+            if (h == XP_UI_FILE_FOOTER) {
+              const auto labels = self.footerLabels();
+              GUI.drawButtonHints(self.renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+              return;
+            }
+            if (command->kind == XP_UI_BITMAP) {
+              const auto icon = h == XP_UI_READER_DELETE_ICON
+                                    ? fui::bitmapFromIcon(icon_trash_2_24)
+                                    : listIconFor(UITheme::getFileIcon(self.files[(h - 1) / 4]));
+              const auto previous = self.renderer.getClipRect();
+              self.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+              fui::GfxRendererTarget target(self.renderer);
+              target.bitmap({r.x, r.y, r.w, r.h}, icon, fui::BitmapMode::Contain,
+                            fui::Paint::solid(command->paint == 1 ? fui::Color::White : fui::Color::Black));
+              self.renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+            } else
+              self.renderer.drawUiText(*command, clip, self.text(h));
+          }};
 }
 
 void FileBrowserActivity::rustSceneFailed() {
@@ -772,3 +782,23 @@ void FileBrowserActivity::cancelRejectedInput(const XpUiInput& input) {
   if (effect.invalidate) requestUpdate();
   applyRustEffect(effect);
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool FileBrowserActivity::freezeResource(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& self = *static_cast<FileBrowserActivity*>(ctx);
+  const auto h = c.resource;
+  if (h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_HEADER_PICKER) {
+    const char* title = h == XP_UI_FILE_HEADER_PICKER ? tr(STR_SELECT_FIRMWARE_FILE)
+                        : h == XP_UI_FILE_HEADER_ROOT ? tr(STR_SD_CARD)
+                                                      : self.basepath.c_str() + (self.basepath.rfind('/') + 1);
+    return frame.header(c, title, true);
+  }
+  if (h == XP_UI_FILE_FOOTER) return frame.footer(c, clip, self.footerLabels());
+  if (c.kind == XP_UI_BITMAP) {
+    const auto source = self.rustResources();
+    const auto ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
+    return frame.stamp(ink, source.resource, ctx, c, clip);
+  }
+  return frame.text(c, clip, self.text(h));
+}
+#endif

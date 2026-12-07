@@ -10,6 +10,24 @@
 extern "C" {
 #endif
 
+// The Home owner retains the scene, labels and each resident resource until release.
+enum {
+  XP_APP_HOME_BAND_REFUSED,
+  XP_APP_HOME_BAND_TEXT,
+  XP_APP_HOME_BAND_HEADER,
+  XP_APP_HOME_BAND_RESIDENT,
+  XP_APP_HOME_BAND_FOOTER
+};
+typedef struct {
+  const char* text;
+  const char* labels[4];
+  void* owner;
+  void (*paint)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
+} XpAppHomeBandLeaf;
+uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*);
+void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*);
+void xp_native_home_band_release(void*);
+
 // Theme/state snapshot only; no font queries or painting.
 typedef struct {
   // Shared popup geometry only; no dictionary ownership or callbacks.
@@ -278,7 +296,7 @@ typedef struct {
 } XpAppSettings;
 typedef struct {
   int32_t width, height, orientation;
-  uint8_t frame_available;
+  uint8_t frame_available, uc8253;
 } XpAppDisplayGeometry;
 typedef struct {
   uint32_t visit;

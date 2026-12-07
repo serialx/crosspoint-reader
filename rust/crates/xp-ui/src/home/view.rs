@@ -43,6 +43,7 @@ pub struct Prepared {
     pub rendered: u8,
     pub restored: u8,
     pub can_snapshot: u8,
+    pub redraw_cover: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -547,7 +548,7 @@ fn classic(
     let y = i32::from(r.y);
     let card = rect(x, y, w, h)?;
     let new_image = s.books != 0 && c.status == 2 && p.rendered == 0;
-    let rendered = p.rendered != 0 || new_image && p.can_snapshot != 0;
+    let rendered = p.rendered != 0 || new_image && (p.can_snapshot != 0 || p.redraw_cover);
     if new_image {
         resource(a, card, Resource::Cover(0), 0)?;
         stroke(a, card, 0, 0)?;

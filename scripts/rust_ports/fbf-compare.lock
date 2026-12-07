@@ -21,7 +21,6 @@ EPUB.popup_paint xp_book_bidi_should_shape
 EPUB.popup_process_render xp_book_bidi_should_shape
 Legacy.create xp_book_bidi_should_shape
 Legacy.create xp_font_screen_begin
-Legacy.create xp_font_screen_end
 Legacy.create xp_font_screen_seal
 Modes.paint xp_book_bidi_should_shape
 WiFi.paint xp_book_bidi_should_shape

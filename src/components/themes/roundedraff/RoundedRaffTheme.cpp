@@ -1,7 +1,7 @@
 #include "RoundedRaffTheme.h"
 
 #include <GfxRenderer.h>
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
 #include <PreparedScreenText.h>
 #endif
 #include <HalGPIO.h>
@@ -82,7 +82,7 @@ void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, 
   }
 
   const bool backDisabled = (btn1 == nullptr || btn1[0] == '\0');
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   const bool copyLabels = !PreparedScreenText::preparingOrReplaying(renderer);
   const bool measureLabels = !PreparedScreenText::replaying(renderer);
 #else

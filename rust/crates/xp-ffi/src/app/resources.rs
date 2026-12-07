@@ -287,6 +287,11 @@ pub struct Bitmap {
 }
 
 impl Bitmap {
+    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+    pub(super) fn handle(&self) -> *mut c_void {
+        self.object.as_ptr()
+    }
+
     pub fn open(services: &'static abi::Resources, path: &Text) -> Option<Self> {
         Some(Self {
             object: NonNull::new(unsafe { (services.bitmap_open)(path.wire()) })?,

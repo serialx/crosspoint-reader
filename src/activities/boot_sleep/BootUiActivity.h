@@ -29,11 +29,17 @@ class BootUiActivity : public RustActivityAdapter {
     const char* error = nullptr;
     const std::vector<std::string>* description = nullptr;
     const std::vector<std::string>* panic = nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    DetachedRows* underlay = nullptr;
+#endif
   };
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags = 0);
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh) { return paintBootView(view, refresh, ViewData{}); }
   XpUiPaint rustResources() override;
   virtual void drawBootHints();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static constexpr uint16_t darkSleep = 1;
+#endif
 
  private:
   template <uint16_t Capacity>
@@ -43,6 +49,8 @@ class BootUiActivity : public RustActivityAdapter {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   bool paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags);
   bool paintImageErrorBands(const XpUiScene& scene);
+  bool presentMoonScene(const XpUiScene& scene, DetachedRows& underlay);
+  bool presentSleepScene(const XpUiScene& scene, bool invert);
 #endif
   const ViewData* activeView = nullptr;
   bool deferPublication = false, viewsValid = true;

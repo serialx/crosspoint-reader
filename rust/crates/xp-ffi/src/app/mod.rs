@@ -808,7 +808,7 @@ impl Services<Owner> for App {
             Target::Dialog(dialog) => dialog.exit(),
             Target::NetworkModes(modes) => network_modes::exit(modes),
             Target::Wifi(wifi) => wifi::exit(wifi),
-            Target::Settings(root) => unsafe { root.as_ref() }.exit(),
+            Target::Settings(root) => settings::exit(unsafe { root.as_ref() }),
             Target::Keyboard(keyboard) => keyboard::exit(unsafe { keyboard.as_ref() }),
             Target::Definition(target) => self.definition_exit(target),
             Target::Epub(epub) => unsafe { epub.as_ref().exit_owned() },
@@ -928,6 +928,13 @@ impl Services<Owner> for App {
         }
         unsafe { (self.runtime.diagnostic)(2, 1, 0) };
     }
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    fn freeze_sleep_background(&self, incoming: Target) {
+        if let Target::Legacy(sleep) = incoming {
+            unsafe { (self.legacy.prepare_sleep)(sleep.as_ptr()) };
+        }
+    }
+
     fn prepare_sleep(&self, target: Target) {
         match target {
             Target::Epub(epub) => unsafe { epub.as_ref() }.flush_session(),

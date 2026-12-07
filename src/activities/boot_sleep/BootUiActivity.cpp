@@ -124,13 +124,15 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 [[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->prepare(rustResources(), [](void* ctx, ListBandPresentation& target, const XpUiCommand& c,
-                                                    XpUiRect clip) {
-        auto& self = *static_cast<BootUiActivity*>(ctx);
-        if (c.kind == XP_UI_TEXT_HANDLE) return target.text(c, clip, self.resourceText(c.resource));
-        return target.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, ctx, c, clip, true);
-      }))
-    return false;
+  const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<BootUiActivity*>(ctx);
+    auto ink = ListBandPresentation::Ink::Both;
+    if (c.kind == XP_UI_TEXT_HANDLE) {
+      ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
+    }
+    return target.stamp(ink, self.rustResources().resource, ctx, c, clip, true);
+  };
+  if (!frame || !frame->prepare(rustResources(), capture)) return false;
   if (!frame->install()) {
     LOG_DBG("BMP", "Band refusal: source-install (image error)");
     return false;

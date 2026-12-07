@@ -29,6 +29,12 @@ struct Rect {
   explicit Rect(int x = 0, int y = 0, int width = 0, int height = 0) : x(x), y(y), width(width), height(height) {}
 };
 
+struct HeaderSample {
+  uint16_t percentage;
+  bool charging;
+  char clock[10];
+};
+
 struct ThemeMetrics {
   int batteryWidth;
   int batteryHeight;
@@ -264,14 +270,15 @@ class BaseTheme {
                           bool backButton = true) const;
   static freeink::ui::Rect prepareHeader(const GfxRenderer& renderer, Rect rect, const char* title,
                                          const char* subtitle, bool backButton, freeink::ui::GfxRendererTarget& target,
-                                         freeink::ui::HeaderProps& props);
+                                         freeink::ui::HeaderProps& props, const HeaderSample* sample = nullptr);
   // Fill the battery/clock status chrome (settings + theme metrics) into
   // header props, so FUI-native screens drawing their own interactive header
   // carry the same band as drawHeader. Status text is styled with the
   // FONT_LABEL slot (bound to the fixed small font by makeUiTarget and
   // drawHeader). The label strings point at internal static buffers refreshed
   // per call (headers draw on the single render task).
-  static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
+  static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props,
+                                const HeaderSample* sample = nullptr);
   // The header band every screen draws in: the caller's full-width rect inset
   // by the board's side insets, its top edge lowered by the board's
   // headerOffsetY (bottom edge fixed, so content below keeps its boundary).

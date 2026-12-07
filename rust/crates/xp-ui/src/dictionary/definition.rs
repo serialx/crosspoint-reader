@@ -161,6 +161,8 @@ pub fn body(l: &Layout) -> Rect {
         h: l.screen.h - y - l.bottom.max(l.hints_height) - l.spacing,
     }
 }
+// Keep the stock result-page stack frame when a prepared presentation also uses this layout.
+#[inline(always)]
 pub fn view(l: &Layout, arena: &mut Arena<'_>) -> Result<(), Error> {
     let gutter = if l.orientation == 1 || l.orientation == 3 {
         l.side_hints_width

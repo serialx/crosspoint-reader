@@ -58,6 +58,7 @@ class DefinitionPayload {
   void* selectionChild(GfxRenderer& renderer, MappedInputManager& input, const XpDefinitionSelectionRequest& request,
                        XpUiRect body);
   void drawBody(GfxRenderer& renderer, int fontId, int x, int startY, int currentPage) const;
+  std::unique_ptr<Page> bandPlainPage(const GfxRenderer& renderer, int fontId, int page) const;
   void drawHeader(GfxRenderer& renderer, XpUiRect bounds, int page, int pages) const;
 
  private:

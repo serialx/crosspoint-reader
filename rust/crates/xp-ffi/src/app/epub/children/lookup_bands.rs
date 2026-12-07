@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use core::{ffi::c_void, ptr, slice};
 use xp_ui::{
     dictionary::popup,
-    scene::{Arena, Command, Refresh},
+    scene::{Arena, Refresh},
 };
 
 const WIDTH: usize = 792;
@@ -38,6 +38,7 @@ struct MaskByte {
 struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
     body: Option<GrayPlan>,
+    header: Option<&'a mut definition_bands::Header>,
     popup: [Vec<MaskByte>; 7],
     body_clip: Option<[usize; 4]>,
     scratch: *mut u8,
@@ -67,6 +68,9 @@ impl Frame<'_> {
     unsafe fn raster_body(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
         let n = rows * STRIDE;
         buf.write_bytes(255, n);
+        if let Some(header) = &self.header {
+            header.paint(buf, first, rows);
+        }
         if let Some(body) = &mut self.body {
             if !with_band(self.leaves, buf, first, rows, || unsafe { body.replay() }) {
                 return false;
@@ -207,6 +211,7 @@ pub(super) unsafe fn present(
     let mut frame = Frame {
         leaves,
         body: None,
+        header: None,
         body_clip: None,
         popup: Default::default(),
         scratch: scratch.as_ptr(),
@@ -271,13 +276,21 @@ pub(super) unsafe fn present(
         frame.body = Some(plan);
     }
     let _pin = lease.into_presentation();
-    transfer(&mut frame, &scratch, || {
-        (resources.refresh)(Refresh::Fast as u8)
-    })
+    transfer(
+        &mut frame,
+        &scratch,
+        b"Band refusal: source-install (lookup)",
+        || (resources.refresh)(Refresh::Fast as u8),
+    )
 }
 
 #[inline(never)]
-unsafe fn transfer(frame: &mut Frame<'_>, scratch: &Buffer, commit: impl FnOnce()) -> Option<()> {
+unsafe fn transfer(
+    frame: &mut Frame<'_>,
+    scratch: &Buffer,
+    install_refusal: &'static [u8],
+    commit: impl FnOnce(),
+) -> Option<()> {
     let last = (HEIGHT - 1) / ROWS * ROWS;
     if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
         return refused(frame.leaves, b"Band refusal: lookup band");
@@ -292,7 +305,13 @@ unsafe fn transfer(frame: &mut Frame<'_>, scratch: &Buffer, commit: impl FnOnce(
         paint: Some(Frame::feed),
     };
     if !frame.leaves.source(&mut source) {
-        return refused(frame.leaves, b"Band refusal: source-install");
+        return refused(frame.leaves, install_refusal);
+    }
+    if let Some(header) = &mut frame.header {
+        header.sample(frame.leaves, scratch);
+        if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+            crate::app::epub::render_resources::renderer::source_lost();
+        }
     }
     commit();
     if !frame.leaves.source(ptr::null_mut()) {
@@ -303,3 +322,6 @@ unsafe fn transfer(frame: &mut Frame<'_>, scratch: &Buffer, commit: impl FnOnce(
 
 #[path = "selection_bands.rs"]
 mod selection_bands;
+
+#[path = "definition_bands.rs"]
+pub(super) mod definition_bands;

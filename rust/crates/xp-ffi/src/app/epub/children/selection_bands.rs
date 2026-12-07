@@ -12,7 +12,7 @@ pub struct SelectionPage {
     clip: Rect,
 }
 
-fn physical_clip(clip: Rect, orientation: u8) -> Option<[usize; 4]> {
+pub(super) fn physical_clip(clip: Rect, orientation: u8) -> Option<[usize; 4]> {
     let (x, y, w, h) = (
         usize::try_from(clip.x).ok()?,
         usize::try_from(clip.y).ok()?,
@@ -108,6 +108,7 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         let mut frame = Frame {
             leaves,
             body: None,
+            header: None,
             body_clip: Some(clip),
             popup: Default::default(),
             scratch: scratch.as_ptr(),
@@ -151,7 +152,12 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
             return refused(leaves, b"Band refusal: word selection history");
         }
         *absolute_backdrop = 1;
-        transfer(&mut frame, &scratch, || (scenes.commit)(scenes.context))
+        transfer(
+            &mut frame,
+            &scratch,
+            b"Band refusal: source-install (words)",
+            || (scenes.commit)(scenes.context),
+        )
     }
     *absolute_backdrop = 0;
     !page.bytes.is_null() && present(page, scenes, absolute_backdrop).is_some()

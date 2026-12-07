@@ -29,7 +29,7 @@ struct Digit {
     steps: [i16; 16],
 }
 
-struct Alphabet {
+pub(crate) struct Alphabet {
     digits: [Digit; 16],
     ascender: i32,
     two_bit: bool,
@@ -37,7 +37,7 @@ struct Alphabet {
 impl Alphabet {
     // Sensor labels are ASCII in SMALL_FONT_ID. That face is always the built-in Ubuntu 8.
     // Resolve its bitmap addresses and pair spacing before taking the presentation pin.
-    unsafe fn prepare(target: &Target, id: i32) -> Option<Box<Self>> {
+    pub(crate) unsafe fn prepare(target: &Target, id: i32) -> Option<Box<Self>> {
         let data = Owner::data(target.fonts, id, 0).as_ref()?;
         if data.bitmap.is_null()
             || data.glyph.is_null()
@@ -87,8 +87,23 @@ impl Alphabet {
         }
         max - min
     }
-    fn width(&self, text: &[u8]) -> i32 {
+    pub(crate) fn width(&self, text: &[u8]) -> i32 {
         self.label(text, |_, _, _| {})
+    }
+    pub(crate) fn ink(&self, text: &[u8]) -> (i32, i32) {
+        let mut top = i32::MAX;
+        let mut bottom = 0;
+        self.label(text, |_, g, _| {
+            if g.height != 0 {
+                let y = self.ascender - i32::from(g.top);
+                top = top.min(y);
+                bottom = bottom.max(y + i32::from(g.height));
+            }
+        });
+        (top, bottom - top)
+    }
+    pub(crate) fn tallest_ink(&self) -> i32 {
+        self.ink(CHARS).1
     }
     // Largest possible ink width for a label with at most this many ASCII characters.
     fn max_width(&self, len: i32) -> i32 {
@@ -103,7 +118,7 @@ impl Alphabet {
         step * (len - 1) + right - left
     }
 
-    fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
+    pub(crate) fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
         self.label(text, |digit, g, left| {
             let bytes = unsafe { slice::from_raw_parts(digit.pixels, usize::from(g.data_length)) };
             surface.draw_bitmap_at(

@@ -53,7 +53,13 @@ XTC = {
     "xtc-gray": (2, 117, 171),
     "xtc-gray-full": (2, 528, 792),
 }
-DICTIONARY = {"dictionary-lookup": (14, 14), "dictionary-words": (14, 14, 14, 14)}
+DICTIONARY = {
+    "dictionary-lookup": (14, 14),
+    "dictionary-words": (14, 14, 14, 14),
+    "dictionary-result": (14,),
+    "dictionary-result-clock": (14,),
+    "dictionary-result-styled": (14,),
+}
 VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 56}
 
 
@@ -70,14 +76,34 @@ def stage(case, out, hide_battery=False):
         settings["statusBarBattery"] = 0
     if case in DICTIONARY:
         settings.update(dictionaryName="Oracle", xtcStatusBarMode=0)
+    if case == "dictionary-result-clock":
+        settings.update(clockShowHeader=1, clockFormat=1)
     files = []
     for name, value in (("settings", settings), ("state", {"showBootScreen": True})):
         path = out / (name + ".json")
         path.write_text(json.dumps(value))
         files.append((path, "/.crosspoint"))
     if case in DICTIONARY:
-        shutil.copyfile(HERE / "scenarios" / (case + ".txt"), out / "script.txt")
-        return files + prepare(out, "reader")
+        script = "dictionary-words" if case == "dictionary-words" else "dictionary-lookup"
+        shutil.copyfile(HERE / "scenarios" / (script + ".txt"), out / "script.txt")
+        assets = prepare(out, "reader")
+        if case == "dictionary-result-styled":
+            directory = assets[1][0]
+            index = (directory / "Oracle.idx").read_bytes()
+            entries, definitions = bytearray(), bytearray()
+            at = 0
+            while at < len(index):
+                end = index.index(0, at)
+                word = index[at:end]
+                record = b"<p><b>" + word + b"</b> has a public <i>styled</i> definition.</p>"
+                entries.extend(word + b"\0" + struct.pack(">II", len(definitions), len(record)))
+                definitions.extend(record)
+                at = end + 9
+            (directory / "Oracle.idx").write_bytes(entries)
+            (directory / "Oracle.dict").write_bytes(definitions)
+            info = directory / "Oracle.ifo"
+            info.write_text(info.read_text().replace("sametypesequence=m", "sametypesequence=h"))
+        return files + assets
     if case in VIEWER:
         suffix = {"viewer-mono": "bmp", "viewer-bmp": "bmp", "viewer-png": "png", "viewer-jpeg": "jpg"}[case]
         book = out / ("Image." + suffix)
@@ -174,8 +200,12 @@ def counters(elf, prefix, case=None):
     dis = subprocess.check_output([prefix + "objdump", "-dC", "--disassemble=_interrupt_handler", elf], text=True)
     ret, = re.findall(r"^\s*([a-f\d]+):.*\bmret\b", dis, re.M)
     if case in DICTIONARY:
-        entry = pc(r"ClipSelectionActivity::render\(RenderLock&&\)" if case == "dictionary-words"
-                   else r"<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render")
+        if case.startswith("dictionary-result"):
+            entry = pc(r"<xp_ffi::app::App>::definition_render")
+        elif case == "dictionary-words":
+            entry = pc(r"ClipSelectionActivity::render\(RenderLock&&\)")
+        else:
+            entry = pc(r"<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render")
         name = "<xp_ffi::app::epub::children::lookup_bands::Frame>::feed"
         band = pc(re.escape(name)) if name in symbols else "0"
         return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
@@ -270,7 +300,8 @@ def compare(a):
         log = (candidate / "emu/log.txt").read_text()
         if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
             if case in DICTIONARY:
-                assert log.count("[DIC] Band refusal: source-install") == len(expected), (case, "source-install")
+                role = "result" if case.startswith("dictionary-result") else case.split("-", 1)[1]
+                assert log.count(f"[DIC] Band refusal: source-install ({role})") == len(expected), (case, "source-install")
             else:
                 assert log.count("Band refusal: source-install") == len(expected), (case, "source-install")
         samples = []

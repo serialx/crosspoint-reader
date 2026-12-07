@@ -294,3 +294,62 @@ owned Legacy.create xp_xtc_status_commit XTC-PAGE # Compose the already prepared
 owned Legacy.create xp_xtc_status_overlay XTC-PAGE # Replay the page owner's frozen status on this physical band.
 owned Legacy.create xp_xtc_status_drop XTC-PAGE # Release the scoped status operands after the transfer.
 owned Legacy.create xp_viewer_packed_rows VIEWER-IMAGE # The synchronous viewer source paints its owned packed rows with the existing image writer.
+
+# Definition result presentation. These direct functions do not receive callback parameters.
+import xp_native_definition_band_prepare # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_book_page_allocation DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_book_page_images DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_glyph_miss DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_lookup DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_record_text DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_provider DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_query DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_source DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_scanning DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_clock_format DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_clock_read DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_power_battery DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_draw_pixels DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_resolve DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_width DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_arena_size_diagnostic DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_finish DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_init DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_line DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_decode_diagnostic DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_element DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_line DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_line_capacity DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_plain_line_arena_capacity DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_position DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_sd_font_prewarm DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_utf8_safe_truncate DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+import xp_native_definition_band_title # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_glyph_miss DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_lookup DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_record_text DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_provider DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_query DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_source DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_scanning DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_draw_pixels DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_resolve DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_width DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_sd_font_prewarm DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+import xp_native_definition_band_battery # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_glyph_miss DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_lookup DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_record_text DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_provider DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_query DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_source DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_scanning DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_draw_pixels DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_resolve DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_width DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_sd_font_prewarm DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+import xp_native_definition_band_sample # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_clock_format DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_clock_read DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_power_battery DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+import xp_native_definition_band_drop # Drops the temporary header and any owned plain line page.

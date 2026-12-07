@@ -7,6 +7,7 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/opdsIcons.h"
 #include "components/icons/search32.h"
+#include "util/QrUtils.h"
 static_assert(sizeof(XpUiCatalogState) == 84);
 static_assert(offsetof(XpUiCatalogState, mode) == 61);
 static_assert(sizeof(XpUiCatalogHits) == 288);
@@ -80,8 +81,11 @@ void CatalogUiActivity::loop() {
   RustActivityAdapter::loop();
 }
 void CatalogUiActivity::render(RenderLock&&) {
+  XpUiScene scene{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::unique_ptr<ListBandPresentation> bands;
+#endif
   {
-    XpUiScene scene{};
     ResourceLock resources(*this);
     if (!buildRustScene(scene)) {
       rejectRustScene();
@@ -89,14 +93,45 @@ void CatalogUiActivity::render(RenderLock&&) {
       return;
     }
     const auto paint = rustResources();
-    if (!renderer.drawUiScene(scene, &paint)) {
-      rejectRustScene();
-      LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
-      return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (!paintState.save_error && !paintState.popup) {
+      bands = prepareBandScene(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+        auto& self = *static_cast<CatalogUiActivity*>(p);
+        switch (c.resource) {
+          case 0x80000001: {
+            const bool search = self.paintState.kind >= XP_UI_CATALOG_BROWSER &&
+                                self.paintState.mode == XP_UI_CATALOG_BROWSING && self.hasSearch();
+            return frame.screenHeader(c, clip, self.headerTitle(), nullptr, true, search ? &icon_search_32 : nullptr);
+          }
+          case 0x80000002:
+            return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+          case 0x80000010:
+          case 0x80000011:
+          case 0x80000012:
+          case 0x80000013:
+            return frame.stamp(ListBandPresentation::Ink::Black, self.rustResources().resource, p, c, clip);
+          case 0x80000017: {
+            const auto* url = self.catalogText(0x80000014);
+            return url && QrUtils::freeze(frame, self.renderer, url);
+          }
+          default:
+            return frame.text(c, clip, self.text(c.resource));
+        }
+      });
     }
+    if (!bands)
+#endif
+      if (!renderer.drawUiScene(scene, &paint)) {
+        rejectRustScene();
+        LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
+        return;
+      }
     publishRustScene(scene);
   }
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands) LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+#endif
 }
 int CatalogUiActivity::selectedIndex() const {
   ModelLock lock(*const_cast<CatalogUiActivity*>(this));

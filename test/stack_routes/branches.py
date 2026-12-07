@@ -76,11 +76,11 @@ entry = [
     match("::send(XpAppEvent const&)"),
     "xp_app_event",
     match(">>::drain::<xp_ffi::app::App>"),
-    match(">>::install::<xp_ffi::app::App>"),
+    *([match(">>::install::<xp_ffi::app::App>")] if any(">>::install::<xp_ffi::app::App>" in name for name in f) else []),
     enter,
     legacy,
     on,
-    match("SleepActivity::renderSleepRoute(unsigned char)"),
+    match("SleepActivity::renderSleepRoute(unsigned char"),
 ]
 # Qualified dispatch prefixes use each caller's nominal frame. A tail call that has already
 # restored SP consumes no frame; use its DWARF CFA at that instruction.
@@ -160,6 +160,9 @@ def witness(a, b):
 
 
 def report(label, chain):
+    # Keep the cross-image presentation labels stable. The chain retains the linked function signatures.
+    label = label.replace("renderScreenReadyBmp(HalFile&, char const*)", "renderScreenReadyBmp(HalFile&)")
+    label = label.replace("renderBmpFile(HalFile&, char const*, SleepActivity::BmpSource", "renderBmpFile(HalFile&, SleepActivity::BmpSource")
     chain = [n for n in chain if n]
     prefix = sum(witness(a, b) for a, b in zip(chain, chain[1:]))
     last = chain[-1]
@@ -221,8 +224,8 @@ read = "HalStorage::openFileForRead(char const*, char const*, HalFile&)"
 write = read.replace("ForRead", "ForWrite")
 readOver = match("HalStorage::openFileForRead(char const*, std::__cxx11")
 overlayPath = native("renderSleepOverlayPath")
-overlayFile = "SleepActivity::renderSleepOverlayFile(HalFile&, char const*)"
-overlayClone = maybe(overlayFile + " [clone")
+overlayFile = match("SleepActivity::renderSleepOverlayFile(HalFile&, char const*")
+overlayClone = maybe("SleepActivity::renderRegularSleepOverlay(") or maybe(overlayFile + " [clone")
 png = native("renderTransparentOverlayPng")
 draw = match("GfxRenderer::drawBitmap(Bitmap const&")
 readrow = match("Bitmap::readNextRow(unsigned char*, unsigned char*) const")
@@ -262,7 +265,7 @@ binding(
     "xp_png_dimensions second native argument: readFile, preserved in s0",
 )
 site_filter["xp_png_dimensions", png_file_read] = lambda reg, lines: reg == "s0"
-decode_step = match(
+decode_step = "xp_ffi::png::decode_rows" if "xp_ffi::png::decode_rows" in f else match(
     "<xp_core::png::Decoder>::decode::<xp_ffi::png::Services, xp_ffi::png::xp_png_render::{closure#0}>"
 )
 png_refill = match("<xp_core::png::Decoder>::refill::<xp_ffi::png::Services>")

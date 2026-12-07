@@ -12,6 +12,7 @@ import gzip
 import hashlib
 
 import linked
+from overlay_rebind import rebind_overlays, rebind_dialog
 from simple_screens import qualify as qualify_simple_screens
 from dictionary_rebind import rebind
 from gray_routes import qualify as qualify_gray_routes
@@ -794,6 +795,7 @@ for name, row in spec["routes"].items():
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
         steps[i:i+1] = replacement
+rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options)
 slot_drop = "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop"
 section_close = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::close"
 if slot_drop not in by_name:
@@ -805,6 +807,7 @@ if slot_drop not in by_name:
                 instruction_edge(steps[i-1], section_close), instruction_edge(section_close, steps[i+1])
             ])
             steps[i] = section_close
+rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge)
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)

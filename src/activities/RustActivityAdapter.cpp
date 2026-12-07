@@ -1,5 +1,9 @@
 #include "RustActivityAdapter.h"
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <Memory.h>
+#endif
+
 #include "components/RustInputSnapshot.h"
 
 RustActivityAdapter::RustActivityAdapter(const char* name, GfxRenderer& renderer, MappedInputManager& input)
@@ -148,3 +152,22 @@ bool RustActivityAdapter::consumeRejectedInput() {
 void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
   if (input.released & XP_UI_BACK) applyRustEffect(XpUiEffect{0, XP_UI_CANCEL, 0, {0, 0}});
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame || !frame->prepare(rustResources(), freeze) || !frame->install()) return false;
+  finishPaintedScene(scene, true);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze) {
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    return;
+  }
+  if (!tryBandList(scene, freeze)) paintRustScene(scene);
+}
+#endif

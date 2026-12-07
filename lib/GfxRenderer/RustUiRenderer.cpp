@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include "GfxRenderer.h"
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
 #include "PreparedScreenText.h"
 #endif
 
@@ -15,7 +15,7 @@ void GfxRenderer::drawUiText(const XpUiCommand& command, XpUiRect clip, const ch
   const int right = std::min(previous[0] + previous[2], clip.x + clip.w);
   const int bottom = std::min(previous[1] + previous[3], clip.y + clip.h);
   renderer.setClipRect(left, top, std::max(0, right - left), std::max(0, bottom - top));
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (PreparedScreenText::paint(renderer, command, text)) {
     renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
     return;

@@ -63,6 +63,26 @@ void requireImpl(XpSdFileSlot* slot, const char* operation) {
 }
 const char* text(const void*, uint32_t) { return "A"; }
 void checkScreenResources(XpLoadedFonts& owner, int id, const void* const* slot) {
+  // The read-only band attempt must distinguish a metric hit from actual pixel residency.
+  for (int state = 0; state < 3; ++state) {
+    if (state) xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, state == 1, false, true);
+    const auto ioBefore = operations;
+    assert(xp_font_screen_pin_resident(&owner));
+    xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
+    const auto glyph = xp_font_lookup(*slot, 65);
+    if (glyph) {
+      XpFontGlyphContext context{&owner, slot};
+      XpGlyphDraw draw{};
+      XpGlyphSource source{};
+      const auto bits = xp_font_glyph_miss(&context, 65, glyph, &draw, &source);
+      if (state == 2)
+        assert(bits.len == 8 && bits.data && bits.data[0] == 0xff);
+      else
+        assert(!bits.data && !bits.len);
+    }
+    assert(xp_font_screen_end(&owner) == (state == 2));
+    assert(operations == ioBefore);
+  }
   assert(xp_font_screen_begin(&owner));
   xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
   assert(xp_font_screen_seal(&owner));

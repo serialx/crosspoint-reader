@@ -7,7 +7,7 @@
 
 #include "PreparedTextLines.h"
 
-#if defined(XP_APP_TEST) || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
 
 namespace {
 // A successful acquire retains the shared workspace for subsequent draws.
@@ -153,14 +153,43 @@ bool PreparedUiLabel::prepareNative(const GfxRenderer& renderer, int id, const c
 
 void PreparedUiLabel::place(const GfxRenderer& renderer, size_t index, int x, int y, const char* line) {
   const int resolved = renderer.resolveTextFontId(font, line, style);
-  positions[index] = {x, y + renderer.glyphBaseline(font, resolved, rotated), resolved};
+  positions[index] = {x, y + renderer.glyphBaseline(font, resolved, rotated), resolved, -1};
+}
+
+bool PreparedUiLabel::prepareFlashPaint(const GfxRenderer& renderer) {
+  const char* line = bytes;
+  for (size_t i = 0; i < count; ++i) {
+    const auto data = renderer.getFontMap().data(positions[i].font, style);
+    if (!data || !data->bitmap || data->groups || data->glyphMissHandler || data->glyphMissCtx ||
+        data->vectorBitmapHandler || positions[i].font != font)
+      return false;
+    const char* start = line;
+    for (; *line; ++line)
+      if (static_cast<unsigned char>(*line) >= 128) return false;
+    if (!rotated && style <= EpdFontFamily::BOLD_ITALIC) {
+      // The ink measurement includes x=0. Its width bounds the ink on either side of the origin.
+      const int width = renderer.getTextWidth(font, start, style);
+      if (width >= 0 && width < INT16_MAX) positions[i].inkWidth = width;
+    }
+    ++line;
+  }
+  return true;
 }
 
 void PreparedUiLabel::draw(const GfxRenderer& renderer) const {
   const char* line = bytes;
   for (size_t i = 0; i < count; ++i) {
     const auto pos = positions[i];
-    if (*line)
+    bool visible = true;
+    if (pos.inkWidth >= 0 && renderer._stripActive) {
+      const auto orientation = renderer.getOrientation();
+      if (orientation == GfxRenderer::Portrait || orientation == GfxRenderer::PortraitInverted) {
+        const int row = orientation == GfxRenderer::Portrait ? renderer.panelHeight - 1 - pos.x : pos.x;
+        visible =
+            row + pos.inkWidth >= renderer._stripY0 && row - pos.inkWidth < renderer._stripY0 + renderer._stripRows;
+      }
+    }
+    if (visible && *line)
       renderer.drawPositionedGlyphRun(pos.font, pos.font != font, pos.x, pos.y, line, black, style,
                                       rotated ? BidiUtils::BidiBaseDir::LTR : BidiUtils::BidiBaseDir::AUTO, 0, rotated);
     line += strlen(line) + 1;

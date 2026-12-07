@@ -439,6 +439,7 @@ pub struct DisplayGeometry {
     pub height: i32,
     pub orientation: i32,
     pub frame_available: u8,
+    pub uc8253: u8,
 }
 
 #[repr(C)]

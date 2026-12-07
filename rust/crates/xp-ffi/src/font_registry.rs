@@ -80,7 +80,11 @@ impl Owner {
     pub(crate) unsafe fn ensure(owner: *const Self, id: i32) -> bool {
         #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
         if (*(*owner).cache.get()).screen_resident() {
-            return (*owner).registry.contains(id);
+            let present = (*owner).registry.contains(id);
+            if !present && (*(*owner).cache.get()).checking_pixels() {
+                (*(*owner).cache.get()).reject_pixels();
+            }
+            return present;
         }
         #[cfg(not(any(test, feature = "sd-font-catalog")))]
         {
@@ -202,6 +206,10 @@ unsafe extern "C" fn diagnostic(
     xp_native_font_diagnostic((*context.cast::<Owner>()).native, event, value);
 }
 pub(crate) unsafe fn report(owner: *const Owner, event: u32, value: u32) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if !(*(*owner).cache.get()).pixels_valid() {
+        return;
+    }
     xp_native_font_diagnostic((*owner).native, event, value);
 }
 /// # Safety
@@ -267,9 +275,17 @@ pub unsafe extern "C" fn xp_font_registry_source(
             xp_native_sd_font_view((*owner).native, 0, ptr::null_mut(), out);
             return;
         }
-        xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx)
-            .0
-            .bitmap_view(font, &mut *out);
+        let (face, style) = xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx);
+        face.bitmap_view(font, &mut *out);
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).checking_pixels() {
+            (*out).bitmap_len = face.screen_bitmap_len(style, font).unwrap_or_else(|| {
+                (*(*owner).cache.get()).reject_pixels();
+                0
+            });
+        }
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+        let _ = style;
     }
 }
 const _: () = {

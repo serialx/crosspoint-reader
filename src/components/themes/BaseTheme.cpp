@@ -1,9 +1,9 @@
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#include <GfxRenderer.h>
+#if XP_UI_PREPARED_TEXT
 #include <PreparedScreenText.h>
 #endif
 #include <BoardConfig.h>
 #include <FreeInkUIGfxRenderer.h>
-#include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
@@ -219,7 +219,7 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
   constexpr int textPadding = 4;  // keeps a wrapped label off the button's border
   const int maxTextWidth = boxWidth - (textPadding * 2);
 
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (PreparedScreenText::native(renderer, fontId, label, maxTextWidth, {x, boxTop, boxWidth - 1, boxHeight})) return;
 #endif
   const int textHeight = renderer.getTextHeight(fontId);
@@ -271,9 +271,17 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
     if (labels[i] != nullptr && labels[i][0] != '\0') {
       const int x = buttonPositions[i];
       // Zero gray-plane bits leave the monochrome hint from the base pass intact.
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, grayscale);
-      if (grayscale) continue;
-      renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
+#if XP_UI_PREPARED_TEXT
+      if (PreparedScreenText::replaying(renderer) && !grayscale) {
+        renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, true);
+        renderer.fillRect(x + 1, pageHeight - buttonY + 1, buttonWidth - 2, buttonHeight - 2, false);
+      } else
+#endif
+      {
+        renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, grayscale);
+        if (grayscale) continue;
+        renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
+      }
       drawHintLabel(renderer, UI_10_FONT_ID, labels[i], x, buttonWidth, pageHeight - buttonY, buttonHeight);
     }
   }
@@ -870,7 +878,7 @@ void PreparedStatusPreview::paint(GfxRenderer& renderer) {
 
 void BaseTheme::drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT
   if (PreparedScreenText::native(renderer, SMALL_FONT_ID, label, rect.width - metrics.contentSidePadding * 2,
                                  {0, rect.y, renderer.getScreenWidth(), 0}))
     return;

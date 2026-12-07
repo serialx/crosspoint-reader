@@ -1,0 +1,335 @@
+#include <BoardConfig.h>
+#include <FontCacheManager.h>
+#include <FontDecompressor.h>
+#include <FreeInkUIIcon.h>
+#include <Memory.h>
+#include <PreparedGfxTarget.h>
+#include <builtinFonts/all.h>
+#include <fontIds.h>
+#include <xp_hal.h>
+#include <xp_ui_home.h>
+
+#include <cassert>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+
+#include "../panel_reference/BandPaint.h"
+#include "ScreenHeap.h"
+#include "Trace.h"
+#include "components/HeaderBackTapTarget.h"
+#include "components/ListBandPresentation.h"
+#include "components/PreparedHeader.h"
+#include "components/UIScale.h"
+#include "components/icons/headerIcons.h"
+#include "components/themes/lyra/Lyra3CoversTheme.h"
+#include "components/themes/roundedraff/RoundedRaffTheme.h"
+
+namespace fui = freeink::ui;
+#include "HeaderFixtureHardware.h"
+#include "LegacyChrome.inc"
+#include "clock_methods.inc"
+constexpr int cornerRadius = 6, hPaddingInSelection = 8, kBottomRadius = 15, kGuideFontId = SMALL_FONT_ID;
+#include "theme_footers.inc"
+
+HalDisplay display;
+bool ListBandPresentation::readCharging() { return gpio.isUsbConnected(); }
+void textGoldenGlyph(const EpdFontFamily&, uint32_t, int, int, EpdFontFamily::Style) {}
+void textGoldenScaled(int, uint32_t, int, int, EpdFontFamily::Style) {}
+
+namespace {
+struct Fixture {
+  GfxRenderer renderer{display};
+  std::map<uint32_t, std::string> labels;
+  bool valid = true;
+  size_t freezes = 0;
+
+  unsigned theme = 0;
+  static bool header(uint32_t id) {
+    return id == 0x80000001u || (id >= XP_UI_FILE_HEADER_FOLDER && id <= XP_UI_FILE_HEADER_PICKER) ||
+           id == XP_UI_LIBRARY_HEADER;
+  }
+  static bool footer(uint32_t id) { return id == 0x80000002u || id == XP_UI_FILE_FOOTER || id == XP_UI_LIBRARY_FOOTER; }
+  const char* title(uint32_t id) const {
+    if (id == 0x80000001u) return theme == 3 ? "Current book" : nullptr;
+    return id == XP_UI_FILE_HEADER_PICKER ? "Select firmware file" : id == XP_UI_LIBRARY_HEADER ? "Library" : "Books";
+  }
+  void hints(bool legacy) {
+    const auto paint = theme == 0   ? (legacy ? legacyDrawButtonHints : drawBaseHints)
+                       : theme == 3 ? RoundedRaffThemeDrawButtonHints
+                                    : LyraThemeDrawButtonHints;
+    paint(renderer, "Back", "Select", "Up", "Down");
+  }
+  static void resetClock() { halClock.reset(); }
+  const char* label(uint32_t id) const {
+    auto i = labels.find(id);
+    return i == labels.end() ? "An actual row with a wrapped title" : i->second.c_str();
+  }
+  static void resource(void* ctx, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
+    auto& self = *static_cast<Fixture*>(ctx);
+    auto& r = self.renderer;
+    if (header(c->resource)) {
+      resetClock();
+      const auto b = c->rect;
+      legacyDrawHeader(r, Rect{b.x, b.y, b.w, b.h}, self.title(c->resource), nullptr, c->resource != 0x80000001u);
+      return;
+    }
+    if (footer(c->resource)) {
+      self.hints(true);
+      return;
+    }
+    if (c->kind == XP_UI_TEXT_HANDLE || c->kind == XP_UI_HINT_TEXT) {
+      r.drawUiText(*c, clip, self.label(c->resource));
+      return;
+    }
+    // Two inks exercise compositing over the selection and over previously drawn art.
+    const auto rect = c->rect;
+    r.fillRect(rect.x, rect.y, std::max<int>(1, rect.w), std::max<int>(1, rect.h), false);
+    r.drawLine(rect.x, rect.y, rect.x + rect.w - 1, rect.y + rect.h - 1);
+  }
+  static bool freeze(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<Fixture*>(ctx);
+    ++self.freezes;
+    if (header(c.resource)) {
+      struct Header {
+        GfxRenderer& renderer;
+        PreparedHeader header{};
+      };
+      auto h = makeUniqueNoThrow<Header>(self.renderer);
+      if (!h) return false;
+      resetClock();
+      HeaderSample sample{63, false, {}};
+      if (UITheme::metrics->headerShowsClock) halClock.formatTime(sample.clock, sizeof(sample.clock), false);
+      const auto b = c.rect;
+      h->header.capture(self.renderer, Rect{b.x, b.y, b.w, b.h}, self.title(c.resource), nullptr,
+                        c.resource != 0x80000001u, &sample);
+      const auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+        const auto& h = *static_cast<Header*>(p);
+        h.header.paint(h.renderer);
+      };
+      const auto setCharging = [](void* p, bool charging) { static_cast<Header*>(p)->header.setCharging(charging); };
+      // Library's header owner is temporary. Its two charge states must survive as cropped pixel resources.
+      if (c.resource == XP_UI_LIBRARY_HEADER) return frame.stampHeader(paint, h.get(), setCharging, c, clip);
+      return frame.stampHeader(paint, h.release(), setCharging, c, clip,
+                               [](void* p) { delete static_cast<Header*>(p); });
+    }
+    if (footer(c.resource)) {
+      return frame.stamp(
+          ListBandPresentation::Ink::Both,
+          [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) { static_cast<Fixture*>(p)->hints(false); },
+          ctx, c, clip, true, [](void*) {});
+    }
+    if (c.kind == XP_UI_TEXT_HANDLE || c.kind == XP_UI_HINT_TEXT) return frame.text(c, clip, self.label(c.resource));
+    return frame.stamp(ListBandPresentation::Ink::Both, resource, ctx, c, clip);
+  }
+  XpUiPaint bindings() {
+    return {this, nullptr, nullptr,
+            [](void* ctx, uint32_t, uint32_t g) -> uint8_t { return g == 1 && static_cast<Fixture*>(ctx)->valid; },
+            resource};
+  }
+  void compare(const XpUiScene& scene, bool faults) {
+    const auto bindings = this->bindings();
+    assert(renderer.drawUiScene(scene, &bindings));
+    const auto oracle = display.pixels;
+    display.pixels.fill(0xba);
+    const auto previous = display.pixels;
+    size_t attempts;
+    {
+      screenHeap::beginSource(SIZE_MAX);
+      auto owner = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+      assert(owner);
+      auto& frame = *owner;
+      const auto polls = gpio.samples;
+      assert(frame.prepare(bindings, freeze) && gpio.samples == polls);
+      assert(frame.install() && display.source);
+      attempts = screenHeap::endSource();
+      assert(display.pixels == previous);
+      const auto before = freezes;
+      checkBandPaint(oracle, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
+                     [&](uint8_t* dest, int first, int rows) {
+                       screenHeap::beginBand();
+                       assert(frame.paintRows(dest, first, rows));
+                       screenHeap::endBand();
+                     });
+      assert(freezes == before && display.pixels == previous);
+    }
+    assert(!display.source);
+    if (!faults) return;
+    assert(attempts > 4);
+    for (size_t denied = 0; denied < attempts; ++denied) {
+      const auto polls = gpio.samples;
+      screenHeap::beginSource(denied);
+      auto owner = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+      if (owner) {
+        assert(!owner->prepare(bindings, freeze) && !owner->install());
+      }
+      assert(screenHeap::endSource() > denied && gpio.samples == polls);
+      owner.reset();
+      screenHeap::requireReleased();
+      assert(!display.source && display.pixels == previous);
+      assert(renderer.drawUiScene(scene, &bindings) && display.pixels == oracle);
+      display.pixels = previous;
+      valid = false;
+      assert(!renderer.drawUiScene(scene, &bindings) && display.pixels == previous);
+      valid = true;
+    }
+    display.refuseInstall = true;
+    {
+      ListBandPresentation frame(renderer, scene);
+      const auto polls = gpio.samples;
+      assert(frame.prepare(bindings, freeze) && !frame.install() && gpio.samples == polls);
+    }
+    assert(!display.source && display.pixels == previous);
+    display.refuseInstall = false;
+    display.onInstall = [] { ++fontTableGeneration; };
+    {
+      ListBandPresentation frame(renderer, scene);
+      const auto polls = gpio.samples;
+      assert(frame.prepare(bindings, freeze) && !frame.install() && !display.source && gpio.samples == polls);
+    }
+    display.onInstall = nullptr;
+    {
+      ListBandPresentation frame(renderer, scene);
+      assert(frame.prepare(bindings, freeze));
+      ++fontTableGeneration;
+      assert(!frame.install() && !display.source && display.pixels == previous);
+    }
+    valid = false;
+    ListBandPresentation rejected(renderer, scene);
+    assert(!rejected.prepare(bindings, freeze) && !renderer.drawUiScene(scene, &bindings));
+    assert(!display.source && display.pixels == previous);
+    valid = true;
+    assert(renderer.drawUiScene(scene, &bindings) && display.pixels == oracle);
+  }
+};
+
+void home(Fixture& f, const char* file, int w) {
+  std::ifstream source(file);
+  std::string line;
+  unsigned matched = 0;
+  while (std::getline(source, line)) {
+    std::istringstream header(line);
+    std::string sceneName;
+    unsigned count;
+    int width, theme, books;
+    assert(header >> sceneName >> width >> theme >> books >> count);
+    assert(sceneName == "scene" && count <= XP_UI_MAX_COMMANDS);
+    std::vector<XpUiCommand> commands(count);
+    f.labels.clear();
+    for (auto& c : commands) {
+      assert(std::getline(source, line));
+      auto cut = line.find('|');
+      std::istringstream row(line.substr(0, cut));
+      unsigned kind, paint, radius, stroke, style, align, lines, corners;
+      assert(row >> kind >> c.rect.x >> c.rect.y >> c.rect.w >> c.rect.h >> c.resource >> c.generation >> c.font >>
+             paint >> radius >> stroke >> style >> align >> lines >> corners);
+      c.kind = kind;
+      c.paint = paint;
+      c.radius = radius;
+      c.width = stroke;
+      c.style = style;
+      c.align = align;
+      c.max_lines = lines;
+      c.corners = corners;
+      if (kind == XP_UI_TEXT_HANDLE || kind == XP_UI_HINT_TEXT) f.labels[c.resource] = line.substr(cut + 1);
+    }
+    if (w != width) continue;
+    f.theme = theme;
+    const ThemeMetrics* metrics[] = {&BaseMetrics::values, &LyraMetrics::values, &Lyra3CoversMetrics::values,
+                                     &RoundedRaffMetrics::values};
+    UITheme::metrics = metrics[theme];
+    const XpUiScene scene{commands.data(), nullptr, nullptr, 1, static_cast<uint16_t>(count), 0, 0, XP_UI_FAST, 0};
+    f.compare(scene, !theme && !books);
+    ++matched;
+  }
+  assert(matched == 12);
+}
+
+void lists(Fixture& f) {
+  f.theme = 0;
+  UITheme::metrics = &BaseMetrics::values;
+  const auto w = static_cast<int16_t>(f.renderer.getScreenWidth()),
+             h = static_cast<int16_t>(f.renderer.getScreenHeight());
+  XpUiReaderTheme theme{};
+  theme.screen = theme.safe = {0, 0, w, h};
+  theme.body_font = theme.small_font = theme.title_font = theme.help_font = UI_10_FONT_ID;
+  theme.row_min = 48;
+  theme.row_gap = 6;
+  theme.row_padding = 8;
+  theme.header_height = 64;
+  theme.spacing = 6;
+  theme.scroll_width = 4;
+  XpUiCommand commands[XP_UI_MAX_COMMANDS]{};
+  const XpUiBuffer buffer{commands, nullptr, XP_UI_MAX_COMMANDS, 0};
+  XpUiHomeListHits hits{};
+  const XpUiHomeRows rows{nullptr,
+                          [](void*, uint16_t, uint16_t) -> uint8_t { return 1; },
+                          [](void*, uint16_t i, XpUiHomeRow* row) -> uint8_t {
+                            *row = {uint32_t(i) + 1, 40, 0, 50, uint32_t(i % 3 ? 0 : 60), 24, 0};
+                            return 1;
+                          },
+                          [](void*, uint32_t, int32_t, uint8_t) -> int32_t { return 72; },
+                          [](void*, uint32_t, int32_t, uint8_t, uint8_t, int16_t) -> int32_t { return 18; },
+                          [](void*, int32_t) -> int32_t { return 18; },
+                          reinterpret_cast<const uint8_t*>("/Books"),
+                          6,
+                          [](void*, int32_t, uint16_t, uint8_t) -> uint8_t { return 1; }};
+  f.labels.clear();
+  for (unsigned picker : {0, 1})
+    for (unsigned books : {0, 12}) {
+      XpUiFileState file{};
+      xp_ui_file_init(&file, picker);
+      XpUiFileLayout layout{theme, 48, 10};
+      XpUiFileFacts facts{};
+      facts.count = books;
+      facts.root = !picker;
+      XpUiFileFeedback feedback{};
+      XpUiScene scene{};
+      assert(xp_ui_file_view(&file, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
+      f.compare(scene, !books);
+    }
+  for (unsigned variant = 0; variant < 6; ++variant) {
+    XpUiLibraryState state{};
+    xp_ui_library_init(&state);
+    state.active_tab = variant % 3;
+    state.collapsed = variant == 2;
+    state.queried = variant == 3 || variant == 5;
+    state.degraded = variant == 4;
+    XpUiLibraryFacts facts{};
+    facts.count = facts.books = variant < 3 ? 12 : 0;
+    XpUiLibraryLayout layout{};
+    layout.theme = theme;
+    layout.content = theme.safe;
+    layout.hints_height = 48;
+    layout.tabs = {theme.screen, theme.safe, theme.body_font, theme.small_font, 40, 6, 12, 1, 6, 0, 0, 4, 0, {}};
+    XpUiLibraryFeedback feedback{};
+    XpUiScene scene{};
+    assert(xp_ui_library_view(&state, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
+    f.compare(scene, !facts.books);
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  assert(argc == 2);
+  Fixture f;
+  f.renderer.begin();
+  static EpdFont regular(&ubuntu_10_regular), bold(&ubuntu_10_bold);
+  for (int id : {8, 10, 12, UI_10_FONT_ID, UI_12_FONT_ID, SMALL_FONT_ID})
+    f.renderer.insertFont(id, EpdFontFamily(&regular, &bold));
+  FontDecompressor decompressor;
+  assert(decompressor.init());
+  FontCacheManager cache(f.renderer.getFontMap(), f.renderer.getSdCardFonts(), f.renderer.getTtfFonts());
+  cache.setFontDecompressor(&decompressor);
+  f.renderer.setFontCacheManager(&cache);
+  for (int orientation = 0; orientation < 4; ++orientation) {
+    f.renderer.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
+    f.renderer.setClipRect(0, 0, f.renderer.getScreenWidth(), f.renderer.getScreenHeight());
+    for (bool charging : {false, true}) {
+      gpio.charging = charging;
+      home(f, argv[1], f.renderer.getScreenWidth());
+      lists(f);
+    }
+  }
+}

@@ -200,7 +200,8 @@ for name, row in spec["routes"].items():
     if font_old in steps and font_old not in by_name:
         i = steps.index(font_old)
         caller, callee = steps[i - 1], steps[i + 1]
-        assert by_name[font_new]["frame"] == 16
+        # Both linked ensure shapes charge their complete CFI frame in the route sum.
+        assert by_name[font_new]["frame"] in (16, 32)
         proof["font"][name] = [call_edge(caller, font_new), call_edge(font_new, callee)]
         steps[i] = font_new
     for i, (caller, callee) in enumerate(zip(steps, steps[1:])):
@@ -717,6 +718,38 @@ for name, row in spec["routes"].items():
                 sequence = [caller, *physical, clear_owner]
                 proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(sequence, sequence[1:]))
                 steps[i:i] = physical
+    for i, (caller, callee) in enumerate(zip(steps, steps[1:])):
+        if caller.startswith("GfxRenderer::drawGlyphRun(") and callee == "xp_native_draw_pixels":
+            positioned = [c["name"] for c in by_name[caller]["calls"]
+                          if c["name"].startswith("GfxRenderer::drawPositionedGlyphRun(")]
+            if positioned:
+                (via,) = set(positioned)
+                proof["folded_render"].setdefault(name, []).extend((call_edge(caller, via), call_edge(via, callee)))
+                steps.insert(i + 1, via)
+            break
+    if name == "resource-prewarm_begin":
+        begin = "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_begin"
+        if f"<{begin}>" in blocks[steps[-2]]:
+            proof["folded_render"].setdefault(name, []).extend(
+                (instruction_edge(steps[-2], begin), call_edge(begin, steps[-1]))
+            )
+            steps.insert(-1, begin)
+    image_reset = "xp_assets_image_reset"
+    if steps[-1] == image_reset and image_reset not in by_name:
+        owner = "<xp_core::assets::image::State>::release"
+        edge = instruction_edge(steps[-2], owner)
+        assert any("jr\t" in line for line in edge["instructions"])
+        proof["folded_render"].setdefault(name, []).append(edge)
+        steps[-1] = owner
+    clipping_log = "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log"
+    if clipping_log in steps:
+        i = steps.index(clipping_log)
+        if steps[i-1].startswith("xp_ffi::app::bookmarks::export::write::<") and not any(
+            c["name"] == clipping_log for c in by_name[steps[i-1]]["calls"]
+        ):
+            assert steps[i+1] == "xp_ffi::app::epub::book_owner::log::formatted"
+            proof["folded_render"].setdefault(name, []).append(call_edge(steps[i-1], steps[i+1]))
+            steps.pop(i)
     # Follow the physical implementation of these legacy route names.
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],

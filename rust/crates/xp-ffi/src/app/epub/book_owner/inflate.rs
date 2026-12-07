@@ -45,64 +45,57 @@ impl InflateStorage {
         let state_layout = Layout::new::<InflateState>();
         let aligned = state_layout.pad_to_align().size();
         let needed = aligned + if streaming { WINDOW } else { 0 };
-        let mut lease = None;
-        if !own_first {
-            lease = ScratchLease::claim(leaves, needed);
-        }
-        let mut heap_state = None;
-        let mut heap_window = None;
-        if lease.is_none() {
-            heap_state = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size());
-            if heap_state.is_some() && streaming {
-                heap_window = Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW);
+        let claim = || ScratchLease::claim(leaves, needed);
+        let prepare = |lease: Option<ScratchLease>| {
+            let state_error = (c"state", state_layout.size());
+            let window_error = (c"window", WINDOW);
+            let (state, heap_state) = if let Some(loan) = &lease {
+                assert_eq!(loan.bytes.as_ptr() as usize % state_layout.align(), 0);
+                (loan.bytes.cast(), None)
+            } else {
+                let buffer = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
+                    .ok_or(state_error)?;
+                let state = NonNull::new(buffer.as_ptr().cast()).ok_or(state_error)?;
+                (state, Some(buffer))
+            };
+            let (window, heap_window) = if !streaming {
+                (None, None)
+            } else if let Some(loan) = &lease {
+                (Some(unsafe { loan.bytes.add(aligned) }), None)
+            } else {
+                let buffer =
+                    Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW).ok_or(window_error)?;
+                let window = NonNull::new(buffer.as_ptr()).ok_or(window_error)?;
+                (Some(window), Some(buffer))
+            };
+            if let Some(window) = window {
+                unsafe { window.as_ptr().write_bytes(0, WINDOW) };
             }
-            if heap_state.is_none() || (streaming && heap_window.is_none()) {
-                let (name, bytes) = if heap_state.is_none() {
-                    (c"state", state_layout.size())
-                } else {
-                    (c"window", WINDOW)
-                };
-                if own_first {
-                    drop(heap_state.take());
-                    lease = ScratchLease::claim(leaves, needed);
-                }
-                if lease.is_none() {
-                    unsafe {
-                        (leaves.inflate_oom_log)(
-                            abi::Text::from_terminated(name.to_bytes_with_nul()),
-                            bytes as u32,
-                        )
-                    };
-                    return None;
-                }
-            }
-        }
-        let (state, window) = if let Some(lease) = &lease {
-            assert_eq!(lease.bytes.as_ptr() as usize % state_layout.align(), 0);
-            (
-                lease.bytes.cast(),
-                streaming.then(|| unsafe { lease.bytes.add(aligned) }),
-            )
-        } else {
-            (
-                NonNull::new(heap_state.as_ref()?.as_ptr().cast())?,
-                heap_window
-                    .as_ref()
-                    .and_then(|window| NonNull::new(window.as_ptr())),
-            )
+            unsafe { InflateState::init_in_place(state.as_ptr(), false) };
+            Ok(Self {
+                state,
+                window,
+                _lease: lease,
+                _heap_state: heap_state,
+                _heap_window: heap_window,
+            })
         };
-        if let Some(window) = window {
-            unsafe { window.as_ptr().write_bytes(0, WINDOW) };
-        }
-        unsafe { InflateState::init_in_place(state.as_ptr(), false) };
-        // Avoid materializing the owner for cleanup during fallible allocation.
-        Some(Self {
-            state,
-            window,
-            _lease: lease,
-            _heap_state: heap_state,
-            _heap_window: heap_window,
-        })
+        let result = if own_first {
+            prepare(None).or_else(|failure| match claim() {
+                Some(loan) => prepare(Some(loan)),
+                None => Err(failure),
+            })
+        } else {
+            prepare(claim())
+        };
+        result
+            .map_err(|(name, bytes)| unsafe {
+                (leaves.inflate_oom_log)(
+                    abi::Text::from_terminated(name.to_bytes_with_nul()),
+                    bytes as u32,
+                )
+            })
+            .ok()
     }
 
     pub(super) fn step(

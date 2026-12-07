@@ -153,9 +153,7 @@ impl Rows {
         let mut target = gray::snapshot()?;
         let header = match &recipe.decoration {
             Decoration::Result(result) => {
-                if !_scan.active() {
-                    definition_bands::fonts::prepare(resources, bytes?, recipe.font)?;
-                }
+                // The completed result warmed its SD glyphs and kerning before publication.
                 Some(result.header(&target, resources, leaves, &scratch)?)
             }
             _ => None,

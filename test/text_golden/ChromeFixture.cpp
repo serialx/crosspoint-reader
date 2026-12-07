@@ -148,7 +148,66 @@ void compareChromeBands(GfxRenderer& renderer, HalDisplay& display, const XpUiSc
 void setOwnerTestRenderer(GfxRenderer& renderer) { presentation_fixture::fixtureRenderer = &renderer; }
 
 #ifdef APP_OWNER_PIXELS
+#include "../panel_reference/BandPaint.h"
 #include "OwnerFixture.h"
+#include "components/ListBandPresentation.h"
+#include "util/QrUtils.h"
+
+HalDisplay display;
+static bool freezingReleaseResources;
+bool ListBandPresentation::readCharging() { return gpio.isUsbConnected(); }
+#define GUI presentation_fixture::theme
+#include "screen_header.inc"
+#undef GUI
+
+namespace release_fixture {
+using presentation_fixture::fixtureRenderer;
+using presentation_fixture::STR_FILE_TRANSFER;
+using presentation_fixture::STR_SETTINGS_TITLE;
+using presentation_fixture::tr;
+constexpr const char* STR_WIFI_NETWORKS = "Wi-Fi Networks";
+constexpr const char* STR_DISPLAY_QR = "Display QR";
+#pragma push_macro("LOG_INF")
+#undef LOG_INF
+#define LOG_INF(...) ((void)0)
+#define CROSSPOINT_VERSION "1.2.3"
+#include "release_simple.inc"
+#undef CROSSPOINT_VERSION
+#pragma pop_macro("LOG_INF")
+}  // namespace release_fixture
+
+uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPaint* resources) {
+  using presentation_fixture::fixtureRenderer;
+  auto& r = *fixtureRenderer;
+  if (!r.drawUiScene(*scene, resources)) return 0;
+  const auto reference = display.pixels;
+  display.controller = HalDisplay::Controller::UC8253;
+  halClock.reset();
+  display.pixels.fill(0xa7);
+  const auto prior = display.pixels;
+  const auto kind = screen >= XP_SIMPLE_DIALOG ? XpSimpleScreen(XP_SIMPLE_DIALOG) : XpSimpleScreen(screen);
+  const char* title = kind == XP_SIMPLE_KEYBOARD ? "Keyboard" : nullptr;
+  freezingReleaseResources = true;
+  auto* owner = static_cast<release_fixture::SimpleBands*>(
+      release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources));
+  freezingReleaseResources = false;
+  if (display.inverted) {
+    assert(!owner && !display.source && display.pixels == prior);
+  } else {
+    assert(owner && display.source && display.pixels == prior);
+    checkBandPaint(reference, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
+                   [&](uint8_t* dest, int start, int rows) {
+                     screenHeap::beginBand();
+                     assert(owner->frame.paintRows(dest, start, rows));
+                     screenHeap::endBand();
+                   });
+    release_fixture::xp_native_simple_band_release(owner);
+    assert(!display.source);
+  }
+  display.controller = HalDisplay::Controller::Other;
+  display.pixels = reference;
+  return 1;
+}
 void paintOwnerBaseHeader(GfxRenderer& renderer, const XpUiCommand& c, const char* title, const char* trailing) {
   legacyDrawHeader(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, true);
 }
@@ -159,7 +218,10 @@ void paintOwnerBaseHints(GfxRenderer& renderer, const char* a, const char* b, co
     const auto rotated = legacyFooterClip(renderer, *clip);
     renderer.setClipRect(rotated.x, rotated.y, rotated.w, rotated.h);
   }
-  legacyDrawButtonHints(renderer, a, b, c, d);
+  if (freezingReleaseResources)
+    drawBaseHints(renderer, a, b, c, d);
+  else
+    legacyDrawButtonHints(renderer, a, b, c, d);
   renderer.setClipRect(saved[0], saved[1], saved[2], saved[3]);
 }
 void checkOwnerRestored() { presentation_fixture::checkRestored(); }
@@ -167,6 +229,25 @@ uint8_t paintAppFallback(const XpUiScene* s, const XpUiPaint* p) { return presen
 static size_t beforePublication;
 void checkAppPublicationBeforeRefresh() {
   presentation_fixture::require(xp_test_scene_publications() == beforePublication + 1, "publication before refresh");
+}
+void runReleaseOwner(GfxRenderer& r, const std::function<void()>& render) {
+  using namespace presentation_fixture;
+  fixtureRenderer = &r;
+  fixtureDisplay = &display;
+  for (int orientation = 0; orientation < 4; ++orientation) {
+    r.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
+    r.setClipRect(0, 0, r.getScreenWidth(), r.getScreenHeight());
+    for (bool inverted : {false, true}) {
+      display.inverted = inverted;
+      display.controller = HalDisplay::Controller::Other;
+      display.pixels.fill(0x39);
+      halClock.reset();
+      beforePublication = xp_test_scene_publications();
+      const auto refreshes = display.refreshes;
+      render();
+      assert(display.refreshes == refreshes + 1);
+    }
+  }
 }
 void runAppPixelMatrix(GfxRenderer& renderer, HalDisplay& display, const char* screen, bool hasHeader,
                        const std::function<void()>& render) {

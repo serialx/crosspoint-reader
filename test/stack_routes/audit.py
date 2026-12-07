@@ -157,9 +157,22 @@ def rebind_sd_prewarm(name, steps):
     steps[i] = sd_prewarm
 
 
+def rebind_dimensions(name, steps):
+    original = "xp_ffi::page_render::images::dimensions"
+    if original in by_name or original not in steps:
+        return
+    i = steps.index(original)
+    probe = "xp_ffi::page_render::images::decode::probe"
+    proof.setdefault("inlined image dimensions", {})[name] = [
+        call_edge(steps[i - 1], probe), call_edge(probe, steps[i + 1])
+    ]
+    steps[i] = probe
+
+
 for name, row in spec["routes"].items():
     steps = row["segments"]
     rebind_sd_prewarm(name, steps)
+    rebind_dimensions(name, steps)
     if inflate in steps and inflate not in by_name:
         i = steps.index(inflate)
         caller, callee = steps[i - 1], steps[i + 1]
@@ -554,6 +567,12 @@ for original, checked, patch in (
                 assert chain[i + 1] == second["callee"]["name"]
                 chain.insert(i + 1, second["caller"])
             rebind_sd_prewarm(label, chain)
+            rebind_dimensions(label, chain)
+            if old_build in chain and label in proof["build_drop"]:
+                i = chain.index(old_build)
+                assert proof["build_drop"][label] == [call_edge(chain[i - 1], new_build),
+                                                       call_edge(new_build, chain[i + 1])]
+                chain[i] = new_build
             if inflate in by_name and inflate in original and inflate not in chain:
                 i = original.index(inflate)
                 caller, callee = original[i - 1], original[i + 1]

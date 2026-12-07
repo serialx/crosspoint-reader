@@ -7,7 +7,7 @@ use core::{
 };
 use xp_core::glyph::GlyphTarget;
 use xp_ui::{
-    ffi::{Metrics, Paint, SceneView},
+    ffi::{Metrics, Paint},
     model::{Input, Metrics as TextMetrics},
     scene::{Command, Rect, Refresh, Scene},
     utility::{
@@ -107,8 +107,13 @@ unsafe impl Host for NativeHost {
             ) as i16
         }
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
         unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
             unsafe { &mut *p.cast::<R>() }.valid(h, g).into()
         }
@@ -129,25 +134,15 @@ unsafe impl Host for NativeHost {
                 resource: Some(paint::<R>),
             }
         }
-        let wire = SceneView {
-            commands: scene.commands.as_ptr(),
-            text: scene.text.as_ptr(),
-            interactions: scene.interactions.as_ptr(),
-            generation: scene.generation,
-            command_count: scene.commands.len() as u16,
-            text_len: scene.text.len() as u16,
-            interaction_count: scene.interactions.len() as u16,
-            refresh: scene.refresh as u8,
-            reserved: 0,
-        };
         unsafe {
-            crate::app::scene::simple_screen(
+            super::scene::present(
                 self.app.resources,
                 super::scene::SimpleScreen::Dialog,
                 core::ptr::null(),
-                &wire,
+                scene,
                 &bindings(resources),
-            ) != 0
+                scene.refresh,
+            )
         }
     }
     fn text(&self, command: &Command, clip: Rect, text: &CStr) {

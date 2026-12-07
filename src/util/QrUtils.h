@@ -6,7 +6,14 @@
 
 #include "components/themes/BaseTheme.h"
 
+class ListBandPresentation;
 namespace QrUtils {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+bool freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t size);
+inline bool freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const char* text) {
+  return freeze(presentation, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text));
+}
+#endif
 
 // Caller owns the packed row-major bitmap; no allocation.
 // With a non-null bitmap, modules is zero on failure.

@@ -5,6 +5,9 @@
 #include <Memory.h>
 #include <SDCardManager.h>
 #include <esp_heap_caps.h>
+#if CONFIG_IDF_TARGET_ESP32C3
+#include <esp_rom_crc.h>
+#endif
 #include <xp_hal.h>
 #if FREEINK_CAP_USB_MSC
 #include <UsbMassStorage.h>
@@ -322,6 +325,18 @@ size_t HalFile::getName(char* name, size_t len) { HAL_FILE_WRAPPED_CALL(getName,
 size_t HalFile::size() { HAL_FILE_FORWARD_CALL(size, ); }              // already thread-safe, no need to wrap
 size_t HalFile::fileSize() { HAL_FILE_FORWARD_CALL(fileSize, ); }      // already thread-safe, no need to wrap
 uint64_t HalFile::fileSize64() { HAL_FILE_FORWARD_CALL(fileSize, ); }  // already thread-safe, no need to wrap
+#if CONFIG_IDF_TARGET_ESP32C3
+uint32_t HalFile::sourceIdentity() {
+  HalStorage::StorageLock lock;
+  auto& file = impl->file;
+  uint16_t date = 0, time = 0;
+  file.getModifyDateTime(&date, &time);
+  const uint64_t size = file.fileSize();
+  const uint32_t identity[]{static_cast<uint32_t>(file.firstCluster()), static_cast<uint32_t>(size),
+                            static_cast<uint32_t>(size >> 32), (static_cast<uint32_t>(date) << 16) | time};
+  return esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(identity), sizeof(identity));
+}
+#endif
 uint32_t HalFile::modificationTime() {
   HalStorage::StorageLock lock;
   uint16_t date = 0;

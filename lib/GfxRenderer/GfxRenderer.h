@@ -41,6 +41,10 @@ class TtfEpdFont;
 // 0 = transparent, 1-16 = gray levels (white to black)
 enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 0x0A, Black = 0x10 };
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <PresentationSource.h>
+#endif
+
 class GfxRenderer {
   friend class PreparedUiLabel;
   friend uint8_t xp_native_sd_font_load(void*, int32_t);
@@ -66,8 +70,16 @@ class GfxRenderer {
   HalDisplay& display;
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool fadingFix = false;
+  mutable bool promotedRefreshPending_ = false;
+  mutable bool _stripActive = false;
   Orientation orientation;
-  bool fadingFix;
+  mutable const PresentationSource* lastSource = nullptr;
+#else
+  Orientation orientation;
+  bool fadingFix = false;
+#endif
   uint8_t* frameBuffer = nullptr;
   uint32_t frameBufferLoans = 0;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
@@ -93,7 +105,11 @@ class GfxRenderer {
 
   // One-shot refresh promotion (see promoteNextRefresh). Mutable because
   // the display entry points are const but must consume the flag.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  mutable PresentationSource directSource{};
+#else
   mutable bool promotedRefreshPending_ = false;
+#endif
   mutable HalDisplay::RefreshMode promotedRefresh_ = HalDisplay::FAST_REFRESH;
   // Swap in (and clear) the promoted mode, if one is pending.
   HalDisplay::RefreshMode applyPromotedRefresh(HalDisplay::RefreshMode refreshMode) const;
@@ -114,7 +130,9 @@ class GfxRenderer {
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
 #endif
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
   mutable bool _stripActive = false;
+#endif
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -204,8 +222,22 @@ class GfxRenderer {
   void fillRectImpl(int x, int y, int width, int height) const;
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  const PresentationSource* presentationSource() const { return lastSource; }
+  void publishPresentation(const PresentationSource* source) const { lastSource = source; }
+  void publishPresentation(void* owner, PresentationSource::Replay replay) const {
+    directSource = {owner, replay};
+    lastSource = &directSource;
+  }
+  void forgetDirectPresentation(const void* owner) const {
+    if (lastSource == &directSource && directSource.owner == owner) lastSource = nullptr;
+  }
+  void forgetPresentation(const PresentationSource* source) const {
+    if (lastSource == source) lastSource = nullptr;
+  }
+#endif
   explicit GfxRenderer(HalDisplay& halDisplay)
-      : display(halDisplay), renderMode(BW), orientation(Portrait), fadingFix(false), fontMap(this) {}
+      : display(halDisplay), renderMode(BW), orientation(Portrait), fontMap(this) {}
   ~GfxRenderer() { freeBwBufferChunks(); }
 
   // Setup

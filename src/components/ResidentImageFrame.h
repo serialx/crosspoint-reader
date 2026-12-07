@@ -11,7 +11,8 @@ class ResidentImageFrame {
 
   ResidentImageFrame(GfxRenderer& renderer, Paint paint, void* context);
   ~ResidentImageFrame();
-  bool install();
+  bool install(uint8_t mirrorPass = 0, bool invertWire = false);
+  unsigned bands() const { return calls; }
   void repaintFirstBand() { firstBand = false; }
   void setPass(uint8_t next) { pass = next; }
 
@@ -23,9 +24,10 @@ class ResidentImageFrame {
   std::unique_ptr<uint8_t[]> scratch;
   XpDisplaySource source{};
   uint8_t pass = 0;
-  unsigned mirrored = 0;
+  unsigned mirrored = 0, calls = 0;
+  uint8_t mirrorPass = 0;
   bool firstBand = true;
-  bool installed = false;
+  bool installed = false, invertWire = false;
 
   bool raster(uint16_t y, uint16_t rows);
   static uint32_t feed(void*, uint8_t*, uint16_t y, uint16_t rows);

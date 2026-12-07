@@ -24,6 +24,7 @@ struct DefinitionBand {
   fui::Rect band{};
   fui::BatteryIndicatorProps icon{};
   std::unique_ptr<Page> plain;
+  std::unique_ptr<char[]> headword;
   char counter[16]{};
   bool clock, twelveHour;
 };
@@ -121,5 +122,14 @@ extern "C" void xp_native_definition_band_battery(const DefinitionBand* frame, i
   fui::batteryIndicator(
       ui.frame, {x, frame->band.y, static_cast<int16_t>(icon.glyphWidth + 2), frame->props.status.stripHeight}, icon);
 }
+extern "C" bool xp_native_definition_band_own_title(DefinitionBand* frame) {
+  const auto length = strlen(frame->props.title) + 1;
+  frame->headword = makeUniqueNoThrow<char[]>(length);
+  if (!frame->headword) return false;
+  memcpy(frame->headword.get(), frame->props.title, length);
+  frame->props.title = frame->headword.get();
+  return true;
+}
+
 extern "C" void xp_native_definition_band_drop(DefinitionBand* frame) { delete frame; }
 #endif

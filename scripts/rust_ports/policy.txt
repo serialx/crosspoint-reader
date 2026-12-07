@@ -689,3 +689,45 @@ owned xp_native_simple_band_prepare xp_epub_page_operands RUNTIME-READER # Detac
 owned xp_native_simple_band_prepare xp_epub_page_operands_release RUNTIME-READER # Release the detached page operands after sleep.
 owned xp_native_simple_band_prepare xp_epub_page_reopen RUNTIME-READER # Reopen the percent interval underlay for the selected sleep art.
 owned xp_native_simple_band_prepare xp_epub_release_page RUNTIME-READER # Release the reader source after the interval refresh.
+
+import xp_native_dictionary_publish # Register the completed child and its live capture callback in the guarded renderer.
+callback xp_native_dictionary_publish # Renderer consumers call the registered function under the render lock. Child exit invalidates the owner.
+import xp_native_definition_band_own_title # Detach the borrowed header title into the consumer before sleep teardown.
+owned EPUB.child_definition_selection_child xp_dictionary_capture_words DICTIONARY-WORDS # Capture the committed selection span and its logical page for the consumer.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned EPUB.child_definition_selection_child xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_definition_selection_child xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned EPUB.child_definition_selection_child xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_selection xp_dictionary_capture_words DICTIONARY-WORDS # Capture the committed selection span and its logical page for the consumer.
+owned EPUB.child_selection xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned EPUB.child_selection xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned EPUB.child_selection xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned EPUB.child_selection xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned EPUB.child_selection xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_selection xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned EPUB.child_selection xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_dictionary_publish xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_dictionary_publish xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned xp_native_dictionary_publish xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned xp_native_dictionary_publish xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned xp_native_dictionary_publish xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned xp_native_dictionary_publish xp_display_execute display # Preserve the ordinary refresh on a refused producer.
+owned xp_native_dictionary_publish xp_display_execute_source display # Send the prepared reader and popup with its existing refresh mode.
+owned xp_native_dictionary_publish xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_dictionary_publish xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_dictionary_publish xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_dictionary_publish xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_dictionary_publish xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_dictionary_publish xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_dictionary_publish xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_dictionary_publish xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned xp_native_dictionary_publish xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned xp_native_dictionary_publish xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
+owned xp_native_dictionary_publish xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_dictionary_publish xp_native_resolve textm # Resolve a label font.
+owned xp_native_dictionary_publish xp_native_width textm # Measure the label.
+owned xp_native_dictionary_publish xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_dictionary_publish xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.

@@ -194,8 +194,23 @@ impl Lookup {
     }
 }
 impl LookupData {
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            super::super::render::xp_native_reader_source(
+                ptr::addr_of_mut!((*self.frame.get()).commands).cast(),
+                0,
+            );
+        }
+    }
     /// Caller holds the render lifetime lock. No paint loan may span this call.
     pub(super) unsafe fn release_page(&self) {
+        self.forget_source();
         unsafe { drop((*self.page.get()).take()) };
     }
 }

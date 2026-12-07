@@ -15,6 +15,7 @@
 #include "CrossPointSettings.h"
 #include "ViewerImagePresentation.h"
 #include "activities/util/ConfirmationActivity.h"
+#include "components/ReaderActionPresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -197,13 +198,22 @@ struct ViewerUnderlay {
   static bool replay(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
     auto& self = *static_cast<ViewerUnderlay*>(owner);
     auto page = self.image();
-    if (!page || !page->captureHints(self.activity, self.hints, true)) return false;
+    if (page ? !page->captureHints(self.activity, self.hints, true) : Storage.exists(self.path.c_str())) return false;
     auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, XpUiScene{});
     if (!frame) return false;
     frame->replay(self.receipt, false);
-    if (!frame->prepareRaster(ViewerImagePresentation::paintLogical, page.release(),
-                              [](void* p) { delete static_cast<ViewerImagePresentation*>(p); }))
+    if (page) {
+      if (!frame->prepareRaster(ViewerImagePresentation::paintLogical, page.release(),
+                                [](void* p) { delete static_cast<ViewerImagePresentation*>(p); }))
+        return false;
+    } else if (!frame->prepareRaster(
+                   [](void*, const XpGlyphTarget& band) {
+                     memset(band.buffer, 255, band.bufferLen);
+                     return true;
+                   },
+                   nullptr, nullptr)) {
       return false;
+    }
     return ListBandPresentation::deliver(std::move(frame), use, context, detached);
   }
   bool submit(const char* message, const Rect& box, int progress) {
@@ -212,11 +222,99 @@ struct ViewerUnderlay {
   }
 };
 
+struct ViewerReceipt {
+  ReaderActionLabels actions{};
+  uint32_t generation = 0;
+};
+
+namespace {
+class BandViewer final : public BmpViewerActivity {
+  ViewerReceipt receipt;
+  ViewerReceipt* displayedImage() override { return &receipt; }
+
+ public:
+  using BmpViewerActivity::BmpViewerActivity;
+  ~BandViewer() override { renderer.forgetDirectPresentation(this); }
+};
+
+// The command owns these pixels. Detached painting uses only its captured geometry and masks.
+struct ViewerRows {
+  std::unique_ptr<ViewerImagePresentation> image;
+  XpGlyphTarget target;
+  std::unique_ptr<uint8_t[]> scratch;
+  static bool paint(void* raw, uint8_t* dest, int first, int count) {
+    auto& self = *static_cast<ViewerRows*>(raw);
+    auto t = self.target;
+    t.buffer = dest;
+    t.bufferLen = count * DetachedRows::stride;
+    t.originY = first;
+    t.rows = count;
+    return ViewerImagePresentation::paintLogical(self.image.get(), t);
+  }
+};
+}  // namespace
+
+std::unique_ptr<BmpViewerActivity> BmpViewerActivity::create(GfxRenderer& renderer, MappedInputManager& input,
+                                                             std::string path) {
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (auto viewer = makeUniqueNoThrow<BandViewer>(renderer, input, std::move(path))) return viewer;
+  }
+  return makeUniqueNoThrow<BmpViewerActivity>(renderer, input, std::move(path));
+}
+
+bool BmpViewerActivity::replayImage(void* raw, PresentationSource::Use use, void* context, DetachedRows* detached,
+                                    bool repeat) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  if (!self.committedImage) return false;
+  auto remember = [](void* raw, const ReaderActionLabels& labels) {
+    static_cast<BmpViewerActivity*>(raw)->displayedImage()->actions = labels;
+    return true;
+  };
+  return ReaderActionPresentation::replay(self.renderer, {raw, replayImage}, replayBareImage,
+                                          self.displayedImage()->actions, remember, use, context, detached, repeat);
+}
+
+bool BmpViewerActivity::replayBareImage(void* raw, PresentationSource::Use use, void* context, DetachedRows* detached,
+                                        bool) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  ViewerUnderlay view{self, self.renderer, self.filePath, self.committedHints};
+  auto image = view.image();
+  if (!image || image->imageGeneration() != self.displayedImage()->generation ||
+      !image->captureHints(self, self.committedHints, true))
+    return false;
+  XpPageTarget target{};
+  self.renderer.pageTarget(target, false);
+  target.glyphs.buffer = nullptr;
+  target.glyphs.strip = 1;
+  ViewerRows page{std::move(image), target.glyphs, {}};
+  if (!detached) {
+    PresentationRows source{&page, ViewerRows::paint};
+    use(context, source);
+    return true;
+  }
+  auto saved = makeUniqueNoThrow<ViewerRows>(std::move(page));
+  if (!saved) return false;
+  saved->scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::bandHeight * DetachedRows::stride);
+  if (!saved->scratch) return false;
+  static constexpr DetachedRows::Operations ops{
+      [](void* p, int first, int count) -> const uint8_t* {
+        auto& rows = *static_cast<ViewerRows*>(p);
+        return ViewerRows::paint(p, rows.scratch.get(), first, count) ? rows.scratch.get() : nullptr;
+      },
+      [](void* p) { delete static_cast<ViewerRows*>(p); }};
+  detached->adopt(saved.release(), ops);
+  return true;
+}
+
 bool BmpViewerActivity::presentImage(ViewerImagePresentation& page) {
   const auto hints = xp_ui_image_hints(&state);
   if (!page.captureHints(*this, hints) || !page.show()) return false;
   committedHints = hints;
   committedImage = true;
+  if (auto* receipt = displayedImage()) {
+    *receipt = {{}, page.imageGeneration()};
+    renderer.publishPresentation(this, replayImage);
+  }
   return true;
 }
 

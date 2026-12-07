@@ -76,6 +76,10 @@ class ListBandPresentation {
   bool reproducesOriginal();
   void publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
+  bool prepareOption(const Popup& popup);
+  const uint8_t* preparedBand(int first, int rows) {
+    return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
+  }
   bool prepareReaderDialog(const OptionPopup& popup);
   bool prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection);
   void useDetachedUnderlay(const DetachedRows& page);

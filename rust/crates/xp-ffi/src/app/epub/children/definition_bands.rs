@@ -2,6 +2,7 @@
 use super::super::{
     definition_physical::PayloadStorage, definition_view::Drawing as DefinitionDrawing,
 };
+use super::redraw::{self, Decoration, LookupNotice, Recipe, Rows, Sample};
 use super::*;
 use crate::app::epub::status_paint::prepared::Alphabet;
 use alloc::boxed::Box;
@@ -36,6 +37,7 @@ extern "C" {
         style: *mut Style,
         body: *mut abi::Text,
     ) -> *mut c_void;
+    fn xp_native_definition_band_own_title(frame: *mut c_void) -> bool;
     fn xp_native_definition_band_drop(frame: *mut c_void);
     fn xp_native_definition_band_title(frame: *mut c_void);
     fn xp_native_definition_band_sample(
@@ -132,7 +134,7 @@ impl StripInk {
 }
 
 pub(super) struct Header {
-    native: Native,
+    native: NonNull<c_void>,
     strip: StripInk,
     style: Style,
     title: [Vec<InkByte>; 7],
@@ -145,7 +147,7 @@ pub(super) struct Header {
 impl Header {
     #[inline(never)]
     unsafe fn allocate(
-        native: Native,
+        native: NonNull<c_void>,
         digits: Box<Alphabet>,
         strip: StripInk,
         style: Style,
@@ -171,7 +173,7 @@ impl Header {
         let labels = Labels::prepare()?;
         scratch.as_ptr().write_bytes(255, BYTES);
         with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
-            xp_native_definition_band_title(self.native.0.as_ptr())
+            xp_native_definition_band_title(self.native.as_ptr())
         });
         for (band, ink) in self.title.iter_mut().enumerate() {
             labels.next()?;
@@ -180,7 +182,7 @@ impl Header {
             let len = rows * STRIDE;
             scratch.as_ptr().write_bytes(255, len);
             with_band(leaves, scratch.as_ptr(), first, rows, || {
-                xp_native_definition_band_title(self.native.0.as_ptr())
+                xp_native_definition_band_title(self.native.as_ptr())
             });
             let b = slice::from_raw_parts(scratch.as_ptr(), len);
             let count = b.iter().filter(|&&v| v != 255).count();
@@ -202,11 +204,14 @@ impl Header {
     }
     pub(super) unsafe fn sample(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) {
         xp_native_definition_band_sample(
-            self.native.0.as_ptr(),
+            self.native.as_ptr(),
             &mut self.percent,
             &mut self.charging,
             self.clock.as_mut_ptr(),
         );
+        self.raster_sample(leaves, scratch);
+    }
+    unsafe fn raster_sample(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) {
         let s = xp_ui::reader::status::progress_text(0, 0, f32::from(self.percent), false, true);
         let bytes = s.as_z();
         self.label[..bytes.len()].copy_from_slice(bytes);
@@ -254,7 +259,7 @@ impl Header {
         let x = if s.left != 0 { left } else { right - reserve };
         let icon = x + reserve - i32::from(s.glyph_width) - 2;
         xp_native_definition_band_battery(
-            self.native.0.as_ptr(),
+            self.native.as_ptr(),
             icon as i16,
             self.percent,
             self.charging,
@@ -293,7 +298,7 @@ impl Header {
     }
 }
 #[path = "definition_fonts.rs"]
-mod fonts;
+pub(super) mod fonts;
 
 struct PageInput {
     style: Style,
@@ -316,7 +321,8 @@ pub(in crate::app::epub::children) unsafe fn present(
         return None;
     }
     let resources = crate::app::app()?.resources;
-    let (native, page) = prepare_input(drawing, resources)?;
+    let work = drawing.owner.frame.get();
+    let (native, page) = prepare_input(drawing.owner, leaves, resources, &mut (*work).commands)?;
     let bytes = page.bytes.bytes()?;
     let builtin = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
     // The built-in scan stays inactive when a registered SD face owns the page pixels.
@@ -328,13 +334,14 @@ pub(in crate::app::epub::children) unsafe fn present(
 
 #[inline(never)]
 unsafe fn prepare_input(
-    drawing: &DefinitionDrawing<'_>,
+    owner: &super::super::definition_owned::DefinitionSession,
+    leaves: &XpEpubLeaves,
     resources: &abi::Resources,
+    commands: &mut [Command],
 ) -> Option<(Native, PageInput)> {
-    let leaves = drawing.leaves;
-    let work = drawing.owner.frame.get();
+    let work = owner.frame.get();
     let state = (*work).state;
-    let mut arena = Arena::new(&mut (*work).commands, &mut [], &mut []).ok()?;
+    let mut arena = Arena::new(commands, &mut [], &mut []).ok()?;
     definition::view(&(*work).layout, &mut arena).ok()?;
     let scene = arena.finish(Refresh::Fast, 1).ok()?;
     let [_, title, body_cmd, footer] = scene.commands else {
@@ -352,7 +359,7 @@ unsafe fn prepare_input(
     let mut body = abi::Text::from_bytes(&[]);
     let layout_pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let native = Native(NonNull::new(xp_native_definition_band_prepare(
-        drawing.owner.payload.get(),
+        owner.payload.get(),
         title.rect,
         state.page,
         state.pages,
@@ -397,7 +404,7 @@ unsafe fn present_page(
     let target = gray::snapshot()?;
     let digits = Alphabet::prepare(&target, page.style.font)?;
     let strip = StripInk::new(resources, &page.style, &digits, target.glyphs.orientation)?;
-    let mut header = Header::allocate(native, digits, strip, page.style)?;
+    let mut header = Header::allocate(native.0, digits, strip, page.style)?;
     header.freeze_title(leaves, &scratch)?;
     let mut frame = Frame {
         leaves,
@@ -439,5 +446,96 @@ unsafe fn present_page(
             drawing.owner.publish_scene();
             (resources.refresh)(Refresh::Fast as u8)
         },
-    )
+    )?;
+    let sample = Sample {
+        percent: header.percent,
+        charging: header.charging,
+        clock: header.clock,
+        message: if state.message_visible != 0 {
+            drawing.message
+        } else {
+            abi::Text::from_bytes(b"")
+        },
+    };
+    redraw::publish(
+        ptr::addr_of_mut!((*work).commands).cast(),
+        ptr::from_ref(drawing.owner).cast(),
+        capture,
+        &sample,
+    );
+    Some(())
+}
+
+pub(super) struct ResultPage {
+    native: Native,
+    style: Style,
+    state: definition::State,
+    notice: LookupNotice,
+    sample: Sample,
+}
+
+impl ResultPage {
+    pub(super) unsafe fn header(
+        &self,
+        target: &crate::page_render::direct::Target,
+        resources: &'static abi::Resources,
+        leaves: &XpEpubLeaves,
+        scratch: &Buffer,
+    ) -> Option<Box<Header>> {
+        let digits = Alphabet::prepare(target, self.style.font)?;
+        let strip = StripInk::new(resources, &self.style, &digits, target.glyphs.orientation)?;
+        let mut h = Header::allocate(self.native.0, digits, strip, self.style)?;
+        h.freeze_title(leaves, scratch)?;
+        h.percent = self.sample.percent;
+        h.charging = self.sample.charging;
+        h.clock = self.sample.clock;
+        h.raster_sample(leaves, scratch);
+        Some(h)
+    }
+    pub(super) unsafe fn paint(
+        &mut self,
+        resources: &abi::Resources,
+    ) -> Result<(), xp_ui::scene::Error> {
+        super::super::definition_view::footer(resources, &self.state);
+        self.notice.paint(resources)
+    }
+}
+
+unsafe extern "C" fn capture(
+    raw: *const c_void,
+    sample: &Sample,
+    repeat: bool,
+    first_page: &mut abi::Text,
+) -> *mut c_void {
+    let mut capture = || {
+        let app = crate::app::app()?;
+        let owner = &*raw.cast::<super::super::definition_owned::DefinitionSession>();
+        let (native, page) =
+            prepare_input(owner, app.epub, app.resources, &mut [Command::default(); 4])?;
+        if repeat && !xp_native_definition_band_own_title(native.0.as_ptr()) {
+            return None;
+        }
+        let mut layout = popup::Layout::default();
+        (app.epub.child_selection_physical.dictionary_popup_layout)(&mut layout);
+        let result = ResultPage {
+            native,
+            style: page.style,
+            state: (*owner.frame.get()).state,
+            notice: LookupNotice {
+                layout,
+                message: sample.message,
+            },
+            sample: *sample,
+        };
+        let recipe = Recipe {
+            page: None,
+            font: page.font,
+            x: page.x,
+            y: page.y,
+            clip: None,
+            decoration: Decoration::Result(result),
+        };
+        Rows::new(recipe, page.bytes.bytes(), repeat, first_page)
+    };
+    capture().map_or(ptr::null_mut(), |owner| Box::into_raw(owner).cast())
 }

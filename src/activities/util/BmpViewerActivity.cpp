@@ -116,7 +116,10 @@ namespace {
         return true;
       },
       nullptr);
-  if (!frame.install()) return false;
+  if (!frame.install()) {
+    LOG_DBG("BMP", "Band refusal: source-install (exit)");
+    return false;
+  }
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   return true;
 }

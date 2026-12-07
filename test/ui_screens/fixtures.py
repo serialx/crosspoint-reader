@@ -41,8 +41,7 @@ def bitmap(path, overlay=False):
     path.write_bytes(header + data)
 
 
-def mono_bitmap(path):
-    width, height = 97, 123
+def mono_bitmap(path, width=97, height=123):
     stride = ((width + 31) // 32) * 4
     data = bytes((i * 29 + 37) & 255 for i in range(stride * height))
     header = struct.pack('<2sIHHI', b'BM', 62 + len(data), 0, 0, 62)

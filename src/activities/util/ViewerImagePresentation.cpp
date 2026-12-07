@@ -5,7 +5,6 @@
 #include <cstring>
 
 #include "BmpViewerActivity.h"
-#include "fontIds.h"
 
 ViewerImagePresentation::ViewerImagePresentation(GfxRenderer& renderer, int x, int y, int width, int height, bool gray)
     : output{this, writeStream},
@@ -77,7 +76,13 @@ bool ViewerImagePresentation::readBitmap(Bitmap& bitmap) {
 }
 
 bool ViewerImagePresentation::captureHints(BmpViewerActivity& activity) {
-  if (!complete || renderer.isSdCardFont(UI_10_FONT_ID) || renderer.isSdCardFont(SMALL_FONT_ID)) return false;
+  const auto* fonts = renderer.getFontMap().raw();
+  if (!complete || !xp_font_screen_pin_resident(fonts)) return false;
+  const bool captured = rasterHints(activity);
+  return xp_font_screen_end(fonts) && captured;
+}
+
+bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity) {
   auto scratch = makeUniqueNoThrow<uint8_t[]>(80 * 99);
   if (!scratch) return false;
   const auto clip = renderer.getClipRect();
@@ -122,7 +127,7 @@ bool ViewerImagePresentation::paint(void* raw, const XpGlyphTarget& target, uint
     auto* dest = target.buffer + (y + 1) * target.stride - EDGE;
     const size_t offset = (target.originY + y) * EDGE;
     for (int x = 0; x < EDGE; ++x)
-      dest[x] = (dest[x] & self.hints[pass][1][offset + x]) | self.hints[pass][0][offset + x];
+      dest[x] = (dest[x] & self.hints[pass][1][offset + x]) | (~dest[x] & self.hints[pass][0][offset + x]);
   }
   return true;
 }

@@ -28,6 +28,7 @@ class ViewerImagePresentation {
   int written = 0, headerBytes = 0;
   std::unique_ptr<uint8_t[]> pixels[CHUNKS];
   std::unique_ptr<uint8_t[]> hints[3][2];
+  bool rasterHints(BmpViewerActivity& activity);
   uint8_t* row(int y) const;
   static bool writeStream(void*, uint32_t, const uint8_t*, size_t);
   static bool paint(void*, const XpGlyphTarget&, uint8_t);

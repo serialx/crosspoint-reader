@@ -64,7 +64,8 @@ DICTIONARY = {
     "dictionary-result-clock": (14,),
     "dictionary-result-styled": (14,),
 }
-VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 56}
+VIEWER = {"viewer-mono": 14, "viewer-bmp": 56, "viewer-png": 14, "viewer-jpeg": 56, "viewer-exit": 35,
+          "viewer-invalid-bmp": 35, "viewer-invalid-png": 35, "viewer-scaled-bmp": 0}
 
 
 def stage(case, out, hide_battery=False):
@@ -123,17 +124,28 @@ def stage(case, out, hide_battery=False):
             info.write_text(info.read_text().replace("sametypesequence=m", "sametypesequence=h"))
         return files + assets
     if case in VIEWER:
-        suffix = {"viewer-mono": "bmp", "viewer-bmp": "bmp", "viewer-png": "png", "viewer-jpeg": "jpg"}[case]
+        suffix = {"viewer-mono": "bmp", "viewer-bmp": "bmp", "viewer-png": "png", "viewer-jpeg": "jpg", "viewer-exit": "png",
+                  "viewer-invalid-png": "png", "viewer-invalid-bmp": "bmp", "viewer-scaled-bmp": "bmp"}[case]
         book = out / ("Image." + suffix)
-        if case == "viewer-jpeg":
+        if case.startswith("viewer-invalid-"):
+            book.write_bytes(b"Invalid image header")
+        elif case == "viewer-scaled-bmp":
+            mono_bitmap(book, 700, 850)
+        elif case == "viewer-jpeg":
             with tarfile.open(TESTS / "image_golden/corpus.tar.gz") as archive:
                 book.write_bytes(archive.extractfile("rgb-37x29-0-0.jpg").read())
         else:
-            {"viewer-mono": mono_bitmap, "viewer-bmp": bitmap, "viewer-png": cover_png}[case](book)
+            {"viewer-mono": mono_bitmap, "viewer-bmp": bitmap, "viewer-png": cover_png, "viewer-exit": cover_png}[case](book)
         (out / "script.txt").write_text(
             "timeout:90\nready\npress:confirm\nwait-log:Entering activity: FileBrowser\n"
             "press:confirm\nwait-log:Entering activity: BmpViewer\nwait-quiet:2\nshot:image\n"
         )
+        if case == "viewer-scaled-bmp":
+            script = out / "script.txt"
+            script.write_text(script.read_text().replace("wait-quiet:2", "wait-quiet:12"))
+        if case == "viewer-exit":
+            with (out / "script.txt").open("a") as script:
+                script.write("press:back\nwait-quiet:1\nshot:back\n")
         return files + [(book, "/")]
     if case in XTC:
         sys.path.insert(0, str(TESTS / "xtc_diff"))
@@ -240,8 +252,10 @@ def counters(elf, prefix, case=None):
         band = pc(r"ListBandPresentation::feed\(.*\)") if "ListBandPresentation::feed(" in symbols else "0"
         return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     if case in XTC or case in VIEWER:
-        entry = pc(r"XtcReaderActivity::renderPage\(\)" if case in XTC else r"BmpViewerActivity::paintImageView\(\)")
+        entry = pc(r"BmpViewerActivity::onExit\(\)") if case == "viewer-exit" else pc(r"XtcReaderActivity::renderPage\(\)" if case in XTC else r"BmpViewerActivity::paintImageView\(\)")
         band = pc(r"ResidentImageFrame::feed\(.*\)") if "ResidentImageFrame::feed(" in symbols else "0"
+        if case.startswith("viewer-invalid-"):
+            band = pc(r"ListBandPresentation::feed\(.*\)") if "ListBandPresentation::feed(" in symbols else "0"
         return [entry, "0", "0", "0", pc("_interrupt_handler"), ret, pc("pxCurrentTCBs"), *["0"] * 6, band, "0"]
     entry = pc(r"<xp_ffi::app::epub::EpubSession>::render")
     band = pc(r"xp_ffi::app::epub::render_resources::renderer::bands::paint::<.*>")
@@ -331,7 +345,13 @@ def compare(a):
             expected = [0] * len(expected) if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) else [t["callbacks"] for t in read_turns(base)]
         log = (candidate / "emu/log.txt").read_text()
         if case in (*TEXT, *XTC, *VIEWER, *DICTIONARY) and a.stage == "refused":
-            if case == "xtc-chapters":
+            if case == "viewer-exit":
+                assert log.count("[BMP] Band refusal: source-install (exit)") == 1
+            elif case.startswith("viewer-invalid-"):
+                assert log.count("[BMP] Band refusal: source-install (image error)") == 1
+            elif case == "viewer-scaled-bmp":
+                assert "[BMP] Band refusal: source-install" not in log
+            elif case == "xtc-chapters":
                 assert "XtcReaderChapterSelection bands=" not in log
             elif case in DICTIONARY:
                 role = "result" if case.startswith("dictionary-result") else case.split("-")[1]

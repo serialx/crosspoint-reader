@@ -1,6 +1,7 @@
 #include "BootUiActivity.h"
 
 #include <I18n.h>
+#include <Memory.h>
 
 #include <cstddef>
 
@@ -120,6 +121,26 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
   return paintBootViewWithCapacity<1>(view, refresh, data, flags);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame || !frame->prepare(rustResources(), [](void* ctx, ListBandPresentation& target, const XpUiCommand& c,
+                                                    XpUiRect clip) {
+        auto& self = *static_cast<BootUiActivity*>(ctx);
+        if (c.kind == XP_UI_TEXT_HANDLE) return target.text(c, clip, self.resourceText(c.resource));
+        return target.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, ctx, c, clip, true);
+      }))
+    return false;
+  if (!frame->install()) {
+    LOG_DBG("BMP", "Band refusal: source-install (image error)");
+    return false;
+  }
+  finishPaintedScene(scene, !deferPublication);
+  LOG_DBG("BMP", "Image error bands=%u", frame->bands());
+  return true;
+}
+#endif
+
 bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefresh refresh, const ViewData& data,
                                        const uint16_t flags, const XpUiBuffer& buffer) {
   const auto& m = UITheme::getInstance().getMetrics();
@@ -178,7 +199,13 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
     } else
 #endif
     {
-      result = paintRustScene(scene, !deferPublication);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF &&
+          display.getController() == HalDisplay::Controller::UC8253)
+        result = paintImageErrorBands(scene) || paintRustScene(scene, !deferPublication);
+      else
+#endif
+        result = paintRustScene(scene, !deferPublication);
     }
   }
   activeView = nullptr;

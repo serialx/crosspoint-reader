@@ -388,6 +388,10 @@ class GfxRenderer {
 #endif
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Inclusive physical pixel bounds of a clipped, logical resource rectangle.
+  bool physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const;
+#endif
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
   // screen coords and returns false only when a strip is active AND the box's

@@ -1702,6 +1702,13 @@ static bool logicalRectToPhysicalBounds(GfxRenderer::Orientation orientation, in
   return true;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool GfxRenderer::physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const {
+  return logicalRectToPhysicalBounds(orientation, logical.x, logical.y, logical.w, logical.h, panelWidth, panelHeight,
+                                     &left, &top, &right, &bottom);
+}
+#endif
+
 size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
   int x0, y0, x1, y1;
   if (!logicalRectToPhysicalBounds(orientation, lx, ly, lw, lh, panelWidth, panelHeight, &x0, &y0, &x1, &y1)) {

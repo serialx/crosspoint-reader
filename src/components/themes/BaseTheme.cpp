@@ -191,14 +191,21 @@ bool BaseTheme::drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bi
 }
 
 void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const size_t current, const size_t total) {
-  if (total == 0) {
-    return;
-  }
+  if (!total) return;
+  logProgressBar(current, total);
+  paintProgressBar(renderer, rect, current, total);
+}
 
+void BaseTheme::logProgressBar(size_t current, size_t total) {
+  const int percent = static_cast<int>((static_cast<uint64_t>(current) * 100) / total);
+  LOG_DBG("UI", "Drawing progress bar: current=%u, total=%u, percent=%d", current, total, percent);
+}
+
+void BaseTheme::paintProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total) {
+  if (!total) return;
   // Use 64-bit arithmetic to avoid overflow for large files
   const int percent = static_cast<int>((static_cast<uint64_t>(current) * 100) / total);
 
-  LOG_DBG("UI", "Drawing progress bar: current=%u, total=%u, percent=%d", current, total, percent);
   // Draw outline
   renderer.drawRect(rect.x, rect.y, rect.width, rect.height);
 

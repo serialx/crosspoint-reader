@@ -6,6 +6,7 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <Memory.h>
 #include <WiFi.h>
 
 #include <cassert>
@@ -356,19 +357,80 @@ bool CrossPointWebServerActivity::buildRustScene(XpUiScene& scene) {
   const XpUiBuffer buffer{commands, nullptr, 16, 0};
   return xp_ui_network_web_view(&renderingState, &layout, &buffer, &scene) == 1;
 }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool CrossPointWebServerActivity::freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& self = *static_cast<CrossPointWebServerActivity*>(p);
+  const bool hotspot = self.renderingState.is_ap;
+  if (c.resource == XP_UI_NETWORK_HEADER)
+    return frame.screenHeader(c, clip, hotspot ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER), nullptr, true);
+  if (c.resource == XP_UI_NETWORK_FOOTER)
+    return frame.footer(c, clip, self.mappedInput.mapLabels(tr(STR_EXIT), "", "", ""));
+  const char *prefix = nullptr, *body = "", *suffix = "";
+  switch (c.resource) {
+    case XP_UI_WEB_WIFI_QR:
+      prefix = "WIFI:T:nopass;S:";
+      body = self.connectedSSID.c_str();
+      suffix = ";;";
+      break;
+    case XP_UI_WEB_URL_QR:
+    case XP_UI_WEB_PRIMARY_URL:
+      prefix = "http://";
+      body = hotspot ? AP_HOSTNAME : self.connectedIP.c_str();
+      suffix = hotspot ? ".local/" : "/";
+      break;
+    case XP_UI_WEB_ALTERNATE_URL:
+      prefix = tr(STR_OR_HTTP_PREFIX);
+      body = hotspot ? self.connectedIP.c_str() : AP_HOSTNAME;
+      suffix = hotspot ? "/" : ".local/";
+      break;
+    default:
+      return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+  }
+  const size_t size = strlen(prefix) + strlen(body) + strlen(suffix) + 1;
+  auto value = makeUniqueNoThrow<char[]>(size);
+  if (!value) return false;
+  snprintf(value.get(), size, "%s%s%s", prefix, body, suffix);
+  if (c.resource == XP_UI_WEB_WIFI_QR || c.resource == XP_UI_WEB_URL_QR)
+    return QrUtils::freeze(frame, self.renderer, value.get());
+  struct Label {
+    CrossPointWebServerActivity& self;
+    const char* value;
+  } label{self, value.get()};
+  return frame.stamp(
+      ListBandPresentation::Ink::Black,
+      [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
+        auto& label = *static_cast<Label*>(p);
+        networkui::paint(label.self.renderer, label.self.mappedInput, *c, clip, {networkui::Kind::Text, {label.value}});
+      },
+      &label, c, clip, true);
+}
+#endif
+
 void CrossPointWebServerActivity::render(RenderLock&&) {
   bool painted = false;
   uint8_t refresh = XP_UI_NONE;
+  XpUiScene scene{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::unique_ptr<ListBandPresentation> bands;
+#endif
   {
     ResourceLock lock(*this);
     alternateUrl.reset();
     primaryUrl.reset();
     wifiConfig.reset();
-    XpUiScene scene{};
     if (buildRustScene(scene)) {
       refresh = scene.refresh;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      bands = prepareBandScene(scene, freeze);
+#endif
       scene.refresh = XP_UI_NONE;
-      painted = paintRustScene(scene);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (bands) {
+        publishRustScene(scene);
+        painted = true;
+      } else
+#endif
+        painted = paintRustScene(scene);
     } else {
       rejectRustScene();
     }
@@ -377,6 +439,9 @@ void CrossPointWebServerActivity::render(RenderLock&&) {
     wifiConfig.reset();
   }
   if (painted && refresh == XP_UI_FAST) renderer.displayBuffer();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands) LOG_INF("FBF", "Web server bands=%u", bands->bands());
+#endif
 }
 XpUiPaint CrossPointWebServerActivity::rustResources() {
   return {this, nullptr, nullptr,

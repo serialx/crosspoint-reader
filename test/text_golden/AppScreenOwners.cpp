@@ -34,6 +34,7 @@ GfxRenderer* gfx;
 HalDisplay* panel;
 enum class Screen { Keyboard, Settings, Network, Confirmation, Message, Crash, Interval };
 Screen screen;
+bool releaseBands = false;
 XpAppText text(const char* value) { return {reinterpret_cast<const uint8_t*>(value), strlen(value)}; }
 const char* chars(XpAppText value) { return reinterpret_cast<const char*>(value.data); }
 XpUiRect bounds() { return {0, 0, int16_t(gfx->getScreenWidth()), int16_t(gfx->getScreenHeight())}; }
@@ -43,7 +44,8 @@ void listLayout(XpUiSettingsLayout& l) {
   l.list.font = l.fixed_font = UI_12_FONT_ID;
   l.small_font = UI_10_FONT_ID;
   l.list.row_height = 48;
-  l.header_height = l.hints_height = 40;
+  l.hints_height = 40;
+  l.header_height = releaseBands ? 84 : 40;
   l.list.padding = l.spacing = 8;
 }
 void header(const XpUiCommand* c, const char* title, const char* subtitle = nullptr) {
@@ -83,7 +85,8 @@ extern "C" void xp_keyboard_snapshot(void*, XpUiKeyboardViewLayout* l, uint16_t*
   l->screen = l->content = bounds();
   l->font = UI_12_FONT_ID;
   l->small_font = UI_10_FONT_ID;
-  l->header_height = l->hints_height = 40;
+  l->hints_height = 40;
+  l->header_height = releaseBands ? 84 : 40;
   l->spacing = 8;
   l->key_spacing = 6;
   l->key_height = 56;
@@ -185,9 +188,9 @@ extern "C" const XpNetworkModesPhysical XP_NETWORK_MODES_PHYSICAL{
     [](void*, uint8_t, uint8_t) {}};
 
 int main(int argc, char** argv) {
-  assert(argc == 2);
+  assert(argc == 2 || argc == 3);
+  releaseBands = argc == 3 && std::string_view(argv[2]) == "release";
   screen = static_cast<Screen>(atoi(argv[1]));
-  HalDisplay display;
   GfxRenderer renderer(display);
   panel = &display;
   gfx = &renderer;
@@ -220,7 +223,9 @@ int main(int argc, char** argv) {
   resources.translate = [](uint16_t id) { return text(xp_i18n_get(0, id)); };
   resources.buffer_allocate = [](XpAppMemoryDomain, size_t bytes) { return static_cast<uint8_t*>(calloc(1, bytes)); };
   resources.buffer_release = [](XpAppMemoryDomain, uint8_t* data) { free(data); };
-  resources.paint_scene = paintAppFallback;
+  resources.paint_scene = [](const XpUiScene* s, const XpUiPaint* p) -> uint8_t {
+    return releaseBands ? paintReleaseOwner(static_cast<unsigned>(screen), s, p) : paintAppFallback(s, p);
+  };
   resources.refresh = [](uint8_t) {
     checkAppPublicationBeforeRefresh();
     checkOwnerRestored();
@@ -261,6 +266,10 @@ int main(int argc, char** argv) {
       xp_app_render(&token);
     }
   };
+  if (releaseBands) {
+    runReleaseOwner(renderer, render);
+    return 0;
+  }
   if (screen == Screen::Interval) {
     runAppOverlay(renderer, display, render);
     return 0;

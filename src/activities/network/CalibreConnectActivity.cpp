@@ -4,6 +4,10 @@
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <Memory.h>
+#include <PreparedTextLines.h>
+#endif
 #include <WiFi.h>
 
 #include "MappedInputManager.h"
@@ -215,21 +219,100 @@ bool CalibreConnectActivity::buildRustScene(XpUiScene& scene) {
   const auto now = renderingState.phase == XP_UI_CALIBRE_RUNNING && renderingState.completed_at > 0 ? millis() : 0;
   return xp_ui_network_calibre_view(&renderingState, &layout, now, &buffer, &scene) == 1;
 }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool CalibreConnectActivity::freeze(void* context, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& self = *static_cast<CalibreConnectActivity*>(context);
+  if (c.resource == XP_UI_NETWORK_HEADER) return frame.screenHeader(c, clip, tr(STR_CALIBRE_WIRELESS), nullptr, true);
+  if (c.resource == XP_UI_NETWORK_FOOTER)
+    return frame.footer(c, clip, self.mappedInput.mapLabels(tr(STR_EXIT), "", "", ""));
+  if (c.resource == XP_UI_CALIBRE_PROGRESS) {
+    struct Progress {
+      GfxRenderer& renderer;
+      uint32_t received, total;
+    } progress{self.renderer, self.renderingState.received, self.renderingState.total};
+    return frame.stamp(
+        ListBandPresentation::Ink::Black,
+        [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+          const auto& value = *static_cast<Progress*>(p);
+          const auto& r = c->rect;
+          BaseTheme::paintProgressBar(value.renderer, Rect{r.x, r.y, r.w, r.h}, value.received, value.total);
+        },
+        &progress, c, clip, true);
+  }
+  if (c.resource != XP_UI_CALIBRE_SUBHEADER && c.resource != XP_UI_CALIBRE_RECEIVING_TEXT &&
+      c.resource != XP_UI_CALIBRE_COMPLETED_TEXT)
+    return frame.text(c, clip, self.text(c.resource));
+
+  const bool subheader = c.resource == XP_UI_CALIBRE_SUBHEADER, receiving = c.resource == XP_UI_CALIBRE_RECEIVING_TEXT;
+  const char* prefix = subheader   ? tr(STR_IP_ADDRESS_PREFIX)
+                       : receiving ? tr(STR_CALIBRE_RECEIVING)
+                                   : tr(STR_CALIBRE_RECEIVED);
+  const auto& suffix = subheader ? self.connectedIP : receiving ? self.currentUploadName : self.lastCompleteName;
+  const char* separator = receiving && !suffix.empty() ? ": " : "";
+  const size_t length = strlen(prefix) + strlen(separator) + suffix.size();
+  auto joined = makeUniqueNoThrow<char[]>(length + 1);
+  if (!joined) return false;
+  snprintf(joined.get(), length + 1, "%s%s%s", prefix, separator, suffix.c_str());
+  if (subheader) {
+    struct Subheader {
+      CalibreConnectActivity& self;
+      const char* ip;
+    } labels{self, joined.get()};
+    return frame.stamp(
+        ListBandPresentation::Ink::Both,
+        [](void* p, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect clip) {
+          const auto& l = *static_cast<Subheader*>(p);
+          networkui::paint(l.self.renderer, l.self.mappedInput, *cmd, clip,
+                           {networkui::Kind::Subheader, {l.self.connectedSSID.c_str(), l.ip}});
+        },
+        &labels, c, clip, true);
+  }
+  if (receiving && suffix.empty()) return frame.text(c, clip, joined.get());
+  const auto capacity = PreparedTextLines::capacity(length, 1);
+  auto line = makeUniqueNoThrow<char[]>(capacity);
+  size_t count = 0;
+  const auto width = [](void* p, const char* s) {
+    return static_cast<GfxRenderer*>(p)->getTextWidth(SMALL_FONT_ID, s);
+  };
+  return capacity && line &&
+         PreparedTextLines::emit(joined.get(), c.rect.w - c.rect.x * 2, 1, false, width, &self.renderer, line.get(),
+                                 capacity, count) &&
+         frame.text(c, clip, line.get());
+}
+#endif
 void CalibreConnectActivity::render(RenderLock&&) {
   bool painted = false;
+  XpUiScene scene{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::unique_ptr<ListBandPresentation> bands;
+#endif
   {
     ResourceLock lock(*this);
     paintingUploadLabel.reset();
-    XpUiScene scene{};
     if (buildRustScene(scene)) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      bands = prepareBandScene(scene, freeze);
+#endif
       scene.refresh = XP_UI_NONE;
-      painted = paintRustScene(scene);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (bands) {
+        for (unsigned i = 0; i < scene.command_count; ++i)
+          if (scene.commands[i].resource == XP_UI_CALIBRE_PROGRESS)
+            BaseTheme::logProgressBar(renderingState.received, renderingState.total);
+        publishRustScene(scene);
+        painted = true;
+      } else
+#endif
+        painted = paintRustScene(scene);
     } else {
       rejectRustScene();
     }
     paintingUploadLabel.reset();
   }
   if (painted) renderer.displayBuffer();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands) LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+#endif
 }
 XpUiPaint CalibreConnectActivity::rustResources() {
   return {

@@ -60,7 +60,12 @@ pub unsafe trait Host {
     fn width(&self, text: &CStr, font: i32, style: u8) -> i32;
     fn height(&self, text: &CStr, font: i32, style: u8, lines: u8, width: i16) -> i32;
     fn line(&self, font: i32) -> i32;
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool;
+    type Painted<'a>;
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>>;
     fn text(&self, command: &Command, clip: Rect, text: &CStr);
     fn chrome(&self, command: &Command, clip: Rect, title: &CStr, icon: u8);
     fn footer(&self);
@@ -332,11 +337,11 @@ impl<H: Host> Root<H> {
             generation: 1,
             refresh: prepared.refresh,
         };
-        if !self.host.paint(&scene, &mut rows) {
+        let Some(_painted) = self.host.paint(&scene, &mut rows) else {
             self.host.log(Log::Paint);
             self.reject();
             return false;
-        }
+        };
         let current = self.model(|m| {
             let current = m.state.navigation_revision == frame.next.navigation_revision;
             if m.gate.publish(current) == Publication::Current {

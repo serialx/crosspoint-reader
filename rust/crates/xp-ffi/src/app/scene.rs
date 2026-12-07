@@ -16,12 +16,126 @@ pub(super) unsafe fn paint(
     }
 }
 
+#[derive(Clone, Copy)]
 #[repr(u8)]
 pub(super) enum SimpleScreen {
     Keyboard,
     SettingsRoot,
     NetworkModes,
     Dialog,
+    Wifi,
+    Qr,
+}
+
+pub(super) struct Painted<'a> {
+    _scene: core::marker::PhantomData<&'a xp_ui::scene::Scene<'a>>,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    native: Option<core::ptr::NonNull<core::ffi::c_void>>,
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+extern "C" {
+    fn xp_native_simple_band_prepare(
+        screen: SimpleScreen,
+        value: *const u8,
+        length: usize,
+        view: *const SceneView,
+        resources: *const Paint,
+    ) -> *mut core::ffi::c_void;
+    fn xp_native_simple_band_release(owner: *mut core::ffi::c_void);
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Drop for Painted<'_> {
+    fn drop(&mut self) {
+        if let Some(native) = self.native {
+            unsafe { xp_native_simple_band_release(native.as_ptr()) }
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[inline(always)]
+pub(super) unsafe fn try_bands<'a>(
+    _scene: &'a xp_ui::scene::Scene<'_>,
+    screen: SimpleScreen,
+    value: *const u8,
+    length: usize,
+    view: &SceneView,
+    resources: &Paint,
+) -> Option<Painted<'a>> {
+    let native = core::ptr::NonNull::new(unsafe {
+        xp_native_simple_band_prepare(screen, value, length, view, resources)
+    })?;
+    Some(Painted {
+        _scene: core::marker::PhantomData,
+        native: Some(native),
+    })
+}
+
+impl Painted<'_> {
+    pub(super) fn buffered() -> Self {
+        Self {
+            _scene: core::marker::PhantomData,
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            native: None,
+        }
+    }
+}
+
+/// The prepared native leaves own their pixels. Only the scene arrays are borrowed by the driver.
+#[inline(always)]
+pub(super) unsafe fn present<'a>(
+    services: &abi::Resources,
+    screen: SimpleScreen,
+    title: *const u8,
+    scene: &'a xp_ui::scene::Scene<'_>,
+    resources: &Paint,
+    _refresh: xp_ui::scene::Refresh,
+) -> Option<Painted<'a>> {
+    let view = SceneView {
+        commands: scene.commands.as_ptr(),
+        text: scene.text.as_ptr(),
+        interactions: scene.interactions.as_ptr(),
+        generation: scene.generation,
+        command_count: scene.commands.len() as u16,
+        text_len: scene.text.len() as u16,
+        interaction_count: scene.interactions.len() as u16,
+        refresh: scene.refresh as u8,
+        reserved: 0,
+    };
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    if _refresh != xp_ui::scene::Refresh::None {
+        if let Some(native) = unsafe { try_bands(scene, screen, title, 0, &view, resources) } {
+            return Some(native);
+        }
+    }
+    (unsafe { simple_screen(services, screen, title, &view, resources) } != 0)
+        .then(Painted::buffered)
 }
 
 /// Each owner keeps the scene, text and native resources alive until painting returns.

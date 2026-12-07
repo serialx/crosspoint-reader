@@ -40,7 +40,13 @@ pub unsafe trait Host {
     fn format_number(&self, id: u16, value: i32, unsigned: bool, out: &mut [u8]);
     fn with_metrics<R>(&self, consume: impl FnOnce(&mut dyn Metrics) -> R) -> R;
     fn text_height(&self, text: &CStr, font: i32, width: i16, style: u8, lines: u8) -> i16;
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool;
+    /// Keeps the borrowed scene installed through publication and the synchronous refresh.
+    type Painted<'a>;
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>>;
     fn text(&self, command: &Command, clip: Rect, text: &CStr);
     /// Map these labels and preserve native footer clip/orientation handling.
     fn footer(&self, command: &Command, clip: Rect, labels: [Label; 4]);
@@ -302,11 +308,11 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             return false;
         };
         let mut resources = resources;
-        if !self.host.paint(&scene, &mut resources) {
+        let Some(_painted) = self.host.paint(&scene, &mut resources) else {
             self.host.log(Log::Paint);
             self.reject();
             return false;
-        }
+        };
         self.model(|m| {
             if m.gate.publish(true) == Publication::Current {
                 m.state.publish(&frame.state);

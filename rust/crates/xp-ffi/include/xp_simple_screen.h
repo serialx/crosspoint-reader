@@ -6,12 +6,23 @@
 extern "C" {
 #endif
 
+typedef struct XpStatusGlyphs XpStatusGlyphs;
+typedef struct {
+  int16_t width, top, height;
+} XpStatusInk;
+XpStatusGlyphs* xp_ui_status_glyphs(const XpLoadedFonts* fonts, int32_t font);
+void xp_ui_status_glyphs_drop(XpStatusGlyphs*);
+XpStatusInk xp_ui_status_ink(const XpStatusGlyphs*, const char* value);
+void xp_ui_status_draw(const XpStatusGlyphs*, const char* value, const XpGlyphTarget* target, int32_t x, int32_t y);
+
 typedef uint8_t XpSimpleScreen;
 enum {
   XP_SIMPLE_KEYBOARD,
   XP_SIMPLE_SETTINGS_ROOT,
   XP_SIMPLE_NETWORK_MODES,
   XP_SIMPLE_DIALOG,
+  XP_SIMPLE_WIFI,
+  XP_SIMPLE_QR,
 };
 
 typedef struct {
@@ -19,6 +30,11 @@ typedef struct {
   XpPageTarget* target;
   XpUiPaint* paint;
 } XpSimpleChrome;
+
+// The owner copies the descriptor and freezes the resources. Scene arrays remain borrowed through release.
+void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* value, size_t length, const XpUiScene* scene,
+                                    const XpUiPaint* resources);
+void xp_native_simple_band_release(void* owner);
 
 // A successful capture is released before publication. Scene and title are borrowed for that call.
 void* xp_native_simple_screen(XpSimpleScreen screen, const char* keyboardTitle, const XpUiScene* scene,

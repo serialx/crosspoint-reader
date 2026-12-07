@@ -50,3 +50,32 @@ void QrUtils::drawQrBytes(const GfxRenderer& renderer, const Rect& bounds, const
   xp_assets_qr_draw(bitmap.get(), bytes, size, bounds.x, bounds.y, bounds.width, bounds.height,
                     const_cast<GfxRenderer*>(&renderer), draw);
 }
+
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+#include "components/ListBandPresentation.h"
+
+bool QrUtils::freeze(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t count) {
+  struct Bitmap {
+    GfxRenderer& renderer;
+    std::unique_ptr<uint8_t[]> bits;
+    size_t bytes = 0;
+    uint8_t modules = 0;
+  };
+  auto qr = makeUniqueNoThrow<Bitmap>(renderer);
+  if (!qr) return false;
+  uint8_t version = 0;
+  size_t length = 0;
+  qr->bytes = xp_assets_qr_plan(data, count, &version, &length);
+  qr->bits = makeUniqueNoThrow<uint8_t[]>(qr->bytes);
+  if (!qr->bits || !xp_assets_qr_bitmap(data, count, qr->bits.get(), qr->bytes, &qr->modules, nullptr, encode))
+    return false;
+  presentation.borrow(
+      [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+        const auto& qr = *static_cast<Bitmap*>(p);
+        const auto& r = c->rect;
+        xp_assets_qr_draw(qr.bits.get(), qr.bytes, qr.modules, r.x, r.y, r.w, r.h, &qr.renderer, draw);
+      },
+      qr.release(), [](void* p) { delete static_cast<Bitmap*>(p); });
+  return true;
+}
+#endif

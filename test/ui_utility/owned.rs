@@ -125,13 +125,14 @@ unsafe impl Host for Platform {
             20
         }
     }
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(&self, scene: &'a Scene<'_>, resources: &mut impl Resources) -> Option<()> {
         assert!(!self.0.locked.get());
         if self.0.fail.replace(false) {
-            return false;
+            return None;
         }
         if scene.validate(|h, g| resources.valid(h, g)).is_err() {
-            return false;
+            return None;
         }
         *self.0.hits.borrow_mut() = scene.interactions.to_vec();
         *self.0.commands.borrow_mut() = scene.commands.to_vec();
@@ -148,7 +149,7 @@ unsafe impl Host for Platform {
                 );
             }
         }
-        true
+        Some(())
     }
     fn text(&self, c: &Command, _: Rect, text: &CStr) {
         self.0

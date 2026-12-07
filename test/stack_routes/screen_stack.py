@@ -515,8 +515,14 @@ def audit(out, reference, mode):
             P + "paintBuffered()",
         ):
             assert n not in frame, ("release capture reachable", n)
-        assert frame[NATIVE] == 0
         image.edge(NATIVE, ADAPTER)
+        if frame[NATIVE]:
+            # On the combined X3 image the controller check returns its frame before either renderer.
+            band_render = image.one("RustActivityAdapter::renderBandList(")
+            for target in (ADAPTER, band_render):
+                image.edge(NATIVE, target)
+                image.prove_restored(NATIVE, target)
+                assert (NATIVE, target) in image.restored
     elif mode == "compare":
         target_bindings = bind_prepared(image, indirect, widget_targets, replay_skips)
         best.cache_clear()
@@ -625,6 +631,12 @@ def fallback_title_evidence(im):
     return proof
 
 
+def boot_view_into(image):
+    signature = "BootUiActivity::paintBootViewInto(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short, XpUiBuffer const&"
+    (implementation,) = (n for n in (signature + ")", signature + ", bool)") if n in image.frame)
+    return implementation
+
+
 def historical_headers(im, routes, names, linked, continuation, record, mode):
     legacy = im.one("BaseTheme::drawHeader(")
     selected = names(routes["native-settingsui-header"])
@@ -632,7 +644,7 @@ def historical_headers(im, routes, names, linked, continuation, record, mode):
     render_prefix = selected[:i]
     crash = "CrashActivity::render(RenderLock&&)"
     view = "BootUiActivity::paintBootView(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short)"
-    into = "BootUiActivity::paintBootViewInto(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short, XpUiBuffer const&)"
+    into = boot_view_into(im)
     cap = im.one("bool BootUiActivity::paintBootViewWithCapacity<(unsigned short)19>")
     callback = im.one("BootUiActivity::rustResources()::{lambda(void*, XpGlyphTarget")
     assert im.slot("CrashActivity", 28)[0] == crash
@@ -921,7 +933,7 @@ def capture(out, im, routes, names, record, continuation, linked, indirect, excl
             reg = "a5"
             im.indirect(caller, target, reg, [fact, *im.lines(caller, rf"lw\s+{reg},{slot}\(\w+\)")])
             indirect[caller].add(target)
-    into = next(n for n in im.frame if n.startswith("BootUiActivity::paintBootViewInto(") and n.endswith(" const&)"))
+    into = boot_view_into(im)
     settings_capture = next((n for n in im.outgoing(NATIVE) if "::{lambda()#" in n), NATIVE)
     crash_capture = next((n for n in im.outgoing(into) if "::{lambda()#" in n), into)
     settings_step = [] if settings_capture == NATIVE else [im.edge(NATIVE, settings_capture)]
@@ -1213,7 +1225,7 @@ def capture(out, im, routes, names, record, continuation, linked, indirect, excl
     crash_view = (
         "BootUiActivity::paintBootView(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short)"
     )
-    into = "BootUiActivity::paintBootViewInto(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short, XpUiBuffer const&)"
+    into = boot_view_into(im)
     crash_source = one("BootUiActivity::rustResources()::{lambda(void*, XpGlyphTarget")
     im.indirect(entry, crash, r"\w+", [im.slot("CrashActivity", 28)[1]])
     assert im.slot("CrashActivity", 28)[0] == crash

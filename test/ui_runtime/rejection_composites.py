@@ -56,7 +56,7 @@ class BootUiActivity:public RustActivityAdapter {
  const ViewData* activeView=nullptr;
  bool deferPublication=false,viewsValid=true;
  const char* resourceText(uint32_t)const{return "text";}
- bool paintBootViewInto(XpUiBootView,XpUiRefresh,const ViewData&,uint16_t,const XpUiBuffer&);
+ bool paintBootViewInto(XpUiBootView,XpUiRefresh,const ViewData&,uint16_t,const XpUiBuffer&,bool=false);
  bool failed(){return rustSceneRejected();}
 '''
 code += method('src/activities/boot_sleep/BootUiActivity.h', '  class ViewPublication') + ';\n};\n'

@@ -389,6 +389,8 @@ class GfxRenderer {
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Inclusive physical pixel bounds of a clipped, logical resource rectangle.
+  bool physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const;
   // Bind a private raster target during admission without starting a panel operation.
   class PreparedPlane {
     GfxRenderer& owner;

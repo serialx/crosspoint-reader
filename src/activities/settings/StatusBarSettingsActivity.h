@@ -12,6 +12,7 @@ class StatusBarSettingsActivity final : public SettingsUiActivity {
   // Must equal ITEM_COUNT in the .cpp (static_assert'd there) — the max
   // possible row count (RTC-equipped devices show all of them).
   static constexpr int MAX_STATUS_BAR_ITEMS = 8;
+  static constexpr int previewCaptionPadding = 40;
 
   void onEnter() override;
   void render(RenderLock&&) override;

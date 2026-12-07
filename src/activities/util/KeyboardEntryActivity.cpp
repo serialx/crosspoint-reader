@@ -1,10 +1,10 @@
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
-#include <PreparedScreenText.h>
-#endif
 #include <BidiUtils.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#if XP_UI_PREPARED_TEXT || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#include <PreparedScreenText.h>
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -127,7 +127,7 @@ void KeyboardEntryActivity::paintKey(const XpUiCommand& command, const XpUiKeybo
   target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
   target.setFont(fui::GfxRendererTarget::FONT_BODY, UI_12_FONT_ID);
   fui::InteractionBuffer<0> noHits;
-#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#if XP_UI_PREPARED_TEXT || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
   auto* output = PreparedScreenText::keyboardTarget(renderer, target, SMALL_FONT_ID, UI_12_FONT_ID);
   if (!output) return;
   fui::Frame<0> frame(*output, target.deviceContext(), {}, noHits);

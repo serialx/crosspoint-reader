@@ -7,7 +7,7 @@ use core::{
 };
 use xp_core::glyph::GlyphTarget;
 use xp_ui::{
-    ffi::{Paint, SceneView},
+    ffi::Paint,
     keyboard::{
         owner::{self, storage::Memory, Host, Lock, Resources},
         Layouts,
@@ -135,8 +135,14 @@ unsafe impl Host for NativeHost {
     fn with_metrics<R>(&self, consume: impl FnOnce(&Metrics) -> R) -> R {
         consume(&unsafe { xp_keyboard_metrics(self.object.as_ptr()) })
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>, title: &[u8], resources: &mut impl Resources) -> bool {
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        title: &[u8],
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
         unsafe extern "C" fn valid<R: Resources>(
             context: *mut c_void,
             handle: u32,
@@ -161,25 +167,15 @@ unsafe impl Host for NativeHost {
                 resource: Some(paint::<R>),
             }
         }
-        let wire = SceneView {
-            commands: scene.commands.as_ptr(),
-            text: scene.text.as_ptr(),
-            interactions: ptr::null(),
-            generation: scene.generation,
-            command_count: scene.commands.len() as u16,
-            text_len: scene.text.len() as u16,
-            interaction_count: 0,
-            refresh: scene.refresh as u8,
-            reserved: 0,
-        };
         unsafe {
-            crate::app::scene::simple_screen(
+            super::scene::present(
                 self.app.resources,
                 super::scene::SimpleScreen::Keyboard,
                 title.as_ptr(),
-                &wire,
+                scene,
                 &bindings(resources),
-            ) != 0
+                scene.refresh,
+            )
         }
     }
     fn chrome(&self, command: &Command, clip: Rect, title: &[u8]) {

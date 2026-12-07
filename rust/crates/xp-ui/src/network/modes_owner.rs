@@ -27,7 +27,8 @@ pub unsafe trait Host {
     fn count(&self) -> u16;
     fn layout(&self) -> Layout;
     fn with_resources<R>(&self, consume: impl FnOnce(&mut dyn Resources) -> R) -> R;
-    fn paint(&self, scene: &Scene<'_>) -> bool;
+    type Painted<'a>;
+    fn paint<'a>(&self, scene: &'a Scene<'_>) -> Option<Self::Painted<'a>>;
     fn refresh(&self, refresh: Refresh);
     fn request_update(&self);
     fn haptic(&self);
@@ -211,11 +212,11 @@ impl<H: Host> Modes<H> {
             refresh: Refresh::Fast,
             generation: 1,
         };
-        if !self.host.paint(&scene) {
+        let Some(_painted) = self.host.paint(&scene) else {
             self.host.scene_diagnostic(true);
             self.reject();
             return false;
-        }
+        };
         let current = self.model(|m| {
             let current = m.state.navigation_revision == frame.next.navigation_revision;
             m.ready = m.gate.publish(current) == Publication::Current;

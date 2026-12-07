@@ -8,6 +8,7 @@
 #include <fontIds.h>
 #include <xp_epub_session.h>
 #include <xp_page_paint.h>
+#include <xp_status_preview.h>
 
 #include <algorithm>
 #include <array>
@@ -96,6 +97,28 @@ int main(int argc, char** argv) {
                          tr(STR_PREVIEW));
       auto reference = native.display.pixels;
       assert(powerManager.samples == 2 && gpio.samples == 1 && halClock.samples == 1);
+      if (!inverted && !primary) {
+        target = &r;
+        XpEpubStatusFacts facts{};
+        readFacts(&facts, XP_EPUB_STATUS_PREPARE);
+        facts.screen_height -= 40;
+        XpPageTarget page{};
+        r.pageTarget(page);
+        const auto* title = tr(STR_EXAMPLE_BOOK);
+        auto* prepared = xp_ui_status_preview(&facts, {reinterpret_cast<const uint8_t*>(title), strlen(title)}, &page);
+        assert(prepared);
+        facts.battery_percent = 57;
+        facts.charging = gpio.isUsbConnected();
+        facts.clock_valid =
+            halClock.formatTime(reinterpret_cast<char*>(facts.clock), sizeof(facts.clock), facts.clock_12h);
+        xp_ui_status_preview_commit(prepared, &facts, 100);
+        r.clearScreen();
+        r.drawCenteredText(UI_10_FONT_ID, r.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() - 80,
+                           tr(STR_PREVIEW));
+        xp_ui_status_preview_paint(prepared, &page.glyphs);
+        compare(reference, native.display.pixels, "settings preview", orientation);
+        xp_ui_status_preview_drop(prepared);
+      }
       powerManager.samples = gpio.samples = halClock.samples = 0;
       PreparedStatusPreview preview;
       r.clearScreen();

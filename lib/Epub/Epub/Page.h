@@ -266,7 +266,8 @@ class Page {
 
 #endif
 
-  void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
+  bool canScanScreenText(const GfxRenderer& renderer, int fontId) const;
+  bool render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
 #if defined(XP_PAGE_CODEC_TEST) || defined(XP_EPUB_PAGE_OWNER_TEST)
   /* Host codec fixtures use the same Rust painter: renderImages uses mode 1 (images only);
    * renderWithImagePlaceholders uses mode 2 (all elements with image placeholders). */

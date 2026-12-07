@@ -12,6 +12,9 @@
 
 // A resource raster covers one native leaf (glyph run, widget or icon).
 // Rust continues to paint the scene geometry and apply its scopes for each panel band.
+namespace freeink {
+struct Icon;
+}
 struct HeaderSample;
 class ListBandPresentation {
  public:
@@ -26,6 +29,9 @@ class ListBandPresentation {
   ListBandPresentation(const ListBandPresentation&) = delete;
   ListBandPresentation& operator=(const ListBandPresentation&) = delete;
   bool prepare(XpUiPaint source, Freeze freeze);
+  bool collect(XpUiPaint source);
+  const XpUiCommand* collectedResource(uint32_t handle) const;
+  bool freezeResources(Freeze freeze, void* owner, bool* missingSdPixels = nullptr);
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
              Release release = nullptr);
 #ifndef XP_HOME_BAND_TEST
@@ -33,10 +39,27 @@ class ListBandPresentation {
   bool header(const XpUiCommand& command, const char* title, bool backButton);
   static bool currentStatus(HeaderSample& sample);
 #endif
+  class StatusLayer {
+   public:
+    virtual ~StatusLayer() = default;
+    virtual void commit() = 0;
+    virtual void paint(const XpGlyphTarget&) const = 0;
+
+   private:
+    friend class ListBandPresentation;
+    unsigned index = 0;
+    std::unique_ptr<StatusLayer> next;
+  };
+  void status(std::unique_ptr<StatusLayer> layer);
+#ifndef XP_HOME_BAND_TEST
+  bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding);
+#endif
+  bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
+                    const freeink::Icon* actionIcon = nullptr);
   bool stampHeader(Paint paint, void* owner, SetCharging set, const XpUiCommand& command, XpUiRect clip,
                    Release release = nullptr);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
-  void borrow(Paint paint, void* owner);
+  void borrow(Paint paint, void* owner, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
   bool install();
   unsigned bands() const { return calls; }
@@ -51,6 +74,7 @@ class ListBandPresentation {
   XpDisplaySource source{};
   XpUiPaint resources{};
   Pending* pending = nullptr;
+  std::unique_ptr<Pending[]> commands;
   std::unique_ptr<Leaf[]> leaves;
   std::unique_ptr<uint8_t[]> scratch;
   std::unique_ptr<uint8_t[]> second;
@@ -58,6 +82,7 @@ class ListBandPresentation {
   unsigned mirrored = 0;
   unsigned headerIndex = UINT32_MAX;
   std::unique_ptr<Leaf> chargedHeader;
+  std::unique_ptr<StatusLayer> statusLayers;
   SetCharging setHeaderCharging = nullptr;
   bool charging = false;
   Leaf& leafAt(unsigned index);
@@ -65,6 +90,8 @@ class ListBandPresentation {
   static bool readCharging();
   uint32_t fontGeneration = 0;
   bool complete = false, installed = false;
+  XpUiPaint services();
+  void paintLeaf(const Leaf&, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   static uint8_t valid(void*, uint32_t, uint32_t);
   static void resource(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   static uint32_t feed(void*, uint8_t*, uint16_t, uint16_t);

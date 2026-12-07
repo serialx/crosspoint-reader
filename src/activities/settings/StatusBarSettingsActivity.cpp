@@ -191,7 +191,7 @@ void StatusBarSettingsActivity::prepareRows() {
 }
 
 void StatusBarSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
   SettingsUiActivity::render(std::move(lock));
 }
 MappedInputManager::Labels StatusBarSettingsActivity::footerLabels() const {

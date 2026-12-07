@@ -31,6 +31,74 @@ bool SettingsUiActivity::reserveCommands(uint16_t count) {
   return true;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool SettingsUiActivity::describeSleepRow(void* owner, const XpUiCommand& command, SleepListLeaf& leaf) {
+  auto& self = *static_cast<SettingsUiActivity*>(owner);
+  switch (command.resource) {
+    case 0x80000001u:
+      leaf.kind = SleepListLeaf::Kind::Header;
+      leaf.labels[0] = self.headerTitle();
+      leaf.labels[1] = self.headerTrailing();
+      leaf.back = true;
+      return true;
+    case 0x80000002u: {
+      const auto labels = self.footerLabels();
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      leaf.labels[0] = labels.btn1;
+      leaf.labels[1] = labels.btn2;
+      leaf.labels[2] = labels.btn3;
+      leaf.labels[3] = labels.btn4;
+      return true;
+    }
+    case 0x80000003u:
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf&) {
+        return frame.statusPreview(c, clip, StatusBarSettingsActivity::previewCaptionPadding);
+      };
+      return true;
+    case 0x80000004u:
+    case 0x80000005u:
+    case 0x80000006u:
+    case 0x80000007u:
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.labels[0] = self.specialText(command.resource);
+      leaf.iconId = command.resource;
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        struct Caption {
+          GfxRenderer& renderer;
+          const SleepListLeaf& leaf;
+        } caption{renderer, leaf};
+        return frame.stamp(
+            ListBandPresentation::Ink::Both,
+            [](void* raw, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect) {
+              auto& data = *static_cast<Caption*>(raw);
+              const auto r = cmd->rect;
+              const Rect bounds{r.x, r.y, r.w, r.h};
+              if (data.leaf.iconId == 0x80000004u)
+                GUI.drawSubHeader(data.renderer, bounds, data.leaf.labels[0]);
+              else
+                GUI.drawHelpText(data.renderer, bounds, data.leaf.labels[0]);
+            },
+            &caption, c, clip, true);
+      };
+      return true;
+  }
+  if (command.kind == XP_UI_BITMAP) {
+    const auto* row = self.rowAt((command.resource - 1) / 4);
+    static constexpr const freeink::Icon* icons[] = {&icon_settings_32, &icon_smartphone_32, &icon_book_open_32,
+                                                     &icon_pointer_32,  &icon_library_32,    &icon_wifi_32};
+    if (!row || !row->icon || row->icon > std::size(icons)) return false;
+    leaf.kind = SleepListLeaf::Kind::Icon;
+    leaf.icon = fui::bitmapFromIcon(*icons[row->icon - 1]);
+    return true;
+  }
+  leaf.labels[0] = self.text(command.resource);
+  return leaf.labels[0] != nullptr;
+}
+#endif
+
 void SettingsUiActivity::onEnter() {
   if (initializeUi() && kind != XP_UI_SETTINGS_SYNC) requestUpdate();
 }
@@ -72,6 +140,9 @@ bool SettingsUiActivity::initializeUi() {
 }
 
 void SettingsUiActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   publication.ready = false;
   commands.reset();
   commandCapacity = 0;

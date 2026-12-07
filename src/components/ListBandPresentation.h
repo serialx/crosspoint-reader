@@ -3,11 +3,13 @@
 #include <GfxRenderer.h>
 
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+#include <PresentationSource.h>
 #include <xp_display.h>
 
 #include <memory>
 #ifndef XP_HOME_BAND_TEST
 #include "MappedInputManager.h"
+#include "components/themes/BaseTheme.h"
 #endif
 
 // A resource raster covers one native leaf (glyph run, widget or icon).
@@ -19,6 +21,8 @@ namespace freeink::ui {
 struct HeaderProps;
 struct Rect;
 }  // namespace freeink::ui
+struct HeaderSample;
+class SavedOptionDialog;
 class ListBandPresentation {
  public:
   using Paint = void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
@@ -26,23 +30,61 @@ class ListBandPresentation {
   using Release = void (*)(void*);
   using Freeze = bool (*)(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
 
-  ListBandPresentation(GfxRenderer& renderer, const XpUiScene& scene);
+  ListBandPresentation(GfxRenderer& renderer, const XpUiScene& scene, bool invert = false);
   ~ListBandPresentation();
   ListBandPresentation(const ListBandPresentation&) = delete;
   ListBandPresentation& operator=(const ListBandPresentation&) = delete;
-  bool prepare(XpUiPaint source, Freeze freeze);
-  bool collect(XpUiPaint source);
+  bool ownScene();
+  bool detached() const { return ownedCommands != nullptr; }
+  bool releaseDetachedRows(DetachedRows& rows);
+  static bool deliver(std::unique_ptr<ListBandPresentation> frame, PresentationSource::Use use, void* context,
+                      DetachedRows* serial);
+  bool prepare(XpUiPaint source, Freeze freeze, bool allowOutputInversion = false);
+  bool collect(XpUiPaint source, bool allowOutputInversion = false);
   const XpUiCommand* collectedResource(uint32_t handle) const;
   bool freezeResources(Freeze freeze, void* owner, bool* missingSdPixels = nullptr);
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
              Release release = nullptr, bool retained = false);
 #ifndef XP_HOME_BAND_TEST
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
+  struct Popup {
+    enum class Kind : uint8_t { Empty, Message, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
+    union {
+      const char* message = nullptr;
+      const OptionPopup* options;
+      const SavedOptionDialog* saved;
+    };
+    int16_t value = INT16_MIN;
+    Kind kind = Kind::Empty;
+  };
+  struct Receipt {
+    PresentationSource source;
+    HeaderSample status;
+    uint32_t pixelCrc;
+    uint16_t commands;
+    mutable Popup popups[2]{};
+    mutable uint32_t popupCrc = 0;
+  };
+  using Raster = bool (*)(void*, const XpGlyphTarget&);
+  bool prepareRaster(Raster paint, void* owner, Release release);
+  bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
+  void record(Receipt& value) { recording = &value; }
+  void replay(const Receipt& value, bool publish = true) {
+    original = &value;
+    publishPopup = publish;
+  }
+  bool reproducesOriginal();
+  void publishRecord();
+  const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
+  bool prepareReaderDialog(const OptionPopup& popup);
+  bool prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection);
+  void useDetachedUnderlay(const DetachedRows& page);
+  bool presentMessage(const char* message);
 #endif
   class StatusLayer {
    public:
     virtual ~StatusLayer() = default;
-    virtual void commit() = 0;
+    virtual void commit(HeaderSample*) = 0;
     virtual void paint(const XpGlyphTarget&) const = 0;
 
    private:
@@ -62,16 +104,20 @@ class ListBandPresentation {
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   void borrow(Paint paint, void* owner, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
-  bool install();
+  bool install(bool mirror = true);
   bool chooseHeaderVariant(unsigned index, int left, int right);
   unsigned bands() const { return calls; }
 
  private:
+  friend struct ReaderActionPresentation;
   struct Pending;
   struct Patch;
+  struct Mask;
   struct Leaf;
+  struct Frozen;
   GfxRenderer& renderer;
-  const XpUiScene& scene;
+  XpUiScene scene;
+  std::unique_ptr<XpUiCommand[]> ownedCommands;
   XpGlyphTarget target{};
   XpDisplaySource source{};
   XpUiPaint resources{};
@@ -85,11 +131,30 @@ class ListBandPresentation {
   std::unique_ptr<StatusLayer> statusLayers;
   Leaf* variant = nullptr;
   bool headerVariant(int left, int right);
+  Leaf& leafAt(unsigned index);
+  static void applyMask(const Mask& leaf, const XpGlyphTarget* target);
   uint32_t fontGeneration = 0;
   bool complete = false, installed = false;
   bool loadKerning = false;
   XpUiPaint services();
   void paintLeaf(const Leaf&, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
+  const bool invert;
+  bool wireInverted = false, mirror = true;
+#ifndef XP_HOME_BAND_TEST
+  const DetachedRows* detachedUnderlay = nullptr;
+  Raster raster = nullptr;
+  void* rasterOwner = nullptr;
+  Release releaseRaster = nullptr;
+  Receipt* recording = nullptr;
+  const Receipt* original = nullptr;
+  bool publishPopup = true;
+  std::unique_ptr<Leaf[]> popupMasks;
+  unsigned popupCount = 0;
+  bool capturePopup(const Popup& popup, unsigned index);
+  bool restorePopups();
+  bool submitPopup(const PopupRequest& request);
+  bool checkPixels(uint32_t expected);
+#endif
   static uint8_t valid(void*, uint32_t, uint32_t);
   static void resource(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   static uint32_t feed(void*, uint8_t*, uint16_t, uint16_t);

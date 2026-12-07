@@ -23,6 +23,7 @@ enum {
   XP_SIMPLE_DIALOG,
   XP_SIMPLE_WIFI,
   XP_SIMPLE_QR,
+  XP_SIMPLE_PERCENT,
 };
 
 typedef struct {
@@ -33,7 +34,7 @@ typedef struct {
 
 // The owner copies the descriptor and freezes the resources. Scene arrays remain borrowed through release.
 void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* value, size_t length, const XpUiScene* scene,
-                                    const XpUiPaint* resources);
+                                    const XpUiPaint* resources, void* keyboard);
 void xp_native_simple_band_release(void* owner);
 
 // A successful capture is released before publication. Scene and title are borrowed for that call.

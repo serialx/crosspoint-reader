@@ -22,8 +22,7 @@ void textGoldenGlyph(const EpdFontFamily&, uint32_t, int, int, EpdFontFamily::St
 void textGoldenScaled(int, uint32_t, int, int, EpdFontFamily::Style) {}
 
 struct KeyboardEntryActivity {
-  GfxRenderer& renderer;
-  void paintKey(const XpUiCommand&, const XpUiKeyboardPaintKey&, uint8_t, bool, bool);
+  static void paintKey(GfxRenderer&, const XpUiCommand&, const XpUiKeyboardPaintKey&, uint8_t, bool, bool);
 };
 #define tr(key) xp_i18n_get(0, uint16_t(StrId::key))
 #include "app_keyboard.inc"
@@ -96,7 +95,7 @@ extern "C" void xp_keyboard_snapshot(void*, XpUiKeyboardViewLayout* l, uint16_t*
 }
 extern "C" void xp_keyboard_draw_key(void*, const XpUiCommand* c, const XpUiKeyboardPaintKey* key, uint8_t layout,
                                      uint8_t symbols, uint8_t modeAbc) {
-  KeyboardEntryActivity{*gfx}.paintKey(*c, *key, layout, symbols, modeAbc);
+  KeyboardEntryActivity::paintKey(*gfx, *c, *key, layout, symbols, modeAbc);
 }
 extern "C" void xp_keyboard_chrome(void*, const XpUiCommand* c, XpUiRect, XpAppText title) {
   if (c->resource == 1)

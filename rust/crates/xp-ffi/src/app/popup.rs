@@ -23,6 +23,15 @@ pub struct Facts {
 }
 const _: () = assert!(core::mem::size_of::<Facts>() == 40);
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(any(test, feature = "app-test"))
+))]
+extern "C" {
+    fn xp_native_popup_band(message: *const u8, rect: *mut Rect, percent: i32) -> bool;
+}
+
 impl Resources {
     pub unsafe fn popup_draw(&self, text: Text) -> Rect {
         #[cfg(any(test, feature = "app-test"))]
@@ -31,6 +40,13 @@ impl Resources {
         }
         #[cfg(not(any(test, feature = "app-test")))]
         {
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            {
+                let mut rect = Rect::default();
+                if xp_native_popup_band(text.data, &mut rect, 0) {
+                    return rect;
+                }
+            }
             let mut facts = Facts::default();
             (self.popup_facts)(&mut facts);
             let (mut target, cache) = target();
@@ -46,6 +62,13 @@ impl Resources {
         }
         #[cfg(not(any(test, feature = "app-test")))]
         {
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            {
+                let mut bounds = rect;
+                if xp_native_popup_band(ptr::null(), &mut bounds, percent) {
+                    return;
+                }
+            }
             let mut facts = Facts::default();
             (self.popup_facts)(&mut facts);
             let (target, _) = target();

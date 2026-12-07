@@ -94,7 +94,9 @@ void CatalogUiActivity::render(RenderLock&&) {
     }
     const auto paint = rustResources();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (!paintState.save_error && !paintState.popup) {
+    const bool saveError = paintState.kind == XP_UI_CATALOG_EDITOR && paintState.save_error && scene.command_count &&
+                           scene.commands[scene.command_count - 1].resource == 0x80000002;
+    if ((!paintState.save_error || saveError) && !paintState.popup) {
       bands = prepareBandScene(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
         auto& self = *static_cast<CatalogUiActivity*>(p);
         switch (c.resource) {
@@ -104,6 +106,18 @@ void CatalogUiActivity::render(RenderLock&&) {
             return frame.screenHeader(c, clip, self.headerTitle(), nullptr, true, search ? &icon_search_32 : nullptr);
           }
           case 0x80000002:
+            if (self.paintState.kind == XP_UI_CATALOG_EDITOR && self.paintState.save_error) {
+              return frame.stamp(
+                  ListBandPresentation::Ink::Both,
+                  [](void* owner, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+                    auto& form = *static_cast<CatalogUiActivity*>(owner);
+                    form.CatalogUiActivity::drawFooter();
+                    const auto* message = tr(STR_ERROR_GENERAL_FAILURE);
+                    const auto box = BaseTheme::popupBounds(form.renderer, message);
+                    BaseTheme::paintPopup(form.renderer, message, box);
+                  },
+                  p, c, clip, true);
+            }
             return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
           case 0x80000010:
           case 0x80000011:
@@ -118,6 +132,11 @@ void CatalogUiActivity::render(RenderLock&&) {
             return frame.text(c, clip, self.text(c.resource));
         }
       });
+    }
+    if (bands && saveError) {
+      // The stock footer refreshes under the resource lock before publishing the form.
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      LOG_INF("FBF", "OPDS save-error popup bands=%u", bands->bands());
     }
     if (!bands)
 #endif

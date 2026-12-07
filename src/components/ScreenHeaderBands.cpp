@@ -127,7 +127,7 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
     }
     return true;
   }
-  void commit() override {
+  void commit(HeaderSample* committed) override {
     const auto level = powerManager.getBatteryPercentage();
     props.status.battery.percent = std::min<uint16_t>(100, level);
     props.status.battery.charging = gpio.isUsbConnected();
@@ -140,6 +140,11 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
       content->leftReserve = left;
       content->rightReserve = right;
       frame.chooseHeaderVariant(index, left, right);
+    }
+    if (committed) {
+      committed->percentage = level;
+      committed->charging = props.status.battery.charging;
+      memcpy(committed->clock, clock, sizeof(clock));
     }
   }
   void paint(const XpGlyphTarget& pixels) const override {
@@ -176,6 +181,10 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   };
   auto chrome = makeUniqueNoThrow<Chrome>(renderer);
   if (!chrome) return false;
+  const HeaderSample* saved = nullptr;
+#ifndef XP_HOME_BAND_TEST
+  saved = savedHeader();
+#endif
   // Some native owners discard their formatted labels before the panel refresh.
   const size_t titleBytes = title ? strlen(title) + 1 : 0;
   const size_t trailingBytes = trailing ? strlen(trailing) + 1 : 0;
@@ -186,7 +195,8 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
     if (trailing) trailing = static_cast<char*>(memcpy(chrome->labels.get() + titleBytes, trailing, trailingBytes));
   }
   const HeaderSample initial{};
-  chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back, &initial);
+  chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back,
+                         saved ? saved : &initial);
   if (actionIcon) chrome->header.setTrailingIcon(fui::bitmapFromIcon(*actionIcon));
   auto* owned = chrome.release();
   return captureHeader(
@@ -202,6 +212,10 @@ bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect ban
                                          const XpUiCommand& c, XpUiRect clip, Release release) {
   // The root owns the label storage. Alternatives share it until the completed transfer detaches.
   borrow(nullptr, owner, release);
+#ifndef XP_HOME_BAND_TEST
+  // A replay already owns the sample used when the header was published.
+  if (original) return stamp(Ink::Both, paint, owner, c, clip, true);
+#endif
   auto sample = makeUniqueNoThrow<HeaderStatus>(renderer, *this, cursor);
   if (!sample || !sample->prepare(renderer, chrome, band)) return false;
   const bool ready = sample->layouts([&](int left, int right, bool changes) {

@@ -15,6 +15,11 @@
 #include <string>
 
 #include "BaseTheme.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <PresentationSource.h>
+
+#include "activities/RenderLock.h"
+#endif
 #include "I18n.h"
 #include "RecentBooksStore.h"
 #include "clippings/SelectionGeometry.h"
@@ -560,11 +565,10 @@ void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char
 // Draw the "Recent Book" cover card on the home screen
 // TODO: Refactor method to make it cleaner, split into smaller methods
 
-Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) const {
+Rect BaseTheme::popupBounds(const GfxRenderer& renderer, const char* message) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int marginX = metrics.popupMarginX;
   const int marginY = metrics.popupMarginY;
-  const int frameThickness = metrics.popupFrameThickness;
   const EpdFontFamily::Style popupFontFamily = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   // Scale y position proportionally to screen height
   const int y = static_cast<int>(renderer.getScreenHeight() * metrics.popupTopOffsetRatio);
@@ -574,6 +578,14 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) cons
   const int h = textHeight + marginY * 2;
   const int x = (renderer.getScreenWidth() - w) / 2;
 
+  return Rect{x, y, w, h};
+}
+
+void BaseTheme::paintPopup(const GfxRenderer& renderer, const char* message, const Rect& layout) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto [x, y, w, h] = layout;
+  const int frameThickness = metrics.popupFrameThickness;
+  const auto popupFontFamily = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   const bool useRoundedPopup = metrics.popupCornerRadius > 0;
   if (useRoundedPopup) {
     renderer.fillRoundedRect(x - frameThickness, y - frameThickness, w + frameThickness * 2, h + frameThickness * 2,
@@ -584,14 +596,75 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) cons
     renderer.fillRect(x, y, w, h, false);
   }
 
-  const int textX = x + (w - textWidth) / 2;
-  const int textY = y + marginY + metrics.popupTextBaselineOffsetY;
+  const int textX = x + metrics.popupMarginX;
+  const int textY = y + metrics.popupMarginY + metrics.popupTextBaselineOffsetY;
   renderer.drawText(UI_12_FONT_ID, textX, textY, message, metrics.popupTextInverted, popupFontFamily);
+}
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+namespace {
+void refreshPopup(const GfxRenderer& renderer) { renderer.displayBuffer(HalDisplay::FAST_REFRESH); }
+
+bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
+                     const PresentationSource* provided = nullptr) {
+  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  auto draw = [&] {
+    auto* source = provided ? provided : renderer.presentationSource();
+    if (!source) return false;
+    struct Submission {
+      const PopupRequest& request;
+      bool drawn;
+    } update{request, false};
+    source->withPresentationRows(
+        [](void* raw, PresentationRows& rows) {
+          auto& update = *static_cast<Submission*>(raw);
+          update.drawn = rows.popup && rows.popup(rows.owner, update.request);
+        },
+        &update);
+    return update.drawn;
+  };
+  if (RenderLock::heldByCaller()) return draw();
+  RenderLock lock(RenderLock::Mode::Try);
+  return lock.ownsLock() && draw();
+}
+}  // namespace
+
+extern GfxRenderer renderer;
+extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent) {
+  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  const char* text = reinterpret_cast<const char*>(message);
+  auto box = text ? BaseTheme::popupBounds(renderer, text) : Rect{bounds->x, bounds->y, bounds->w, bounds->h};
+  if (!drawSourcePopup(renderer, {text, box, percent, refreshPopup})) return false;
+  *bounds = {static_cast<int16_t>(box.x), static_cast<int16_t>(box.y), static_cast<int16_t>(box.width),
+             static_cast<int16_t>(box.height)};
+  return true;
+}
+
+bool BaseTheme::drawPopupFrom(const GfxRenderer& renderer, const PresentationSource& source, const char* message,
+                              const Rect& box, int progress) {
+  return drawSourcePopup(renderer, {message, box, progress, refreshPopup}, &source);
+}
+#endif
+
+Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) const {
+  const auto bounds = popupBounds(renderer, message);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (drawSourcePopup(renderer, {message, bounds, 0, refreshPopup})) return bounds;
+#endif
+  paintPopup(renderer, message, bounds);
   renderer.displayBuffer();
-  return Rect{x, y, w, h};
+  return bounds;
 }
 
 void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (drawSourcePopup(renderer, {nullptr, layout, progress, refreshPopup})) return;
+#endif
+  paintPopupProgress(renderer, layout, progress);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+void BaseTheme::paintPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int barHeight = metrics.popupProgressBarHeight;
   const int barWidth =
@@ -599,7 +672,6 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
   const int barX = layout.x + (layout.width - barWidth) / 2;
   const int barY = layout.y + layout.height - metrics.popupMarginY / 2 - barHeight / 2 - 1;
   if (barWidth <= 0 || barHeight <= 0) {
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
 
@@ -612,8 +684,6 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
   if (fillWidth > 0) {
     renderer.fillRect(barX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
   }
-
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
 namespace {

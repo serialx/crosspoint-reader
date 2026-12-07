@@ -10,6 +10,8 @@
 #include "activities/reader/ReaderChromeListActivity.h"
 #include "components/OptionPopup.h"
 
+struct SleepListLeaf;
+
 class FileBrowserActivity final : public RustActivityAdapter {
  public:
   // Books = standard reader browser; PickFirmware = filter to .bin only and return path via ActivityResult.
@@ -17,6 +19,8 @@ class FileBrowserActivity final : public RustActivityAdapter {
 
  private:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool withPresentationRows(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool);
+  static bool describeLeaf(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
 #endif
   // File actions
@@ -57,7 +61,15 @@ class FileBrowserActivity final : public RustActivityAdapter {
     ReaderChromeCommands commands;
     XpUiFileState snapshot{};
     XpUiFileFeedback next{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    // Publishing copies hits to publishedHits before the completed frame records its header.
+    union {
+      XpUiHomeListHits hits{};
+      ListBandPresentation::Receipt receipt;
+    };
+#else
     XpUiHomeListHits hits{};
+#endif
   } frame;
   bool nativeLongPress = false, nativeLongTouch = false;
   int nativeTouchX = 0, nativeTouchY = 0;
@@ -84,6 +96,9 @@ class FileBrowserActivity final : public RustActivityAdapter {
  public:
   explicit FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialPath = "/",
                                Mode mode = Mode::Books);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ~FileBrowserActivity() override { renderer.forgetPresentation(&frame.receipt.source); }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;

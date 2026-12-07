@@ -25,8 +25,22 @@ pub(super) enum SimpleScreen {
     Dialog,
     Wifi,
     Qr,
+    Percent,
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+pub(super) struct DialogOperands {
+    pub layout: *mut xp_ui::utility::Layout,
+    pub parent: *const core::ffi::c_void,
+    pub owner: *const core::ffi::c_void,
+    pub label:
+        unsafe extern "C" fn(*const core::ffi::c_void, *const core::ffi::c_void, u32) -> *const u8,
+}
 pub(super) struct Painted<'a> {
     _scene: core::marker::PhantomData<&'a xp_ui::scene::Scene<'a>>,
     #[cfg(all(
@@ -49,8 +63,17 @@ extern "C" {
         length: usize,
         view: *const SceneView,
         resources: *const Paint,
+        keyboard: *mut core::ffi::c_void,
     ) -> *mut core::ffi::c_void;
     fn xp_native_simple_band_release(owner: *mut core::ffi::c_void);
+}
+
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+pub(super) fn forget_command_source((commands, count): (*const xp_ui::scene::Command, usize)) {
+    extern "C" {
+        fn xp_native_menu_forget(commands: *const xp_ui::scene::Command, count: usize);
+    }
+    unsafe { xp_native_menu_forget(commands, count) };
 }
 
 #[cfg(all(
@@ -80,8 +103,36 @@ pub(super) unsafe fn try_bands<'a>(
     view: &SceneView,
     resources: &Paint,
 ) -> Option<Painted<'a>> {
+    unsafe {
+        try_bands_with_owner(
+            _scene,
+            screen,
+            value,
+            length,
+            view,
+            resources,
+            core::ptr::null_mut(),
+        )
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[inline(always)]
+pub(super) unsafe fn try_bands_with_owner<'a>(
+    _scene: &'a xp_ui::scene::Scene<'_>,
+    screen: SimpleScreen,
+    value: *const u8,
+    length: usize,
+    view: &SceneView,
+    resources: &Paint,
+    owner: *mut core::ffi::c_void,
+) -> Option<Painted<'a>> {
     let native = core::ptr::NonNull::new(unsafe {
-        xp_native_simple_band_prepare(screen, value, length, view, resources)
+        xp_native_simple_band_prepare(screen, value, length, view, resources, owner)
     })?;
     Some(Painted {
         _scene: core::marker::PhantomData,
@@ -113,6 +164,27 @@ pub(super) unsafe fn present<'a>(
     resources: &Paint,
     _refresh: xp_ui::scene::Refresh,
 ) -> Option<Painted<'a>> {
+    present_with_owner(
+        services,
+        screen,
+        title,
+        scene,
+        resources,
+        _refresh,
+        core::ptr::null_mut(),
+    )
+}
+
+#[inline(always)]
+pub(super) unsafe fn present_with_owner<'a>(
+    services: &abi::Resources,
+    screen: SimpleScreen,
+    title: *const u8,
+    scene: &'a xp_ui::scene::Scene<'_>,
+    resources: &Paint,
+    _refresh: xp_ui::scene::Refresh,
+    _keyboard: *mut core::ffi::c_void,
+) -> Option<Painted<'a>> {
     let view = SceneView {
         commands: scene.commands.as_ptr(),
         text: scene.text.as_ptr(),
@@ -130,12 +202,48 @@ pub(super) unsafe fn present<'a>(
         not(feature = "simple-band-compare")
     ))]
     if _refresh != xp_ui::scene::Refresh::None {
-        if let Some(native) = unsafe { try_bands(scene, screen, title, 0, &view, resources) } {
-            return Some(native);
+        if let Some(native) = core::ptr::NonNull::new(unsafe {
+            if matches!(screen, SimpleScreen::SettingsRoot) {
+                prepare_settings(title, &view, resources)
+            } else {
+                xp_native_simple_band_prepare(screen, title, 0, &view, resources, _keyboard)
+            }
+        }) {
+            return Some(Painted {
+                _scene: core::marker::PhantomData,
+                native: Some(native),
+            });
         }
     }
     (unsafe { simple_screen(services, screen, title, &view, resources) } != 0)
         .then(Painted::buffered)
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[inline(never)]
+unsafe fn prepare_settings(
+    title: *const u8,
+    view: &SceneView,
+    resources: &Paint,
+) -> *mut core::ffi::c_void {
+    let mut tail = unsafe { super::settings::command_tail(view) };
+    let record = tail.as_mut().map_or(core::ptr::null_mut(), |tail| {
+        core::ptr::from_mut(tail).cast()
+    });
+    unsafe {
+        xp_native_simple_band_prepare(
+            SimpleScreen::SettingsRoot,
+            title,
+            0,
+            view,
+            resources,
+            record,
+        )
+    }
 }
 
 /// Each owner keeps the scene, text and native resources alive until painting returns.

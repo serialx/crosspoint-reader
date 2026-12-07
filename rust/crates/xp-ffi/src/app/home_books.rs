@@ -224,62 +224,60 @@ fn grid_cover(
     cover.clear();
 }
 
-pub fn load_covers(
+pub fn load_cover(
     services: &'static abi::Resources,
-    identities: &[Identity],
-    covers: &mut [Text],
+    identity: &Identity,
+    cover: &mut Text,
     height: i32,
     grid: bool,
-    mut before_generate: impl FnMut(),
-    mut invalidate: impl FnMut(),
+    index: usize,
+    count: usize,
+    popup: &mut Option<Rect>,
+    before_generate: impl FnOnce(),
+    invalidate: impl FnOnce(),
 ) {
-    let mut popup = None;
-    for (index, (identity, cover)) in identities.iter().zip(covers).enumerate() {
-        if grid {
-            grid_cover(services, identity, cover, height, &mut popup);
-            if let Some(rect) = popup {
-                unsafe {
-                    services.popup_progress(rect, ((index + 1) * 100 / identities.len()) as i32)
-                };
-            }
-            continue;
+    if grid {
+        grid_cover(services, identity, cover, height, popup);
+        if let Some(rect) = *popup {
+            unsafe { services.popup_progress(rect, ((index + 1) * 100 / count) as i32) };
         }
-        if cover.is_empty() {
-            continue;
-        }
-        let Some(path) = thumbnail(services, cover, height) else {
-            continue;
-        };
-        if exists(services, &path) {
-            continue;
-        }
-        let Some(kind) = book_kind(identity.path.bytes()) else {
-            continue;
-        };
-        let Some(mut book) = Book::open(services, kind, &identity.path) else {
-            continue;
-        };
-        let loaded = book.load(false, kind == abi::BOOK_REFLOWABLE);
-        if kind == abi::BOOK_XTC && !loaded {
-            continue;
-        }
-        let rect = *popup.get_or_insert_with(|| unsafe {
-            services.popup_draw(services.translate(STR_LOADING_POPUP))
-        });
-        unsafe { services.popup_progress(rect, (10 + index * (90 / identities.len())) as i32) };
-        before_generate();
-        if !book.generate(height, false) {
-            cover.clear();
-            let recent = abi::Book {
-                path: identity.path.wire(),
-                title: identity.title.wire(),
-                author: identity.author.wire(),
-                cover: cover.wire(),
-            };
-            unsafe { (services.recent_update)(&recent) };
-        }
-        invalidate();
+        return;
     }
+    if cover.is_empty() {
+        return;
+    }
+    let Some(path) = thumbnail(services, cover, height) else {
+        return;
+    };
+    if exists(services, &path) {
+        return;
+    }
+    let Some(kind) = book_kind(identity.path.bytes()) else {
+        return;
+    };
+    let Some(mut book) = Book::open(services, kind, &identity.path) else {
+        return;
+    };
+    let loaded = book.load(false, kind == abi::BOOK_REFLOWABLE);
+    if kind == abi::BOOK_XTC && !loaded {
+        return;
+    }
+    let rect = *popup.get_or_insert_with(|| unsafe {
+        services.popup_draw(services.translate(STR_LOADING_POPUP))
+    });
+    unsafe { services.popup_progress(rect, (10 + index * (90 / count)) as i32) };
+    before_generate();
+    if !book.generate(height, false) {
+        cover.clear();
+        let recent = abi::Book {
+            path: identity.path.wire(),
+            title: identity.title.wire(),
+            author: identity.author.wire(),
+            cover: cover.wire(),
+        };
+        unsafe { (services.recent_update)(&recent) };
+    }
+    invalidate();
 }
 
 #[cfg(test)]

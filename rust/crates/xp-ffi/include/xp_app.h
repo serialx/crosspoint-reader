@@ -441,7 +441,7 @@ typedef struct {
   uint8_t (*battery_capacity_step)(void);
   void (*fading_fix)(uint8_t enabled);
   void (*memory_diagnostic)(void);
-  void (*console_service)(void);
+  uint8_t (*console_service)(uint8_t pending_screenshot);
   void (*screenshot)(void);
   void (*touch_feedback)(uint8_t long_press);
   uint8_t (*frontlight_present)(void);

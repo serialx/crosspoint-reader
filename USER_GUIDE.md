@@ -786,6 +786,11 @@ python3 scripts/debugging_monitor.py COM7                # Windows
 - Interactive command prompt — type a command and press Enter to send it to the device
 - Screenshot capture — saves the current display to `screenshot.bmp` when triggered by the device
 
+Type `SCREENSHOT` in the monitor to send `CMD:SCREENSHOT` over serial. A successful reply starts with
+`SCREENSHOT_START:<byte count>` and a line feed, followed by that many raw display bytes and `SCREENSHOT_END` with a line feed.
+On an X3 with the UC8253 panel, if the screen source and buffered fallback are both unavailable, the entire reply is
+On the X3 with the UC8253 panel, the serial command prepares a temporary 52,272-byte payload and sends it in one write. It frees the payload when the command finishes. If a draw overlaps capture and the payload fits, the command returns a complete frame after obtaining the render lock. If the previous screen's sources are unavailable, the command uses the buffered frame while it exists. If neither can supply the screen, the reply is `SCREENSHOT_ERROR:source unavailable` followed by LF. If the temporary payload cannot be allocated and the buffered fallback is unavailable, the reply is `SCREENSHOT_ERROR:out of memory` followed by LF. Each error consists of one line without start or end markers. SD screenshots stream BMP rows and do not need the serial payload.
+
 **Options:**
 
 | Option               | Description                                               |

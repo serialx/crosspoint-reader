@@ -9,10 +9,11 @@ use core::{mem::MaybeUninit, ptr::NonNull};
 use xp_core::glyph::Surface;
 use xp_ui::{
     dictionary::{definition, view},
-    scene::Rect,
+    scene::{Command, Rect},
 };
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Style {
     band: Rect,
     inset: i16,
@@ -142,6 +143,63 @@ pub(super) struct Header {
     clock: [u8; 10],
 }
 impl Header {
+    #[inline(never)]
+    unsafe fn allocate(
+        native: Native,
+        digits: Box<Alphabet>,
+        strip: StripInk,
+        style: Style,
+    ) -> Option<Box<Self>> {
+        // The page recorder needs the render stack while the header remains live.
+        crate::app::stable_owner::allocate(|out: *mut Self| {
+            out.write(Self {
+                native,
+                digits,
+                strip,
+                style,
+                title: Default::default(),
+                percent: 0,
+                charging: false,
+                label: [0; 8],
+                clock: [0; 10],
+            })
+        })
+    }
+
+    #[inline(never)]
+    unsafe fn freeze_title(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) -> Option<()> {
+        let labels = Labels::prepare()?;
+        scratch.as_ptr().write_bytes(255, BYTES);
+        with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
+            xp_native_definition_band_title(self.native.0.as_ptr())
+        });
+        for (band, ink) in self.title.iter_mut().enumerate() {
+            labels.next()?;
+            let first = band * ROWS;
+            let rows = ROWS.min(HEIGHT - first);
+            let len = rows * STRIDE;
+            scratch.as_ptr().write_bytes(255, len);
+            with_band(leaves, scratch.as_ptr(), first, rows, || {
+                xp_native_definition_band_title(self.native.0.as_ptr())
+            });
+            let b = slice::from_raw_parts(scratch.as_ptr(), len);
+            let count = b.iter().filter(|&&v| v != 255).count();
+            if count > 8192 / core::mem::size_of::<InkByte>() {
+                return None;
+            }
+            ink.try_reserve_exact(count).ok()?;
+            ink.extend(
+                b.iter()
+                    .enumerate()
+                    .filter(|(_, v)| **v != 255)
+                    .map(|(i, &bits)| InkByte {
+                        offset: i as u16,
+                        bits,
+                    }),
+            );
+        }
+        labels.finish()
+    }
     pub(super) unsafe fn sample(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) {
         xp_native_definition_band_sample(
             self.native.0.as_ptr(),
@@ -234,6 +292,18 @@ impl Header {
         }
     }
 }
+#[path = "definition_fonts.rs"]
+mod fonts;
+
+struct PageInput {
+    style: Style,
+    bytes: abi::Text,
+    font: i32,
+    x: i32,
+    y: i32,
+    footer: Command,
+}
+
 #[inline(never)]
 pub(in crate::app::epub::children) unsafe fn present(
     drawing: &mut DefinitionDrawing<'_>,
@@ -246,6 +316,22 @@ pub(in crate::app::epub::children) unsafe fn present(
         return None;
     }
     let resources = crate::app::app()?.resources;
+    let (native, page) = prepare_input(drawing, resources)?;
+    let bytes = page.bytes.bytes()?;
+    let builtin = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
+    // The built-in scan stays inactive when a registered SD face owns the page pixels.
+    if !builtin.scan.active {
+        fonts::prepare(resources, bytes, page.font)?;
+    }
+    present_page(drawing, resources, native, &page)
+}
+
+#[inline(never)]
+unsafe fn prepare_input(
+    drawing: &DefinitionDrawing<'_>,
+    resources: &abi::Resources,
+) -> Option<(Native, PageInput)> {
+    let leaves = drawing.leaves;
     let work = drawing.owner.frame.get();
     let state = (*work).state;
     let mut arena = Arena::new(&mut (*work).commands, &mut [], &mut []).ok()?;
@@ -275,61 +361,44 @@ pub(in crate::app::epub::children) unsafe fn present(
         &mut body,
     ))?);
     layout_pixels.finish()?;
-    let bytes = body.bytes()?;
-    let (x, y) = (i32::from(body_cmd.rect.x), i32::from(body_cmd.rect.y));
-    let _scan = Scan::builtin(leaves, resources, Some((bytes, font, x, y)))?;
+    if body.data.is_null() {
+        return None;
+    }
+    Some((
+        native,
+        PageInput {
+            style: style.assume_init(),
+            bytes: body,
+            font,
+            x: i32::from(body_cmd.rect.x),
+            y: i32::from(body_cmd.rect.y),
+            footer,
+        },
+    ))
+}
+
+#[inline(never)]
+unsafe fn present_page(
+    drawing: &mut DefinitionDrawing<'_>,
+    resources: &'static abi::Resources,
+    native: Native,
+    page: &PageInput,
+) -> Option<()> {
+    let bytes = page.bytes.bytes()?;
+    let leaves = drawing.leaves;
+    let work = drawing.owner.frame.get();
+    let state = (*work).state;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
-    let style = style.assume_init();
     let (mirror, length) = leaves.framebuffer();
-    if mirror.is_null() || length != STRIDE * HEIGHT || body.data.is_null() {
+    if mirror.is_null() || length != STRIDE * HEIGHT {
         return None;
     }
     let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
     let target = gray::snapshot()?;
-    let digits = Alphabet::prepare(&target, style.font)?;
-    let strip = StripInk::new(resources, &style, &digits, target.glyphs.orientation)?;
-    let mut header = Header {
-        native,
-        digits,
-        strip,
-        style,
-        title: Default::default(),
-        percent: 0,
-        charging: false,
-        label: [0; 8],
-        clock: [0; 10],
-    };
-    let labels = Labels::prepare()?;
-    scratch.as_ptr().write_bytes(255, BYTES);
-    with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
-        xp_native_definition_band_title(header.native.0.as_ptr())
-    });
-    for (band, ink) in header.title.iter_mut().enumerate() {
-        labels.next()?;
-        let first = band * ROWS;
-        let rows = ROWS.min(HEIGHT - first);
-        let len = rows * STRIDE;
-        scratch.as_ptr().write_bytes(255, len);
-        with_band(leaves, scratch.as_ptr(), first, rows, || {
-            xp_native_definition_band_title(header.native.0.as_ptr())
-        });
-        let b = slice::from_raw_parts(scratch.as_ptr(), len);
-        let count = b.iter().filter(|&&v| v != 255).count();
-        if count > 8192 / core::mem::size_of::<InkByte>() {
-            return None;
-        }
-        ink.try_reserve_exact(count).ok()?;
-        ink.extend(
-            b.iter()
-                .enumerate()
-                .filter(|(_, v)| **v != 255)
-                .map(|(i, &bits)| InkByte {
-                    offset: i as u16,
-                    bits,
-                }),
-        );
-    }
-    labels.finish()?;
+    let digits = Alphabet::prepare(&target, page.style.font)?;
+    let strip = StripInk::new(resources, &page.style, &digits, target.glyphs.orientation)?;
+    let mut header = Header::allocate(native, digits, strip, page.style)?;
+    header.freeze_title(leaves, &scratch)?;
     let mut frame = Frame {
         leaves,
         body: None,
@@ -351,7 +420,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     }
     frame.freeze_overlay(
         || {
-            drawing.paint(core::slice::from_ref(&footer))?;
+            drawing.paint(core::slice::from_ref(&page.footer))?;
             drawing.paint(notice)
         },
         &scratch,
@@ -359,7 +428,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     )?;
     let fonts = resources.font_owner.get().cast();
     let lease = FontReadLease::acquire(fonts)?;
-    frame.prepare_page(resources, bytes, font, x, y)?;
+    frame.prepare_page(resources, bytes, page.font, page.x, page.y)?;
     pixels.finish()?;
     let _pin = lease.into_presentation();
     transfer(

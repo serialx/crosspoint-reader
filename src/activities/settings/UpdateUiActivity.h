@@ -63,8 +63,12 @@ class UpdateUiActivity : public RustActivityAdapter {
   int inputFamilyCount = 0;
   freeink::ui::GfxRendererTarget textTarget;
   char percentText[16]{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::unique_ptr<ListBandPresentation> prepareUpdateBands(const XpUiScene& scene);
+#endif
   bool reserve(uint16_t);
   const char* text(uint32_t) const;
+  const char* screenTitle() const;
   void hints(uint8_t) const;
   XpUiUpdateResources resources();
   Publication* rustPublication() override { return &publication; }

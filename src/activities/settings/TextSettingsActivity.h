@@ -51,6 +51,10 @@ class TextSettingsActivity final : public RustActivityAdapter {
   bool applySize(int index);
   void activateRow(int index);
   const char* text(uint32_t handle) const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool tryTextBands(const XpUiScene&);
+  void renderTextBands();
+#endif
   XpUiReaderRows rows();
   Publication* rustPublication() override { return &publication; }
   bool buildRustScene(XpUiScene&) override;

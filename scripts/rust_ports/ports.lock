@@ -835,7 +835,12 @@ EPUB.child_text_settings xp_font_registry_provider
 EPUB.child_text_settings xp_font_registry_query
 EPUB.child_text_settings xp_font_registry_source
 EPUB.child_text_settings xp_font_scanning
+EPUB.child_text_settings xp_font_screen_end
+EPUB.child_text_settings xp_font_screen_pin_resident
+EPUB.child_text_settings xp_hal_clock_format
+EPUB.child_text_settings xp_hal_clock_read
 EPUB.child_text_settings xp_hal_display_refresh
+EPUB.child_text_settings xp_hal_power_battery
 EPUB.child_text_settings xp_hal_wake_reason
 EPUB.child_text_settings xp_i18n_get
 EPUB.child_text_settings xp_i18n_language_from_code
@@ -879,9 +884,14 @@ EPUB.child_text_settings xp_ui_input_due
 EPUB.child_text_settings xp_ui_reader_hit
 EPUB.child_text_settings xp_ui_reader_theme_compose
 EPUB.child_text_settings xp_ui_render
+EPUB.child_text_settings xp_ui_replay_band
 EPUB.child_text_settings xp_ui_scene_gate_input
 EPUB.child_text_settings xp_ui_scene_gate_publish
 EPUB.child_text_settings xp_ui_scene_gate_reject
+EPUB.child_text_settings xp_ui_status_draw
+EPUB.child_text_settings xp_ui_status_glyphs
+EPUB.child_text_settings xp_ui_status_glyphs_drop
+EPUB.child_text_settings xp_ui_status_ink
 EPUB.child_text_settings xp_ui_text_choice
 EPUB.child_text_settings xp_ui_text_edit
 EPUB.child_text_settings xp_ui_text_init

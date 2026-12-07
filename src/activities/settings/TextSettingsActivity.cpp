@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -173,8 +174,90 @@ void TextSettingsActivity::loop() {
 }
 void TextSettingsActivity::render(RenderLock&& lock) {
   if (optionPopup_.processRender(renderer, mappedInput)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderTextBands();
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
+    return;
+  }
+  if (!tryTextBands(scene)) paintRustScene(scene);
+}
+
+[[gnu::noinline]] bool TextSettingsActivity::tryTextBands(const XpUiScene& scene) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame || !frame->collect(rustResources())) return false;
+  struct Capture {
+    TextSettingsActivity& owner;
+    std::unique_ptr<textsettings::Preview> preview;
+    bool painted = true;
+  } capture{*this, nullptr};
+  if (const auto* command = frame->collectedResource(XP_UI_TEXT_PREVIEW)) {
+    const auto& r = command->rect;
+    capture.preview = makeUniqueNoThrow<textsettings::Preview>(renderer, layout.preview_padding, layout.theme.spacing,
+                                                               Rect{r.x, r.y, r.w, r.h});
+    if (!capture.preview) return false;
+    capture.preview->layOut(renderer, previewLayout_);
+    if (capture.preview->geometry.text_visible && !capture.preview->page) return false;
+  }
+  auto freeze = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& capture = *static_cast<Capture*>(ctx);
+    auto& self = capture.owner;
+    switch (c.resource) {
+      case XP_UI_READER_HEADER: {
+        const auto r = UITheme::getInstance().getHeaderRect(self.renderer, true, false);
+        auto header = c;
+        header.rect = {static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
+                       static_cast<int16_t>(r.height)};
+        return frame.screenHeader(header, clip, tr(STR_TEXT_SETTINGS), nullptr, true);
+      }
+      case XP_UI_READER_FOOTER: {
+        const auto& s = self.rendering;
+        const auto* confirm = xp_ui_text_label(s.language, 5, s.tab, s.tabs[s.tab].selected, nullptr, 0);
+        return frame.footer(c, clip,
+                            self.mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_UP), tr(STR_DIR_DOWN)));
+      }
+      case XP_UI_TEXT_PREVIEW:
+        return capture.preview &&
+               frame.stamp(
+                   ListBandPresentation::Ink::Black,
+                   [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
+                     auto& capture = *static_cast<Capture*>(p);
+                     auto& renderer = capture.owner.renderer;
+                     renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+                     capture.preview->drawCaption(renderer, capture.owner.caption);
+                     capture.painted &= capture.preview->drawPage(renderer);
+                   },
+                   ctx, c, clip) &&
+               capture.painted;
+      default:
+        return frame.text(c, clip, self.text(c.resource));
+    }
+  };
+  bool missingSdPixels;
+  if (!frame->freezeResources(freeze, &capture, &missingSdPixels)) {
+    // A cached layout skips prewarm. The buffered preview must reload missing SD bitmaps before drawing.
+    if (missingSdPixels && capture.preview && capture.preview->page &&
+        renderer.isSdCardFont(capture.preview->key.font_id))
+      previewLayout_.key = {};
+    return false;
+  }
+  if (!frame->install()) return false;
+  finishPaintedScene(scene, true);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+#endif
 bool TextSettingsActivity::applyFamily(int index) {
   RenderLock lock;
   if (rustSceneRejected()) {

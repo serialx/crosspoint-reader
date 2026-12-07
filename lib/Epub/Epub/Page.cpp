@@ -107,12 +107,13 @@ void Page::adopt(void* owner, void (*destroy)(void*)) {
   ownership = Ownership::Transferred;
 }
 
-void Page::render(GfxRenderer& renderer, const int fontId, const int x, const int y) const {
+bool Page::render(GfxRenderer& renderer, const int fontId, const int x, const int y) const {
   const XpPagePaint request{fontId, x, y, 0, nullptr, nullptr, 0, 0};
   XpPageTarget target;
   renderer.pageTarget(target);
   const auto status = xp_page_paint(arena, arenaSize, &target, &request);
   if (status) LOG_ERR("GFX", "Invalid page render (%u)", static_cast<unsigned>(status));
+  return status == 0;
 }
 
 #if defined(XP_PAGE_CODEC_TEST) || defined(XP_EPUB_PAGE_OWNER_TEST)

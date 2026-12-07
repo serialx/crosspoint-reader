@@ -124,6 +124,7 @@ struct Pixels {
 pub(super) struct Rows {
     recipe: Recipe,
     orientation: u8,
+    reload_sd_font: bool,
     pixels: Option<Box<Pixels>>,
 }
 
@@ -142,18 +143,18 @@ impl Rows {
                 .as_ref()
                 .map(|buffer| slice::from_raw_parts(buffer.as_ptr(), buffer.len()))
         });
-        let _scan = with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
+        let scan = with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
             Scan::builtin(
                 leaves,
                 resources,
                 bytes.map(|bytes| (bytes, recipe.font, recipe.x, recipe.y)),
             )
         })?;
+        self.reload_sd_font = bytes.is_some() && !scan.active();
         let checked = PixelCheck::begin(resources.font_owner.get().cast())?;
         let mut target = gray::snapshot()?;
         let header = match &recipe.decoration {
             Decoration::Result(result) => {
-                // The completed result warmed its SD glyphs and kerning before publication.
                 Some(result.header(&target, resources, leaves, &scratch)?)
             }
             _ => None,
@@ -235,6 +236,7 @@ impl Rows {
             out.write(Self {
                 recipe,
                 orientation,
+                reload_sd_font: false,
                 pixels: None,
             })
         })
@@ -292,6 +294,27 @@ unsafe extern "C" fn xp_dictionary_rows_prepare(
     if owner.pixels.is_some() {
         return true;
     }
+    // Refill released SD glyphs before allocating the raster workspace for transparent sleep.
+    if owner.reload_sd_font {
+        let Some(page) = owner.recipe.page.as_ref() else {
+            return false;
+        };
+        let bytes = slice::from_raw_parts(page.as_ptr(), page.len());
+        if definition_bands::fonts::prepare(
+            crate::app::app().unwrap().resources,
+            bytes,
+            owner.recipe.font,
+        )
+        .is_none()
+        {
+            return false;
+        }
+    }
+    prepare_in_original_orientation(owner)
+}
+
+#[inline(never)]
+unsafe fn prepare_in_original_orientation(owner: &mut Rows) -> bool {
     let Some(current) = gray::snapshot() else {
         return false;
     };

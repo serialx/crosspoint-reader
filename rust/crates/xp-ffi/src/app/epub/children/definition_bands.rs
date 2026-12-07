@@ -298,7 +298,7 @@ impl Header {
     }
 }
 #[path = "definition_fonts.rs"]
-mod fonts;
+pub(super) mod fonts;
 
 struct PageInput {
     style: Style,

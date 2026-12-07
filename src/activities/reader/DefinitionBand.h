@@ -10,7 +10,11 @@ struct DefinitionBandHeader {
   int32_t font;
 };
 struct DefinitionBand;
+class PreparedScreenText;
 extern "C" {
+PreparedScreenText* xp_native_dictionary_labels_prepare();
+bool xp_native_dictionary_labels_next(PreparedScreenText*);
+bool xp_native_dictionary_labels_finish(PreparedScreenText*);
 DefinitionBand* xp_native_definition_band_prepare(const XpDefinitionPayloadStorage*, XpUiRect header, int32_t page,
                                                   int32_t pages, int32_t font, DefinitionBandHeader* style,
                                                   XpAppText* body);

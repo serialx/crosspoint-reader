@@ -68,6 +68,33 @@ fn with_band<T>(
     result
 }
 
+extern "C" {
+    fn xp_native_dictionary_labels_prepare() -> *mut c_void;
+    fn xp_native_dictionary_labels_next(labels: *mut c_void) -> bool;
+    fn xp_native_dictionary_labels_finish(labels: *mut c_void) -> bool;
+}
+
+struct Labels(ptr::NonNull<c_void>);
+
+impl Labels {
+    unsafe fn prepare() -> Option<Self> {
+        ptr::NonNull::new(xp_native_dictionary_labels_prepare()).map(Self)
+    }
+    unsafe fn next(&self) -> Option<()> {
+        xp_native_dictionary_labels_next(self.0.as_ptr()).then_some(())
+    }
+    unsafe fn finish(self) -> Option<()> {
+        let owner = core::mem::ManuallyDrop::new(self);
+        xp_native_dictionary_labels_finish(owner.0.as_ptr()).then_some(())
+    }
+}
+
+impl Drop for Labels {
+    fn drop(&mut self) {
+        unsafe { xp_native_dictionary_labels_finish(self.0.as_ptr()) };
+    }
+}
+
 impl Frame<'_> {
     // A dictionary page uses ordinary BW image paint with dithering disabled.
     unsafe fn prepare_page(
@@ -187,12 +214,16 @@ impl Frame<'_> {
         resources: &'static abi::Resources,
     ) -> Option<()> {
         let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+        let labels = Labels::prepare()?;
+        scratch.as_ptr().write_bytes(255, BYTES);
+        with_band(self.leaves, scratch.as_ptr(), 0, ROWS, &mut paint).ok()?;
         for (band, mask) in self.popup.iter_mut().enumerate() {
             let first = band * ROWS;
             let rows = (HEIGHT - first).min(ROWS);
             let count = rows * STRIDE;
             let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
             for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
+                labels.next()?;
                 ptr.write_bytes(bg, count);
                 with_band(self.leaves, ptr, first, rows, &mut paint).ok()?;
             }
@@ -215,7 +246,7 @@ impl Frame<'_> {
                 black,
             }));
         }
-        Some(())
+        labels.finish()
     }
 }
 

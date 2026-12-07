@@ -9,6 +9,7 @@
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <Memory.h>
+#include <PreparedGfxTarget.h>
 
 #include "CrossPointSettings.h"
 #include "DefinitionPayload.h"
@@ -26,6 +27,22 @@ struct DefinitionBand {
   char counter[16]{};
   bool clock, twelveHour;
 };
+
+extern "C" PreparedScreenText* xp_native_dictionary_labels_prepare() {
+  auto labels = makeUniqueNoThrow<PreparedScreenText>(renderer);
+  if (labels) labels->beginPreparation();
+  return labels.release();
+}
+
+extern "C" bool xp_native_dictionary_labels_next(PreparedScreenText* labels) {
+  return labels->finishPass() && labels->beginBand();
+}
+
+extern "C" bool xp_native_dictionary_labels_finish(PreparedScreenText* labels) {
+  const bool complete = labels->finishPass();
+  delete labels;
+  return complete;
+}
 
 extern "C" DefinitionBand* xp_native_definition_band_prepare(const XpDefinitionPayloadStorage* storage, XpUiRect rect,
                                                              int32_t page, int32_t pages, int32_t font,
@@ -80,8 +97,12 @@ extern "C" DefinitionBand* xp_native_definition_band_prepare(const XpDefinitionP
 
 extern "C" void xp_native_definition_band_title(const DefinitionBand* frame) {
   const auto fonts = uiScaleSpec();
-  fui::GfxRendererFrame<1> ui(renderer, SMALL_FONT_ID, fonts.bodyFontId, fonts.titleFontId);
-  fui::header(ui.frame, frame->band, frame->props);
+  PreparedGfxTarget target(renderer, SMALL_FONT_ID, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
+  const auto device = target.deviceContext();
+  static constexpr fui::InputSnapshot input{};
+  fui::InteractionBuffer<1> hits;
+  fui::Frame<1> ui(target.targetForPass(), device, input, hits);
+  fui::header(ui, frame->band, frame->props);
 }
 
 extern "C" void xp_native_definition_band_sample(const DefinitionBand* frame, uint16_t* percent, bool* charging,

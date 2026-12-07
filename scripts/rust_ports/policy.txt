@@ -296,6 +296,9 @@ owned Legacy.create xp_xtc_status_drop XTC-PAGE # Release the scoped status oper
 owned Legacy.create xp_viewer_packed_rows VIEWER-IMAGE # The synchronous viewer source paints its owned packed rows with the existing image writer.
 
 # Definition result presentation. These direct functions do not receive callback parameters.
+import xp_native_dictionary_labels_prepare # DICTIONARY-RESULT: A temporary dictionary widget layout owns all fallible line buffers.
+import xp_native_dictionary_labels_next # DICTIONARY-RESULT: Dictionary overlay preflight replays the same checked label layout in each strip.
+import xp_native_dictionary_labels_finish # DICTIONARY-RESULT: Release the dictionary widget layout before source installation.
 import xp_native_definition_band_prepare # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_book_page_allocation DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
 owned xp_native_definition_band_prepare xp_font_glyph_miss DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.

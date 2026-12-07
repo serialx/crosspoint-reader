@@ -299,7 +299,13 @@ pub(in crate::app::epub::children) unsafe fn present(
         label: [0; 8],
         clock: [0; 10],
     };
+    let labels = Labels::prepare()?;
+    scratch.as_ptr().write_bytes(255, BYTES);
+    with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
+        xp_native_definition_band_title(header.native.0.as_ptr())
+    });
     for (band, ink) in header.title.iter_mut().enumerate() {
+        labels.next()?;
         let first = band * ROWS;
         let rows = ROWS.min(HEIGHT - first);
         let len = rows * STRIDE;
@@ -323,6 +329,7 @@ pub(in crate::app::epub::children) unsafe fn present(
                 }),
         );
     }
+    labels.finish()?;
     let mut frame = Frame {
         leaves,
         body: None,

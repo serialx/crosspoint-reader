@@ -218,7 +218,7 @@ pub unsafe extern "C" fn xp_image_probe_dimensions(
 
 /// # Safety
 /// The viewer lends a valid writable band and height complete packed source rows.
-#[cfg(feature = "display-uc8253")]
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
 #[no_mangle]
 pub unsafe extern "C" fn xp_viewer_packed_rows(
     t: &xp_core::image::frame::Target,

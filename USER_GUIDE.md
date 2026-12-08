@@ -788,8 +788,13 @@ python3 scripts/debugging_monitor.py COM7                # Windows
 
 Type `SCREENSHOT` in the monitor to send `CMD:SCREENSHOT` over serial. A successful reply starts with
 `SCREENSHOT_START:<byte count>` and a line feed, followed by that many raw display bytes and `SCREENSHOT_END` with a line feed.
-On an X3 with the UC8253 panel, if the screen source and buffered fallback are both unavailable, the entire reply is
-On the X3 with the UC8253 panel, the serial command prepares a temporary 52,272-byte payload and sends it in one write. It frees the payload when the command finishes. If a draw overlaps capture and the payload fits, the command returns a complete frame after obtaining the render lock. If the previous screen's sources are unavailable, the command uses the buffered frame while it exists. If neither can supply the screen, the reply is `SCREENSHOT_ERROR:source unavailable` followed by LF. If the temporary payload cannot be allocated and the buffered fallback is unavailable, the reply is `SCREENSHOT_ERROR:out of memory` followed by LF. Each error consists of one line without start or end markers. SD screenshots stream BMP rows and do not need the serial payload.
+On the X3 with the UC8253 panel, the serial command captures one complete frame in a temporary 52,272-byte payload,
+sends it in one write, and frees it. If a draw is in progress, capture waits for the render lock. A live screen that
+has not published a redraw source can still be captured from its buffered frame.
+
+If the screen cannot be captured, the reply is `SCREENSHOT_ERROR:source unavailable` followed by LF. If the payload
+cannot be allocated, the reply is `SCREENSHOT_ERROR:out of memory` followed by LF. Each error is the entire reply.
+SD screenshots stream BMP rows.
 
 **Options:**
 

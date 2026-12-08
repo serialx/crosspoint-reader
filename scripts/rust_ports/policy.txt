@@ -547,19 +547,6 @@ physical xp_native_popup_band xp_display_abort xp_display_capabilities xp_displa
 owned xp_native_popup_band xp_font_registry_provider font_runtime # Measure the translated popup with the current UI font.
 owned xp_native_popup_band xp_font_registry_query font_runtime # Read the metrics for the UI font.
 owned xp_native_popup_band xp_native_width font_runtime # Use the existing renderer's text width for the popup bounds.
-owned xp_native_popup_band xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
-owned xp_native_popup_band xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
-owned xp_native_popup_band xp_font_lookup font # Read the glyph from the active font.
-owned xp_native_popup_band xp_font_record_text font_runtime # Observe the text through the renderer font cache.
-owned xp_native_popup_band xp_font_registry_source font_registry # Bind the glyph source.
-owned xp_native_popup_band xp_font_scanning font_runtime # Validate the current glyph target.
-owned xp_native_popup_band xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
-owned xp_native_popup_band xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
-owned xp_native_popup_band xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
-owned xp_native_popup_band xp_native_draw_pixels textm # Draw prepared label pixels.
-owned xp_native_popup_band xp_native_resolve textm # Resolve a label font.
-owned xp_native_popup_band xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
-owned xp_native_popup_band xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
 owned xp_native_home_band_replay xp_i18n_get i18n # The common popup compositor translates option-footer labels when replaying a native list dialog.
 import xp_native_reader_source # A completed UC8253 page publishes its live session under the render lock and forgets it on exit.
 callback xp_native_reader_source # Native consumers freeze the guarded page while its session is alive. Detached rows own the glyphs and status masks.

@@ -9,6 +9,7 @@
 #include <vector>
 
 class GfxRenderer;
+class ListBandPresentation;
 class MappedInputManager;
 
 // Shared End-of-Book next-book menu for the EPUB and XTC readers. Collects up to
@@ -50,12 +51,19 @@ class EndOfBookOptions {
  private:
   GfxRenderer& renderer;
   freeink::ui::GfxRendererTarget textTarget;
-  std::string folder;
+  std::string sourcePath;
   std::vector<std::string> names;
   std::atomic<bool> isLoaded{false};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool ready = false, sceneFailed = false, suppressedContact = false;
+#endif
   static constexpr size_t MAX_ROWS = MAX_SUGGESTIONS + 1;
   std::string rowLabels[MAX_ROWS];
   uint16_t rowCount = 0;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool lastContact = false;
+  const std::unique_ptr<char[]>* reopenedLabels = nullptr;
+#endif
   XpUiReaderListState state{};
   XpUiReaderListState next{};
   XpUiReaderTheme theme{};
@@ -63,15 +71,18 @@ class EndOfBookOptions {
   XpUiCommand commands[16]{};
   XpUiReaderHitLayout published{};
   portMUX_TYPE mutex = portMUX_INITIALIZER_UNLOCKED;
-  bool ready = false;
-  bool sceneFailed = false;
-  bool suppressedContact = false, lastContact = false;
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+  bool ready = false, sceneFailed = false, suppressedContact = false, lastContact = false;
+#endif
   uint32_t suppressed = 0, lastHeld = 0;
   const MappedInputManager* renderingInput = nullptr;
   const char* text(uint32_t handle) const;
   XpUiReaderRows resources();
   void publish(bool valid, const XpUiReaderHitLayout& hits);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class Navigation;
+  bool prependClear(XpUiScene&);
+  static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
   bool presentBands(XpUiScene scene, XpUiPaint paint, const XpUiReaderHitLayout& hits);
 #endif
   std::string fullPath(size_t index) const;

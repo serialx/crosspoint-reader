@@ -232,6 +232,13 @@ impl Drop for Buffer {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum ThumbnailResult {
+    Failed,
+    Saved,
+    OutOfMemory,
+}
+
 pub struct Book {
     object: NonNull<c_void>,
     services: &'static abi::Resources,
@@ -265,13 +272,17 @@ impl Book {
         }
     }
 
-    pub fn generate(&mut self, height: i32, from_source: bool) -> bool {
+    pub fn generate(&mut self, height: i32, from_source: bool) -> ThumbnailResult {
         let generate = if from_source {
             self.services.book_generate_thumb_from_source
         } else {
             self.services.book_generate_thumb
         };
-        unsafe { generate(self.object.as_ptr(), height) != 0 }
+        match unsafe { generate(self.object.as_ptr(), height) } {
+            1 => ThumbnailResult::Saved,
+            2 => ThumbnailResult::OutOfMemory,
+            _ => ThumbnailResult::Failed,
+        }
     }
 }
 

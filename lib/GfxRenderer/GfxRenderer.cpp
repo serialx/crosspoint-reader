@@ -1388,7 +1388,7 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
     return;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   display.clearScreen(color);
 }
@@ -1440,7 +1440,7 @@ HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::Refr
 
 void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   auto elapsed = millis() - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
@@ -1450,7 +1450,7 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
@@ -1877,7 +1877,7 @@ size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
 
 void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   absoluteGrayPlanes = false;
   display.displayGrayscaleBase(applyPromotedRefresh(fallback), fadingFix);
@@ -1885,7 +1885,7 @@ void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   absoluteGrayPlanes = false;
   if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
@@ -1921,7 +1921,7 @@ void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuff
 
 void GfxRenderer::displayGrayBuffer() const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  lastSource = nullptr;
+  publishPresentation(nullptr);
 #endif
   display.displayGrayBuffer(fadingFix);
   absoluteGrayPlanes = false;

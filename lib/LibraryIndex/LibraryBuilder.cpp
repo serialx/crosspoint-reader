@@ -351,6 +351,7 @@ XpLibraryServices services(Context& context) {
   return {&context, fileOp, storageOp, allocate, release, clock, metadata, diagnostic};
 }
 static_assert(sizeof(BuildStats) == sizeof(XpLibraryStats));
+static_assert(offsetof(BuildStats, outOfMemory) == offsetof(XpLibraryStats, out_of_memory));
 static_assert(offsetof(BuildStats, indexReplaced) == offsetof(XpLibraryStats, replaced));
 }  // namespace
 const char* libraryIndexPath() { return INDEX_PATH; }

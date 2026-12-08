@@ -26,8 +26,8 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
 
 bool ResidentImageFrame::install(const uint8_t passToMirror, const bool invert) {
   invertWire = invert;
-  mirrorPass = passToMirror;
-  if (!target.buffer || target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
+  mirrorPass = target.buffer ? passToMirror : UINT8_MAX;
+  if (target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
       target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
     return false;
   scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);

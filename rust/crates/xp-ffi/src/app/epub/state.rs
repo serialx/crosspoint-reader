@@ -41,6 +41,12 @@ pub(super) enum LoadFailure {
     Protected,
     Expired,
     Unverified,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "app-test")
+    ))]
+    IndexMemory,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Notice {

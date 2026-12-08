@@ -170,9 +170,9 @@ impl Home {
         (self.request_update)();
     }
 
-    pub fn exit(&self) {
+    pub fn exit(&self, _widths: &view::Widths) {
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-        bands::forget(self);
+        bands::handoff(self, _widths);
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
     }
 
@@ -203,6 +203,11 @@ impl Home {
     /// The render task holds the lifetime lock. None defers an early notification;
     /// Some records a render attempt, matching the native painted-visit counter.
     pub unsafe fn render(&self, widths: &mut view::Widths) -> Option<bool> {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if self.model.with(Model::take_cover_retry) {
+            self.load_covers(unsafe { &*self.identities.get() });
+            return Some(true);
+        }
         let snapshot = self.model.with(Model::begin_render)?;
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         bands::forget(self);
@@ -456,7 +461,7 @@ impl Home {
         for (index, identity) in identities.iter().take(count).enumerate() {
             let mut cover =
                 core::mem::take(&mut unsafe { &mut *self.render.get() }.paint.covers[index]);
-            home_books::load_cover(
+            let complete = home_books::load_cover(
                 self.services,
                 identity,
                 &mut cover,
@@ -476,6 +481,12 @@ impl Home {
                 },
             );
             unsafe { &mut (*self.render.get()).paint }.covers[index] = cover;
+            if !complete {
+                self.model.with(Model::wait_for_cover_input);
+                #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                bands::restore_cover_underlay(self);
+                return;
+            }
         }
         self.model.with(Model::loaded);
         if grid {

@@ -16,6 +16,8 @@ enum Entry {
     Initializing,
     PaintRequested,
     Ready,
+    WaitingForCoverInput,
+    RetryCovers,
 }
 
 pub enum InputResult {
@@ -39,6 +41,7 @@ impl Model {
     pub fn begin_render(&mut self) -> Option<HomeState> {
         match self.entry {
             Entry::Ready => Some(self.state),
+            Entry::WaitingForCoverInput | Entry::RetryCovers => None,
             Entry::Initializing | Entry::PaintRequested => {
                 self.entry = Entry::PaintRequested;
                 None
@@ -71,7 +74,25 @@ impl Model {
         self.state.last_repeat = 0;
     }
 
+    pub fn wait_for_cover_input(&mut self) {
+        self.entry = Entry::WaitingForCoverInput;
+    }
+
+    pub fn take_cover_retry(&mut self) -> bool {
+        if matches!(self.entry, Entry::RetryCovers) {
+            self.entry = Entry::Ready;
+            return true;
+        }
+        false
+    }
+
     pub fn input(&mut self, input: Input) -> InputResult {
+        if matches!(self.entry, Entry::WaitingForCoverInput)
+            && (input.released != 0 || input.touch_flags & crate::model::TOUCH_RELEASED != 0)
+        {
+            self.entry = Entry::RetryCovers;
+            return InputResult::RetryPaint;
+        }
         if !matches!(self.entry, Entry::Ready) {
             return InputResult::Idle;
         }

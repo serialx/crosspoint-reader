@@ -48,10 +48,11 @@ class ListBandPresentation {
 #ifndef XP_HOME_BAND_TEST
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
   struct Popup {
-    enum class Kind : uint8_t { Empty, Message, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
+    enum class Kind : uint8_t { Empty, Message, Progress, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
     union {
       const char* message = nullptr;
       const OptionPopup* options;
+      const Rect* progressBounds;
       const SavedOptionDialog* saved;
     };
     int16_t value = INT16_MIN;
@@ -77,6 +78,7 @@ class ListBandPresentation {
   void publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
+  bool prepareMessages(const Popup* messages, unsigned length);
   const uint8_t* preparedBand(int first, int rows) {
     return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
   }

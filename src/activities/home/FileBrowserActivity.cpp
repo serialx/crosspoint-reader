@@ -17,6 +17,7 @@
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/NavigationList.h"
 #include "components/SleepListSource.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -63,7 +64,7 @@ void rollBackStatePath(const std::string& oldPath, const std::string& newPath, c
 
 std::string getFileExtension(const std::string& filename);
 
-void formatFileName(const std::string& filename, char* buffer, const size_t bufferSize) {
+void formatFileName(std::string_view filename, char* buffer, const size_t bufferSize) {
   if (filename.empty()) {
     buffer[0] = '\0';
     return;
@@ -72,15 +73,17 @@ void formatFileName(const std::string& filename, char* buffer, const size_t buff
   const size_t dot = isDirectory ? filename.size() - 1 : filename.rfind('.');
   const int length = static_cast<int>(dot == std::string::npos ? filename.size() : dot);
   const char* format = isDirectory && !UITheme::getInstance().getTheme().showsFileIcons() ? "[%.*s]" : "%.*s";
-  snprintf(buffer, bufferSize, format, length, filename.c_str());
+  snprintf(buffer, bufferSize, format, length, filename.data());
   // Compose only the display copy; filesystem lookup needs the raw entry bytes.
   utf8ComposeNfcInPlace(buffer);
 }
 
-void formatFileExtension(const std::string& filename, char* buffer, const size_t bufferSize) {
+void formatFileExtension(std::string_view filename, char* buffer, const size_t bufferSize) {
   buffer[0] = '\0';
   if (filename.empty() || filename.back() == '/') return;
-  if (const char* extension = strrchr(filename.c_str(), '.')) snprintf(buffer, bufferSize, "%s", extension);
+  const auto dot = filename.rfind('.');
+  if (dot != std::string_view::npos)
+    snprintf(buffer, bufferSize, "%.*s", static_cast<int>(filename.size() - dot), filename.data() + dot);
 }
 
 FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -88,6 +91,16 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
     : RustActivityAdapter("FileBrowser", renderer, mappedInput),
       mode(mode),
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
+
+bool FileBrowserActivity::listEntry(const char* name, bool isDirectory) const {
+  if (!*name || (!SETTINGS.showHiddenFiles && *name == '.') || strcmp(name, "System Volume Information") == 0)
+    return false;
+  if (isDirectory) return true;
+  const std::string_view filename{name};
+  if (mode == Mode::PickFirmware) return FsHelpers::checkFileExtension(filename, ".bin");
+  return FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
+         FsHelpers::hasImageExtension(filename);
+}
 
 void FileBrowserActivity::loadFiles() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -121,25 +134,11 @@ void FileBrowserActivity::loadFiles() {
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
     const bool isDirectory = file.isDirectory();
-    if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') ||
-        strcmp(fileNameBuffer.get(), "System Volume Information") == 0) {
-      continue;
-    }
-
-    if (isDirectory) {
+    if (!listEntry(fileNameBuffer.get(), isDirectory)) continue;
+    if (isDirectory)
       files.emplace_back(std::string(fileNameBuffer.get()) + "/");
-    } else {
-      std::string_view filename{fileNameBuffer.get()};
-      if (mode == Mode::PickFirmware) {
-        // Firmware picker: only show .bin files.
-        if (FsHelpers::checkFileExtension(filename, ".bin")) {
-          files.emplace_back(filename);
-        }
-      } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
-                 FsHelpers::hasImageExtension(filename)) {
-        files.emplace_back(filename);
-      }
-    }
+    else
+      files.emplace_back(fileNameBuffer.get());
   }
   root.close();
   FsHelpers::sortFileList(files);
@@ -155,7 +154,7 @@ void FileBrowserActivity::loadFiles() {
 // disables union merging. (prewarmFallbackText appends the truncation
 // ellipsis.)
 void FileBrowserActivity::prewarmRowGlyphs(const int start) {
-  const int total = static_cast<int>(files.size());
+  const int total = listCount();
   int clamped = start;
   if (clamped > total - PREWARM_WINDOW) clamped = total - PREWARM_WINDOW;
   if (clamped < 0) clamped = 0;
@@ -173,7 +172,7 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
       [](const void* ctx, uint32_t i) -> const char* {
         auto* c = const_cast<PrewarmCtx*>(static_cast<const PrewarmCtx*>(ctx));
         if (i < static_cast<uint32_t>(c->count)) {
-          formatFileName(c->self->files[c->first + i], c->self->rowNameBuf, sizeof(c->self->rowNameBuf));
+          formatFileName(c->self->entryName(c->first + i), c->self->rowNameBuf, sizeof(c->self->rowNameBuf));
           return c->self->rowNameBuf;
         }
         return c->self->basepath.c_str();
@@ -210,10 +209,106 @@ void FileBrowserActivity::onEnter() {
   }
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+// Replay runs while the incoming activity already owns memory. Both passes admit all storage before sorting.
+struct FileBrowserActivity::NavigationRows {
+  std::unique_ptr<char[]> names;
+  std::unique_ptr<const char*[]> entries;
+  unsigned count = 0;
+
+  bool readDirectory(const FileBrowserActivity& list) {
+    auto dir = Storage.open(list.basepath.c_str());
+    auto buffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
+    if (!buffer || !dir || !dir.isDirectory()) return false;
+    size_t bytes = 0;
+    unsigned total = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      dir.rewindDirectory();
+      size_t offset = 0;
+      for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
+        if (!file.getName(buffer.get(), NAME_BUFFER_SIZE)) return false;
+        const bool folder = file.isDirectory();
+        if (!list.listEntry(buffer.get(), folder)) continue;
+        const auto length = strlen(buffer.get());
+        const size_t space = length + (folder ? 2 : 1);
+        if (!pass) {
+          if (total == UINT16_MAX || space > SIZE_MAX - bytes) return false;
+          ++total;
+          bytes += space;
+        } else {
+          if (count >= total || space > bytes - offset) return false;
+          char* entry = names.get() + offset;
+          entries[count++] = entry;
+          memcpy(entry, buffer.get(), length);
+          if (folder) entry[length] = '/';
+          entry[space - 1] = 0;
+          offset += space;
+        }
+      }
+      if (!pass) {
+        if (!total) return true;
+        names = makeUniqueNoThrow<char[]>(bytes);
+        entries = makeUniqueNoThrow<const char*[]>(total);
+        if (!names || !entries) return false;
+      } else if (count != total || offset != bytes) {
+        return false;
+      }
+    }
+    std::sort(entries.get(), entries.get() + count, FsHelpers::directoryEntryLess);
+    return true;
+  }
+};
+
+class FileBrowserActivity::Navigation final : public NavigationList {
+  MappedInputManager& input;
+  Mode mode;
+  std::string directory;
+  XpUiFileState state;
+
+ public:
+  explicit Navigation(FileBrowserActivity& activity)
+      : NavigationList(activity.renderer, activity.frame.receipt),
+        input(activity.mappedInput),
+        mode(activity.mode),
+        directory(std::move(activity.basepath)),
+        state(activity.frame.snapshot) {}
+
+ private:
+  bool rebuild(DetachedRows& rows) override {
+    auto list = makeUniqueNoThrow<FileBrowserActivity>(renderer, input, "/", mode);
+    if (!list) return false;
+    list->basepath.swap(directory);
+    ScopedCleanup restore{[&] { list->basepath.swap(directory); }};
+    NavigationRows entries;
+    if (!entries.readDirectory(*list)) return false;
+    list->rebuilding = true;
+    list->navigationRows = &entries;
+    list->state = state;
+    XpUiScene scene{};
+    return list->buildRustScene(scene) && freeze(scene, list->rustResources(), freezeResource, rows);
+  }
+};
+#endif
+
+int FileBrowserActivity::listCount() const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuilding) return static_cast<int>(navigationRows->count);
+#endif
+  return static_cast<int>(files.size());
+}
+
+std::string_view FileBrowserActivity::entryName(size_t index) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuilding) return navigationRows->entries[index];
+#endif
+  return files[index];
+}
+
 void FileBrowserActivity::onExit() {
   Activity::onExit();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  renderer.forgetPresentation(&frame.receipt.source);
+  if (renderer.presentationSource() == &frame.receipt.source)
+    NavigationList::handoff(renderer, new (std::nothrow) Navigation(*this));
 #endif
   files.clear();
   fileNameBuffer.reset();
@@ -472,9 +567,9 @@ size_t FileBrowserActivity::findEntry(const std::string& name) const {
 }
 
 XpUiFileFacts FileBrowserActivity::facts(int selected) const {
-  return {static_cast<uint16_t>(files.size()),
+  return {static_cast<uint16_t>(listCount()),
           static_cast<uint8_t>(basepath == "/"),
-          static_cast<uint8_t>(selected >= 0 && selected < listCount() && files[selected].back() == '/'),
+          static_cast<uint8_t>(selected >= 0 && selected < listCount() && entryName(selected).back() == '/'),
           static_cast<uint8_t>(nativeLongPress),
           static_cast<uint8_t>(nativeLongTouch),
           static_cast<uint8_t>(mappedInput.hasTouch()),
@@ -626,13 +721,13 @@ const char* FileBrowserActivity::text(uint32_t h) {
     return basepath.c_str() + h - XP_UI_FILE_PATH_SUFFIX;
   if (h > 0 && h < 0x10000000u) {
     const size_t index = (h - 1) / 4;
-    if (index >= files.size()) return nullptr;
+    if (index >= static_cast<size_t>(listCount())) return nullptr;
     switch ((h - 1) % 4) {
       case 0:
-        formatFileName(files[index], rowNameBuf, sizeof(rowNameBuf));
+        formatFileName(entryName(index), rowNameBuf, sizeof(rowNameBuf));
         return rowNameBuf;
       case 1:
-        formatFileExtension(files[index], rowExtBuf, sizeof(rowExtBuf));
+        formatFileExtension(entryName(index), rowExtBuf, sizeof(rowExtBuf));
         return rowExtBuf;
       default:
         return nullptr;
@@ -662,10 +757,10 @@ XpUiHomeRows FileBrowserActivity::rows() {
           },
           [](void* p, uint16_t index, XpUiHomeRow* out) -> uint8_t {
             auto& self = *static_cast<FileBrowserActivity*>(p);
-            if (index >= self.files.size()) return false;
+            if (index >= self.listCount()) return false;
             const uint32_t h = static_cast<uint32_t>(index) * 4 + 1;
-            const auto icon = listIconFor(UITheme::getFileIcon(self.files[index]));
-            formatFileExtension(self.files[index], self.rowExtBuf, sizeof(self.rowExtBuf));
+            const auto icon = listIconFor(UITheme::getFileIcon(self.entryName(index)));
+            formatFileExtension(self.entryName(index), self.rowExtBuf, sizeof(self.rowExtBuf));
             *out = {h, 0, self.rowExtBuf[0] ? h + 1 : 0, icon ? h + 3 : 0, 0, static_cast<int16_t>(icon.width), 0};
             return true;
           },
@@ -742,7 +837,8 @@ XpUiPaint FileBrowserActivity::rustResources() {
             auto& self = *static_cast<FileBrowserActivity*>(p);
             if (generation != 1) return false;
             if ((h >= XP_UI_FILE_HEADER_FOLDER && h <= XP_UI_FILE_FOOTER) || h == XP_UI_READER_DELETE_ICON) return true;
-            if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3) return (h - 1) / 4 < self.files.size();
+            if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3)
+              return (h - 1) / 4 < static_cast<size_t>(self.listCount());
             return self.text(h) != nullptr;
           },
           [](void* p, const XpGlyphTarget*, const XpUiCommand* command, XpUiRect clip) {
@@ -765,7 +861,7 @@ XpUiPaint FileBrowserActivity::rustResources() {
             if (command->kind == XP_UI_BITMAP) {
               const auto icon = h == XP_UI_READER_DELETE_ICON
                                     ? fui::bitmapFromIcon(icon_trash_2_24)
-                                    : listIconFor(UITheme::getFileIcon(self.files[(h - 1) / 4]));
+                                    : listIconFor(UITheme::getFileIcon(self.entryName((h - 1) / 4)));
               const auto previous = self.renderer.getClipRect();
               self.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
               fui::GfxRendererTarget target(self.renderer);
@@ -831,8 +927,8 @@ bool FileBrowserActivity::describeLeaf(void* owner, const XpUiCommand& c, SleepL
     leaf.kind = SleepListLeaf::Kind::Icon;
     if (h == XP_UI_READER_DELETE_ICON)
       leaf.icon = fui::bitmapFromIcon(icon_trash_2_24);
-    else if (h > 0 && (h - 1) / 4 < self.files.size())
-      leaf.icon = listIconFor(UITheme::getFileIcon(self.files[(h - 1) / 4]));
+    else if (h > 0 && (h - 1) / 4 < static_cast<size_t>(self.listCount()))
+      leaf.icon = listIconFor(UITheme::getFileIcon(self.entryName((h - 1) / 4)));
     else
       return false;
   } else {

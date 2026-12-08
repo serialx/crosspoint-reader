@@ -24,7 +24,7 @@ extern "C" {
         storage: *mut c_void,
         owner: *const c_void,
         capture: Capture,
-        sample: &Sample,
+        sample: Option<&Sample>,
     );
 }
 
@@ -366,7 +366,7 @@ pub(super) unsafe fn publish(
     capture: Capture,
     sample: &Sample,
 ) {
-    xp_native_dictionary_publish(storage, owner, capture, sample);
+    xp_native_dictionary_publish(storage, owner, capture, Some(sample));
 }
 
 pub(super) unsafe fn publish_lookup(drawing: &Drawing<'_>, visible: bool) {
@@ -386,7 +386,7 @@ pub(super) unsafe fn publish_lookup(drawing: &Drawing<'_>, visible: bool) {
         ptr::addr_of_mut!((*frame).commands).cast(),
         ptr::from_ref(drawing.owner).cast(),
         capture_lookup,
-        &sample,
+        Some(&sample),
     );
 }
 
@@ -442,16 +442,10 @@ unsafe extern "C" fn capture_footnote(
 }
 
 pub(in super::super) unsafe fn publish_footnote(owner: &Footnote) {
-    let sample = Sample {
-        message: abi::Text::from_bytes(b""),
-        percent: 0,
-        charging: false,
-        clock: [0; 10],
-    };
-    publish(
+    xp_native_dictionary_publish(
         ptr::addr_of_mut!((*owner.frame.get()).commands).cast(),
         ptr::from_ref(owner).cast(),
         capture_footnote,
-        &sample,
+        None,
     );
 }

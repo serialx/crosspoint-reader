@@ -160,7 +160,8 @@ bool presentDictionaryOptions(const OptionPopup& options) {
 // The completed child's command slots are idle until its next render under the lock.
 extern "C" void xp_native_dictionary_publish(void* storage, const void* owner, CaptureDictionary capture,
                                              const DictionarySample* sample) {
-  auto* publication = new (storage) Publication{owner, capture, *sample, {}};
-  renderer.publishPresentation(publication, Publication::replay);
+  auto* publication = new (storage) Publication{owner, capture, sample ? *sample : DictionarySample{}, {}};
+  // Plain selection pages leave Loading and the following toast to the same popup presenter.
+  renderer.publishPresentation(publication, sample ? Publication::replay : Publication::capturePage);
 }
 #endif

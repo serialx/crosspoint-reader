@@ -75,7 +75,7 @@ class PopupPresentation final : public OwnedPresentation {
     snap->parentRows.allowChangedSource = allowChanged;
     snap->parentRows.forSleep = forSleep;
     if (!whiteUnderlay && root() && !root()->captureDetachedRows(snap->parentRows, repeat)) {
-      if (!useWhite || OwnedPresentation::from(root())) return {};
+      if (!useWhite) return {};
       replaceUnderlay(nullptr);
       snap->parentRows.reset();
     }
@@ -175,10 +175,11 @@ class PopupPresentation final : public OwnedPresentation {
     auto* old = current(renderer);
     whiteUnderlay = old && (old->clearBeforeNextPopup || old->whiteUnderlay);
     if (!setMessages(old && !old->clearBeforeNextPopup ? old : nullptr, request)) return false;
-    auto snap = capture(false, false, true);
-    if (!snap && OwnedPresentation::from(root())) {
+    const bool outgoing = OwnedPresentation::from(root()) != nullptr;
+    auto snap = capture(false, false, !outgoing);
+    if (!snap && outgoing) {
       if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
-      snap = capture(false, false, false);
+      snap = capture(false, false, true);
     }
     constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
     if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install())

@@ -26,7 +26,7 @@ families = {
     'SettingsUiActivity': {
         'folder': 'settings',
         'fields': '''XpUiListState state{},next{}; int renderingScroll=0;
- XpUiSettingsHits publishedHits{},nextHits{}; bool longTouch=false,touchActivated=false;
+ XpUiSettingsHits publishedHits{}; struct { XpUiSettingsHits hits{}; } building; bool longTouch=false,touchActivated=false;
  int touchX=0,touchY=0; int listCount()const{return 3;}''',
         'init': 'state.navigation_revision=1;',
         'snapshot': 'next=state;',

@@ -7,59 +7,55 @@
 #include <cstring>
 #include <memory>
 
-enum class SerialScreenshotState : uint8_t { Idle, WaitForDraw, BufferedRetry };
+enum class SerialScreenshotState : uint8_t { Idle, WaitForDraw, RetrySource };
 
-// A pending request yields while a draw owns the lock. The serial port
-// may block. Only the last-resort live-buffer write can overlap a later draw.
+// Only freeze the source under the render lock. Painting and USB can block.
 template <class Lock, class Display, class Port, class Freeze, class Ready>
-[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(
-    Display& display, Port& serial, Freeze freeze, Ready ready,
-    SerialScreenshotState state = SerialScreenshotState::Idle) {
+[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(Display& display, Port& serial, Freeze freeze,
+                                                              Ready ready,
+                                                              SerialScreenshotState state = SerialScreenshotState::Idle,
+                                                              const uint8_t* (*unpublished)() = nullptr) {
   const auto size = display.getBufferSize();
   std::unique_ptr<uint8_t[]> snapshot;
-  const uint8_t* pixels = nullptr;
-  bool sourceAvailable;
+  DetachedRows rows;
+  bool captured;
   {
-    DetachedRows rows;
-    {
-      Lock lock(Lock::Mode::Try);
-      if (!lock.ownsLock())
-        return state == SerialScreenshotState::BufferedRetry ? state : SerialScreenshotState::WaitForDraw;
-      sourceAvailable = state != SerialScreenshotState::BufferedRetry && freeze(rows);
-      if (!sourceAvailable) pixels = display.getFrameBuffer();
-      if (sourceAvailable || pixels) {
-        snapshot.reset(new (std::nothrow) uint8_t[size]);
-        if (!snapshot && sourceAvailable) pixels = display.getFrameBuffer();
-        if (snapshot && pixels) memcpy(snapshot.get(), pixels, size);
-      }
-    }
-    if (snapshot && sourceAvailable) {
-      sourceAvailable = rows.prepare();
-      if (sourceAvailable) ready();
-      for (int first = 0; sourceAvailable && first < rows.height; first += rows.bandHeight) {
-        const int count = std::min(rows.bandHeight, rows.height - first);
-        const auto* band = rows.band(first, count);
-        sourceAvailable = band != nullptr;
-        if (band) memcpy(snapshot.get() + first * rows.stride, band, count * rows.stride);
-      }
-    }
-    if (snapshot && !sourceAvailable && !pixels) {
-      Lock lock(Lock::Mode::Try);
-      if (!lock.ownsLock()) return SerialScreenshotState::BufferedRetry;
-      pixels = display.getFrameBuffer();
-      if (pixels)
-        memcpy(snapshot.get(), pixels, size);
-      else
-        snapshot.reset();
+    Lock lock(Lock::Mode::Try);
+    if (!lock.ownsLock())
+      return state == SerialScreenshotState::RetrySource ? state : SerialScreenshotState::WaitForDraw;
+    if (const auto* pixels = unpublished ? unpublished() : nullptr) {
+      snapshot.reset(new (std::nothrow) uint8_t[size]);
+      if (snapshot) memcpy(snapshot.get(), pixels, size);
+      captured = true;
+    } else {
+      captured = freeze(rows);
     }
   }
-  if (snapshot) pixels = snapshot.get();
-  if (!pixels) {
-    serial.printf(sourceAvailable ? "SCREENSHOT_ERROR:out of memory\n" : "SCREENSHOT_ERROR:source unavailable\n");
+  if (!captured) {
+    serial.printf("SCREENSHOT_ERROR:source unavailable\n");
+    return SerialScreenshotState::Idle;
+  }
+  if (rows) snapshot.reset(new (std::nothrow) uint8_t[size]);
+  if (!snapshot) {
+    serial.printf("SCREENSHOT_ERROR:out of memory\n");
+    return SerialScreenshotState::Idle;
+  }
+  bool complete = !rows || rows.prepare();
+  if (complete && rows) ready();
+  for (int first = 0; rows && complete && first < rows.height; first += rows.bandHeight) {
+    const int count = std::min(rows.bandHeight, rows.height - first);
+    const auto* band = rows.band(first, count);
+    complete = band != nullptr;
+    if (band) memcpy(snapshot.get() + first * rows.stride, band, count * rows.stride);
+  }
+  rows.reset();
+  if (!complete) {
+    if (state != SerialScreenshotState::RetrySource) return SerialScreenshotState::RetrySource;
+    serial.printf("SCREENSHOT_ERROR:source unavailable\n");
     return SerialScreenshotState::Idle;
   }
   serial.printf("SCREENSHOT_START:%u\n", static_cast<unsigned>(size));
-  serial.write(pixels, size);
+  serial.write(snapshot.get(), size);
   serial.printf("SCREENSHOT_END\n");
   return SerialScreenshotState::Idle;
 }

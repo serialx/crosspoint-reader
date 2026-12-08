@@ -2,7 +2,7 @@ extern crate alloc;
 
 use super::{
     abi,
-    resources::{Book, Identity, Library, Recent, Text},
+    resources::{Book, Identity, Library, Recent, Text, ThumbnailResult},
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -213,9 +213,9 @@ fn grid_cover(
             *popup = Some(rect);
         }
         let success = if kind == abi::BOOK_REFLOWABLE {
-            book.generate(height, true)
+            book.generate(height, true) == ThumbnailResult::Saved
         } else {
-            book.load(false, false) && book.generate(height, false)
+            book.load(false, false) && book.generate(height, false) == ThumbnailResult::Saved
         };
         if success {
             return;
@@ -235,49 +235,63 @@ pub fn load_cover(
     popup: &mut Option<Rect>,
     before_generate: impl FnOnce(),
     invalidate: impl FnOnce(),
-) {
+) -> bool {
     if grid {
         grid_cover(services, identity, cover, height, popup);
         if let Some(rect) = *popup {
             unsafe { services.popup_progress(rect, ((index + 1) * 100 / count) as i32) };
         }
-        return;
+        return true;
     }
     if cover.is_empty() {
-        return;
+        return true;
     }
     let Some(path) = thumbnail(services, cover, height) else {
-        return;
+        return true;
     };
     if exists(services, &path) {
-        return;
+        return true;
     }
     let Some(kind) = book_kind(identity.path.bytes()) else {
-        return;
+        return true;
     };
     let Some(mut book) = Book::open(services, kind, &identity.path) else {
-        return;
+        return true;
     };
     let loaded = book.load(false, kind == abi::BOOK_REFLOWABLE);
     if kind == abi::BOOK_XTC && !loaded {
-        return;
+        return true;
     }
     let rect = *popup.get_or_insert_with(|| unsafe {
         services.popup_draw(services.translate(STR_LOADING_POPUP))
     });
     unsafe { services.popup_progress(rect, (10 + index * (90 / count)) as i32) };
     before_generate();
-    if !book.generate(height, false) {
-        cover.clear();
+    let mut result = book.generate(height, false);
+    if result != ThumbnailResult::Saved {
         let recent = abi::Book {
             path: identity.path.wire(),
             title: identity.title.wire(),
             author: identity.author.wire(),
-            cover: cover.wire(),
+            cover: abi::Text::from_terminated(b"\0"),
         };
         unsafe { (services.recent_update)(&recent) };
     }
+    if result == ThumbnailResult::OutOfMemory {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            crate::font_runtime::release(services.font_owner.get().cast(), 1);
+        }
+        result = book.generate(height, false);
+        if result == ThumbnailResult::OutOfMemory {
+            return false;
+        }
+    }
+    if result == ThumbnailResult::Failed {
+        cover.clear();
+    }
     invalidate();
+    true
 }
 
 #[cfg(test)]

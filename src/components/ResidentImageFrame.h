@@ -12,6 +12,7 @@ class ResidentImageFrame {
   ResidentImageFrame(GfxRenderer& renderer, Paint paint, void* context);
   ~ResidentImageFrame();
   bool install(uint8_t mirrorPass = 0, bool invertWire = false);
+  const uint8_t* logicalBand(uint16_t first, uint16_t rows) { return raster(first, rows) ? scratch.get() : nullptr; }
   unsigned bands() const { return calls; }
   void repaintFirstBand() { firstBand = false; }
   void setPass(uint8_t next) { pass = next; }

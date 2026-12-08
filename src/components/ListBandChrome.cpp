@@ -5,6 +5,8 @@
 #include <xp_app.h>
 
 #include "CrossPointSettings.h"
+#include "components/NavigationList.h"
+#include "components/PopupPresentation.h"
 #include "components/SleepListSource.h"
 #include "components/UITheme.h"
 extern GfxRenderer renderer;
@@ -124,6 +126,43 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
   frame->replay(replay.receipt);
   if (!frame->prepare(*resources, freezeHome, true) || !frame->reproducesOriginal()) return false;
   return ListBandPresentation::deliver(std::move(frame), replay.use, replay.context, replay.serial);
+}
+
+namespace {
+class HomeNavigation final : public NavigationList {
+ public:
+  HomeNavigation(const Receipt& receipt, const void* widths)
+      : NavigationList(::renderer, receipt), navigation(xp_app_home_navigation_take(receipt.source.owner, widths)) {}
+  ~HomeNavigation() override { xp_app_home_navigation_drop(navigation); }
+
+ private:
+  void* navigation;
+  bool rebuild(DetachedRows& rows) override {
+    HomeReplay replay{receipt, nullptr, nullptr, &rows, false};
+    return navigation && xp_app_home_navigation_replay(navigation, &replay);
+  }
+};
+}  // namespace
+
+extern "C" void xp_native_home_band_handoff(const void* owner, const void* widths) {
+  const auto* source = renderer.presentationSource();
+  if (source && source->owner == owner && source->replay == replayHome)
+    NavigationList::handoff(renderer,
+                            new (std::nothrow) HomeNavigation(*reinterpret_cast<const Receipt*>(source), widths));
+}
+
+extern "C" void xp_native_home_restore_cover_underlay(const void* owner) {
+  const auto* source = renderer.presentationSource();
+  if (!source || source->owner != owner || source->replay != replayHome) return;
+  const auto& receipt = *reinterpret_cast<const Receipt*>(source);
+  const auto first = receipt.popups[0];
+  const auto second = receipt.popups[1];
+  receipt.popups[0] = {};
+  receipt.popups[1] = {};
+  if (!restorePopupUnderlay(renderer, source)) {
+    receipt.popups[0] = first;
+    receipt.popups[1] = second;
+  }
 }
 
 extern "C" void xp_native_home_band_forget(const void* owner) {

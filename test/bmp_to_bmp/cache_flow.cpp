@@ -64,17 +64,19 @@ struct SleepActivity {
   GfxRenderer renderer;
   bool direct = false;
   bool original = false;
-  enum class BmpProbe { Invalid, Rendered, NeedsConversion };
+  bool refuse = false;
+  enum class BmpProbe { Invalid, Rendered, Refused, NeedsConversion };
   BmpProbe renderScreenReadyBmp(HalFile&, const char* path) {
     assert(std::string(path) == "/sleep.bmp");
     return BmpProbe::NeedsConversion;
   }
   enum class BmpSource { Cache, Original };
-  bool renderBmpFile(HalFile&, const char* path, BmpSource source, bool thresholds = false) {
+  BmpProbe renderBmpFile(HalFile&, const char* path, BmpSource source, bool thresholds = false) {
     direct = source == BmpSource::Original;
     assert(std::string(path) == (direct ? "/sleep.bmp" : Storage.cache));
     original = thresholds;
-    return direct || Storage.valid;
+    if (refuse) return BmpProbe::Refused;
+    return direct || Storage.valid ? BmpProbe::Rendered : BmpProbe::Invalid;
   }
   bool renderCustomSleepBmp(const std::string&);
 };
@@ -97,6 +99,9 @@ int main() {
         assert(sleep.renderCustomSleepBmp("/sleep.bmp"));
         assert(!sleep.direct && Storage.cache == path && BmpToBmpConverter::original == expected);
         assert(sleep.renderCustomSleepBmp("/sleep.bmp") && BmpToBmpConverter::calls == before + 1);
+        sleep.refuse = true;
+        assert(!sleep.renderCustomSleepBmp("/sleep.bmp") && !sleep.direct && Storage.cache == path);
+        sleep.refuse = false;
         Storage.valid = false;
         assert(sleep.renderCustomSleepBmp("/sleep.bmp") && Storage.cache.empty() && sleep.direct &&
                sleep.original == expected);

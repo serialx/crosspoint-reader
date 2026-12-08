@@ -150,8 +150,9 @@ bool ReaderActionPresentation::replay(GfxRenderer& renderer, PresentationSource 
   }
   if (!labels.messages[0]) return paintPage(root.owner, nullptr, nullptr, detached, repeat);
   auto item = makeUniqueNoThrow<Detached>(renderer, labels);
-  if (!item || !paintPage(root.owner, nullptr, nullptr, &item->page, repeat) || !Detached::pixels(item.get()))
-    return false;
+  if (!item) return false;
+  item->page.allowChangedSource = detached->allowChangedSource;
+  if (!paintPage(root.owner, nullptr, nullptr, &item->page, repeat) || !Detached::pixels(item.get())) return false;
   static constexpr DetachedRows::Operations once{Detached::band, [](void* p) { delete static_cast<Detached*>(p); }};
   static constexpr DetachedRows::Operations twice{Detached::band, once.release, Detached::pixels, [](void* p) {
                                                     auto& self = *static_cast<Detached*>(p);

@@ -8,7 +8,6 @@ class Bitmap;
 class HalFile;
 struct SleepCover;
 struct DetachedRows;
-enum class SleepCanvas : uint8_t;
 
 class SleepActivity final : public BootUiActivity {
  public:
@@ -31,22 +30,24 @@ class SleepActivity final : public BootUiActivity {
   };
   // The old screen is needed only before drawing starts. Cover operands live only during drawing.
   bool fromTimeout;
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  SleepCanvas canvas{};
-#endif
   std::variant<Entering, Drawing> state;
   static_assert(sizeof(state) == sizeof(Drawing) + alignof(Drawing));
   Drawing& drawing() { return std::get<Drawing>(state); }
   const Bitmap* grayCover();
   XpUiSleepPlan planForEntry() const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void refreshSleepSource(const XpUiSleepPlan&, DetachedRows&);
+  void showQuickSleep(DetachedRows&);
+  void prepareSleepArtwork(const XpUiSleepPlan&, SleepStandby&, DetachedRows& previous, DetachedRows& background);
+#endif
   void renderLastScreenSleepScreen();
   void renderSleepRoute(uint8_t route, DetachedRows* background = nullptr);
   void renderDefaultSleepScreen();
   void renderCustomSleepScreen();
-  enum class BmpProbe { Invalid, Rendered, NeedsConversion };
+  enum class BmpProbe { Invalid, Rendered, Refused, NeedsConversion };
   BmpProbe renderScreenReadyBmp(HalFile& file, const char* path);
   enum class BmpSource { Cache, Original };
-  bool renderBmpFile(HalFile& file, const char* path, BmpSource source, bool originalThresholds = false);
+  BmpProbe renderBmpFile(HalFile& file, const char* path, BmpSource source, bool originalThresholds = false);
   bool renderCustomSleepBmp(const std::string& path);
   bool renderCoverSleepScreen();
   bool renderBookCoverFile(const std::string& path);

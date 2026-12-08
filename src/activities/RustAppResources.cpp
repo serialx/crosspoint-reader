@@ -188,6 +188,15 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
             *static_cast<BookReader*>(object));
       },
       .book_generate_thumb = [](void* object, int32_t height) -> uint8_t {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        if (display.getController() == HalDisplay::Controller::UC8253) {
+          bool outOfMemory = false;
+          if (std::visit([&](auto& book) { return book.generateThumbBmp(height, &outOfMemory); },
+                         *static_cast<BookReader*>(object)))
+            return XP_APP_THUMB_SAVED;
+          return outOfMemory ? XP_APP_THUMB_NO_MEMORY : XP_APP_THUMB_FAILED;
+        }
+#endif
         return std::visit([&](auto& book) { return book.generateThumbBmp(height); }, *static_cast<BookReader*>(object));
       },
       .book_generate_thumb_from_source = [](void* object, int32_t height) -> uint8_t {

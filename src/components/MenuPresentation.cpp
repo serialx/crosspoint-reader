@@ -90,7 +90,7 @@ struct MenuPresentation {
       SleepListLeaf leaf;
       return describe(p, c, leaf) && freezeListLeaf(renderer, frame, c, clip, leaf);
     };
-    return frame->prepare(bindings, freeze) && frame->reproducesOriginal() &&
+    return frame->prepare(bindings, freeze, true) && frame->reproducesOriginal() &&
            ListBandPresentation::deliver(std::move(frame), use, context, detached);
   }
   static MenuPresentation* record(ListBandPresentation& frame, const XpUiScene& scene, XpUiCommand* spare,

@@ -536,6 +536,7 @@ impl App {
                 | Target::NetworkModes(_)
                 | Target::Settings(_),
             ) => true,
+            Some(Target::Epub(epub)) => unsafe { epub.as_ref() }.waiting_for_index_memory(),
             Some(Target::ReaderChild { child, .. }) => !matches!(child, ChildTarget::Lookup(_)),
             _ => false,
         };
@@ -619,7 +620,14 @@ impl App {
                     (self.legacy.r#loop)(target.as_ptr())
                 },
                 Target::Definition(_) => unreachable!("Definition input already dispatched"),
-                Target::Epub(epub) => unsafe { epub.as_ref() }.loop_reader(),
+                Target::Epub(epub) => {
+                    let epub = unsafe { epub.as_ref() };
+                    if full_buttons {
+                        epub.retry_index_input(&frame.input);
+                    } else {
+                        epub.loop_reader();
+                    }
+                }
                 Target::Dialog(dialog) => dialog.input(frame.input),
                 Target::NetworkModes(modes) => network_modes::input(modes, frame.input),
                 Target::Wifi(wifi) => wifi::poll(wifi),
@@ -803,8 +811,19 @@ impl Services<Owner> for App {
         }
     }
     fn exit(&self, target: Target) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        unsafe {
+            extern "C" {
+                fn xp_native_end_buffered_visit();
+            }
+            xp_native_end_buffered_visit();
+        }
         match target {
-            Target::Home(home) => unsafe { home.as_ref() }.exit(),
+            Target::Home(home) => unsafe { home.as_ref().exit(&*self.widths.get()) },
             Target::Dialog(dialog) => dialog.exit(),
             Target::NetworkModes(modes) => network_modes::exit(modes),
             Target::Wifi(wifi) => wifi::exit(wifi),

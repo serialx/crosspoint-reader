@@ -150,6 +150,9 @@ void TextSettingsActivity::onEnter() {
   requestUpdate();
 }
 void TextSettingsActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&receipt.source);
+#endif
   publication.ready = false;
   commands.reset();
   Activity::onExit();
@@ -196,13 +199,40 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 
 [[gnu::noinline]] bool TextSettingsActivity::tryTextBands(const XpUiScene& scene) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->collect(rustResources())) return false;
+  if (!frame) return false;
+  ListBandPresentation::Receipt committed{{this, replayText}, {}, 0, scene.command_count};
+  frame->record(committed);
+  if (!prepareTextBands(*frame) || !frame->install()) return false;
+  finishPaintedScene(scene, true);
+  ::new (&receipt) ListBandPresentation::Receipt(committed);
+  renderer.publishPresentation(&receipt.source);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+bool TextSettingsActivity::replayText(void* owner, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                      bool) {
+  auto& self = *static_cast<TextSettingsActivity*>(owner);
+  const auto buffer = self.commands.buffer();
+  if (self.renderer.presentationSource() != &self.receipt.source || !self.receipt.commands ||
+      self.receipt.commands > buffer.command_capacity)
+    return false;
+  const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, self.receipt.commands, 0, 0, XP_UI_NONE, 0};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
+  if (!frame || (rows && !frame->ownScene())) return false;
+  frame->replay(self.receipt);
+  return self.prepareTextBands(*frame) && frame->reproducesOriginal() &&
+         ListBandPresentation::deliver(std::move(frame), use, context, rows);
+}
+
+bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
+  if (!frame.collect(rustResources(), true)) return false;
   struct Capture {
     TextSettingsActivity& owner;
     std::unique_ptr<textsettings::Preview> preview;
     bool painted = true;
   } capture{*this, nullptr};
-  if (const auto* command = frame->collectedResource(XP_UI_TEXT_PREVIEW)) {
+  if (const auto* command = frame.collectedResource(XP_UI_TEXT_PREVIEW)) {
     const auto& r = command->rect;
     capture.preview = makeUniqueNoThrow<textsettings::Preview>(renderer, layout.preview_padding, layout.theme.spacing,
                                                                Rect{r.x, r.y, r.w, r.h});
@@ -249,16 +279,13 @@ void TextSettingsActivity::render(RenderLock&& lock) {
     }
   };
   bool missingSdPixels;
-  if (!frame->freezeResources(freeze, &capture, &missingSdPixels)) {
+  if (!frame.freezeResources(freeze, &capture, &missingSdPixels)) {
     // A cached layout skips prewarm. The buffered preview must reload missing SD bitmaps before drawing.
     if (missingSdPixels && capture.preview && capture.preview->page &&
         renderer.isSdCardFont(capture.preview->key.font_id))
       previewLayout_.key = {};
     return false;
   }
-  if (!frame->install()) return false;
-  finishPaintedScene(scene, true);
-  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
   return true;
 }
 #endif

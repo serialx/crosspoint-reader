@@ -68,15 +68,23 @@ class GfxRenderer {
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;  // 8KB chunks to allow for non-contiguous memory
 
   HalDisplay& display;
-  RenderMode renderMode;
-  mutable bool absoluteGrayPlanes = false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  RenderMode renderMode : 8;
+  Orientation orientation : 8;
+  mutable bool absoluteGrayPlanes = false;
   bool fadingFix = false;
   mutable bool promotedRefreshPending_ = false;
   mutable bool _stripActive = false;
-  Orientation orientation;
+  // A completed upload with no producer may still serve its stock mirror until FBF-20.
+  static constexpr PresentationSource bufferedOnly{nullptr, nullptr};
   mutable const PresentationSource* lastSource = nullptr;
+  void markBufferedPresentation() const {
+    if (!lastSource && display.getController() == HalDisplay::Controller::UC8253) lastSource = &bufferedOnly;
+  }
+  mutable OwnedPresentation* navigationOrigin_ = nullptr;
 #else
+  RenderMode renderMode;
+  mutable bool absoluteGrayPlanes = false;
   Orientation orientation;
   bool fadingFix = false;
 #endif
@@ -223,17 +231,46 @@ class GfxRenderer {
 
  public:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  const PresentationSource* presentationSource() const { return lastSource; }
-  void publishPresentation(const PresentationSource* source) const { lastSource = source; }
+  const PresentationSource* presentationSource() const {
+    if (auto* overlay = OwnedPresentation::from(lastSource)) return overlay->root();
+    return displayedSource();
+  }
+  const PresentationSource* displayedSource() const { return lastSource == &bufferedOnly ? nullptr : lastSource; }
+  const uint8_t* bufferedPresentation() const { return lastSource == &bufferedOnly ? frameBuffer : nullptr; }
+  void finishBufferedVisit() const {
+    if (lastSource == &bufferedOnly) lastSource = nullptr;
+  }
+  // A working-canvas clear can precede a failed first reader page.
+  const PresentationSource* navigationOrigin() const { return navigationOrigin_; }
+  void publishPresentation(const PresentationSource* source) const {
+    if (lastSource == source) return;
+    auto* next = OwnedPresentation::from(source);
+    if (next) next->retain();
+    if (navigationOrigin_ && source && source != navigationOrigin_ && !(next && next->isOverlay())) {
+      navigationOrigin_->release();
+      navigationOrigin_ = nullptr;
+    }
+    if (auto* old = OwnedPresentation::from(lastSource)) old->release();
+    lastSource = source;
+  }
   void publishPresentation(void* owner, PresentationSource::Replay replay) const {
     directSource = {owner, replay};
-    lastSource = &directSource;
+    publishPresentation(&directSource);
   }
   void forgetDirectPresentation(const void* owner) const {
-    if (lastSource == &directSource && directSource.owner == owner) lastSource = nullptr;
+    if (directSource.owner == owner) forgetPresentation(&directSource);
+  }
+  void handoffPresentation(OwnedPresentation* next) const {
+    auto* current = OwnedPresentation::from(lastSource);
+    if (current && current->isOverlay())
+      current->replaceUnderlay(next);
+    else
+      publishPresentation(next);
+    if (navigationOrigin_) navigationOrigin_->release();
+    navigationOrigin_ = next;  // Transfer the caller's reference through the first complete replacement.
   }
   void forgetPresentation(const PresentationSource* source) const {
-    if (lastSource == source) lastSource = nullptr;
+    if (presentationSource() == source) publishPresentation(nullptr);
   }
 #endif
   explicit GfxRenderer(HalDisplay& halDisplay)

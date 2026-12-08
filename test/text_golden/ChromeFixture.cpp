@@ -192,7 +192,7 @@ uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPai
   auto* owner = static_cast<release_fixture::SimpleBands*>(
       release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources, nullptr));
   freezingReleaseResources = false;
-  if (display.inverted) {
+  if (display.inverted && kind != XP_SIMPLE_SETTINGS_ROOT) {
     assert(!owner && !display.source && display.pixels == prior);
   } else {
     assert(owner && display.source && display.pixels == prior);

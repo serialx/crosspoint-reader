@@ -19,6 +19,8 @@ class FileBrowserActivity final : public RustActivityAdapter {
 
  private:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class Navigation;
+  class NavigationRows;
   static bool withPresentationRows(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool);
   static bool describeLeaf(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
@@ -52,11 +54,21 @@ class FileBrowserActivity final : public RustActivityAdapter {
   int prewarmedStart = -1;
   void prewarmRowGlyphs(int start);
 
-  int listCount() const { return static_cast<int>(files.size()); }
+  int listCount() const;
+  std::string_view entryName(size_t index) const;
+  bool listEntry(const char* name, bool isDirectory) const;
   void activateSelected();
   XpUiFileState state{};
   Publication publication;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // A temporary reconstruction never accepts input or publishes hit rectangles.
+  union {
+    XpUiHomeListHits publishedHits{};
+    const NavigationRows* navigationRows;
+  };
+#else
   XpUiHomeListHits publishedHits{};
+#endif
   struct Frame {
     ReaderChromeCommands commands;
     XpUiFileState snapshot{};
@@ -72,6 +84,9 @@ class FileBrowserActivity final : public RustActivityAdapter {
 #endif
   } frame;
   bool nativeLongPress = false, nativeLongTouch = false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool rebuilding = false;
+#endif
   int nativeTouchX = 0, nativeTouchY = 0;
   uint8_t touchFeedback = 0;
   Publication* rustPublication() override { return &publication; }

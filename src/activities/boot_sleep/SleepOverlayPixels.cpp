@@ -55,9 +55,11 @@ bool SleepOverlayPixels::readPng(const std::string& path, const RenderConfig& co
 
 bool SleepOverlayPixels::paint(void* context, const XpGlyphTarget& band, uint8_t plane) {
   auto& art = *static_cast<SleepOverlayPixels*>(context);
-  auto* src = art.background.band(band.originY, band.rows);
-  if (!src) return false;
-  if (art.invert) {
+  const auto* src = art.background ? art.background.band(band.originY, band.rows) : nullptr;
+  if (art.background && !src) return false;
+  if (!src)
+    memset(band.buffer, 0xff, band.bufferLen);
+  else if (art.invert) {
     for (size_t i = 0; i < band.bufferLen; ++i) band.buffer[i] = ~src[i];
   } else
     memcpy(band.buffer, src, band.bufferLen);
@@ -73,11 +75,11 @@ bool SleepOverlayPixels::paint(void* context, const XpGlyphTarget& band, uint8_t
 }
 bool SleepOverlayPixels::show(bool gray) {
   const auto direct = HalDisplay::GrayscaleMode::Direct;
-  if (!ready || (gray && !renderer.grayscaleCapabilities(direct).supported()) || !background.prepare()) return false;
+  if (!ready || (gray && !renderer.grayscaleCapabilities(direct).supported()) || (background && !background.prepare()))
+    return false;
   ResidentImageFrame frame(renderer, paint, this);
   if (gray) frame.setPass(1);
   if (!frame.install(UINT8_MAX)) {
-    background.reset();
     return false;
   }
   if (gray) {

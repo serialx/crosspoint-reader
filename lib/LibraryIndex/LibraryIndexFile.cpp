@@ -121,6 +121,23 @@ bool LibraryIndexFile::readTitle(const ClixRecord& record, std::string& out) {
 bool LibraryIndexFile::readSourceAuthor(const ClixRecord& record, std::string& out) {
   return readBlobField(record, 2, out);
 }
+bool LibraryIndexFile::readDisplayField(const ClixRecord& record, DisplayField field, char (&out)[256]) {
+  out[0] = 0;
+  if (!opened) return false;
+  struct FieldContext : RustIoContext {
+    char* field;
+  } context{{*this}, out};
+  auto io = rustIo(context);
+  io.string = [](void* raw, uint32_t at, size_t len, uint8_t append, uint8_t* last) -> uint8_t {
+    auto& ctx = *static_cast<FieldContext*>(raw);
+    if (append || len > 255 || !ctx.index.readAt(at, ctx.field, len)) return false;
+    ctx.field[len] = 0;
+    *last = len ? ctx.field[len - 1] : 0;
+    return true;
+  };
+  return xp_library_read(&head, &io, const_cast<ClixRecord*>(&record), field == DisplayField::Name ? 3 : 4,
+                         field == DisplayField::Title, nullptr);
+}
 bool LibraryIndexFile::readPath(const ClixRecord& record, std::string& out) {
   out.clear();
   if (!opened) return false;

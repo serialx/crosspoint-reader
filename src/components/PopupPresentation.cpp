@@ -1,0 +1,257 @@
+#include "PopupPresentation.h"
+
+#include "ListBandPresentation.h"
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <FontCacheManager.h>
+#include <Memory.h>
+#include <esp_memory_utils.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "BootSplashPresentation.h"
+#include "ResidentImageFrame.h"
+#include "activities/RenderLock.h"
+
+namespace {
+using Frame = ListBandPresentation;
+using Popup = Frame::Popup;
+
+class PopupPresentation final : public OwnedPresentation {
+  GfxRenderer& renderer;
+  GfxRenderer::Orientation orientation;
+  std::unique_ptr<Popup[]> messages;
+  std::unique_ptr<char[]> text;
+  std::unique_ptr<Rect[]> progressBoxes;
+  Rect bounds{};
+  unsigned count = 0;
+  bool whiteUnderlay = false;
+  bool clearBeforeNextPopup = false;
+
+  struct Snapshot {
+    PopupPresentation& overlay;
+    DetachedRows parentRows;
+    std::unique_ptr<Frame> frame;
+
+    explicit Snapshot(PopupPresentation& overlay) : overlay(overlay) { overlay.retain(); }
+    ~Snapshot() { overlay.release(); }
+
+    static bool prepare(void* raw) {
+      auto& self = *static_cast<Snapshot*>(raw);
+      if (self.frame) return true;
+      if (self.parentRows && !self.parentRows.prepare()) return false;
+      const auto& overlay = self.overlay;
+      auto frame = makeUniqueNoThrow<Frame>(overlay.renderer, XpUiScene{});
+      if (!frame) return false;
+      const auto orientation = overlay.renderer.getOrientation();
+      overlay.renderer.setOrientation(overlay.orientation);
+      const bool ok = frame->prepareRaster(
+                          [](void* raw, const XpGlyphTarget& band) {
+                            auto& page = static_cast<Snapshot*>(raw)->parentRows;
+                            if (page) {
+                              const auto* src = page.band(band.originY, band.rows);
+                              if (!src) return false;
+                              memcpy(band.buffer, src, band.bufferLen);
+                            } else {
+                              memset(band.buffer, 0xff, band.bufferLen);
+                            }
+                            return true;
+                          },
+                          &self, nullptr) &&
+                      frame->prepareMessages(overlay.messages.get(), overlay.count);
+      overlay.renderer.setOrientation(orientation);
+      if (ok) self.frame = std::move(frame);
+      return ok;
+    }
+    static const uint8_t* band(void* raw, int first, int rows) {
+      return static_cast<Snapshot*>(raw)->frame->preparedBand(first, rows);
+    }
+  };
+
+  std::unique_ptr<Snapshot> capture(bool repeat, bool allowChanged, bool useWhite) {
+    auto snap = makeUniqueNoThrow<Snapshot>(*this);
+    if (!snap) return {};
+    snap->parentRows.allowChangedSource = allowChanged;
+    if (!whiteUnderlay && root() && !root()->captureDetachedRows(snap->parentRows, repeat)) {
+      if (!useWhite || OwnedPresentation::from(root())) return {};
+      replaceUnderlay(nullptr);
+      snap->parentRows.reset();
+    }
+    if (!Snapshot::prepare(snap.get())) return {};
+    return snap;
+  }
+
+  bool rows(Use use, void* context, DetachedRows* out, bool repeat) override {
+    auto snap = capture(repeat, out && out->allowChangedSource, false);
+    if (!snap) return false;
+    static constexpr DetachedRows::Operations once{Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }};
+    static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare, [](void* p) {
+                                                      auto& s = *static_cast<Snapshot*>(p);
+                                                      s.frame.reset();
+                                                      s.parentRows.releasePixels();
+                                                    }};
+    const bool reusable = repeat && (!snap->parentRows || snap->parentRows.canReleasePixels());
+    DetachedRows frozen;
+    frozen.adopt(snap.release(), reusable ? twice : once);
+    PresentationSource::deliver(frozen, use, context, out);
+    return true;
+  }
+
+  bool setMessages(const PopupPresentation* old, const PopupRequest& request) {
+    const bool progress = !request.message;
+    bounds = request.bounds;
+    // The new centered box completely covers trailing boxes of the same height and smaller width.
+    unsigned keep = old ? old->count : 0;
+    if (!progress) {
+      while (keep && old->messages[keep - 1].kind == Popup::Kind::Message) {
+        const Rect previous = BaseTheme::popupBounds(renderer, old->messages[keep - 1].message);
+        if (previous.y != bounds.y || previous.height != bounds.height || previous.width > bounds.width) break;
+        --keep;
+      }
+    }
+    const bool update = progress && keep && old->bounds.x == bounds.x && old->bounds.y == bounds.y &&
+                        old->bounds.width == bounds.width && old->bounds.height == bounds.height;
+    count = keep + (update ? 0 : 1);
+    messages = makeUniqueNoThrow<Popup[]>(count);
+    if (!messages) return false;
+    for (unsigned i = 0; i < keep; ++i) messages[i] = old->messages[i];
+    auto& last = messages[count - 1];
+    if (!progress) {
+      last.kind = Popup::Kind::Message;
+      last.message = request.message;
+    } else {
+      if (!update) {
+        last.kind = Popup::Kind::Progress;
+        last.progressBounds = &bounds;
+      }
+      last.value = request.progress;
+    }
+    unsigned orphanProgress = 0;
+    size_t bytes = 0;
+    for (unsigned i = 0; i < count; ++i) {
+      const auto& m = messages[i];
+      if (m.kind == Popup::Kind::Progress) ++orphanProgress;
+      if (m.kind == Popup::Kind::Message && !esp_ptr_in_drom(m.message)) bytes += strlen(m.message) + 1;
+    }
+    if (bytes) {
+      text = makeUniqueNoThrow<char[]>(bytes);
+      if (!text) return false;
+    }
+    if (orphanProgress) {
+      progressBoxes = makeUniqueNoThrow<Rect[]>(orphanProgress);
+      if (!progressBoxes) return false;
+    }
+    unsigned index = 0;
+    char* at = text.get();
+    for (unsigned i = 0; i < count; ++i) {
+      auto& m = messages[i];
+      if (m.kind == Popup::Kind::Progress) {
+        progressBoxes[index] = *m.progressBounds;
+        m.progressBounds = &progressBoxes[index++];
+      } else if (!esp_ptr_in_drom(m.message)) {
+        const auto length = strlen(m.message) + 1;
+        memcpy(at, m.message, length);
+        m.message = at;
+        at += length;
+      }
+    }
+    return true;
+  }
+
+ public:
+  PopupPresentation(GfxRenderer& renderer, const PresentationSource* parent)
+      : OwnedPresentation(parent), renderer(renderer), orientation(renderer.getOrientation()) {}
+
+  static PopupPresentation* current(GfxRenderer& renderer) {
+    auto* owned = OwnedPresentation::from(renderer.displayedSource());
+    return owned && owned->isOverlay() ? static_cast<PopupPresentation*>(owned) : nullptr;
+  }
+
+  void clearWorkingCanvas() { clearBeforeNextPopup = true; }
+
+  bool show(const PopupRequest& request) {
+    auto* old = current(renderer);
+    whiteUnderlay = old && (old->clearBeforeNextPopup || old->whiteUnderlay);
+    if (!setMessages(old && !old->clearBeforeNextPopup ? old : nullptr, request)) return false;
+    auto snap = capture(false, false, true);
+    if (!snap && OwnedPresentation::from(root())) {
+      if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
+      snap = capture(false, false, false);
+    }
+    constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
+    if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install())
+      return false;
+    request.refresh(renderer);
+    renderer.publishPresentation(this);
+    return true;
+  }
+};
+}  // namespace
+
+bool presentTransientPopup(GfxRenderer& renderer, const PopupRequest& request) {
+  auto* next = new (std::nothrow) PopupPresentation(renderer, renderer.presentationSource());
+  if (!next) return false;
+  const bool shown = next->show(request);
+  next->release();
+  return shown;
+}
+
+extern GfxRenderer renderer;
+
+extern "C" void xp_native_end_buffered_visit() { renderer.finishBufferedVisit(); }
+
+extern "C" void xp_native_book_index_complete() {
+  if (display.getController() != HalDisplay::Controller::UC8253) return;
+  const auto clear = [] {
+    if (auto* popup = PopupPresentation::current(renderer)) popup->clearWorkingCanvas();
+  };
+  if (RenderLock::heldByCaller()) return clear();
+  RenderLock lock;
+  clear();
+}
+
+bool restorePopupUnderlay(GfxRenderer& renderer, const PresentationSource* origin) {
+  if (!origin) return false;
+  struct Recovery {
+    GfxRenderer& renderer;
+    const PresentationSource* origin;
+    bool restored = false;
+  } recovery{renderer, origin};
+  auto* owned = OwnedPresentation::from(origin);
+  if (owned) owned->retain();
+  origin->withPresentationRows(
+      [](void* raw, PresentationRows& rows) {
+        auto& recovery = *static_cast<Recovery*>(raw);
+        auto& renderer = recovery.renderer;
+        ResidentImageFrame frame(
+            renderer,
+            [](void* p, const XpGlyphTarget& band, uint8_t) {
+              return static_cast<PresentationRows*>(p)->paintRows(band.buffer, band.originY, band.rows);
+            },
+            &rows);
+        if (!frame.install(0, display.isInverted())) return;
+        renderer.displayBuffer();
+        renderer.publishPresentation(recovery.origin);
+        recovery.restored = true;
+      },
+      &recovery);
+  if (owned) owned->release();
+  return recovery.restored;
+}
+
+extern "C" bool xp_native_restore_navigation() {
+  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  const auto restore = [] {
+    const auto* origin = renderer.navigationOrigin();
+    if (!origin) {
+      origin = renderer.presentationSource();
+      if (!origin || origin->replay != BootSplashPresentation::replay) return false;
+    }
+    return restorePopupUnderlay(renderer, origin);
+  };
+  if (RenderLock::heldByCaller()) return restore();
+  RenderLock lock;
+  return restore();
+}
+#endif

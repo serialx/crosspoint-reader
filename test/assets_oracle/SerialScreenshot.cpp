@@ -94,34 +94,11 @@ int main() {
     changed.notify_all();
   }
   draw.join();
-  std::thread nextDraw([&] {
-    std::unique_lock lock(serial.mutex);
-    serial.changed.wait(lock, [&] { return serial.writing; });
-    assert(Lock::render.try_lock());
-    display.pixels.fill(0x93);
-    Lock::render.unlock();
-    serial.replaced = true;
-    serial.changed.notify_all();
-  });
-  assert(writeSerialScreenshot<Lock>(display, serial, unavailable) == State::Idle);
-  nextDraw.join();
-  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
-  assert(serial.payload == std::vector<uint8_t>(52272, 0x36));
-
-  // An idle, readable permanent buffer still has the complete image when the copy fails.
-  denySnapshot = true;
-  serial.markers.clear();
-  serial.payload.clear();
-  assert(writeSerialScreenshot<Lock>(display, serial, unavailable) == State::Idle);
-  assert(!denySnapshot);
-  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
-  assert(serial.payload == std::vector<uint8_t>(52272, 0x93));
-
   struct ColorRows {
     uint8_t color;
     std::array<uint8_t, DetachedRows::stride * DetachedRows::bandHeight> scratch;
   };
-  auto freeze = [](DetachedRows& rows) {
+  auto freeze = [&](DetachedRows& rows) {
     static constexpr DetachedRows::Operations ops{[](void* p, int, int) -> const uint8_t* {
                                                     auto& source = *static_cast<ColorRows*>(p);
                                                     source.scratch.fill(source.color);
@@ -133,16 +110,30 @@ int main() {
                                                     Lock::render.unlock();
                                                     return true;
                                                   }};
-    rows.adopt(new ColorRows{0x47, {}}, ops);
+    rows.adopt(new ColorRows{display.pixels.front(), {}}, ops);
     return true;
   };
+  std::thread nextDraw([&] {
+    std::unique_lock lock(serial.mutex);
+    serial.changed.wait(lock, [&] { return serial.writing; });
+    assert(Lock::render.try_lock());
+    display.pixels.fill(0x93);
+    Lock::render.unlock();
+    serial.replaced = true;
+    serial.changed.notify_all();
+  });
+  assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
+  nextDraw.join();
+  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  assert(serial.payload == std::vector<uint8_t>(52272, 0x36));
+
   serial.payload.clear();
   serial.markers.clear();
   const auto readCount = display.reads;
   const auto priorWrites = serial.writes;
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
   assert(display.reads == readCount && serial.writes == priorWrites + 1);
-  assert(serial.payload == std::vector<uint8_t>(52272, 0x47));
+  assert(serial.payload == std::vector<uint8_t>(52272, 0x93));
   assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
 
   // A later draw can own the mutex while a card-backed snapshot discovers that its source changed.
@@ -180,7 +171,7 @@ int main() {
     return true;
   };
   auto retry = writeSerialScreenshot<Lock>(display, serial, lostOnCard);
-  assert(retry == State::BufferedRetry);
+  assert(retry == State::RetrySource);
   assert(display.reads == readsBeforeLoss && serial.writes == writesBeforeLoss && serial.markers.empty());
   {
     std::lock_guard lock(changing.mutex);
@@ -188,13 +179,7 @@ int main() {
   }
   changing.changed.notify_all();
   drawDuringPrepare.join();
-  assert(writeSerialScreenshot<Lock>(
-             display, serial,
-             [](DetachedRows&) {
-               std::abort();
-               return false;
-             },
-             [] {}, retry) == State::Idle);
+  assert(writeSerialScreenshot<Lock>(display, serial, freeze, [] {}, retry) == State::Idle);
   assert(serial.payload == std::vector<uint8_t>(52272, 0x65));
   assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
 
@@ -209,4 +194,28 @@ int main() {
   serial.payload.clear();
   assert(writeSerialScreenshot<Lock>(display, serial, unavailable) == State::Idle);
   assert(serial.payload.empty() && serial.markers == "SCREENSHOT_ERROR:source unavailable\n");
+  // An unpublished live screen can change as soon as the USB write starts.
+  static std::array<uint8_t, 52272> live;
+  live.fill(0xa7);
+  auto unpublished = []() -> const uint8_t* { return live.data(); };
+  Serial buffered;
+  std::thread replaceBuffered([&] {
+    std::unique_lock lock(buffered.mutex);
+    buffered.changed.wait(lock, [&] { return buffered.writing; });
+    assert(Lock::render.try_lock());
+    live.fill(0xb8);
+    Lock::render.unlock();
+    buffered.replaced = true;
+    buffered.changed.notify_all();
+  });
+  assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
+  replaceBuffered.join();
+  assert(buffered.writes == 1 && buffered.payload == std::vector<uint8_t>(52272, 0xa7));
+  assert(buffered.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  buffered.markers.clear();
+  buffered.payload.clear();
+  denySnapshot = true;
+  assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
+  assert(!denySnapshot && buffered.writes == 1 && buffered.payload.empty());
+  assert(buffered.markers == "SCREENSHOT_ERROR:out of memory\n");
 }

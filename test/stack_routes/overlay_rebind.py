@@ -378,15 +378,18 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
     enter = "<xp_ffi::app::epub::EpubSession>::enter"
     if f"<{stream}>" not in blocks[extract]:
         # In a multi-owner image build, the book installs its stream in the extractor slot.
+        install = "<xp_ffi::app::epub::EpubSession>::load_book"
+        if install not in blocks or f"<{stream}>" not in blocks[install]:
+            install = enter
         binding = re.search(
             r"addi\s+(\w+),\1,-?\d+ # \w+ <" + stream + r">\n[^\n]*\n[^\n]*sw\s+\1,(\d+)\((\w+)\)",
-            blocks[enter],
+            blocks[install],
         )
-        assert binding
+        assert binding, install
         def base(block, register):
             return re.search(r"addi\s+" + register + "," + register + r",-?\d+ # (\w+) <", block)[1]
         slot = binding[2]
-        store = base(blocks[enter][:binding.start()], binding[3])
+        store = base(blocks[install][:binding.start()], binding[3])
         load = re.search(r"lw\s+(\w+)," + slot + r"\((\w+)\)", blocks[extract])
         assert load and base(blocks[extract][:load.start()], load[2]) == store
         call = re.search(r"jalr\s+" + load[1] + r"\n", blocks[extract][load.end():])
@@ -398,9 +401,33 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         attestations.write_text(json.dumps(att, indent=2) + "\n")
     keyboard_build = "<xp_ui::keyboard::owner::Render<xp_ffi::app::keyboard::NativeMemory>>::build"
     drop_reader = "<xp_ffi::app::stable_owner::StableOwner<xp_ffi::app::epub::EpubSession> as core::ops::drop::Drop>::drop"
+    finish_entry = "<xp_ffi::app::epub::EpubSession>::finish_entry_load"
+    load_book = "<xp_ffi::app::epub::EpubSession>::load_book"
+    clipping_load = "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load"
+    clipping_parent = enter
+    if finish_entry in by_name and load_book in by_name:
+        clipping_parent = load_book
+        for key, route in spec["routes"].items():
+            steps = route["segments"]
+            if enter not in steps or steps[-1] == enter:
+                continue
+            i = steps.index(enter)
+            target = steps[i + 1]
+            if any(edge["name"] == target for edge in by_name[enter]["calls"]):
+                continue
+            helpers = [finish_entry]
+            if not any(edge["name"] == target for edge in by_name[finish_entry]["calls"]):
+                helpers.append(load_book)
+            chain = [enter, *helpers]
+            if target != clipping_load:
+                chain.append(target)
+            proof.setdefault("book entry retry", {})[key] = [
+                instruction_edge(caller, callee) for caller, callee in zip(chain, chain[1:])
+            ]
+            steps[i + 1:i + 1] = helpers
     for pred, middle, succ in [
         (
-            enter,
+            clipping_parent,
             "<xp_ffi::app::clippings_service::Service<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>, xp_ffi::app::sync::ModelCell<xp_ffi::app::clippings_service::Phase>>>::with::<bool, xp_ffi::app::epub::session_book::load_clippings::{closure#0}>",
             "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load",
         ),

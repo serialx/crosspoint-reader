@@ -48,10 +48,11 @@ class ListBandPresentation {
 #ifndef XP_HOME_BAND_TEST
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
   struct Popup {
-    enum class Kind : uint8_t { Empty, Message, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
+    enum class Kind : uint8_t { Empty, Message, Progress, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
     union {
       const char* message = nullptr;
       const OptionPopup* options;
+      const Rect* progressBounds;
       const SavedOptionDialog* saved;
     };
     int16_t value = INT16_MIN;
@@ -77,6 +78,7 @@ class ListBandPresentation {
   void publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
+  bool prepareMessages(const Popup* messages, unsigned length);
   const uint8_t* preparedBand(int first, int rows) {
     return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
   }
@@ -134,6 +136,8 @@ class ListBandPresentation {
   unsigned mirrored = 0;
   std::unique_ptr<StatusLayer> statusLayers;
   Leaf* variant = nullptr;
+  bool captureLiveHeader(freeink::ui::HeaderProps&, freeink::ui::Rect, Paint, void*, const XpUiCommand&, XpUiRect,
+                         bool retained);
   bool headerVariant(int left, int right);
   Leaf& leafAt(unsigned index);
   static void applyMask(const Mask& leaf, const XpGlyphTarget* target);

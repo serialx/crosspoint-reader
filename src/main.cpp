@@ -44,8 +44,10 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepFrame.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/ResidentImageFrame.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -269,8 +271,6 @@ void log(const bool error, const char* format, va_list args) {
 const bleturner::Host host{heap, yieldForRadio, fileTransferActive, holdFullSpeed, log, nullptr};
 }  // namespace pageturner
 
-constexpr char SLEEP_FRAME_FILE[] = "/.crosspoint/sleep_frame.bin";
-
 static void saveSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
@@ -278,9 +278,39 @@ static void saveSleepFrameBuffer() {
   file.close();
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+// Before the first replacement screen, a popup uses white over the consumed wake frame.
+static bool replayQuickWakeUnderlay(void*, PresentationSource::Use, void*, DetachedRows*, bool) { return false; }
+#endif
+
 static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    // SD shares the panel clock. Read both planes' complete source before selecting the panel.
+    auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
+    bool read = pixels != nullptr;
+    for (int y = 0; read && y < DetachedRows::height; y += DetachedRows::bandHeight) {
+      const int count = std::min(DetachedRows::bandHeight, DetachedRows::height - y) * DetachedRows::stride;
+      read = file.read(pixels.get() + y * DetachedRows::stride, count) == count;
+    }
+    file.close();
+    Storage.remove(SLEEP_FRAME_FILE);
+    if (!read) return false;
+    ResidentImageFrame frame(
+        renderer,
+        [](void* raw, const XpGlyphTarget& strip, uint8_t) {
+          memcpy(strip.buffer, static_cast<const uint8_t*>(raw) + strip.originY * strip.stride, strip.bufferLen);
+          return true;
+        },
+        pixels.get());
+    if (!frame.install(UINT8_MAX)) return false;
+    display.cleanupGrayscaleBuffers(pixels.get());
+    renderer.publishPresentation(nullptr, replayQuickWakeUnderlay);
+    return true;
+  }
+#endif
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
   file.close();
@@ -418,7 +448,10 @@ void enterDeepSleep(bool fromTimeout = false) {
   activityManager.goToSleep(fromTimeout);
 
   if (isQuickResumeSleep) {
-    saveSleepFrameBuffer();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (display.getController() != HalDisplay::Controller::UC8253)
+#endif
+      saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
     Storage.remove(SLEEP_FRAME_FILE);
@@ -543,10 +576,11 @@ uint8_t serviceConsole(uint8_t pending) {
     return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
         display, logSerial,
         [](DetachedRows& rows) {
-          auto* source = renderer.presentationSource();
+          auto* source = renderer.displayedSource();
           return source && source->captureDetachedRows(rows);
         },
-        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
+        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending),
+        [] { return renderer.bufferedPresentation(); }));
 #endif
   const uint32_t size = display.getBufferSize();
   logSerial.printf("SCREENSHOT_START:%d\n", size);
@@ -968,7 +1002,10 @@ void setup() {
         if (gpio.deviceIsX3()) {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
-          renderer.cleanupGrayscaleWithFrameBuffer();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+          if (display.getController() != HalDisplay::Controller::UC8253)
+#endif
+            renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;
         }
       } else {

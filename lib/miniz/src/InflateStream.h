@@ -38,6 +38,7 @@ class InflateStream {
   // Allocate decompressor state (and the 32KB window when streaming) and reset
   // stream state. Releases prior storage first; leaves no allocation on OOM.
   bool init(bool streaming);
+  bool allocationFailed() const { return outOfMemory; }
 
   static void logAllocationFailure(const char* allocation, size_t bytes);
 
@@ -75,6 +76,7 @@ class InflateStream {
   FillFn fill = nullptr;
   void* fillCtx = nullptr;
   bool inputExhausted = false;
+  bool outOfMemory = false;
   bool finished = false;
 
   // One-shot mode: tinfl needs the output buffer start for back-references.

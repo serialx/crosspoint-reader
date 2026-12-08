@@ -4,8 +4,11 @@
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <FontCacheManager.h>
 #include <PreparedGfxTarget.h>
 
+#include "components/NavigationList.h"
+#include "components/PopupPresentation.h"
 #include "components/SleepListSource.h"
 #endif
 #include <HalStorage.h>
@@ -81,10 +84,13 @@ void LibraryListActivity::onEnter() {
                              index.header().metadataEnabled != readMetadata;
   if (rebuildNeeded) {
     index.close();
-    GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-    rebuildIndex();
+    if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
   }
+  finishEntry();
+}
+
+void LibraryListActivity::finishEntry() {
   event(XP_UI_LIBRARY_DEGRADED, index.isOpen() && index.ranksDegraded());
   if (index.isOpen() && index.dedupDegraded()) {
     LOG_ERR("LIB", "index was built without duplicate detection");
@@ -104,20 +110,242 @@ LibraryListActivity::~LibraryListActivity() {
   vSemaphoreDelete(resourceMutex);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+// Only the reopened Library uses this window. It dies before the first panel byte.
+class LibraryListActivity::ReplayWindow {
+  using Field = library::LibraryIndexFile::DisplayField;
+  struct Row {
+    WindowRow item;
+    std::unique_ptr<char[]> title, author, heading;
+  };
+  LibraryListActivity& list;
+  char name[256]{}, title[256]{}, author[256]{};
+  std::unique_ptr<Row[]> rows;
+  size_t count = 0;
+  static std::unique_ptr<char[]> copy(std::string_view src) {
+    auto dst = makeUniqueNoThrow<char[]>(src.size() + 1);
+    if (dst && !src.empty()) memcpy(dst.get(), src.data(), src.size());
+    return dst;
+  }
+
+  bool read(int entry, const char*& titleText, const char*& authorText, const char*& fileName) {
+    if (entry < list.pinnedCount()) {
+      const auto& books = RECENT_BOOKS.getBooks();
+      if (static_cast<unsigned>(entry) >= books.size()) return false;
+      const auto& book = books[entry];
+      titleText = book.title.c_str();
+      authorText = book.author.c_str();
+      fileName = book.path.c_str();
+      return true;
+    }
+    library::ClixRecord rec{};
+    const auto ordinal = list.index.ordinalForRow(static_cast<library::SortOrder>(list.state.sort), list.rowFor(entry));
+    if (!list.index.readRecord(ordinal, rec) || !list.index.readDisplayField(rec, Field::Name, name) ||
+        !list.index.readDisplayField(rec, Field::Author, author) ||
+        !list.index.readDisplayField(rec, Field::Title, title))
+      return false;
+    titleText = *title ? title : (*name ? name : tr(STR_LIBRARY_UNKNOWN_TITLE));
+    authorText = author;
+    fileName = name;
+    return true;
+  }
+
+  static std::unique_ptr<char[]> heading(bool byAuthor, const char* raw, uint32_t initial) {
+    if (!byAuthor) {
+      char bytes[5]{};
+      *utf8AppendCodepoint(bytes, initial == 0                       ? '#'
+                                  : initial >= 'a' && initial <= 'z' ? initial - 'a' + 'A'
+                                                                     : initial) = 0;
+      return copy(bytes);
+    }
+    if (!*raw) return copy(tr(STR_LIBRARY_UNKNOWN_AUTHOR));
+    const char* space = strrchr(raw, ' ');
+    if (!space || !space[1]) return copy(raw);
+    const auto length = strlen(raw);
+    auto result = makeUniqueNoThrow<char[]>(length + 2);
+    if (result) snprintf(result.get(), length + 2, "%s, %.*s", space + 1, int(space - raw), raw);
+    return result;
+  }
+
+ public:
+  explicit ReplayWindow(LibraryListActivity& list) : list(list) {}
+  size_t size() const { return count; }
+  const WindowRow& item(size_t index) const { return rows[index].item; }
+  const char* text(uint32_t handle) const {
+    const auto& row = rows[(handle - 1) / 4];
+    switch ((handle - 1) % 4) {
+      case 0:
+        return row.title.get();
+      case 1:
+        return row.author.get();
+      case 2:
+        return row.heading.get();
+      default:
+        return nullptr;
+    }
+  }
+
+  bool filter() {
+    if (list.query.empty() || !list.index.bookCount()) return true;
+    auto needle = copy(list.query);
+    auto matches = makeUniqueNoThrow<uint16_t[]>(list.index.bookCount());
+    if (!needle || !matches) return false;
+    const auto length = xp_library_text(reinterpret_cast<uint8_t*>(needle.get()), list.query.size(), 0);
+    std::string_view query(needle.get(), length);
+    for (uint16_t row = 0; row < list.index.bookCount(); ++row) {
+      const auto ordinal = list.index.ordinalForRow(static_cast<library::SortOrder>(list.state.sort), row);
+      library::ClixRecord rec{};
+      if (!list.index.readRecord(ordinal, rec)) return false;
+      if (!library::matchesQuery({rec.fold, rec.foldLen}, query)) {
+        if (!list.index.readDisplayField(rec, Field::Author, author)) return false;
+        const auto length = xp_library_text(reinterpret_cast<uint8_t*>(author), strlen(author), 0);
+        if (!length || !library::matchesQuery({author, length}, query)) continue;
+      }
+      matches[list.filteredCount++] = row;
+    }
+    list.filtered = std::move(matches);
+    return true;
+  }
+
+  bool groups() {
+    if (!list.state.collapsed) return true;
+    const auto books = list.bookRowCount();
+    list.groupStarts = makeUniqueNoThrow<uint16_t[]>(books);
+    if (!list.groupStarts) return false;
+    const bool authorGroups = xp_ui_library_flags(&list.state, 0) & 16;
+    std::unique_ptr<char[]> previous;
+    uint32_t initial = 0;
+    for (int i = 0; i < books; ++i) {
+      if (authorGroups) {
+        const char *title, *author, *name;
+        if (!read(i, title, author, name)) return false;
+        if (previous && strcmp(previous.get(), author) == 0) continue;
+        previous = copy(author);
+        if (!previous) return false;
+      } else {
+        const auto next = list.titleInitialFor(i);
+        if (i && next == initial) continue;
+        initial = next;
+      }
+      list.groupStarts[list.groupCount++] = i;
+    }
+    return list.groupCount && !list.index.ioFailed();
+  }
+
+  bool prepare(uint16_t first, uint16_t capacity) {
+    list.windowStart = first;
+    count = 0;
+    const auto limit = std::min<int>(capacity, std::max(0, list.listCount() - first));
+    rows = makeUniqueNoThrow<Row[]>(limit);
+    if (limit && !rows) return false;
+    const auto flags = xp_ui_library_flags(&list.state, list.bookRowCount());
+    const bool authorGroups = flags & 16;
+    uint32_t previousInitial = 0;
+    for (; count < static_cast<size_t>(limit); ++count) {
+      const auto position = first + count;
+      const int entry = list.state.collapsed ? list.groupStarts[position] : position;
+      const char *title, *author, *file;
+      if (!read(entry, title, author, file)) return false;
+      auto& row = rows[count];
+      const bool byInitial = !authorGroups && (!(flags & 8) || list.state.collapsed);
+      const auto initial = byInitial ? list.titleInitialFor(entry) : 0;
+      if (list.state.collapsed) {
+        row.title = heading(authorGroups, author, initial);
+      } else {
+        row.title = copy(title);
+        if (*author || authorGroups) {
+          row.author = copy(author);
+          if (!row.author) return false;
+        }
+        const bool starts = authorGroups ? (!count || strcmp(rows[count - 1].author.get(), author) != 0)
+                                         : byInitial && (!count || initial != previousInitial);
+        if (starts) {
+          row.heading = heading(authorGroups, author, initial);
+          if (!row.heading) return false;
+          row.item.heading = count;
+        }
+        row.item.subtitle = !authorGroups && *author;
+        if (*file) row.item.icon = listIconFor(UITheme::getFileIcon(file), 32);
+      }
+      if (!row.title) return false;
+      previousInitial = initial;
+    }
+    return !list.index.ioFailed();
+  }
+};
+
+class LibraryListActivity::Navigation final : public NavigationList {
+  MappedInputManager& input;
+  std::string query, searchTitle;
+  XpUiLibraryState state;
+
+ public:
+  explicit Navigation(LibraryListActivity& activity)
+      : NavigationList(activity.renderer, activity.frame.receipt),
+        input(activity.mappedInput),
+        query(std::move(activity.query)),
+        searchTitle(std::move(activity.frame.headerSearchTitle)),
+        state(activity.frame.snapshot) {}
+
+ private:
+  bool rebuild(DetachedRows& rows) override {
+    auto list = makeUniqueNoThrow<LibraryListActivity>(renderer, input);
+    if (!list || !list->index.open(library::libraryIndexPath())) return false;
+    auto window = makeUniqueNoThrow<ReplayWindow>(*list);
+    if (!window) return false;
+    list->replayWindow = window.get();
+    list->query.swap(query);
+    list->frame.headerSearchTitle.swap(searchTitle);
+    ScopedCleanup restore{[&] {
+      list->query.swap(query);
+      list->frame.headerSearchTitle.swap(searchTitle);
+    }};
+    list->state = state;
+    if (!list->resolvePinned() || !window->filter() || !window->groups()) return false;
+    XpUiScene scene{};
+    return list->buildRustScene(scene) && freeze(scene, list->rustResources(), freezeResource, rows);
+  }
+};
+#endif
+
 void LibraryListActivity::onExit() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  renderer.forgetPresentation(&frame.receipt.source);
+  if (renderer.presentationSource() == &frame.receipt.source)
+    NavigationList::handoff(renderer, new (std::nothrow) Navigation(*this));
 #endif
   index.close();
   Activity::onExit();
 }
 
-bool LibraryListActivity::rebuildIndex() {
+LibraryListActivity::Rebuild LibraryListActivity::rebuildIndex() {
+  const auto* label = tr(STR_LIBRARY_REBUILDING);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  const bool bands = display.getController() == HalDisplay::Controller::UC8253;
+  if (bands) {
+    const auto box = BaseTheme::popupBounds(renderer, label);
+    presentTransientPopup(renderer, {label, box, 0, [](const GfxRenderer& r) { r.displayBuffer(); }});
+  } else
+#endif
+    GUI.drawPopup(renderer, label);
+  index.close();
   library::BuildStats stats;
-  const bool ok = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0);
+  const auto build = [&] { return library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0); };
+  bool ok = build();  // Only the UC8253 can wait for input after a failed retry.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!ok && bands && stats.outOfMemory) {
+    if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
+    ok = build();
+    if (!ok && stats.outOfMemory) {
+      index.open(library::libraryIndexPath());
+      restorePopupUnderlay(renderer, renderer.presentationSource());
+      rebuildInput = RebuildInput::WaitForPress;
+      return Rebuild::AwaitInput;
+    }
+  }
+#endif
   if (!ok) {
     LOG_ERR("LIB", "index build failed");
-    return false;
+    return Rebuild::Finished;
   }
   LOG_INF("LIB", "reconciled: %u unchanged, %u added, %u renamed, %u removed, %u enriched (%u dup, %u unreadable)",
           static_cast<unsigned>(stats.unchanged), static_cast<unsigned>(stats.added),
@@ -125,7 +353,7 @@ bool LibraryListActivity::rebuildIndex() {
           static_cast<unsigned>(stats.enriched), static_cast<unsigned>(stats.duplicatesDropped),
           static_cast<unsigned>(stats.unreadableSkipped));
   if (stats.dedupDegraded) LOG_ERR("LIB", "rebuild completed without duplicate detection");
-  return true;
+  return Rebuild::Finished;
 }
 
 void LibraryListActivity::swallowHeldReleases() {
@@ -143,7 +371,8 @@ int LibraryListActivity::pinnedCount(const XpUiLibraryState* model) const {
   return xp_ui_library_pinned(model ? model : &state, pinnedTotal);
 }
 
-void LibraryListActivity::resolvePinned() {
+bool LibraryListActivity::resolvePinned() {
+  bool complete = true;
   const auto& books = RECENT_BOOKS.getBooks();
   pinnedTotal = static_cast<uint8_t>(std::min<size_t>(books.size(), RecentBooksStore::MAX_RECENT_BOOKS));
   for (int i = 0; i < pinnedTotal; i++) pinnedAscRows[i] = 0xFFFF;
@@ -165,9 +394,11 @@ void LibraryListActivity::resolvePinned() {
       // also in the index; better to drop the pins than to show doubles.
       LOG_ERR("LIB", "recent-book lookup failed; overlay disabled");
       pinnedTotal = 0;
+      complete = false;
     }
   }
   refreshOverlap();
+  return complete;
 }
 
 void LibraryListActivity::refreshOverlap() {
@@ -266,9 +497,7 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 // the filter) around it.
 void LibraryListActivity::promptRebuildIndex() {
   RenderLock lock(*this);
-  GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-  index.close();
-  rebuildIndex();
+  if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
   if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
   resetAfterRebuild();
   requestUpdate(true);
@@ -343,8 +572,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
         if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
-        GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-        rebuildIndex();
+        if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
       }
       if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
       if (!result.isCancelled) {
@@ -586,6 +814,7 @@ const char* LibraryListActivity::headerTitle() const {
 // included) whenever it is up, mirroring the FileBrowser pattern.
 void LibraryListActivity::render(RenderLock&& lock) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuildInput != RebuildInput::Idle) return;
   if (display.getController() == HalDisplay::Controller::UC8253) {
     if (optionPopup.processListRender(renderer, mappedInput, this)) return;
   } else
@@ -617,6 +846,23 @@ XpUiLibraryFacts LibraryListActivity::facts(const XpUiLibraryState* model) const
 }
 
 void LibraryListActivity::loop() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuildInput != RebuildInput::Idle) {
+    const auto input = sampleRustInput();
+    if (input.pressed || (input.touch_flags & XP_UI_TOUCH_PRESSED)) rebuildInput = RebuildInput::WaitForRelease;
+    if (rebuildInput == RebuildInput::WaitForRelease &&
+        (input.released || (input.touch_flags & XP_UI_TOUCH_RELEASED))) {
+      RenderLock lock(*this);
+      rebuildInput = RebuildInput::Idle;
+      if (rebuildIndex() == Rebuild::Finished) {
+        if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+        if (publication.ready) resetAfterRebuild();
+        finishEntry();
+      }
+    }
+    return;
+  }
+#endif
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
   if (consumeRejectedInput()) return;
   mappedInput.wasSwipe(&nativeTouchX, &nativeTouchY);
@@ -785,10 +1031,27 @@ void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
   }
 }
 
+size_t LibraryListActivity::windowCount() const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (replayWindow) return replayWindow->size();
+#endif
+  return winItems.size();
+}
+
+const LibraryListActivity::WindowRow& LibraryListActivity::windowItem(size_t i) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (replayWindow) return replayWindow->item(i);
+#endif
+  return winItems[i];
+}
+
 const char* LibraryListActivity::text(uint32_t h) const {
   if (h > 0 && h < 0x10000000u) {
     const size_t rowIndex = (h - 1) / 4;
-    if (rowIndex >= winItems.size()) return nullptr;
+    if (rowIndex >= windowCount()) return nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (replayWindow) return replayWindow->text(h);
+#endif
     switch ((h - 1) % 4) {
       case 0:
         return winTitles[rowIndex].c_str();
@@ -826,14 +1089,18 @@ const char* LibraryListActivity::text(uint32_t h) const {
 XpUiHomeRows LibraryListActivity::rows() {
   return {this,
           [](void* p, uint16_t first, uint16_t count) -> uint8_t {
-            static_cast<LibraryListActivity*>(p)->prepareRows(first, count);
+            auto& self = *static_cast<LibraryListActivity*>(p);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (self.replayWindow) return self.replayWindow->prepare(first, count);
+#endif
+            self.prepareRows(first, count);
             return true;
           },
           [](void* p, uint16_t entry, XpUiHomeRow* out) -> uint8_t {
             auto& self = *static_cast<LibraryListActivity*>(p);
-            if (entry < self.windowStart || entry - self.windowStart >= self.winItems.size()) return false;
+            if (entry < self.windowStart || entry - self.windowStart >= self.windowCount()) return false;
             const size_t index = entry - self.windowStart;
-            const auto& item = self.winItems[index];
+            const auto& item = self.windowItem(index);
             const uint32_t h = index * 4 + 1;
             *out = {h,
                     item.subtitle ? h + 1 : 0,
@@ -876,8 +1143,13 @@ bool LibraryListActivity::buildRustScene(XpUiScene& scene) {
   ::new (&frame.hits) XpUiHomeListHits;
 #endif
   ResourceLock resourcesLock(*this);
-  frame.headerSearchTitle.clear();
-  if (!query.empty()) frame.headerSearchTitle.append("“").append(query).append("”");
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!replayWindow)
+#endif
+  {
+    frame.headerSearchTitle.clear();
+    if (!query.empty()) frame.headerSearchTitle.append("“").append(query).append("”");
+  }
   {
     ModelLock lock(*this);
     frame.snapshot = state;
@@ -1022,7 +1294,7 @@ XpUiPaint LibraryListActivity::rustResources() {
             if (h == XP_UI_LIBRARY_HEADER || h == XP_UI_LIBRARY_FOOTER || h == XP_UI_READER_DELETE_ICON ||
                 h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN)
               return true;
-            if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3) return (h - 1) / 4 < self.winItems.size();
+            if (h > 0 && h < 0x10000000u && (h - 1) % 4 == 3) return (h - 1) / 4 < self.windowCount();
             return self.text(h) != nullptr;
           },
           [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
@@ -1056,7 +1328,7 @@ XpUiPaint LibraryListActivity::rustResources() {
                                            {static_cast<int16_t>(r.x + 6), static_cast<int16_t>(r.y + 6)}, ink);
               } else {
                 const auto icon = h == XP_UI_READER_DELETE_ICON ? fui::bitmapFromIcon(icon_trash_2_24)
-                                                                : self.winItems[(h - 1) / 4].icon;
+                                                                : self.windowItem((h - 1) / 4).icon;
                 self.textTarget.bitmap({r.x, r.y, r.w, r.h}, icon, fui::BitmapMode::Contain, ink);
               }
               self.renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
@@ -1190,8 +1462,8 @@ bool LibraryListActivity::describeSleepLeaf(void* owner, const XpUiCommand& c, S
     leaf.kind = SleepListLeaf::Kind::Icon;
     if (h == XP_UI_READER_DELETE_ICON)
       leaf.icon = fui::bitmapFromIcon(icon_trash_2_24);
-    else if (h && (h - 1) / 4 < self.winItems.size())
-      leaf.icon = self.winItems[(h - 1) / 4].icon;
+    else if (h && (h - 1) / 4 < self.windowCount())
+      leaf.icon = self.windowItem((h - 1) / 4).icon;
     else
       return false;
   } else {

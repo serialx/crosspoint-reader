@@ -70,42 +70,23 @@ void ScreenshotUtil::buildFilename(const ScreenshotInfo& info, char* buf, size_t
 }
 
 void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
-  const uint8_t* fb = renderer.getFrameBuffer();
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  auto* source = renderer.presentationSource();
-  if (!fb && !source) {
-#else
-  if (!fb) {
-#endif
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) {
-      LOG_ERR("SCR", "Failed to save screenshot");
-      return;
-    }
-#endif
-    LOG_ERR("SCR", "Framebuffer not available");
-    return;
-  }
-
   ScreenshotInfo info = activityManager.getScreenshotInfo();
   char filename[256];
   buildFilename(info, filename, sizeof(filename));
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (source) {
-    switch (takeBandScreenshot(renderer, *source, filename)) {
-      case BandScreenshot::Complete:
-        return;
-      case BandScreenshot::NeedsFeedback:
-        return showBufferedFeedback(renderer);
-      case BandScreenshot::Failed:
-        LOG_ERR("SCR", "Failed to save screenshot");
-        return;
-      case BandScreenshot::Refused:
-        break;
-    }
+  if (display.getController() == HalDisplay::Controller::UC8253 && !renderer.bufferedPresentation()) {
+    const auto* source = renderer.displayedSource();
+    if (!source || takeBandScreenshot(renderer, *source, filename) != BandScreenshot::Complete)
+      LOG_ERR("SCR", "Failed to save screenshot");
+    return;
   }
 #endif
+  const auto* fb = renderer.getFrameBuffer();
+  if (!fb) {
+    LOG_ERR("SCR", "Framebuffer not available");
+    return;
+  }
   bool saved = saveFramebufferAsBmp(filename, fb, renderer.getDisplayWidth(), renderer.getDisplayHeight());
   if (saved) {
     LOG_DBG("SCR", "Screenshot saved to %s", filename);

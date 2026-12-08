@@ -253,7 +253,7 @@ void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze, Li
     rejectRustScene();
     return;
   }
-  if (commands && capacity && !display.isInverted()) {
+  if (commands && capacity) {
     constexpr auto slots = (sizeof(RecordedList) + sizeof(XpUiCommand) - 1) / sizeof(XpUiCommand);
     if (scene.commands && !scene.text_len && scene.commands == commands->get() &&
         scene.command_count + slots <= *capacity) {

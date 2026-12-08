@@ -300,7 +300,7 @@ extern "C" XpUiEffect xp_ui_catalog_update(XpUiCatalogState* state,const XpUiInp
 struct CatalogUiActivity {
  bool sceneFailed=false,touchActivated=false,rejectedTouch=false;uint16_t rejectedButtons=0;
  struct {bool ready=true;} publication;
- XpUiCatalogState ui{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};int32_t consumedScroll=0;
+ XpUiCatalogState ui{},paintState{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};
  void rustPublished();
  int listCount(){return 8;}bool hasSearch(){return true;}uint8_t pageLinks(){return 0;}
  XpUiEffect updateRust(const XpUiInput&);

@@ -371,9 +371,12 @@ void KOReaderSyncActivity::snapshotResources() {
   if (painting.phase == XP_KO_RESULT) paintingEpub = epub.get();
 }
 void KOReaderSyncActivity::prepareText() {
-  auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
   presentedSpine = book ? remotePosition.spineIndex : -1;
+#else
+  auto* book = paintingEpub;
+  paintingEpub = nullptr;
 #endif
   {
     std::string released;

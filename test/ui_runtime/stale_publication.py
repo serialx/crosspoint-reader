@@ -53,7 +53,7 @@ families = {
     'CatalogUiActivity': {
         'folder': '',
         'fields': '''XpUiCatalogState ui{},paintState{}; XpUiListState next{};
- XpUiCatalogHits publishedHits{},nextHits{}; int consumedScroll=0; bool touchActivated=false;
+ XpUiCatalogHits publishedHits{},nextHits{}; bool touchActivated=false;
  int listCount()const{return 3;} bool hasSearch()const{return false;} uint8_t pageLinks()const{return 0;}''',
         'init': 'xp_ui_catalog_init(&ui,XP_UI_CATALOG_SERVERS,0,0);',
         'snapshot': 'paintState=ui;next=ui.list;',

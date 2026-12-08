@@ -95,7 +95,7 @@ struct RustActivityAdapter:CatalogUiActivity {
         fixture += method(adapter, '::render(') + '\n' + method(adapter, '::paintRustScene(')
         fixture += r'''
 struct OpdsServerListActivity:RustActivityAdapter {
- struct {bool processRender(Renderer&,int){return false;}} optionPopup;
+ struct {bool processOver(Renderer&,int,OpdsServerListActivity*){return false;}} optionPopup;
  int mappedInput=0;
  void render(RenderLock&&);void resetSelection(){}
  void reload(){auto resultHandler = ''' + callback + r''' resultHandler(ActivityResult{});}

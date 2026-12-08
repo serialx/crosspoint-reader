@@ -303,7 +303,10 @@ struct ViewerUnderlay {
 
 struct ViewerReceipt {
   ReaderActionLabels actions{};
-  uint32_t generation = 0;
+  union {
+    uint32_t generation = 0;
+    StrId diagnostic;
+  };
   int selected = -1;
   int retry = -1;
   bool retryCurrent = false;
@@ -363,12 +366,31 @@ bool BmpViewerActivity::replayImage(void* raw, PresentationSource::Use use, void
                                     bool repeat) {
   auto& self = *static_cast<BmpViewerActivity*>(raw);
   if (!self.committedImage) return false;
-  auto remember = [](void* raw, const ReaderActionLabels& labels) {
-    static_cast<BmpViewerActivity*>(raw)->displayedImage()->actions = labels;
-    return true;
-  };
   return ReaderActionPresentation::replay(self.renderer, {raw, replayImage}, replayBareImage,
-                                          self.displayedImage()->actions, remember, use, context, detached, repeat);
+                                          self.displayedImage()->actions, rememberActions, use, context, detached,
+                                          repeat);
+}
+
+bool BmpViewerActivity::rememberActions(void* raw, const ReaderActionLabels& labels) {
+  static_cast<BmpViewerActivity*>(raw)->displayedImage()->actions = labels;
+  return true;
+}
+
+bool BmpViewerActivity::replayDiagnostic(void* raw, PresentationSource::Use use, void* context, DetachedRows* detached,
+                                         bool repeat) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  return ReaderActionPresentation::replay(self.renderer, {raw, replayDiagnostic}, replayBareDiagnostic,
+                                          self.displayedImage()->actions, rememberActions, use, context, detached,
+                                          repeat);
+}
+
+bool BmpViewerActivity::replayBareDiagnostic(void* raw, PresentationSource::Use use, void* context,
+                                             DetachedRows* detached, bool) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  ImageErrorReplay replay{use, context, detached};
+  ViewData view{nullptr, I18N.get(self.displayedImage()->diagnostic)};
+  view.imageError = &replay;
+  return self.paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_NONE, view, self.committedHints);
 }
 
 bool BmpViewerActivity::replayCover(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached,
@@ -557,16 +579,13 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
   if (FsHelpers::hasPngExtension(filePath) || FsHelpers::hasJpgExtension(filePath)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (displayedImage()) {
-      if (!finishViewerImage(20))
-        paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                      XP_UI_BOOT_ONLY_FIRST_HINT);
+      if (!finishViewerImage(20)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_ONLY_FIRST_HINT);
       return;
     }
 #endif
     renderer.clearScreen();
     if (!renderImage()) {
-      paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                    XP_UI_BOOT_ONLY_FIRST_HINT);
+      showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_ONLY_FIRST_HINT);
     }
     return;
   }
@@ -593,16 +612,13 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (displayedImage()) {
-        if (!finishViewerImage(50))
-          paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                        XP_UI_BOOT_NO_HINTS);
+        if (!finishViewerImage(50)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
         return;
       }
 #endif
       renderer.clearScreen();
       if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
-        paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                      XP_UI_BOOT_NO_HINTS);
+        showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
         return;
       }
 
@@ -653,14 +669,31 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
 
     } else {
       // Handle file parsing error
-      paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_INVALID_BMP_FILE)});
+      showImageError(StrId::STR_INVALID_BMP_FILE);
     }
 
     file.close();
   } else {
     // Handle file open error
-    paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)});
+    showImageError(StrId::STR_FILE_OPEN_FAILED);
   }
+}
+
+void BmpViewerActivity::showImageError(StrId error, uint8_t flags) {
+  ViewData view{nullptr, I18N.get(error)};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ImageErrorReplay draw{};
+  view.imageError = &draw;
+#endif
+  if (!paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, view, flags)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (auto* receipt = displayedImage(); receipt && draw.presented) {
+    receipt->diagnostic = error;
+    receipt->actions = {};
+    committedHints = flags;
+    renderer.publishPresentation(this, replayDiagnostic);
+  }
+#endif
 }
 
 void BmpViewerActivity::onExit() {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <I18n.h>
+
 #include <functional>
 #include <string>
 
@@ -8,6 +10,7 @@
 
 struct ViewerUnderlay;
 struct ViewerReceipt;
+struct ReaderActionLabels;
 
 class BmpViewerActivity : public BootUiActivity {
  public:
@@ -36,6 +39,7 @@ class BmpViewerActivity : public BootUiActivity {
   bool drawViewerImage(ViewerUnderlay&);
   bool finishViewerImage(int progress);
 #endif
+  void showImageError(StrId error, uint8_t flags = 0);
   bool renderImage();
   void paintImageView(ViewerUnderlay* outgoing = nullptr);
   void enterImage(ViewerUnderlay* outgoing);
@@ -53,6 +57,9 @@ class BmpViewerActivity : public BootUiActivity {
   friend struct ViewerUnderlay;
   static bool replayImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   static bool replayCover(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayDiagnostic(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayBareDiagnostic(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool rememberActions(void*, const ReaderActionLabels&);
   static bool replayBareImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   bool committedImage = false;
   uint8_t committedHints = 0;

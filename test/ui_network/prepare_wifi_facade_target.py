@@ -67,7 +67,7 @@ header=header.replace('WifiSelectionActivity','Candidate').replace('class Candid
 production=prepare_wifi_parent.source(ROOT)
 methods='\n'.join(prepare.extract(production,'WifiSelectionActivity',m)for m in ['WifiSelectionActivity','~WifiSelectionActivity','releaseResources','text','resources','buildRustScene','render','rustResources','rustPublished','rustSceneFailed','rustSceneCurrent','retireRows','publish','run','loop','CallContext::inputCurrent']).replace('WifiSelectionActivity','Candidate').replace('RustActivityAdapter(', 'FakeBase(').replace('makeUniqueNoThrow<','fixtureAllocate<').replace('millis()','fixtureMillis()')
 methods+='\nvoid Candidate::onEnter(){} void Candidate::onExit(){} \n'
-nh=re.sub(r'^#(?:include|pragma)[^\n]*\n','',(ROOT/'src/activities/network/NetworkUiBinding.h').read_text(),flags=re.M)
+nh=re.sub(r'^#pragma[^\n]*\n','',(ROOT/'src/activities/network/NetworkUiBinding.h').read_text(),flags=re.M)
 binding = ((ROOT/'src/activities/network/NetworkUiBinding.cpp').read_text() if flow
            else prepare_wifi_parent.frozen('network_binding_b69dc74b.cpp.txt'))
 nb=re.sub(r'^#include[^\n]*\n','',binding,flags=re.M)

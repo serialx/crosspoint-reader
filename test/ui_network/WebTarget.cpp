@@ -4,7 +4,6 @@
 #include <GfxRenderer.h>
 #include <builtinFonts/all.h>
 #include <fontIds.h>
-#include <xp_network_owner.h>
 #include <xp_ui_network.h>
 
 #include <array>

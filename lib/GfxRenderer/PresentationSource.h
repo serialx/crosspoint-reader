@@ -53,6 +53,8 @@ struct DetachedRows {
   explicit operator bool() const { return operations != nullptr; }
   // Capture input for Quick Resume, whose saved image follows the current file.
   bool allowChangedSource = false;
+  // Operation input. A sleep loan may own compact redraw operands until power-down.
+  bool forSleep = false;
   bool prepare() {
     if (!operations) return false;
     if (!operations->prepare || operations->prepare(owner)) return true;

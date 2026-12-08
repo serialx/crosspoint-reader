@@ -47,6 +47,7 @@ class ListBandPresentation {
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
              Release release = nullptr, bool retained = false);
 #ifndef XP_HOME_BAND_TEST
+  bool sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
   struct Popup {
     enum class Kind : uint8_t { Empty, Message, Progress, Options, ReaderDialog, SavedOptions, SavedReaderDialog };

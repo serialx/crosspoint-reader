@@ -18,12 +18,13 @@ struct Leaf {
   std::unique_ptr<char[]> strings;
 
   bool ownLabels() {
-    if (value.kind == SleepListLeaf::Kind::Bytes) {
+    if (value.kind == SleepListLeaf::Kind::Bytes || value.kind == SleepListLeaf::Kind::Qr) {
+      const size_t size = value.kind == SleepListLeaf::Kind::Qr ? value.qr.size : value.bytes.size;
       if (!value.labels[0]) return false;
-      strings = makeUniqueNoThrow<char[]>(value.bytes.size + 1);
+      strings = makeUniqueNoThrow<char[]>(size + 1);
       if (!strings) return false;
-      memcpy(strings.get(), value.labels[0], value.bytes.size);
-      strings[value.bytes.size] = 0;
+      memcpy(strings.get(), value.labels[0], size);
+      strings[size] = 0;
       value.labels[0] = strings.get();
       return true;
     }
@@ -139,6 +140,9 @@ struct SleepList {
 bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                     const SleepListLeaf& leaf) {
   switch (leaf.kind) {
+    case SleepListLeaf::Kind::Qr:
+      return frame.sleepQrModules(c.rect, reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.qr.size,
+                                  leaf.qr.modules);
     case SleepListLeaf::Kind::Bytes:
     case SleepListLeaf::Kind::Custom:
       return leaf.custom && leaf.custom(renderer, frame, c, clip, leaf);

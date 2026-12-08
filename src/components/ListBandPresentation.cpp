@@ -39,6 +39,7 @@ struct ListBandPresentation::Patch {
   Patch* next;
   uint16_t top;
   uint8_t rows, left, bytes;
+  enum class Kind : uint8_t { Pixels, QrModules } kind;
   Ink ink;
   uint8_t* data() { return reinterpret_cast<uint8_t*>(this + 1); }
 };
@@ -138,8 +139,38 @@ void ListBandPresentation::paintLeaf(const Leaf& leaf, const XpGlyphTarget* targ
   applyMask(leaf, target);
 }
 
+#ifndef XP_HOME_BAND_TEST
+namespace {
+struct PackedQr {
+  XpUiRect bounds;
+  uint16_t bytes;
+  uint8_t modules;
+};
+}  // namespace
+
+bool ListBandPresentation::sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules) {
+  if (!bits || !modules || bytes > UINT16_MAX || bytes < (size_t(modules) * modules + 7) / 8) return false;
+  auto storage = makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + sizeof(PackedQr) + bytes);
+  if (!storage) return false;
+  auto& leaf = leafAt(cursor);
+  auto* patch = new (storage.release()) Patch{leaf.first, 0, 0, 0, 0, Patch::Kind::QrModules, Ink::Black};
+  auto* qr = new (patch->data()) PackedQr{bounds, static_cast<uint16_t>(bytes), modules};
+  memcpy(qr + 1, bits, bytes);
+  leaf.first = patch;
+  return true;
+}
+#endif
+
 void ListBandPresentation::applyMask(const Mask& leaf, const XpGlyphTarget* target) {
   for (Patch* p = leaf.first; p; p = p->next) {
+#ifndef XP_HOME_BAND_TEST
+    if (p->kind == Patch::Kind::QrModules) {
+      const auto* qr = reinterpret_cast<const PackedQr*>(p->data());
+      const auto r = qr->bounds;
+      xp_assets_qr_band(target, reinterpret_cast<const uint8_t*>(qr + 1), qr->bytes, qr->modules, r.x, r.y, r.w, r.h);
+      continue;
+    }
+#endif
     const int top = std::max<int>(p->top, target->originY);
     const int end = std::min<int>(p->top + p->rows, target->originY + target->rows);
     for (int y = top; y < end; ++y) {
@@ -272,6 +303,7 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
                                                 static_cast<uint8_t>(bottom - top),
                                                 static_cast<uint8_t>(left),
                                                 static_cast<uint8_t>(bytes),
+                                                Patch::Kind::Pixels,
                                                 ink};
     leaf.first = patch;
     for (int row = top; row < bottom; ++row) {

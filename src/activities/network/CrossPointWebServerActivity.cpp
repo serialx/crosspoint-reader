@@ -371,6 +371,7 @@ struct CrossPointWebServerActivity::Labels {
   bool hotspot;
   const char* ssid;
   const char* ip;
+  std::unique_ptr<uint8_t[]>* sleepModules = nullptr;
 };
 
 namespace {
@@ -390,18 +391,21 @@ bool webSubheader(GfxRenderer& renderer, ListBandPresentation& frame, const XpUi
       &title, c, clip, true);
 }
 
+const char* joinWebLabel(const SleepListLeaf& leaf, std::unique_ptr<char[]>& joined) {
+  if (!leaf.labels[1]) return leaf.labels[0];
+  const size_t bytes = strlen(leaf.labels[0]) + strlen(leaf.labels[1]) + strlen(leaf.labels[2]) + 1;
+  joined = makeUniqueNoThrow<char[]>(bytes);
+  if (!joined) return nullptr;
+  snprintf(joined.get(), bytes, "%s%s%s", leaf.labels[0], leaf.labels[1], leaf.labels[2]);
+  return joined.get();
+}
+
 // Labels are owned before the activity exits. Joining here also supports translated URL prefixes.
 bool webLabel(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
               const SleepListLeaf& leaf) {
-  const char* text = leaf.labels[0];
   std::unique_ptr<char[]> joined;
-  if (leaf.labels[1]) {
-    const size_t bytes = strlen(text) + strlen(leaf.labels[1]) + strlen(leaf.labels[2]) + 1;
-    joined = makeUniqueNoThrow<char[]>(bytes);
-    if (!joined) return false;
-    snprintf(joined.get(), bytes, "%s%s%s", text, leaf.labels[1], leaf.labels[2]);
-    text = joined.get();
-  }
+  const char* text = joinWebLabel(leaf, joined);
+  if (!text) return false;
   if (leaf.back) {
     if (!frame.detached()) return QrUtils::freeze(frame, renderer, text);
     return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text), c, clip);
@@ -483,6 +487,17 @@ bool CrossPointWebServerActivity::describe(void* raw, const XpUiCommand& c, Slee
     default:
       return false;
   }
+  if (labels.sleepModules && (c.resource == XP_UI_WEB_WIFI_QR || c.resource == XP_UI_WEB_URL_QR)) {
+    std::unique_ptr<char[]> joined;
+    const char* text = joinWebLabel(leaf, joined);
+    leaf.kind = SleepListLeaf::Kind::Qr;
+    leaf.qr = {};
+    if (!text || !QrUtils::makeModules(reinterpret_cast<const uint8_t*>(text), strlen(text), *labels.sleepModules,
+                                       leaf.qr.size, leaf.qr.modules))
+      return false;
+    leaf.labels[0] = reinterpret_cast<const char*>(labels.sleepModules->get());
+    leaf.labels[1] = leaf.labels[2] = nullptr;
+  }
   return true;
 }
 
@@ -505,7 +520,10 @@ bool CrossPointWebServerActivity::replay(void* raw, PresentationSource::Use use,
       scene.command_count != shown.receipt.commands)
     return false;
   Labels labels{self.renderer, self.mappedInput, bool(shown.state.is_ap), shown.ssid, shown.ip};
-  if (rows && repeat) return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
+  std::unique_ptr<uint8_t[]> modules;
+  if (rows && rows->forSleep) labels.sleepModules = &modules;
+  if (rows && (repeat || rows->forSleep))
+    return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
   if (!frame || (rows && !frame->ownScene())) return false;
   frame->replay(shown.receipt);

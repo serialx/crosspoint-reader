@@ -69,10 +69,11 @@ class PopupPresentation final : public OwnedPresentation {
     }
   };
 
-  std::unique_ptr<Snapshot> capture(bool repeat, bool allowChanged, bool useWhite) {
+  std::unique_ptr<Snapshot> capture(bool repeat, bool allowChanged, bool useWhite, bool forSleep = false) {
     auto snap = makeUniqueNoThrow<Snapshot>(*this);
     if (!snap) return {};
     snap->parentRows.allowChangedSource = allowChanged;
+    snap->parentRows.forSleep = forSleep;
     if (!whiteUnderlay && root() && !root()->captureDetachedRows(snap->parentRows, repeat)) {
       if (!useWhite || OwnedPresentation::from(root())) return {};
       replaceUnderlay(nullptr);
@@ -83,7 +84,7 @@ class PopupPresentation final : public OwnedPresentation {
   }
 
   bool rows(Use use, void* context, DetachedRows* out, bool repeat) override {
-    auto snap = capture(repeat, out && out->allowChangedSource, false);
+    auto snap = capture(repeat, out && out->allowChangedSource, false, out && out->forSleep);
     if (!snap) return false;
     static constexpr DetachedRows::Operations once{Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }};
     static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare, [](void* p) {

@@ -31,6 +31,7 @@ void CalibreConnectActivity::onEnter() {
 void CalibreConnectActivity::onExit() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   forgetListPresentation();
+  extendedTransferLabels.reset();
 #endif
   Activity::onExit();
   run(XP_UI_NETWORK_EXIT);
@@ -233,11 +234,12 @@ struct CalibreConnectActivity::Labels {
   const Presented& shown;
 };
 
-bool CalibreConnectActivity::captureLabels(Presented& shown, const XpUiScene& scene) const {
+bool CalibreConnectActivity::captureLabels(Presented& shown, const XpUiScene& scene) {
   if (connectedSSID.size() >= sizeof(shown.ssid)) return false;
   memcpy(shown.ssid, connectedSSID.c_str(), connectedSSID.size() + 1);
   const int n = snprintf(shown.address, sizeof(shown.address), "%s%s", tr(STR_IP_ADDRESS_PREFIX), connectedIP.c_str());
   if (n < 0 || size_t(n) >= sizeof(shown.address)) return false;
+  size_t used = 0;
   for (unsigned i = 0; i < scene.command_count; ++i) {
     const auto& c = scene.commands[i];
     const bool receiving = c.resource == XP_UI_CALIBRE_RECEIVING_TEXT;
@@ -253,14 +255,25 @@ bool CalibreConnectActivity::captureLabels(Presented& shown, const XpUiScene& sc
     const auto width = [](void* p, const char* s) {
       return static_cast<GfxRenderer*>(p)->getTextWidth(SMALL_FONT_ID, s);
     };
-    if (receiving && name.empty())
-      return strlcpy(shown.transfer, joined.get(), sizeof(shown.transfer)) < sizeof(shown.transfer);
-    const auto bytes = PreparedTextLines::capacity(length, 1);
-    auto line = makeUniqueNoThrow<char[]>(bytes);
-    if (!line || !PreparedTextLines::emit(joined.get(), c.rect.w - c.rect.x * 2, 1, false, width, &renderer, line.get(),
-                                          bytes, count))
-      return false;
-    return strlcpy(shown.transfer, line.get(), sizeof(shown.transfer)) < sizeof(shown.transfer);
+    if (!receiving || !name.empty()) {
+      const auto bytes = PreparedTextLines::capacity(length, 1);
+      auto line = makeUniqueNoThrow<char[]>(bytes);
+      if (!line || !PreparedTextLines::emit(joined.get(), c.rect.w - c.rect.x * 2, 1, false, width, &renderer,
+                                            line.get(), bytes, count))
+        return false;
+      joined = std::move(line);
+    }
+    const auto bytes = strlen(joined.get()) + 1;
+    if (used + bytes > sizeof(shown.transfer)) {
+      auto both = makeUniqueNoThrow<char[]>(used + bytes);
+      if (!both) return false;
+      memcpy(both.get(), extendedTransferLabels ? extendedTransferLabels.get() : shown.transfer, used);
+      extendedTransferLabels = std::move(both);
+    }
+    char* labels = extendedTransferLabels ? extendedTransferLabels.get() : shown.transfer;
+    if (!receiving) shown.completedOffset = used;
+    memcpy(labels + used, joined.get(), bytes);
+    used += bytes;
   }
   return true;
 }
@@ -324,7 +337,9 @@ bool CalibreConnectActivity::describe(void* context, const XpUiCommand& c, Sleep
       break;
     case XP_UI_CALIBRE_RECEIVING_TEXT:
     case XP_UI_CALIBRE_COMPLETED_TEXT:
-      leaf.labels[0] = labels.shown.transfer;
+      leaf.labels[0] =
+          labels.activity.extendedTransferLabels ? labels.activity.extendedTransferLabels.get() : labels.shown.transfer;
+      if (c.resource == XP_UI_CALIBRE_COMPLETED_TEXT) leaf.labels[0] += labels.shown.completedOffset;
       break;
     default:
       leaf.labels[0] = text(c.resource);
@@ -371,10 +386,11 @@ void CalibreConnectActivity::render(RenderLock&&) {
 #endif
   {
     ResourceLock lock(*this);
-    paintingUploadLabel.reset();
+    std::string().swap(paintingUploadLabel);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (display.getController() == HalDisplay::Controller::UC8253) {
       forgetListPresentation();
+      extendedTransferLabels.reset();
       ::new (&commands) Commands;
       next = makeUniqueNoThrow<Presented>();
     }
@@ -412,7 +428,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
     } else {
       rejectRustScene();
     }
-    paintingUploadLabel.reset();
+    std::string().swap(paintingUploadLabel);
   }
   if (painted) renderer.displayBuffer();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -421,8 +437,12 @@ void CalibreConnectActivity::render(RenderLock&&) {
     if (renderer.presentationSource() == &next->receipt.source) {
       ::new (&presented) Presented(*next);
       renderer.publishPresentation(&presented.receipt.source);
+    } else {
+      extendedTransferLabels.reset();
     }
     LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+  } else {
+    extendedTransferLabels.reset();
   }
 #endif
 }
@@ -455,11 +475,11 @@ XpUiPaint CalibreConnectActivity::rustResources() {
           case XP_UI_CALIBRE_PROGRESS:
             networkui::paint(self.renderer, self.mappedInput, *command, clip,
                              {Kind::Progress, {}, nullptr, self.renderingState.received, self.renderingState.total});
-            self.paintingUploadLabel.reset();
+            std::string().swap(self.paintingUploadLabel);
             return;
           case XP_UI_CALIBRE_RECEIVING_TEXT: {
-            self.paintingUploadLabel.emplace(tr(STR_CALIBRE_RECEIVING));
-            auto& label = *self.paintingUploadLabel;
+            auto& label = self.paintingUploadLabel;
+            std::string(tr(STR_CALIBRE_RECEIVING)).swap(label);
             if (!self.currentUploadName.empty()) {
               label += ": " + self.currentUploadName;
               label = self.renderer.truncatedText(SMALL_FONT_ID, label.c_str(), r.w - r.x * 2, EpdFontFamily::REGULAR);

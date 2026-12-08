@@ -18,6 +18,7 @@ class CalibreConnectActivity final : public RustActivityAdapter {
     XpUiCalibreLayout layout;
     XpUiCalibreState state;
     uint32_t now;
+    size_t completedOffset;
     char ssid[33], address[64], transfer[220];
   };
   static_assert(sizeof(Presented) <= sizeof(Commands));
@@ -31,7 +32,8 @@ class CalibreConnectActivity final : public RustActivityAdapter {
   std::unique_ptr<CrossPointWebServer> webServer;
   std::string connectedIP, connectedSSID, currentUploadName, lastCompleteName;
   // Keep the original label lifetime through progress-bar painting.
-  std::optional<std::string> paintingUploadLabel;
+  std::string paintingUploadLabel;
+  std::unique_ptr<char[]> extendedTransferLabels;
   StaticSemaphore_t resourceMutexStorage{};
   SemaphoreHandle_t resourceMutex = xSemaphoreCreateMutexStatic(&resourceMutexStorage);
   class ResourceLock {
@@ -57,7 +59,7 @@ class CalibreConnectActivity final : public RustActivityAdapter {
   void onWifiSelectionComplete(bool connected);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   struct Labels;
-  bool captureLabels(Presented&, const XpUiScene&) const;
+  bool captureLabels(Presented&, const XpUiScene&);
   static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
   static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);

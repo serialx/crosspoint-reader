@@ -314,10 +314,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     drawing: &mut DefinitionDrawing<'_>,
 ) -> Option<()> {
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0
-        || leaves.query(Query::Inverted) != 0
-        || leaves.query(Query::IsBw) == 0
-    {
+    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let resources = crate::app::app()?.resources;
@@ -415,6 +412,7 @@ unsafe fn present_page(
         popup: Default::default(),
         scratch: scratch.as_ptr(),
         mirrored: 0,
+        wire_inverted: leaves.query(Query::Inverted) != 0,
         mirror,
     };
     let mut notice = &[][..];

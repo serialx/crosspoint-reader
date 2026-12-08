@@ -47,6 +47,7 @@ struct Frame<'a> {
     body_clip: Option<[usize; 4]>,
     scratch: *mut u8,
     mirrored: usize,
+    wire_inverted: bool,
     mirror: *mut u8,
 }
 
@@ -207,6 +208,11 @@ impl Frame<'_> {
             ptr::copy_nonoverlapping(buf, f.mirror.add(STRIDE * first), rows * STRIDE);
             f.mirrored += rows;
         }
+        if f.wire_inverted {
+            for byte in slice::from_raw_parts_mut(buf, rows * STRIDE) {
+                *byte = !*byte;
+            }
+        }
         0
     }
 
@@ -278,10 +284,7 @@ pub(super) unsafe fn present(
     visible: bool,
 ) -> Option<()> {
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0
-        || leaves.query(Query::Inverted) != 0
-        || leaves.query(Query::IsBw) == 0
-    {
+    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let (mirror, size) = leaves.framebuffer();
@@ -300,6 +303,7 @@ pub(super) unsafe fn present(
         popup: Default::default(),
         scratch: scratch.as_ptr(),
         mirrored: 0,
+        wire_inverted: leaves.query(Query::Inverted) != 0,
         mirror,
     };
     let [x, y] = drawing.owner.margins;
@@ -366,7 +370,7 @@ pub(super) unsafe fn footnote(
     mut highlight: impl FnMut() -> Result<xp_ui::scene::Rect, xp_ui::scene::Error>,
     hints: impl Fn(),
 ) -> Option<()> {
-    if leaves.query(Query::Inverted) != 0 || leaves.query(Query::IsBw) == 0 {
+    if leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let (mirror, length) = leaves.framebuffer();
@@ -383,6 +387,7 @@ pub(super) unsafe fn footnote(
         popup: Default::default(),
         scratch: scratch.as_ptr(),
         mirrored: 0,
+        wire_inverted: leaves.query(Query::Inverted) != 0,
         mirror,
     };
     let _scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
@@ -497,3 +502,4 @@ pub(super) mod definition_bands;
 
 #[path = "dictionary_redraw.rs"]
 mod redraw;
+pub(super) use redraw::publish_footnote;

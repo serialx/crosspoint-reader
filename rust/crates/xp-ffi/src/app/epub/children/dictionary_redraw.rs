@@ -94,6 +94,7 @@ pub(super) enum Decoration {
     Result(definition_bands::ResultPage),
     Notice(LookupNotice),
     Words(selection_redraw::Selection),
+    Footnote(super::super::footnote::Marker),
 }
 impl Decoration {
     unsafe fn paint(&mut self, resources: &abi::Resources) -> Result<(), Error> {
@@ -101,6 +102,7 @@ impl Decoration {
             Self::Result(r) => r.paint(resources),
             Self::Notice(n) => n.paint(resources),
             Self::Words(w) => w.paint(resources),
+            Self::Footnote(marker) => marker.paint(resources),
         }
     }
 }
@@ -384,6 +386,72 @@ pub(super) unsafe fn publish_lookup(drawing: &Drawing<'_>, visible: bool) {
         ptr::addr_of_mut!((*frame).commands).cast(),
         ptr::from_ref(drawing.owner).cast(),
         capture_lookup,
+        &sample,
+    );
+}
+
+use super::super::{footnote::Marker, selection_owned::Footnote};
+unsafe extern "C" fn capture_footnote(
+    raw: *const c_void,
+    _: &Sample,
+    repeat: bool,
+    first_page: &mut abi::Text,
+) -> *mut c_void {
+    let mut capture = || {
+        let owner = &*raw.cast::<Footnote>();
+        let frame = &*owner.frame.get();
+        let mut marker = Marker {
+            layout: frame.region.shown,
+            margins: owner.margins,
+            link: None,
+            digits: [0; 32],
+        };
+        if owner.count != 0 {
+            let [link_id, note_id] = *owner
+                .links
+                .get(usize::try_from(frame.rendering_selected).ok()?)?;
+            let page = owner.page.view();
+            let link = page.link(link_id).ok()?;
+            marker.link = Some(Rect {
+                x: link.x,
+                y: link.y,
+                w: link.width,
+                h: link.height,
+            });
+            marker
+                .digits
+                .copy_from_slice(page.footnote(note_id).ok()?.0);
+        }
+        let [x, y] = owner.margins;
+        let recipe = Recipe {
+            page: None,
+            font: frame.region.shown.font,
+            x,
+            y,
+            clip: None,
+            decoration: Decoration::Footnote(marker),
+        };
+        Rows::new(
+            recipe,
+            Some(owner.page.borrow().arena()),
+            repeat,
+            first_page,
+        )
+    };
+    capture().map_or(ptr::null_mut(), |rows| Box::into_raw(rows).cast())
+}
+
+pub(in super::super) unsafe fn publish_footnote(owner: &Footnote) {
+    let sample = Sample {
+        message: abi::Text::from_bytes(b""),
+        percent: 0,
+        charging: false,
+        clock: [0; 10],
+    };
+    publish(
+        ptr::addr_of_mut!((*owner.frame.get()).commands).cast(),
+        ptr::from_ref(owner).cast(),
+        capture_footnote,
         &sample,
     );
 }

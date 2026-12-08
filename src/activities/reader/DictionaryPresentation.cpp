@@ -115,7 +115,7 @@ struct Publication {
                                             remember, use, context, detached, repeat);
   }
 };
-static_assert(sizeof(Publication) <= 3 * sizeof(XpUiCommand));
+static_assert(sizeof(Publication) <= 2 * sizeof(XpUiCommand));
 static_assert(alignof(Publication) <= alignof(XpUiCommand));
 Publication* current() {
   const auto* source = renderer.presentationSource();

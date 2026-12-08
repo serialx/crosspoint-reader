@@ -93,10 +93,7 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
     ) -> Option<()> {
         let app = crate::app::app()?;
         let (resources, leaves) = (app.resources, app.epub);
-        if leaves.query(Query::IsUc8253) == 0
-            || leaves.query(Query::Inverted) != 0
-            || leaves.query(Query::IsBw) == 0
-        {
+        if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
             return None;
         }
         let (mirror, length) = leaves.framebuffer();
@@ -114,6 +111,7 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
             popup: Default::default(),
             scratch: scratch.as_ptr(),
             mirrored: 0,
+            wire_inverted: leaves.query(Query::Inverted) != 0,
             mirror,
         };
         let bytes = slice::from_raw_parts(page.bytes, page.len);

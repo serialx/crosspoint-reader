@@ -237,6 +237,34 @@ pub(crate) unsafe extern "C" fn stream(
     };
     u8::from(unsafe { items(owner(raw)).stream(href, chunk as usize, early != 0, sink, context) })
 }
+// ZIP and protected streams acquire their scratch before the first sink write.
+pub(in crate::app::epub) unsafe fn checked_image_stream(
+    raw: *mut c_void,
+    href: &[u8],
+    chunk: usize,
+    early: bool,
+    sink: book::io::Sink,
+    context: *mut c_void,
+) -> Result<bool, ()> {
+    let book = unsafe { owner(raw) };
+    let source = items(book);
+    let mut scratch = super::ChapterScratch::default();
+    let mut attempt = || {
+        scratch.memory_failure = false;
+        let ok = unsafe {
+            source.stream_reserved(href, chunk, early, sink, context, Some(&mut scratch))
+        };
+        if scratch.memory_failure {
+            Err(())
+        } else {
+            Ok(ok)
+        }
+    };
+    attempt().or_else(|()| {
+        unsafe { source.leaves.font_release(source.resources.font_owner) };
+        attempt()
+    })
+}
 #[cfg(feature = "display-uc8253")]
 pub(in crate::app::epub) unsafe fn reserve_chapter(
     raw: *mut c_void,

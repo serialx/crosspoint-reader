@@ -69,7 +69,7 @@ class ListBandPresentation {
     mutable uint32_t popupCrc = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
-  bool prepareRaster(Raster paint, void* owner, Release release);
+  bool prepareRaster(Raster paint, void* owner, Release release, bool ownScratch = true);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
@@ -82,7 +82,7 @@ class ListBandPresentation {
   void publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
-  bool prepareMessages(const Popup* messages, unsigned length);
+  bool prepareMessages(const Popup* messages, unsigned length, bool immediate = false, uint8_t* sharedStrip = nullptr);
   const uint8_t* preparedBand(int first, int rows) {
     return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
   }
@@ -164,7 +164,11 @@ class ListBandPresentation {
   bool publishPopup = true;
   std::unique_ptr<Leaf[]> popupMasks;
   unsigned popupCount = 0;
-  bool capturePopup(const Popup& popup, unsigned index);
+  const Popup* immediateMessages = nullptr;
+  void paintImmediateMessages(const XpGlyphTarget& band);
+  bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
+  bool captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip);
+  bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);

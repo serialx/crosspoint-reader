@@ -5,7 +5,9 @@
 #include <esp_memory_utils.h>
 #include <esp_rom_crc.h>
 
+#include "UITheme.h"
 #include "components/OptionPopup.h"
+#include "fontIds.h"
 #endif
 #include <Logging.h>
 #include <Memory.h>
@@ -39,7 +41,7 @@ struct ListBandPresentation::Patch {
   Patch* next;
   uint16_t top;
   uint8_t rows, left, bytes;
-  enum class Kind : uint8_t { Pixels, QrModules } kind;
+  enum class Kind : uint8_t { Pixels, QrModules, Message, FlashMessage } kind;
   Ink ink;
   uint8_t* data() { return reinterpret_cast<uint8_t*>(this + 1); }
 };
@@ -141,6 +143,120 @@ void ListBandPresentation::paintLeaf(const Leaf& leaf, const XpGlyphTarget* targ
 
 #ifndef XP_HOME_BAND_TEST
 namespace {
+const EpdFontData* plainFlashFace(const GfxRenderer& renderer, const char* message, EpdFontFamily::Style style) {
+  const auto* face = renderer.getFontMap().data(UI_12_FONT_ID, style);
+  if (!face || !esp_ptr_in_drom(face->glyph) || !esp_ptr_in_drom(face->bitmap) || face->groups ||
+      face->glyphMissHandler || face->vectorBitmapHandler)
+    return nullptr;
+  for (const char* p = message; *p; ++p)
+    if (static_cast<unsigned char>(*p) >= 128) return nullptr;
+  return face;
+}
+
+// A detached popup can outlive the renderer lock. Keep only the box and placements in the built-in face.
+struct FlashMessage {
+  struct Placement {
+    uint16_t glyph;
+    int16_t x, y;
+  };
+  const EpdGlyph* glyphs;
+  const uint8_t* bitmap;
+  XpUiCommand box[2]{};
+  uint16_t count = 0;
+  bool twoBit, ink;
+
+  Placement* placements() { return reinterpret_cast<Placement*>(this + 1); }
+
+  void paint(const XpGlyphTarget& band) {
+    const XpUiScene scene{box, nullptr, nullptr, 0, 2, 0, 0, XP_UI_NONE, 0};
+    constexpr XpUiPaint none{};
+    xp_ui_render(&scene, &band, &none, nullptr);
+    for (unsigned i = 0; i < count; ++i) {
+      const auto pos = placements()[i];
+      const auto& g = glyphs[pos.glyph];
+      const int left = pos.x + g.left;
+      const int top = pos.y - g.top;
+      if (!g.width || !g.height || !xp_glyph_intersects_strip(&band, left, top, left + g.width - 1, top + g.height - 1))
+        continue;
+      XpGlyphDraw draw{};
+      static_assert(sizeof(draw.glyph) == sizeof(g));
+      memcpy(&draw.glyph, &g, sizeof(g));
+      draw.x = pos.x;
+      draw.y = pos.y;
+      draw.kind = XP_GLYPH_NORMAL;
+      draw.twoBit = twoBit;
+      draw.state = ink;
+      draw.scaleNum = draw.scaleDen = 1;
+      draw.scale256 = 256;
+      xp_glyph_draw(&band, &draw, bitmap + g.dataOffset, g.dataLength);
+    }
+  }
+};
+// A message only changes the box and its glyphs. Pack equal byte operations together
+// so detached rows can paint them without borrowing renderer or font state.
+enum class MessageOp : uint8_t { Skip, Black, White, Mixed };
+
+MessageOp messageOp(uint8_t onWhite, uint8_t onBlack) {
+  if (onWhite == 0xff && onBlack == 0) return MessageOp::Skip;
+  if (onWhite == 0 && onBlack == 0) return MessageOp::Black;
+  if (onWhite == 0xff && onBlack == 0xff) return MessageOp::White;
+  return MessageOp::Mixed;
+}
+
+unsigned packMessageRow(const uint8_t* white, const uint8_t* black, uint8_t* output) {
+  unsigned used = 0;
+  for (int x = 0; x < stride;) {
+    const auto op = messageOp(white[x], black[x]);
+    int end = x + 1;
+    while (end < stride && end - x < 64 && messageOp(white[end], black[end]) == op) ++end;
+    if (output) output[used] = (static_cast<unsigned>(op) << 6) | (end - x - 1);
+    ++used;
+    if (op == MessageOp::Mixed) {
+      for (int i = x; i < end; ++i) {
+        if (output) {
+          output[used] = white[i];
+          output[used + 1] = black[i];
+        }
+        used += 2;
+      }
+    }
+    x = end;
+  }
+  return used;
+}
+
+void paintMessageRows(const uint8_t* data, unsigned top, unsigned count, const XpGlyphTarget& band) {
+  const unsigned first = std::max<unsigned>(top, band.originY);
+  const unsigned end = std::min<unsigned>(top + count, band.originY + band.rows);
+  if (first >= end) return;
+  for (unsigned y = top; y < end; ++y) {
+    const unsigned rowBytes = *data++;
+    const auto* next = data + rowBytes;
+    if (y >= first) {
+      auto* out = band.buffer + (y - band.originY) * band.stride;
+      while (data < next) {
+        const unsigned token = *data++;
+        const unsigned n = (token & 63) + 1;
+        switch (static_cast<MessageOp>(token >> 6)) {
+          case MessageOp::Skip:
+            break;
+          case MessageOp::Black:
+            memset(out, 0, n);
+            break;
+          case MessageOp::White:
+            memset(out, 0xff, n);
+            break;
+          case MessageOp::Mixed:
+            for (unsigned i = 0; i < n; ++i, data += 2) out[i] = (out[i] & data[0]) | data[1];
+            break;
+        }
+        out += n;
+      }
+    }
+    data = next;
+  }
+}
+
 struct PackedQr {
   XpUiRect bounds;
   uint16_t bytes;
@@ -164,6 +280,14 @@ bool ListBandPresentation::sleepQrModules(XpUiRect bounds, const uint8_t* bits, 
 void ListBandPresentation::applyMask(const Mask& leaf, const XpGlyphTarget* target) {
   for (Patch* p = leaf.first; p; p = p->next) {
 #ifndef XP_HOME_BAND_TEST
+    if (p->kind == Patch::Kind::FlashMessage) {
+      reinterpret_cast<FlashMessage*>(p->data())->paint(*target);
+      continue;
+    }
+    if (p->kind == Patch::Kind::Message) {
+      paintMessageRows(p->data(), p->top, p->rows, *target);
+      continue;
+    }
     if (p->kind == Patch::Kind::QrModules) {
       const auto* qr = reinterpret_cast<const PackedQr*>(p->data());
       const auto r = qr->bounds;
@@ -428,7 +552,12 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
   for (int y = 0; y < height; y += bandRows) {
     if (!frozen->paint(y, std::min(bandRows, height - y))) return false;
   }
-  static constexpr DetachedRows::Operations ops{Frozen::band, [](void* p) { delete static_cast<Frozen*>(p); }};
+  static constexpr DetachedRows::Operations ops{
+      Frozen::band, [](void* p) { delete static_cast<Frozen*>(p); }, nullptr, nullptr,
+      [](void* p) -> uint8_t* {
+        auto& f = *static_cast<Frozen*>(p);
+        return f.scene.command_count && f.scene.commands[0].kind == XP_UI_CLEAR ? f.scratch.get() : nullptr;
+      }};
   out.adopt(frozen.release(), ops);
   return true;
 }
@@ -597,7 +726,11 @@ bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
     renderer.endStripTarget();
   }
 #ifndef XP_HOME_BAND_TEST
-  for (unsigned i = 0; i < popupCount; ++i) applyMask(popupMasks[i], &t);
+  if (immediateMessages) {
+    paintImmediateMessages(t);
+  } else {
+    for (unsigned i = 0; i < popupCount; ++i) applyMask(popupMasks[i], &t);
+  }
 #endif
   if (invert) {
     for (int i = 0; i < stride * rows; ++i) dest[i] = ~dest[i];
@@ -642,7 +775,7 @@ bool ListBandPresentation::prepareOverlay(Raster underlay, void* page, XpUiPaint
   return freezeResources(stampResource, &bindings);
 }
 
-bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release release) {
+bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release release, bool ownScratch) {
   raster = paint;
   rasterOwner = owner;
   releaseRaster = release;
@@ -654,8 +787,8 @@ bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release rele
     return false;
   wireInverted = display.isInverted();
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
-  scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
-  return complete = scratch != nullptr;
+  if (ownScratch) scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
+  return complete = !ownScratch || scratch != nullptr;
 }
 
 bool ListBandPresentation::prepareWhite() {
@@ -675,7 +808,124 @@ bool ListBandPresentation::showWhitePopup(GfxRenderer& renderer, const PopupRequ
   return frame->submitPopup(request);
 }
 
-bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index) {
+bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, const Rect& bounds) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto style = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+  const auto* face = plainFlashFace(renderer, message, style);
+  const size_t len = strlen(message);
+  if (!face || len > UINT16_MAX) return false;
+  auto storage =
+      makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + sizeof(FlashMessage) + len * sizeof(FlashMessage::Placement));
+  if (!storage) return false;
+  auto* patch = new (storage.get()) Patch{mask.first, 0, 0, 0, 0, Patch::Kind::FlashMessage, Ink::Both};
+  auto& result = *new (patch->data()) FlashMessage{};
+  result.glyphs = face->glyph;
+  result.bitmap = face->bitmap;
+  result.twoBit = face->is2Bit;
+  result.ink = metrics.popupTextInverted;
+  const int radius = metrics.popupCornerRadius;
+  const int frame = metrics.popupFrameThickness;
+  if (bounds.x < INT16_MIN + frame || bounds.y < INT16_MIN + frame || bounds.x > INT16_MAX || bounds.y > INT16_MAX ||
+      bounds.width > INT16_MAX - 2 * frame || bounds.height > INT16_MAX - 2 * frame)
+    return false;
+  for (int i = 0; i < 2; ++i) {
+    auto& box = result.box[i];
+    const int inset = i ? 0 : frame;
+    box.rect = {static_cast<int16_t>(bounds.x - inset), static_cast<int16_t>(bounds.y - inset),
+                static_cast<int16_t>(bounds.width + 2 * inset), static_cast<int16_t>(bounds.height + 2 * inset)};
+    box.kind = XP_UI_FILL;
+    box.radius = radius ? radius + inset : 0;
+    box.paint = radius ? !i : i;
+  }
+  struct Layout {
+    const EpdFontData* face;
+    FlashMessage& result;
+    size_t capacity;
+    int x, y;
+    bool valid = true;
+  } layout{
+      face, result, len, bounds.x + metrics.popupMarginX,
+      bounds.y + metrics.popupMarginY + metrics.popupTextBaselineOffsetY + renderer.getFontAscenderSize(UI_12_FONT_ID)};
+  const auto provider = renderer.textProvider();
+  xp_native_draw(
+      &provider, UI_12_FONT_ID, reinterpret_cast<const uint8_t*>(message), len, style, 0, -1, 0, &layout,
+      [](void* ctx, const uint8_t*, size_t) {
+        return reinterpret_cast<const void* const*>(&static_cast<Layout*>(ctx)->face);
+      },
+      [](void* ctx, const XpGlyphPlacement* p) {
+        auto& l = *static_cast<Layout*>(ctx);
+        const auto address = reinterpret_cast<uintptr_t>(p->glyph);
+        const auto base = reinterpret_cast<uintptr_t>(l.face->glyph);
+        const int x = l.x + p->x, y = l.y + p->y;
+        if (!p->glyph || address < base || (address - base) % sizeof(EpdGlyph) ||
+            (address - base) / sizeof(EpdGlyph) > UINT16_MAX || p->scaleNum != p->scaleDen || x < INT16_MIN ||
+            x > INT16_MAX || y < INT16_MIN || y > INT16_MAX || l.result.count >= l.capacity) {
+          l.valid = false;
+          return;
+        }
+        l.result.placements()[l.result.count++] = {static_cast<uint16_t>((address - base) / sizeof(EpdGlyph)),
+                                                   static_cast<int16_t>(x), static_cast<int16_t>(y)};
+      });
+  if (!layout.valid) return false;
+  mask.first = patch;
+  storage.release();
+  return true;
+}
+
+bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip) {
+  if (captureFlashMessage(mask, message, bounds)) return true;
+  if (!strip) return false;
+  PreparedScreenText text(renderer);
+  text.beginPreparation();
+  renderer.beginStripTarget(strip, 0, bandRows);
+  BaseTheme::paintPopup(renderer, message, bounds);
+  renderer.endStripTarget();
+  if (!text.finishPass()) return false;
+
+  // Both probes fit in the existing strip. Each immutable block describes at most eight rows.
+  static_assert(2 * stride + (stride + 1) / 2 + 2 <= UINT8_MAX);
+  constexpr int chunk = 8;
+  auto* white = strip;
+  auto* black = white + stride * chunk;
+  for (int y = 0; y < height; y += chunk) {
+    const int rows = std::min(chunk, height - y);
+    const auto paint = [&](uint8_t* pixels, uint8_t background) {
+      if (!text.beginBand()) return false;
+      memset(pixels, background, rows * stride);
+      renderer.beginStripTarget(pixels, y, rows);
+      BaseTheme::paintPopup(renderer, message, bounds);
+      renderer.endStripTarget();
+      return text.finishPass();
+    };
+    if (!paint(white, 0xff) || !paint(black, 0)) return false;
+    unsigned sizes[chunk]{};
+    unsigned bytes = 0;
+    bool touched = false;
+    for (int row = 0; row < rows; ++row) {
+      const auto* a = white + row * stride;
+      const auto* b = black + row * stride;
+      if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
+        sizes[row] = packMessageRow(a, b, nullptr);
+        touched = true;
+      }
+      bytes += 1 + sizes[row];
+    }
+    if (!touched) continue;
+    auto block = makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + bytes);
+    if (!block) return false;
+    auto* patch = new (block.release())
+        Patch{mask.first, static_cast<uint16_t>(y), static_cast<uint8_t>(rows), 0, 0, Patch::Kind::Message, Ink::Both};
+    mask.first = patch;
+    auto* out = patch->data();
+    for (int row = 0; row < rows; ++row) {
+      *out++ = static_cast<uint8_t>(sizes[row]);
+      if (sizes[row]) out += packMessageRow(white + row * stride, black + row * stride, out);
+    }
+  }
+  return true;
+}
+
+bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip) {
   if (!popupMasks) popupMasks = makeUniqueNoThrow<Leaf[]>(2);
   if (!popupMasks) return false;
   const auto* fonts = renderer.getFontMap().raw();
@@ -690,6 +940,11 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index) {
   auto& mask = popupMasks[index];
   std::destroy_at(&mask);
   std::construct_at(&mask);
+  if (popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) {
+    const bool ready = captureMessage(mask, popup.message, capture.box, sharedStrip ? sharedStrip : scratch.get());
+    if (!ready) LOG_ERR("FBF", "Cannot freeze plain popup rows");
+    return xp_font_screen_end(fonts) && ready;
+  }
   const bool ready = stamp(
       Ink::Both,
       [](void* ctx, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
@@ -729,11 +984,35 @@ void ListBandPresentation::useDetachedUnderlay(const DetachedRows& page) {
   };
 }
 
-bool ListBandPresentation::prepareMessages(const Popup* messages, unsigned length) {
+void ListBandPresentation::paintImmediateMessages(const XpGlyphTarget& band) {
+  const auto previous = renderer.getOrientation();
+  renderer.setOrientation(static_cast<GfxRenderer::Orientation>(band.orientation));
+  renderer.beginStripTarget(band.buffer, band.originY, band.rows);
+  for (unsigned i = 0; i < popupCount; ++i) {
+    const char* label = immediateMessages[i].message;
+    BaseTheme::paintPopup(renderer, label, BaseTheme::popupBounds(renderer, label));
+  }
+  renderer.endStripTarget();
+  renderer.setOrientation(previous);
+}
+
+bool ListBandPresentation::prepareMessages(const Popup* messages, unsigned length, bool immediate,
+                                           uint8_t* sharedStrip) {
   popupMasks = makeUniqueNoThrow<Leaf[]>(length);
-  if (!popupMasks) return false;
-  for (unsigned i = 0; i < length; ++i) {
-    if (!capturePopup(messages[i], i)) return false;
+  bool ready = popupMasks != nullptr;
+  for (unsigned i = 0; ready && i < length; ++i) ready = capturePopup(messages[i], i, sharedStrip);
+  if (!ready) {
+    const auto style = UITheme::getInstance().getMetrics().popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    if (!immediate || !std::all_of(messages, messages + length, [&](const Popup& p) {
+          return p.kind == Popup::Kind::Message && p.value == INT16_MIN && plainFlashFace(renderer, p.message, style);
+        })) {
+      LOG_ERR("FBF", "Popup source unavailable before panel transfer");
+      return false;
+    }
+    // Only a synchronous panel update may read the renderer and its caller's labels again.
+    popupMasks.reset();
+    immediateMessages = messages;
+    LOG_INF("FBF", "Plain popup allocation refused, drawing directly on each band");
   }
   popupCount = length;
   return true;
@@ -782,14 +1061,16 @@ bool ListBandPresentation::presentMessage(const char* message) {
   Popup popup{};
   popup.kind = Popup::Kind::Message;
   popup.message = message;
-  if (!capturePopup(popup, 0)) return false;
-  popupCount = 1;
+  if (!prepareMessages(&popup, 1, true)) return false;
   constexpr int first = (height - 1) / bandRows * bandRows;
   // Sleep artwork replaces this popup or composites over the frame that preceded it.
-  if (!paintRows(scratch.get(), first, height - first) || !install(false)) return false;
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-  LOG_INF("FBF", "Sleep entry popup bands=%u", calls);
-  return true;
+  const bool ready = paintRows(scratch.get(), first, height - first) && install(false);
+  if (ready) {
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    LOG_INF("FBF", "Sleep entry popup bands=%u", calls);
+  }
+  immediateMessages = nullptr;
+  return ready;
 }
 
 bool ListBandPresentation::restorePopups() {

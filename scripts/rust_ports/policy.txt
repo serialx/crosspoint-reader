@@ -949,3 +949,70 @@ owned xp_native_dialog_begin xp_sd_font_prewarm font_sd # Prepare fonts for the 
 owned xp_native_dialog_begin xp_ui_render ui # Validate the reconstructed dialog scene.
 owned xp_native_dialog_begin xp_ui_replay_band ui # Repaint the dialog into a private band.
 owned xp_native_dialog_begin xp_ui_utility_view ui # Rebuild the completed confirmation from its text and selected button.
+
+# Operation-scoped plain popup layout and band painting on UC8253.
+owned EPUB.child_definition_selection_child xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_definition_selection_child xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_definition_selection_child xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_selection xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_selection xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_selection xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_sync xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_sync xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_sync xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_text_settings xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_text_settings xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_text_settings xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.end_close xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.end_close xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.end_close xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.end_paint xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.end_paint xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.end_paint xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned Legacy.create xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned Legacy.create xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned Legacy.create xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned Runtime.console_service xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned Runtime.console_service xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned Runtime.console_service xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_dialog_begin xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_dialog_begin xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_dialog_begin xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_dictionary_publish xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_dictionary_publish xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_dictionary_publish xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_dictionary_publish xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_home_band_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_home_band_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_home_band_replay xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_home_band_replay xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_home_band_replay xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_join_network_handoff xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_join_network_handoff xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_join_network_handoff xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_keyboard_rows xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_keyboard_rows xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_popup_band xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_popup_band xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_popup_band xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_popup_band xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_reader_source xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_reader_source xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_reader_source xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_reader_source xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_restore_navigation xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_restore_navigation xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_restore_navigation xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_simple_band_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_simple_band_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_simple_band_prepare xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_toolbar_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_toolbar_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_toolbar_prepare xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_wifi_handoff xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_wifi_handoff xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_wifi_handoff xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_settings_shell_theme_reload xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_settings_shell_theme_reload xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_settings_shell_theme_reload xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_settings_shell_theme_reload xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.

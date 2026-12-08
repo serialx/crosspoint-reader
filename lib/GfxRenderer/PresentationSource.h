@@ -31,6 +31,8 @@ struct DetachedRows {
     void (*release)(void*);
     bool (*prepare)(void*) = nullptr;
     void (*releasePixels)(void*) = nullptr;
+    // Exclusive writable strip. The next band() call must rebuild every byte.
+    uint8_t* (*redrawScratch)(void*) = nullptr;
   };
   static constexpr int stride = 99, height = 528, bandHeight = 80;
   DetachedRows() = default;
@@ -60,6 +62,9 @@ struct DetachedRows {
     if (!operations->prepare || operations->prepare(owner)) return true;
     reset();
     return false;
+  }
+  uint8_t* redrawScratch() const {
+    return operations && operations->redrawScratch ? operations->redrawScratch(owner) : nullptr;
   }
   bool canReleasePixels() const { return operations && operations->releasePixels; }
   bool releasePixels() {

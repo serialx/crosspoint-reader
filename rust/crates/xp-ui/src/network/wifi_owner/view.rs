@@ -99,13 +99,18 @@ impl<H: Host> Wifi<H> {
     pub fn snapshot_text(&self) -> Option<PresentedText> {
         let f = unsafe { &*self.frame() };
         let mut result = PresentedText {
-            error: c"".as_ptr(), real_count: f.state.real_count, selected: [0; 33], ip: [0; 16],
+            error: c"".as_ptr(),
+            real_count: f.state.real_count,
+            selected: [0; 33],
+            ip: [0; 16],
         };
         // List painting loans the visible rows and releases the radio resource lock.
         if f.state.phase != Phase::List as u8 {
             let owned = unsafe { &*self.owned() };
             let name = owned.selected.as_bytes();
-            if name.len() > 32 { return None; }
+            if name.len() > 32 {
+                return None;
+            }
             result.selected[..name.len()].copy_from_slice(name);
             result.ip = owned.ip;
             result.error = owned.error;

@@ -164,23 +164,45 @@ unsafe impl Host for NativeHost {
         (unsafe { super::scene::paint(self.app.resources, &view, resources) } != 0)
             .then(super::scene::Painted::buffered)
     }
-    #[cfg(all(feature = "display-uc8253", target_os = "none", not(feature = "simple-band-compare")))]
-    fn keeps_visible_rows(p: &Self::Painted<'_>) -> bool { p.uses_bands() }
-    #[cfg(all(feature = "display-uc8253", target_os = "none", not(feature = "simple-band-compare")))]
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn keeps_visible_rows(p: &Self::Painted<'_>) -> bool {
+        p.uses_bands()
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
     fn forget_presented(&self, slot: *mut c_void) {
-        extern "C" { fn xp_native_wifi_forget(slot: *const c_void); }
+        extern "C" {
+            fn xp_native_wifi_forget(slot: *const c_void);
+        }
         unsafe { xp_native_wifi_forget(slot) };
     }
     fn refresh(&self, refresh: Refresh) {
         unsafe { (self.app.resources.refresh)(refresh as u8) };
     }
 }
-#[cfg(all(feature = "display-uc8253", target_os = "none", not(feature = "simple-band-compare")))]
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
 mod present {
     use super::*;
-    use xp_ui::{network::{wifi_owner::PresentedText, wifi_physical::PaintData}, scene::Command};
+    use xp_ui::{
+        network::{wifi_owner::PresentedText, wifi_physical::PaintData},
+        scene::Command,
+    };
     #[no_mangle]
-    unsafe extern "C" fn xp_wifi_capture_text(owner: &Wifi, out: *mut PresentedText) -> *mut c_void {
+    unsafe extern "C" fn xp_wifi_capture_text(
+        owner: &Wifi,
+        out: *mut PresentedText,
+    ) -> *mut c_void {
         if let Some(text) = owner.snapshot_text() {
             unsafe { out.write(text) };
             return owner.presentation_storage();
@@ -192,7 +214,12 @@ mod present {
         owner.presented_commands()
     }
     #[no_mangle]
-    unsafe extern "C" fn xp_wifi_presented_labels(owner: &Wifi, c: &Command, text: &PresentedText, out: *mut PaintData) -> bool {
+    unsafe extern "C" fn xp_wifi_presented_labels(
+        owner: &Wifi,
+        c: &Command,
+        text: &PresentedText,
+        out: *mut PaintData,
+    ) -> bool {
         if let Some(data) = owner.labels(c, Some(text)) {
             unsafe { out.write(data) };
             return true;

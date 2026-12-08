@@ -579,7 +579,8 @@ uint8_t serviceConsole(uint8_t pending) {
           auto* source = renderer.displayedSource();
           return source && source->captureDetachedRows(rows);
         },
-        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
+        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending),
+        [] { return renderer.bufferedPresentation(); }));
 #endif
   const uint32_t size = display.getBufferSize();
   logSerial.printf("SCREENSHOT_START:%d\n", size);

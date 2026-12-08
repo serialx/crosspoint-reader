@@ -156,6 +156,10 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
                   renderer, input, owned(launch->value.message.text),
                   static_cast<EpdFontFamily::Style>(launch->value.message.style));
             case XP_APP_CRASH:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+              if (display.getController() == HalDisplay::Controller::UC8253)
+                return makeUniqueNoThrow<BandedCrashActivity>(renderer, input);
+#endif
               return makeUniqueNoThrow<CrashActivity>(renderer, input);
             case XP_APP_FRONTLIGHT_PANEL:
               return makeUniqueNoThrow<FrontlightPanelActivity>(renderer, input);

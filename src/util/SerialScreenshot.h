@@ -11,9 +11,10 @@ enum class SerialScreenshotState : uint8_t { Idle, WaitForDraw, RetrySource };
 
 // Only freeze the source under the render lock. Painting and USB can block.
 template <class Lock, class Display, class Port, class Freeze, class Ready>
-[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(
-    Display& display, Port& serial, Freeze freeze, Ready ready,
-    SerialScreenshotState state = SerialScreenshotState::Idle) {
+[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(Display& display, Port& serial, Freeze freeze,
+                                                              Ready ready,
+                                                              SerialScreenshotState state = SerialScreenshotState::Idle,
+                                                              const uint8_t* (*unpublished)() = nullptr) {
   const auto size = display.getBufferSize();
   std::unique_ptr<uint8_t[]> snapshot;
   DetachedRows rows;
@@ -22,20 +23,26 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
     Lock lock(Lock::Mode::Try);
     if (!lock.ownsLock())
       return state == SerialScreenshotState::RetrySource ? state : SerialScreenshotState::WaitForDraw;
-    captured = freeze(rows);
+    if (const auto* pixels = unpublished ? unpublished() : nullptr) {
+      snapshot.reset(new (std::nothrow) uint8_t[size]);
+      if (snapshot) memcpy(snapshot.get(), pixels, size);
+      captured = true;
+    } else {
+      captured = freeze(rows);
+    }
   }
   if (!captured) {
     serial.printf("SCREENSHOT_ERROR:source unavailable\n");
     return SerialScreenshotState::Idle;
   }
-  snapshot.reset(new (std::nothrow) uint8_t[size]);
+  if (rows) snapshot.reset(new (std::nothrow) uint8_t[size]);
   if (!snapshot) {
     serial.printf("SCREENSHOT_ERROR:out of memory\n");
     return SerialScreenshotState::Idle;
   }
-  bool complete = rows.prepare();
-  if (complete) ready();
-  for (int first = 0; complete && first < rows.height; first += rows.bandHeight) {
+  bool complete = !rows || rows.prepare();
+  if (complete && rows) ready();
+  for (int first = 0; rows && complete && first < rows.height; first += rows.bandHeight) {
     const int count = std::min(rows.bandHeight, rows.height - first);
     const auto* band = rows.band(first, count);
     complete = band != nullptr;

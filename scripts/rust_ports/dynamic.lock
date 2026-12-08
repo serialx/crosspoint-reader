@@ -361,6 +361,14 @@ _ZTV18SettingsUiActivity 45
 _ZTV18SettingsUiActivity 5
 _ZTV18SettingsUiActivity 8
 _ZTV18SettingsUiActivity 9
+_ZTV19BandedCrashActivity 10
+_ZTV19BandedCrashActivity 2
+_ZTV19BandedCrashActivity 26
+_ZTV19BandedCrashActivity 3
+_ZTV19BandedCrashActivity 31
+_ZTV19BandedCrashActivity 5
+_ZTV19BandedCrashActivity 8
+_ZTV19BandedCrashActivity 9
 _ZTV19BleSettingsActivity 10
 _ZTV19BleSettingsActivity 2
 _ZTV19BleSettingsActivity 22
@@ -901,6 +909,9 @@ _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 4
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 5
+_ZTVN12_GLOBAL__N_120ReaderMenuNavigationE@src/components/ReaderListPresentation.cpp.o 2
+_ZTVN12_GLOBAL__N_120ReaderMenuNavigationE@src/components/ReaderListPresentation.cpp.o 3
+_ZTVN12_GLOBAL__N_120ReaderMenuNavigationE@src/components/ReaderListPresentation.cpp.o 5
 _ZTVN12_GLOBAL__N_121XPathProgressResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 2
 _ZTVN12_GLOBAL__N_121XPathProgressResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_121XPathProgressResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 4

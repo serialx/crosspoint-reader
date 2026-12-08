@@ -7,7 +7,7 @@ use super::{
     percent::Labels,
     physical::Physical,
 };
-use crate::app::{epub::EpubSession, resources::Text, scene};
+use crate::app::{abi, epub::EpubSession, resources::Text, scene};
 use core::{ffi::c_void, ptr};
 use xp_core::glyph::GlyphTarget;
 use xp_ui::{
@@ -90,6 +90,180 @@ pub(super) fn obscured(parent: &EpubSession) {
             visit.completed = None
         }
     });
+}
+
+impl Completed {
+    fn rows<'a>(
+        &'a self,
+        services: &'static abi::Resources,
+        title: &'a Text,
+        progress: &'a Text,
+    ) -> MenuRows<'a> {
+        MenuRows {
+            owner: None,
+            services,
+            items: &self.items,
+            title,
+            progress,
+            state: self.menu,
+            toggles: self.toggles,
+        }
+    }
+
+    #[inline(never)]
+    fn build(
+        &self,
+        services: &'static abi::Resources,
+        rows: &mut MenuRows<'_>,
+        physical: &Physical,
+        extra: u16,
+    ) -> Option<(alloc::boxed::Box<ListFrame>, u16)> {
+        let mut frame = unsafe { allocate(|out| ListFrame::initialize(out, 0)) }?;
+        frame.commands = super::commands::Commands::fixed(self.command_count.checked_add(extra)?);
+        unsafe { physical.sample_theme(services, &mut frame.theme, ThemeMode::List) }.ok()?;
+        let mut snapshot = ListModel::new(self.selected);
+        snapshot.list.top = self.top;
+        snapshot.list.active = self.active;
+        snapshot.list.follow = 0;
+        let base = unsafe {
+            frame.build_scene(
+                snapshot,
+                list::Screen::Menu,
+                services,
+                rows,
+                self.items.actions().len() as u16,
+                19,
+            )
+        }
+        .ok()?;
+        Some((frame, base.command_count))
+    }
+}
+
+struct Navigation {
+    completed: Completed,
+    title: Text,
+    progress: Text,
+    services: &'static abi::Resources,
+    physical: &'static Physical,
+}
+
+extern "C" {
+    fn xp_native_reader_menu_handoff(slot: *const c_void, navigation: *mut c_void) -> bool;
+}
+
+pub(super) fn handoff(parent: &EpubSession, owner: &Menu) {
+    let Some(completed) = parent.model(|state| match &state.child {
+        ChildIntent::Menu(Some(visit)) => visit.completed,
+        _ => None,
+    }) else {
+        return;
+    };
+    let (Ok(title), Ok(progress)) = (
+        Text::copy(owner.title.bytes()),
+        Text::copy(owner.progress.bytes()),
+    ) else {
+        return;
+    };
+    let Some(nav) = (unsafe {
+        allocate(|out: *mut Navigation| {
+            out.write(Navigation {
+                completed,
+                title,
+                progress,
+                services: parent.resources,
+                physical: &parent.leaves.child_drawing,
+            })
+        })
+    }) else {
+        return;
+    };
+    let slot = unsafe { &raw const (*owner.frame.get()).list.theme };
+    let raw = alloc::boxed::Box::into_raw(nav);
+    if !unsafe { xp_native_reader_menu_handoff(slot.cast(), raw.cast()) } {
+        unsafe { drop(alloc::boxed::Box::from_raw(raw)) };
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn xp_app_reader_menu_navigation_drop(raw: *mut Navigation) {
+    unsafe { drop(alloc::boxed::Box::from_raw(raw)) };
+}
+
+#[no_mangle]
+unsafe extern "C" fn xp_app_reader_menu_navigation_rows(
+    nav: *const Navigation,
+    delivery: *mut c_void,
+) -> bool {
+    let nav = unsafe { &*nav };
+    let mut rows = nav.completed.rows(nav.services, &nav.title, &nav.progress);
+    let Some((frame, count)) = nav
+        .completed
+        .build(nav.services, &mut rows, nav.physical, 0)
+    else {
+        return false;
+    };
+    if count != nav.completed.command_count {
+        return false;
+    }
+    let scene = Scene {
+        commands: &frame.commands.as_slice()[..usize::from(count)],
+        text: &[],
+        interactions: &[],
+        generation: 1,
+        refresh: Refresh::None,
+    };
+    let view = SceneView {
+        commands: scene.commands.as_ptr(),
+        text: ptr::null(),
+        interactions: ptr::null(),
+        generation: 1,
+        command_count: count,
+        text_len: 0,
+        interaction_count: 0,
+        refresh: Refresh::None as u8,
+        reserved: 0,
+    };
+    let mut drawing = Drawing {
+        rows: &mut rows,
+        services: nav.services,
+        physical: nav.physical,
+    };
+    let paint = Paint {
+        context: ptr::from_mut(&mut drawing).cast(),
+        clear: None,
+        text: None,
+        resource_valid: Some(Drawing::valid),
+        resource: Some(Drawing::paint),
+    };
+    let args = BandResources {
+        text: Drawing::label,
+        frozen: &nav.completed.header,
+        observed: ptr::null_mut(),
+        kind: list::Screen::Menu,
+        flags: 0,
+        storage: ptr::null_mut(),
+        labels: super::list::ReplayLabels {
+            owner: ptr::null(),
+            context: ptr::null(),
+            text: None,
+        },
+        rebuild: None,
+        delivery,
+        overlay_count: 0,
+    };
+    let delivered = unsafe {
+        scene::try_bands(
+            &scene,
+            scene::SimpleScreen::ReaderList,
+            ptr::from_ref(&args).cast(),
+            core::mem::size_of_val(&args),
+            &view,
+            &paint,
+        )
+    }
+    .is_some();
+    delivered
 }
 
 const INTERVAL: u32 = 0x4000_0000;
@@ -200,48 +374,20 @@ pub(super) unsafe fn present(
     ) else {
         return false;
     };
-    let Some(mut frame) = (unsafe { allocate(|out| ListFrame::initialize(out, 0)) }) else {
+    let mut rows = saved.rows(parent.resources, &title, &progress);
+    let Some((mut frame, base_count)) =
+        saved.build(parent.resources, &mut rows, physical, overlay.command_count)
+    else {
         return false;
     };
-    frame.commands = super::commands::Commands::fixed(saved.command_count + overlay.command_count);
-    if unsafe { physical.sample_theme(parent.resources, &mut frame.theme, ThemeMode::List) }
-        .is_err()
-    {
-        return false;
-    }
-    let mut rows = MenuRows {
-        owner: None,
-        services: parent.resources,
-        items: &saved.items,
-        title: &title,
-        progress: &progress,
-        state: saved.menu,
-        toggles: saved.toggles,
-    };
-    let mut snapshot = ListModel::new(saved.selected);
-    snapshot.list.top = saved.top;
-    snapshot.list.active = saved.active;
-    snapshot.list.follow = 0;
-    let Ok(base) = (unsafe {
-        frame.build_scene(
-            snapshot,
-            list::Screen::Menu,
-            parent.resources,
-            &mut rows,
-            saved.items.actions().len() as u16,
-            19,
-        )
-    }) else {
-        return false;
-    };
-    let count = usize::from(base.command_count) + usize::from(overlay.command_count);
+    let count = usize::from(base_count) + usize::from(overlay.command_count);
     let Some(commands) = frame.commands.as_mut_slice().get_mut(..count) else {
         return false;
     };
     let overlay_commands = unsafe {
         core::slice::from_raw_parts(overlay.commands, usize::from(overlay.command_count))
     };
-    for (dest, source) in commands[usize::from(base.command_count)..]
+    for (dest, source) in commands[usize::from(base_count)..]
         .iter_mut()
         .zip(overlay_commands)
     {

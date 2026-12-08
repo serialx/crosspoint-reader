@@ -75,7 +75,7 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
   buildFilename(info, filename, sizeof(filename));
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.getController() == HalDisplay::Controller::UC8253 && !renderer.bufferedPresentation()) {
     const auto* source = renderer.displayedSource();
     if (!source || takeBandScreenshot(renderer, *source, filename) != BandScreenshot::Complete)
       LOG_ERR("SCR", "Failed to save screenshot");

@@ -33,6 +33,13 @@ class BootUiActivity : public RustActivityAdapter {
       if (parked) display.swapIdleResidentSource(parked);
     }
   };
+  struct CrashPaint {
+    ListBandPresentation::Receipt& receipt;
+    PresentationSource::Replay replay;
+    PresentationSource::Use use = nullptr;
+    void* context = nullptr;
+    DetachedRows* detached = nullptr;
+  };
   bool reserveSleepScreen(SleepStandby& standby, bool dark);
 #endif
   struct ViewData {
@@ -44,6 +51,7 @@ class BootUiActivity : public RustActivityAdapter {
     union {
       DetachedRows* underlay = nullptr;
       SleepStandby* standby;
+      CrashPaint* crash;
     };
 #endif
   };

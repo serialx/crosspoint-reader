@@ -75,7 +75,12 @@ class GfxRenderer {
   bool fadingFix = false;
   mutable bool promotedRefreshPending_ = false;
   mutable bool _stripActive = false;
+  // A completed upload with no producer may still serve its stock mirror until FBF-20.
+  static constexpr PresentationSource bufferedOnly{nullptr, nullptr};
   mutable const PresentationSource* lastSource = nullptr;
+  void markBufferedPresentation() const {
+    if (!lastSource && display.getController() == HalDisplay::Controller::UC8253) lastSource = &bufferedOnly;
+  }
   mutable OwnedPresentation* navigationOrigin_ = nullptr;
 #else
   RenderMode renderMode;
@@ -228,9 +233,13 @@ class GfxRenderer {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   const PresentationSource* presentationSource() const {
     if (auto* overlay = OwnedPresentation::from(lastSource)) return overlay->root();
-    return lastSource;
+    return displayedSource();
   }
-  const PresentationSource* displayedSource() const { return lastSource; }
+  const PresentationSource* displayedSource() const { return lastSource == &bufferedOnly ? nullptr : lastSource; }
+  const uint8_t* bufferedPresentation() const { return lastSource == &bufferedOnly ? frameBuffer : nullptr; }
+  void finishBufferedVisit() const {
+    if (lastSource == &bufferedOnly) lastSource = nullptr;
+  }
   // A working-canvas clear can precede a failed first reader page.
   const PresentationSource* navigationOrigin() const { return navigationOrigin_; }
   void publishPresentation(const PresentationSource* source) const {

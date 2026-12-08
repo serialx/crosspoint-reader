@@ -136,6 +136,8 @@ class ListBandPresentation {
   unsigned mirrored = 0;
   std::unique_ptr<StatusLayer> statusLayers;
   Leaf* variant = nullptr;
+  bool captureLiveHeader(freeink::ui::HeaderProps&, freeink::ui::Rect, Paint, void*, const XpUiCommand&, XpUiRect,
+                         bool retained);
   bool headerVariant(int left, int right);
   Leaf& leafAt(unsigned index);
   static void applyMask(const Mask& leaf, const XpGlyphTarget* target);

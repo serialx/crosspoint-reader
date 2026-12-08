@@ -141,7 +141,10 @@ namespace {
   // The panel calls the painter synchronously. Keep the 19 commands off its render-task stack.
   constexpr uint16_t capacity = 19;
   auto commands = makeUniqueNoThrow<XpUiCommand[]>(capacity);
-  if (!commands) bootAllocationFailed();
+  if (!commands) {
+    if (refresh == XP_UI_NONE) return false;
+    bootAllocationFailed();
+  }
   const XpUiBuffer buffer{commands.get(), nullptr, capacity, 0};
   return paintBootViewInto(XP_UI_BOOT_CRASH, refresh, data, flags, buffer, true);
 }
@@ -288,17 +291,22 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
       return true;
     }
     if (crashBands) {
-      if (!tryBandList(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-            auto& self = *static_cast<BootUiActivity*>(p);
-            if (c.resource == XP_UI_BOOT_HEADER)
-              return frame.screenHeader(c, clip, tr(STR_CRASH_TITLE), nullptr, false);
-            if (c.resource == XP_UI_BOOT_HINTS)
-              return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
-            return frame.text(c, clip, self.resourceText(c.resource));
-          }))
+      const auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+        auto& self = *static_cast<BootUiActivity*>(p);
+        if (c.resource == XP_UI_BOOT_HEADER) return frame.screenHeader(c, clip, tr(STR_CRASH_TITLE), nullptr, false);
+        if (c.resource == XP_UI_BOOT_HINTS)
+          return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+        return frame.text(c, clip, self.resourceText(c.resource));
+      };
+      auto& request = *data.crash;
+      if (refresh == XP_UI_NONE) {
+        result = scene.command_count == request.receipt.commands &&
+                 replayList(buffer, request.receipt, freeze, request.use, request.context, request.detached);
+      } else if (!tryBandList(scene, freeze, &request.receipt, request.replay)) {
         bootAllocationFailed();
+      }
       activeView = nullptr;
-      return true;
+      return result;
     }
 #endif
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3

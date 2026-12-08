@@ -123,6 +123,12 @@ impl ChildTarget {
         match self {
             Self::Menu(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                super::menu_underlay::handoff(parent, owner);
                 owner.model.with(|model| model.list.ready = false);
                 unsafe { &mut *owner.frame.get() }.list.commands.clear();
                 if let Some(popup) = unsafe { &mut *owner.popup.get() }.handle.take() {

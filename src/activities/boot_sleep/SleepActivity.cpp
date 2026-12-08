@@ -697,16 +697,28 @@ namespace {
 // Activity teardown can submit a replacement after the old model has been frozen.
 constexpr PresentationSource frozenBeforeExit{
     nullptr, [](void*, PresentationSource::Use, void*, DetachedRows*, bool) { return false; }};
+
+bool captureSleepUnderlay(GfxRenderer& renderer, DetachedRows& rows, bool repeat) {
+  if (const auto* source = renderer.displayedSource()) return source->captureDetachedRows(rows, repeat);
+  if (!renderer.bufferedPresentation()) return false;
+  // Sleep owns the display until reset. Its popup and moon do not overwrite the mirror.
+  static constexpr DetachedRows::Operations mirror{[](void* raw, int y, int) -> const uint8_t* {
+                                                     return static_cast<GfxRenderer*>(raw)->getFrameBuffer() +
+                                                            y * DetachedRows::stride;
+                                                   },
+                                                   [](void*) {}, nullptr, [](void*) {}};
+  rows.adopt(&renderer, mirror);
+  return true;
+}
 }  // namespace
 
 void SleepActivity::prepareForSleep() {
   if (display.getController() != HalDisplay::Controller::UC8253) return;
   auto* entry = std::get_if<Entering>(&state);
-  auto* source = renderer.displayedSource();
   if (!entry) return;
   const auto plan = planForEntry();
   entry->previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
-  if (source && source->captureDetachedRows(entry->previous, plan.preserve_frame))
+  if (captureSleepUnderlay(renderer, entry->previous, plan.preserve_frame))
     renderer.publishPresentation(&frozenBeforeExit);
 }
 #endif
@@ -719,7 +731,7 @@ void SleepActivity::prepareForSleep() {
   // An activity exit can replace the captured page, for example with the viewer's white screen.
   previous.reset();
   previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
-  if (latest) latest->captureDetachedRows(previous, plan.preserve_frame);
+  if (lock.ownsLock()) captureSleepUnderlay(renderer, previous, plan.preserve_frame);
 }
 
 [[gnu::noinline]] void SleepActivity::showQuickSleep(DetachedRows& previous) {

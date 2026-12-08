@@ -6,6 +6,7 @@
 #include <xp_ui_reader_chrome.h>
 #include <xp_ui_utility.h>
 
+#include "NavigationList.h"
 #include "SleepListSource.h"
 #include "UITheme.h"
 #include "UiAppHelpers.h"
@@ -135,7 +136,34 @@ bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* d
   Bindings bindings{record};
   return deliver(request, scene, bindings);
 }
+extern "C" void xp_app_reader_menu_navigation_drop(void*);
+extern "C" bool xp_app_reader_menu_navigation_rows(const void*, void*);
+
+class ReaderMenuNavigation final : public NavigationList {
+ public:
+  ReaderMenuNavigation(const Receipt& receipt, void* menu) : NavigationList(::renderer, receipt), menu(menu) {}
+  ~ReaderMenuNavigation() override { xp_app_reader_menu_navigation_drop(menu); }
+
+ private:
+  void* menu;
+  bool rebuild(DetachedRows& rows) override {
+    ReaderRecord record{};
+    record.receipt = receipt;
+    record.kind = XP_UI_READER_MENU;
+    Delivery request{record, nullptr, nullptr, &rows, false};
+    return xp_app_reader_menu_navigation_rows(menu, &request);
+  }
+};
 }  // namespace
+
+extern "C" bool xp_native_reader_menu_handoff(const void* slot, void* navigation) {
+  const auto* source = renderer.presentationSource();
+  if (!source || source != slot || source->owner != slot) return false;
+  auto* menu = new (std::nothrow) ReaderMenuNavigation(static_cast<const ReaderRecord*>(slot)->receipt, navigation);
+  if (!menu) return false;
+  NavigationList::handoff(renderer, menu);
+  return true;
+}
 
 bool deliverReaderList(const XpUiScene& scene, const XpUiPaint& paint, const XpReaderListResources& args) {
   const auto& request = *static_cast<const Delivery*>(args.delivery);

@@ -199,6 +199,8 @@ bool presentTransientPopup(GfxRenderer& renderer, const PopupRequest& request) {
 
 extern GfxRenderer renderer;
 
+extern "C" void xp_native_end_buffered_visit() { renderer.finishBufferedVisit(); }
+
 extern "C" void xp_native_book_index_complete() {
   if (display.getController() != HalDisplay::Controller::UC8253) return;
   const auto clear = [] {

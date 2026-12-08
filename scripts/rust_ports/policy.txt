@@ -824,3 +824,7 @@ import xp_native_home_restore_cover_underlay # Repaint the committed Home select
 owned xp_native_home_restore_cover_underlay xp_app_home_band_replay home # Rebuild the Home scene without its thumbnail progress message.
 owned xp_native_home_restore_cover_underlay xp_font_scanning font_runtime # Check the physical row target before sending recovery bands.
 physical xp_native_home_restore_cover_underlay xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Send the restored selection using the stock synchronous Home update.
+import xp_native_reader_menu_handoff # Adopt the departing reader menu operands only while their completed source is current.
+owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_drop RUNTIME-READER # Release the title, progress and menu selection when the replacement completes.
+owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_rows RUNTIME-READER # Rebuild the menu with its recorded header for the next Indexing popup.
+import xp_native_end_buffered_visit # Clear eligibility for the departing activity's unowned framebuffer before its model is destroyed.

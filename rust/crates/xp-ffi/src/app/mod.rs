@@ -811,6 +811,17 @@ impl Services<Owner> for App {
         }
     }
     fn exit(&self, target: Target) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        unsafe {
+            extern "C" {
+                fn xp_native_end_buffered_visit();
+            }
+            xp_native_end_buffered_visit();
+        }
         match target {
             Target::Home(home) => unsafe { home.as_ref().exit(&*self.widths.get()) },
             Target::Dialog(dialog) => dialog.exit(),

@@ -639,7 +639,9 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       return nullptr;
   }
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  if (!owner->frame.prepare(bindings, SimpleBands::freeze) || !owner->frame.install()) return nullptr;
+  if (!owner->frame.prepare(bindings, SimpleBands::freeze, screen == XP_SIMPLE_SETTINGS_ROOT) ||
+      !owner->frame.install())
+    return nullptr;
   return owner.release();
 }
 

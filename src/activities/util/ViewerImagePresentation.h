@@ -13,7 +13,7 @@ struct PlacedSleepBitmap {
   using Pixel = void (*)(void*, int x, int y, uint8_t level);
 
   PlacedSleepBitmap(const Bitmap&, const GfxRenderer&, int left, int top, float cropX, float cropY);
-  bool read(Bitmap&, bool includeWhite, void*, Pixel) const;
+  bool read(Bitmap&, bool includeWhite, void*, Pixel, bool* shortage = nullptr) const;
   bool readOverlay(const char* path, const Bitmap& original, void*, Pixel) const;
   const int x, y, width, height;
 
@@ -24,12 +24,14 @@ struct PlacedSleepBitmap {
   const bool cropped;
 };
 
-// Packed source pixels and the two masks for each visible button-hint plane.
+// Packed source pixels and the composited button-hint edge of each visible plane.
 class ViewerImagePresentation {
  public:
-  ViewerImagePresentation(GfxRenderer& renderer, int x, int y, int width, int height, bool gray);
-  bool allocate();
-  bool allocateRows(int first, int end);
+  enum class Packing : uint8_t { TwoBit, Monochrome, ScaledGray };
+  ViewerImagePresentation(GfxRenderer& renderer, int x, int y, int width, int height, bool gray,
+                          Packing packing = Packing::TwoBit);
+  bool allocate(bool allowOutputInversion = false);
+  bool allocateRows(int first, int end, bool allowOutputInversion = false);
   bool readCoverRows(Bitmap& bitmap, int first, int end);
   bool readBitmap(Bitmap& bitmap);
   bool readPlacedBitmap(Bitmap&, const PlacedSleepBitmap&);
@@ -45,17 +47,19 @@ class ViewerImagePresentation {
   bool complete = false;
 
  private:
-  static constexpr int CHUNK = 8192, CHUNKS = 14, EDGE = 8;
+  static constexpr int CHUNK = 8192, CHUNKS = 16, EDGE = 8;
   GfxRenderer& renderer;
   int x, y, width, height, stride, rowsPerChunk;
   bool gray;
+  Packing packing;
   bool invertPixels = false;
   int written = 0, headerBytes = 0;
   std::unique_ptr<uint8_t[]> pixels[CHUNKS];
-  std::unique_ptr<uint8_t[]> hints[3][2];
+  std::unique_ptr<uint8_t[]> hints[3];
   bool rasterHints(BmpViewerActivity& activity, uint8_t flags, bool monoOnly);
   uint8_t* row(int y) const;
   static bool writeStream(void*, uint32_t, const uint8_t*, size_t);
+  void paintImage(const XpGlyphTarget&, uint8_t pass) const;
   static bool paint(void*, const XpGlyphTarget&, uint8_t);
 };
 #endif

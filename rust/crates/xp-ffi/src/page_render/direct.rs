@@ -1,4 +1,6 @@
 //! Direct composition for Rust Page owners and the native-origin Page adapter.
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+extern crate alloc;
 use super::*;
 use crate::font_registry::{self as fonts, Owner};
 use core::cell::Cell;
@@ -49,6 +51,8 @@ struct Direct<'a> {
     style: Cell<u8>,
     dither_images: bool,
     write_cache: bool,
+    image_shortage: Cell<bool>,
+    retry_shortage: bool,
 }
 extern "C" {
     pub(crate) fn xp_native_render_target(
@@ -119,7 +123,7 @@ pub(crate) unsafe fn paint_request_current(
     if !target.fonts.is_null() {
         target.glyphs.scanning = crate::font_runtime::scanning(target.fonts);
     }
-    paint(arena, target, request, write_cache)
+    paint(arena, target, request, write_cache, false)
 }
 impl Resources for Direct<'_> {
     fn context(&self) -> *mut c_void {
@@ -177,7 +181,7 @@ impl Resources for Direct<'_> {
         let Ok((path, source, width, height)) = element.image() else {
             return;
         };
-        super::images::paint(
+        let drawn = super::images::paint(
             self.target,
             path,
             source,
@@ -188,7 +192,11 @@ impl Resources for Direct<'_> {
             placeholder,
             self.dither_images,
             self.write_cache,
+            self.retry_shortage,
         );
+        if !drawn {
+            self.image_shortage.set(true);
+        }
     }
     fn miss(&self) -> Miss {
         miss
@@ -230,6 +238,7 @@ pub(crate) unsafe fn paint(
     target: &Target,
     request: &Request,
     write_cache: bool,
+    retry_shortage: bool,
 ) -> u32 {
     if !target.glyphs.valid() || target.glyphs.buffer.is_null() || target.fonts.is_null() {
         return 1;
@@ -249,6 +258,8 @@ pub(crate) unsafe fn paint(
         style: Cell::new(0),
         dither_images: request.dither_images != 0,
         write_cache,
+        retry_shortage,
+        image_shortage: Cell::new(false),
     };
     #[cfg(feature = "reader-strips")]
     if !request.plan.is_null() {
@@ -268,7 +279,7 @@ pub(crate) unsafe fn paint(
             request.prepare,
         );
     }
-    render(
+    let result = render(
         arena.as_ptr(),
         arena.len(),
         &provider,
@@ -283,7 +294,83 @@ pub(crate) unsafe fn paint(
         None,
         #[cfg(feature = "strip-spike")]
         None,
-    )
+    );
+    if resources.image_shortage.get() {
+        1
+    } else {
+        result
+    }
+}
+
+// The staged JPEG path shares the buffered traversal. Keep its painting operands
+// in one update-local allocation so recovery still fits the render-task stack.
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(crate) struct ImagePaint {
+    pub(crate) target: Target,
+    provider: Provider,
+    paint: GlyphPaint,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl ImagePaint {
+    #[inline(never)]
+    pub(crate) unsafe fn new() -> Option<alloc::boxed::Box<Self>> {
+        let target = super::gray::snapshot()?;
+        let provider = fonts::xp_font_registry_provider(target.fonts.cast());
+        crate::app::stable_owner::allocate(|p: *mut Self| {
+            p.write(Self {
+                paint: GlyphPaint {
+                    target: ptr::read(&target.glyphs),
+                    source: core::mem::zeroed(),
+                    x: 0,
+                    y: 0,
+                    state: 1,
+                },
+                target,
+                provider,
+            })
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn compose(
+        &mut self,
+        arena: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+        images_only: bool,
+        dither: bool,
+        cache: bool,
+    ) -> bool {
+        self.paint.target = ptr::read(&self.target.glyphs);
+        let direct = Direct {
+            arena,
+            target: &self.target,
+            font: Cell::new(font),
+            style: Cell::new(0),
+            dither_images: dither,
+            write_cache: cache,
+            retry_shortage: true,
+            image_shortage: Cell::new(false),
+        };
+        render(
+            arena.as_ptr(),
+            arena.len(),
+            &self.provider,
+            &direct,
+            &mut self.paint,
+            font,
+            x,
+            y,
+            u8::from(images_only),
+            observer(),
+            None,
+            #[cfg(feature = "strip-spike")]
+            None,
+        ) == 0
+            && !direct.image_shortage.get()
+    }
 }
 
 #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
@@ -338,7 +425,13 @@ pub unsafe extern "C" fn xp_page_paint(
     if arena.is_null() || target.is_null() || request.is_null() || len > isize::MAX as usize {
         return 1;
     }
-    paint(slice::from_raw_parts(arena, len), &*target, &*request, true)
+    paint(
+        slice::from_raw_parts(arena, len),
+        &*target,
+        &*request,
+        true,
+        false,
+    )
 }
 
 #[cfg(feature = "display-uc8253")]
@@ -365,6 +458,8 @@ pub(super) unsafe fn record_gray(
         style: Cell::new(0),
         dither_images: false,
         write_cache: true,
+        retry_shortage: false,
+        image_shortage: Cell::new(false),
     };
     render(
         arena.as_ptr(),

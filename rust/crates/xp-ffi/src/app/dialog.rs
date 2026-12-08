@@ -184,7 +184,7 @@ unsafe impl Host for NativeHost {
             owner: core::ptr::from_ref(owner).cast(),
             label: label::<S>,
         };
-        unsafe {
+        let painted = unsafe {
             super::scene::present_with_owner(
                 self.app.resources,
                 super::scene::SimpleScreen::Dialog,
@@ -194,7 +194,14 @@ unsafe impl Host for NativeHost {
                 scene.refresh,
                 core::ptr::from_mut(&mut args).cast(),
             )
+        };
+        if painted.is_some() {
+            extern "C" {
+                fn xp_dialog_record_selection(object: *mut c_void, selected: u8);
+            }
+            unsafe { xp_dialog_record_selection(self.object.as_ptr(), owner.frame_selection()) };
         }
+        painted
     }
     fn text(&self, command: &Command, clip: Rect, text: &CStr) {
         unsafe { (self.app.resources.text_draw)(command, clip, native_text(text)) };

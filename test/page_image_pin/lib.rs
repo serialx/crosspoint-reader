@@ -225,7 +225,21 @@ mod tests {
             2 => c"image.gif",
             _ => c"image.jpg",
         };
-        unsafe { images::paint(&target, path.to_bytes(), b"source\0", 0, 0, 4, 4, false, false, true) };
+        unsafe {
+            images::paint(
+                &target,
+                path.to_bytes(),
+                b"source\0",
+                0,
+                0,
+                4,
+                4,
+                false,
+                false,
+                true,
+                false,
+            )
+        };
         assert!(FILES.with(|files| files.borrow().is_empty()));
         assert_eq!(
             DROPS.with(Cell::get),
@@ -253,7 +267,21 @@ mod tests {
             let mut pixels = [0x5a; 8];
             let target = target(&mut pixels, plane);
             OPERATIONS.with(|value| value.set(0));
-            unsafe { images::paint(&target, b"image.jpg", b"source\0", 0, 0, 4, 4, false, true, true) };
+            unsafe {
+                images::paint(
+                    &target,
+                    b"image.jpg",
+                    b"source\0",
+                    0,
+                    0,
+                    4,
+                    4,
+                    false,
+                    true,
+                    true,
+                    false,
+                )
+            };
             assert_eq!(pixels, [0x5a; 8]);
             assert_eq!(OPERATIONS.with(Cell::get), 0);
         }

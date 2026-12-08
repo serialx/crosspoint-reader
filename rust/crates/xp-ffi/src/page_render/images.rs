@@ -130,6 +130,8 @@ struct Physical<'a> {
     file: Pin<&'a mut File>,
     cache: *const u8,
     initialized: bool,
+    shortage: bool,
+    retry_shortage: bool,
     dither_images: bool,
     write_cache: bool,
 }
@@ -214,6 +216,8 @@ unsafe fn cache_valid(path: &[u8], width: i32, height: i32) -> bool {
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
         write_cache: true,
     };
@@ -232,6 +236,10 @@ impl Drop for Physical<'_> {
 // SAFETY: the pass lends the target exclusively. File operations do not retain
 // its bytes or reenter the assets owner; decoding finishes synchronously.
 unsafe impl Services for Physical<'_> {
+    fn retry_shortage(&mut self, allocation_failed: bool) -> bool {
+        self.shortage |= allocation_failed;
+        self.retry_shortage && self.shortage
+    }
     fn open_cache(&mut self, path: &[u8]) -> bool {
         self.cache = path.as_ptr();
         self.open(path.as_ptr())
@@ -389,12 +397,7 @@ unsafe fn placeholder(target: &Target, x: i32, y: i32, width: i32, height: i32) 
 }
 unsafe fn preserve_polarity(target: &Target, x: i32, y: i32, width: i32, height: i32) {
     let t = &target.glyphs;
-    if t.plane != 0
-        || target.inverted == 0
-        || (t.strip != 0 && !cfg!(feature = "reader-strips"))
-        || width <= 0
-        || height <= 0
-    {
+    if t.plane != 0 || target.inverted == 0 || width <= 0 || height <= 0 {
         return;
     }
     let left = x.max(t.clip.left);
@@ -444,13 +447,14 @@ pub(super) unsafe fn paint(
     placeholders: bool,
     dither_images: bool,
     write_cache: bool,
-) {
+    retry_shortage: bool,
+) -> bool {
     if dither_images && target.glyphs.plane != 0 {
-        return;
+        return true;
     }
     if placeholders {
         placeholder(target, x, y, width, height);
-        return;
+        return true;
     }
     let t = &target.glyphs;
     let mut file = core::pin::pin!(File {
@@ -474,6 +478,8 @@ pub(super) unsafe fn paint(
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage,
         dither_images,
         write_cache,
     };
@@ -495,10 +501,13 @@ pub(super) unsafe fn paint(
         intersects: t.intersects_strip(x, y, x + width - 1, y + height - 1),
     };
     match crate::assets::render_image(path, config, &mut physical) {
-        1 => preserve_polarity(target, x, y, width, height),
+        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") => {
+            preserve_polarity(target, x, y, width, height)
+        }
         2 => placeholder(target, x, y, width, height),
         _ => (),
     }
+    !(retry_shortage && physical.shortage)
 }
 
 // Host oracle enters the same Physical::decode implementation as the reader.
@@ -521,6 +530,8 @@ unsafe extern "C" fn xp_page_image_test_decode(
         file: file.as_mut(),
         cache,
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
         write_cache: true,
     };
@@ -547,6 +558,7 @@ unsafe extern "C" fn xp_page_image_test_paint(target: &Target, image: &Image) {
         false,
         false,
         true,
+        false,
     );
 }
 
@@ -595,6 +607,8 @@ pub(crate) unsafe fn dimensions(path: &[u8], width: &mut u16, height: &mut u16) 
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
         write_cache: true,
     };

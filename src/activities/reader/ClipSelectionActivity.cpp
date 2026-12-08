@@ -425,7 +425,7 @@ void ClipSelectionActivity::applySelection(const XpUiSelectionUpdate& effect) {
 
 void ClipSelectionActivity::render(RenderLock&&) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (isLookup() && actionPopup.isActive() && display.getController() == HalDisplay::Controller::UC8253 &&
+  if (actionPopup.isActive() && display.getController() == HalDisplay::Controller::UC8253 &&
       presentDictionaryOptions(actionPopup)) {
     painted.valid = 0;
     return;
@@ -442,7 +442,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
   layout = sampleLayout();
   unsigned capacity = std::size(commands);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (isLookup() && !layout.touch && display.getController() == HalDisplay::Controller::UC8253) capacity -= 3;
+  if (!layout.touch && display.getController() == HalDisplay::Controller::UC8253) capacity -= 3;
 #endif
   const XpUiBuffer buffer{commands, nullptr, static_cast<uint16_t>(capacity), 0};
   XpUiScene scene{};
@@ -455,7 +455,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
     return;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (isLookup() && display.getController() == HalDisplay::Controller::UC8253 && paintLookupBands(scene)) {
+  if (display.getController() == HalDisplay::Controller::UC8253 && paintSelectionBands(scene)) {
     framePrewarm.reset();
     painted = nextPainted;
     return;
@@ -465,7 +465,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
   framePrewarm.reset();
   if (complete) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-    if (isLookup() && display.getController() == HalDisplay::Controller::UC8253) {
+    if (display.getController() == HalDisplay::Controller::UC8253) {
       // A full paint establishes an absolute backdrop. A no-op keeps the previous proof.
       if (scene.refresh == XP_UI_NONE) nextPainted.absolute_backdrop = painted.absolute_backdrop;
       if (scene.command_count && scene.commands[0].kind == XP_UI_CLEAR) nextPainted.absolute_backdrop = 1;
@@ -553,7 +553,7 @@ struct ClipSelectionActivity::WordScenes {
   }
 };
 
-[[gnu::noinline]] bool ClipSelectionActivity::paintLookupBands(const XpUiScene& scene) {
+[[gnu::noinline]] bool ClipSelectionActivity::paintSelectionBands(const XpUiScene& scene) {
   if (display.isInverted() || scene.refresh != XP_UI_FAST || !scene.command_count) return false;
   const bool incremental = scene.commands[0].kind != XP_UI_CLEAR;
   if (incremental && !painted.absolute_backdrop) return false;

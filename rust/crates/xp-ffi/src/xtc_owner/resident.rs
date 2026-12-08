@@ -29,21 +29,27 @@ pub unsafe extern "C" fn xp_xtc_resident_load(
     let io = services(owner);
     let (width, height, depth) = (state.width.get(), state.height.get(), state.depth.get());
     let size = xtc::bitmap_size(width, height, depth) as usize;
-    if size == 0 || size > MAX_BYTES {
+    if size == 0 {
+        state.error.set(xtc::CORRUPTED_HEADER);
         return ptr::null_mut();
     }
     let mut chunks = Vec::new();
-    if chunks.try_reserve_exact(size.div_ceil(CHUNK)).is_err() {
+    // Panel-size pages admit fragmented heap. Larger source pages retain stock's single allocation.
+    let chunk_size = if size > MAX_BYTES { size } else { CHUNK };
+    if chunks.try_reserve_exact(size.div_ceil(chunk_size)).is_err() {
+        state.error.set(xtc_reader::MEMORY_ERROR);
         return ptr::null_mut();
     }
+    let mut memory_failure = false;
     let read = xtc_reader::load_with(state, &io, index, size, |payload| {
         if payload != size {
             return -1;
         }
-        for start in (0..size).step_by(CHUNK) {
-            let n = CHUNK.min(size - start);
+        for start in (0..size).step_by(chunk_size) {
+            let n = chunk_size.min(size - start);
             let mut chunk = Vec::new();
             if chunk.try_reserve_exact(n).is_err() {
+                memory_failure = true;
                 return -1;
             }
             if (io.read)(io.context, chunk.as_mut_ptr(), n) != n as i32 {
@@ -55,6 +61,9 @@ pub unsafe extern "C" fn xp_xtc_resident_load(
         size as i32
     });
     if read != size {
+        if memory_failure {
+            state.error.set(xtc_reader::MEMORY_ERROR);
+        }
         return ptr::null_mut();
     }
     if let Some(seed) = generation.as_mut() {
@@ -78,7 +87,13 @@ pub unsafe extern "C" fn xp_xtc_resident_load(
             depth,
         })
     })
-    .map_or(ptr::null_mut(), Box::into_raw)
+    .map_or_else(
+        || {
+            state.error.set(xtc_reader::MEMORY_ERROR);
+            ptr::null_mut()
+        },
+        Box::into_raw,
+    )
 }
 
 /// # Safety
@@ -89,10 +104,15 @@ pub unsafe extern "C" fn xp_xtc_resident_paint(page: &Resident, t: &GlyphTarget,
         return false;
     }
     let frame = slice::from_raw_parts_mut(t.buffer, t.buffer_len as usize);
+    // The large-page buffer is contiguous and may exceed a normal chunk.
+    let single = (page.chunks.len() == 1).then(|| page.chunks[0].as_slice());
     xp_ui::boot::xtc_band(
         t,
         frame,
-        |i| page.chunks[i / CHUNK][i % CHUNK],
+        |i| match single {
+            Some(bytes) => bytes[i],
+            None => page.chunks[i / CHUNK][i % CHUNK],
+        },
         [page.width, page.height],
         page.depth,
         pass,

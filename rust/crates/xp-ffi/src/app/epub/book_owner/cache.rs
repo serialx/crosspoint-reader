@@ -18,7 +18,7 @@ pub(super) struct Spine {
     pub toc_index: i16,
 }
 
-pub(super) struct Toc {
+pub(in crate::app::epub) struct Toc {
     pub title: Text,
     pub href: Vec<u8>,
     pub anchor: Vec<u8>,

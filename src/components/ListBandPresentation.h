@@ -68,6 +68,8 @@ class ListBandPresentation {
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release);
+  bool prepareWhite();
+  static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
   void record(Receipt& value) { recording = &value; }
   void replay(const Receipt& value, bool publish = true) {
@@ -82,6 +84,8 @@ class ListBandPresentation {
   const uint8_t* preparedBand(int first, int rows) {
     return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
   }
+  XpDisplaySource* baselineRows();
+  bool deferBaseline(HalDisplay::DeferredBaseline*);
   bool prepareReaderDialog(const OptionPopup& popup);
   bool prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection);
   void useDetachedUnderlay(const DetachedRows& page);

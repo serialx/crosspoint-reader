@@ -2,7 +2,7 @@
 use super::*;
 use core::ffi::CStr;
 use xp_core::glyph::GlyphTarget;
-use xp_core::i18n::ids::{STR_BACK, STR_DIR_LEFT, STR_DIR_RIGHT, STR_LOOKUP, STR_SELECT};
+use xp_core::i18n::ids::{STR_BACK, STR_DIR_LEFT, STR_DIR_RIGHT, STR_DONE, STR_LOOKUP, STR_SELECT};
 use xp_ui::dictionary::{
     paint,
     selection::{Layout, Painted, State, Word},
@@ -81,6 +81,8 @@ impl Selection {
         )?;
         let action = if self.state.range_start < 0 {
             STR_SELECT
+        } else if self.state.mode == 0 {
+            STR_DONE
         } else {
             STR_LOOKUP
         };

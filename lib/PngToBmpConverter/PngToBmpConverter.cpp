@@ -51,8 +51,9 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
                                diagnostic};
   const XpPngBmpConfig config{targetWidth, targetHeight, oneBit, crop, originalThresholds};
   const size_t scratchBytes = xp_png_scratch_size();
-  auto owned = buildscratch::preferOwned() ? makeUniqueNoThrow<uint8_t[]>(scratchBytes) : nullptr;
-  auto* loan = owned ? nullptr : buildscratch::claim(scratchBytes);
+  const bool ownScratch = buildscratch::preferOwned();
+  auto owned = ownScratch ? makeUniqueNoThrow<uint8_t[]>(scratchBytes) : nullptr;
+  auto* loan = ownScratch ? nullptr : buildscratch::claim(scratchBytes);
   const ScopedCleanup cleanup{[loan]() { buildscratch::release(loan); }};
   auto* scratch = owned ? owned.get() : loan;
   if (!xp_png_bmp(&services, &config, scratch, scratch ? scratchBytes : 0)) {

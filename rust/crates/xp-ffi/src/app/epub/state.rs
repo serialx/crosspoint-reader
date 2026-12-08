@@ -146,6 +146,21 @@ pub(super) struct SceneGate {
     pub(super) suppress_contact: bool,
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+#[derive(Default)]
+pub(super) struct PageRecovery {
+    pub(super) committed_position: Option<Position>,
+    pub(super) committed_clips: Option<(u16, u32)>,
+    pub(super) committed_range: Option<super::section_owner::PageRange>,
+    pub(super) retry_position: Option<Position>,
+    pub(super) retry_gesture: bool,
+    pub(super) before_indexing: Option<super::render_resources::ActionLabels>,
+}
+
 // Shared scalar state only. Readers copy the required fields, never a whole State.
 #[derive(Default)]
 pub(super) struct State {

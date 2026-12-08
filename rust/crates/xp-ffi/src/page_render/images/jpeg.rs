@@ -44,7 +44,10 @@ impl Jpeg<'_, '_> {
         unsafe { xp_native_page_jpeg(&mut self.native, operation, argument) }
     }
     unsafe extern "C" fn diagnostic(raw: *mut c_void, event: u32, argument: u32) {
-        let this = &*raw.cast::<Self>();
+        let this = &mut *raw.cast::<Self>();
+        if matches!(event, 0 | 1 | 5 | 11) {
+            (*(*this.rows).decode).physical.shortage = true;
+        }
         xp_native_page_jpeg_log(
             &this.native,
             event,

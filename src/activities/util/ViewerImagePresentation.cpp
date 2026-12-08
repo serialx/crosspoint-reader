@@ -12,27 +12,46 @@
 
 #include "BmpViewerActivity.h"
 
-ViewerImagePresentation::ViewerImagePresentation(GfxRenderer& renderer, int x, int y, int width, int height, bool gray)
+namespace {
+int packedStride(int width, ViewerImagePresentation::Packing packing) {
+  using Packing = ViewerImagePresentation::Packing;
+  switch (packing) {
+    case Packing::ScaledGray:
+      return (((width + 4) / 5) * 12 + 7) / 8;
+    case Packing::Monochrome:
+      return (width + 7) / 8;
+    default:
+      return (width + 3) / 4;
+  }
+}
+}  // namespace
+
+ViewerImagePresentation::ViewerImagePresentation(GfxRenderer& renderer, int x, int y, int width, int height, bool gray,
+                                                 Packing packing)
     : output{this, writeStream},
       renderer(renderer),
       x(x),
       y(y),
       width(width),
       height(height),
-      stride((width + 3) / 4),
+      stride(packedStride(width, packing)),
       rowsPerChunk(stride > 0 ? CHUNK / stride : 0),
-      gray(gray) {}
+      gray(gray),
+      packing(packing) {}
 
-bool ViewerImagePresentation::allocate() { return allocateRows(0, height); }
+bool ViewerImagePresentation::allocate(bool allowOutputInversion) {
+  return allocateRows(0, height, allowOutputInversion);
+}
 
-bool ViewerImagePresentation::allocateRows(const int begin, const int end) {
+bool ViewerImagePresentation::allocateRows(const int begin, const int end, bool allowOutputInversion) {
   if (begin < 0 || end < begin || end > height) return false;
-  if (renderer.getWriteRows() != 528 || renderer.getWriteOriginY() != 0 || display.isInverted() ||
-      renderer.getRenderMode() != GfxRenderer::BW || renderer.grayPlanesAreAbsolute() ||
-      renderer.getDisplayWidth() != 792 || renderer.getDisplayHeight() != 528 || width <= 0 || height <= 0 || x < 0 ||
-      y < 0 || width > renderer.getScreenWidth() - x || height > renderer.getScreenHeight() - y || !rowsPerChunk ||
-      (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS ||
-      (gray && !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported()))
+  if (renderer.getWriteRows() != 528 || renderer.getWriteOriginY() != 0 ||
+      (!allowOutputInversion && display.isInverted()) || renderer.getRenderMode() != GfxRenderer::BW ||
+      renderer.grayPlanesAreAbsolute() || renderer.getDisplayWidth() != 792 || renderer.getDisplayHeight() != 528 ||
+      width <= 0 || height <= 0 || x < 0 || y < 0 || width > renderer.getScreenWidth() - x ||
+      height > renderer.getScreenHeight() - y || !rowsPerChunk || (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS ||
+      (gray && !display.isInverted() &&
+       !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported()))
     return false;
   for (int first = begin / rowsPerChunk * rowsPerChunk; first < end; first += rowsPerChunk) {
     auto& chunk = pixels[first / rowsPerChunk];
@@ -60,8 +79,16 @@ bool ViewerImagePresentation::writeStream(void* raw, uint32_t op, const uint8_t*
         if (len != 2 || bytes[0] != (dim & 255) || bytes[1] != (dim >> 8)) return false;
         self.headerBytes += 2;
       } else {
-        if (self.written >= self.height || len != static_cast<size_t>(self.stride)) return false;
-        memcpy(self.row(self.written++), bytes, len);
+        if (self.written >= self.height || len != static_cast<size_t>((self.width + 3) / 4)) return false;
+        auto* dest = self.row(self.written++);
+        if (self.packing == Packing::Monochrome) {
+          memset(dest, 0, self.stride);
+          for (int x = 0; x < self.width; ++x) {
+            if (((bytes[x / 4] >> (6 - (x % 4) * 2)) & 3) == 3) dest[x / 8] |= 0x80 >> (x % 8);
+          }
+        } else {
+          memcpy(dest, bytes, len);
+        }
       }
       return true;
     case 2:
@@ -76,10 +103,16 @@ bool ViewerImagePresentation::writeStream(void* raw, uint32_t op, const uint8_t*
 bool ViewerImagePresentation::readBitmap(Bitmap& bitmap) {
   if (bitmap.getRowBytes() <= 0 || bitmap.getRowBytes() > CHUNK) return false;
   auto fileRow = makeUniqueNoThrow<uint8_t[]>(bitmap.getRowBytes());
-  if (!fileRow) return false;
+  if (!fileRow) {
+    output.shortage = true;
+    return false;
+  }
   for (int r = 0; r < height; ++r) {
-    if (bitmap.readNextRow(row(bitmap.isTopDown() ? r : height - 1 - r), fileRow.get()) != BmpReaderError::Ok)
+    const auto result = bitmap.readNextRow(row(bitmap.isTopDown() ? r : height - 1 - r), fileRow.get());
+    if (result != BmpReaderError::Ok) {
+      output.shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
       return false;
+    }
   }
   complete = true;
   return true;
@@ -105,18 +138,25 @@ PlacedSleepBitmap::PlacedSleepBitmap(const Bitmap& bitmap, const GfxRenderer& re
       scale(ratio),
       cropped(crop) {}
 
-bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, Pixel pixel) const {
+bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, Pixel pixel, bool* shortage) const {
   const int fileBytes = bitmap.getRowBytes();
   if (fileBytes <= 0 || fileBytes > 8192 || x < 0 || y < 0 || width <= 0 || height <= 0) return false;
   const size_t packed = (bitmap.getWidth() + 3) / 4;
   auto row = makeUniqueNoThrow<uint8_t[]>(packed + fileBytes);
-  if (!row) return false;
+  if (!row) {
+    if (shortage) *shortage = true;
+    return false;
+  }
   const bool oneBitFast = bitmap.is1Bit() && !cropped;
   for (int i = 0; i < bitmap.getHeight() - cropTop; ++i) {
     const int logicalY = bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i;
     const int destY = static_cast<int>(std::floor((logicalY - cropTop) * scale));
     if (!oneBitFast && destY >= screenEnd) break;
-    if (bitmap.readNextRow(row.get(), row.get() + packed) != BmpReaderError::Ok) return false;
+    const auto result = bitmap.readNextRow(row.get(), row.get() + packed);
+    if (result != BmpReaderError::Ok) {
+      if (shortage) *shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
+      return false;
+    }
     if (i < cropTop || destY < 0 || destY >= height) continue;
     for (int col = cropLeft; col < bitmap.getWidth() - cropLeft; ++col) {
       const int destX = static_cast<int>((col - cropLeft) * scale);
@@ -138,12 +178,15 @@ bool PlacedSleepBitmap::readOverlay(const char* path, const Bitmap& original, vo
 }
 
 bool ViewerImagePresentation::readPlacedBitmap(Bitmap& bitmap, const PlacedSleepBitmap& place) {
-  for (int i = 0; i < height; ++i) memset(row(i), 0xff, stride);
+  for (int i = 0; i < height; ++i) memset(row(i), packing == Packing::ScaledGray ? 0 : 0xff, stride);
   // BW accumulates ink at coincident samples. Absolute gray overwrites both bits.
-  complete = place.read(bitmap, gray, this, [](void* ctx, int x, int y, uint8_t level) {
-    auto& self = *static_cast<ViewerImagePresentation*>(ctx);
-    self.setPackedPixel(x - self.x, y - self.y, level);
-  });
+  complete = place.read(
+      bitmap, packing == Packing::ScaledGray, this,
+      [](void* ctx, int x, int y, uint8_t level) {
+        auto& self = *static_cast<ViewerImagePresentation*>(ctx);
+        self.setPackedPixel(x - self.x, y - self.y, level);
+      },
+      &output.shortage);
   return complete;
 }
 
@@ -182,6 +225,21 @@ bool ViewerImagePresentation::overlayPng(const std::string& path, const RenderCo
 }
 
 void ViewerImagePresentation::setPackedPixel(int column, int line, uint8_t level) {
+  if (packing == Packing::ScaledGray) {
+    // Five base-five pixels fit in twelve bits. Zero is untouched white.
+    // Four is a white gray sample over an earlier non-white BW sample.
+    constexpr unsigned weight[] = {1, 5, 25, 125, 625};
+    const unsigned group = column / 5, shift = (group & 1) * 4;
+    auto* data = row(line) + group * 3 / 2;
+    const unsigned word = data[0] | (data[1] << 8);
+    const unsigned place = weight[column % 5];
+    const unsigned old = (((word >> shift) & 0xfff) / place) % 5;
+    const unsigned digit = level < 3 ? level + 1 : (old ? 4 : 0);
+    const unsigned next = word + ((digit - old) * place << shift);
+    data[0] = next;
+    data[1] = next >> 8;
+    return;
+  }
   auto& byte = row(line)[column / 4];
   const int shift = 6 - 2 * (column % 4);
   byte = (byte & ~(3 << shift)) | (level << shift);
@@ -195,70 +253,73 @@ bool ViewerImagePresentation::captureHints(BmpViewerActivity& activity, uint8_t 
 }
 
 bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity, uint8_t flags, bool monoOnly) {
-  auto scratch = makeUniqueNoThrow<uint8_t[]>(80 * 99);
+  constexpr int bandRows = 16, panelStride = 99;
+  auto scratch = makeUniqueNoThrow<uint8_t[]>(2 * bandRows * panelStride);
   if (!scratch) return false;
+  XpPageTarget page{};
+  renderer.pageTarget(page, false);
+  auto band = page.glyphs;
+  band.buffer = scratch.get();
+  band.strip = 1;
   const auto clip = renderer.getClipRect();
   for (unsigned pass = 0; pass < (gray && !monoOnly ? 3u : 1u); ++pass) {
-    PreparedScreenText labels(renderer);
-    labels.beginPreparation();
-    memset(scratch.get(), 255, 80 * 99);
-    {
-      GfxRenderer::PreparedPlane target(renderer, scratch.get(), 0, 80, static_cast<GfxRenderer::RenderMode>(pass),
-                                        pass != 0);
+    auto drawHints = [&](int first, int count) {
+      GfxRenderer::PreparedPlane target(renderer, scratch.get(), first, count,
+                                        static_cast<GfxRenderer::RenderMode>(pass), pass != 0);
       renderer.setClipRect(0, 0, renderer.getScreenWidth(), renderer.getScreenHeight());
       activity.drawImageHints(flags);
       renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
-    }
+    };
+    PreparedScreenText labels(renderer);
+    labels.beginPreparation();
+    memset(scratch.get(), 255, bandRows * panelStride);
+    drawHints(0, bandRows);
     if (!labels.finishPass()) return false;
-    for (unsigned light = 0; light < 2; ++light) {
-      auto& mask = hints[pass][light];
-      mask = makeUniqueNoThrow<uint8_t[]>(528 * EDGE);
-      if (!mask) return false;
-      const uint8_t bg = light ? 255 : 0;
-      for (int first = 0; first < 528; first += 80) {
-        const int count = std::min(80, 528 - first);
-        if (!labels.beginBand()) return false;
-        memset(scratch.get(), bg, count * 99);
-        {
-          GfxRenderer::PreparedPlane target(renderer, scratch.get(), first, count,
-                                            static_cast<GfxRenderer::RenderMode>(pass), pass != 0);
-          renderer.setClipRect(0, 0, renderer.getScreenWidth(), renderer.getScreenHeight());
-          activity.drawImageHints(flags);
-          renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
-        }
-        if (!labels.finishPass()) return false;
-        for (int r = 0; r < count; ++r) {
-          const uint8_t* src = scratch.get() + 99 * r;
-          if (!std::all_of(src, src + 99 - EDGE, [bg](uint8_t v) { return v == bg; })) return false;
-          memcpy(mask.get() + (first + r) * EDGE, src + 99 - EDGE, EDGE);
-        }
+    auto& edge = hints[pass];
+    edge = makeUniqueNoThrow<uint8_t[]>(528 * EDGE);
+    if (!edge) return false;
+    for (int first = 0; first < 528; first += bandRows) {
+      const int count = std::min(bandRows, 528 - first);
+      band.originY = first;
+      band.rows = count;
+      band.bufferLen = count * panelStride;
+      paintImage(band, pass);
+      auto* before = scratch.get() + bandRows * panelStride;
+      memcpy(before, band.buffer, band.bufferLen);
+      if (!labels.beginBand()) return false;
+      drawHints(first, count);
+      if (!labels.finishPass()) return false;
+      for (int r = 0; r < count; ++r) {
+        const int offset = panelStride * r;
+        const uint8_t* after = band.buffer + offset;
+        if (memcmp(before + offset, after, panelStride - EDGE) != 0) return false;
+        memcpy(edge.get() + (first + r) * EDGE, after + panelStride - EDGE, EDGE);
       }
     }
   }
   return true;
 }
 
-bool ViewerImagePresentation::paint(void* raw, const XpGlyphTarget& target, uint8_t pass) {
-  const auto& self = *static_cast<ViewerImagePresentation*>(raw);
+void ViewerImagePresentation::paintImage(const XpGlyphTarget& target, uint8_t pass) const {
   memset(target.buffer, 0xff, target.bufferLen);
   const XpImageTarget t{
       target.buffer, target.bufferLen, target.stride, target.originY,     target.rows,
       target.width,  target.height,    pass,          target.orientation, static_cast<uint8_t>(pass != 0)};
-  for (int first = 0; first < self.height; first += self.rowsPerChunk) {
-    xp_viewer_packed_rows(&t, self.x, self.y + first, self.width, std::min(self.rowsPerChunk, self.height - first),
-                          self.row(first));
+  for (int first = 0; first < height; first += rowsPerChunk) {
+    xp_viewer_packed_rows(&t, x, y + first, width, std::min(rowsPerChunk, height - first), row(first),
+                          static_cast<uint8_t>(packing));
   }
-  if (!self.hints[pass][0]) {
-    if (self.invertPixels) {
-      for (size_t i = 0; i < target.bufferLen; ++i) target.buffer[i] = ~target.buffer[i];
+}
+
+bool ViewerImagePresentation::paint(void* raw, const XpGlyphTarget& target, uint8_t pass) {
+  const auto& self = *static_cast<ViewerImagePresentation*>(raw);
+  self.paintImage(target, pass);
+  if (const auto* edge = self.hints[pass].get()) {
+    for (int y = 0; y < target.rows; ++y) {
+      memcpy(target.buffer + (y + 1) * target.stride - EDGE, edge + (target.originY + y) * EDGE, EDGE);
     }
-    return true;
-  }
-  for (int y = 0; y < target.rows; ++y) {
-    auto* dest = target.buffer + (y + 1) * target.stride - EDGE;
-    const size_t offset = (target.originY + y) * EDGE;
-    for (int x = 0; x < EDGE; ++x)
-      dest[x] = (dest[x] & self.hints[pass][1][offset + x]) | (~dest[x] & self.hints[pass][0][offset + x]);
+  } else if (self.invertPixels) {
+    for (size_t i = 0; i < target.bufferLen; ++i) target.buffer[i] = ~target.buffer[i];
   }
   return true;
 }
@@ -294,12 +355,16 @@ uint32_t ViewerImagePresentation::imageGeneration() const {
 
 bool ViewerImagePresentation::show() {
   ResidentImageFrame frame(renderer, paint, this);
-  if (!frame.install()) {
+  if (!frame.install(0, display.isInverted())) {
     LOG_DBG("BMP", "Band refusal: source-install");
     return false;
   }
   if (!gray) {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return true;
+  }
+  if (display.isInverted()) {
+    renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
     return true;
   }
   renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute);

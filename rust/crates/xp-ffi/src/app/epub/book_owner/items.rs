@@ -102,6 +102,8 @@ impl Items<'_> {
                     &path,
                     append,
                     (&mut output as *mut Output).cast(),
+                    #[cfg(not(feature = "app-test"))]
+                    None,
                 )
             };
             if !ok || output.written != length {
@@ -138,6 +140,18 @@ impl Items<'_> {
         sink: Sink,
         context: *mut c_void,
     ) -> bool {
+        unsafe { self.stream_reserved(href, chunk, early_stop, sink, context, None) }
+    }
+
+    pub(super) unsafe fn stream_reserved(
+        &self,
+        href: &[u8],
+        chunk: usize,
+        early_stop: bool,
+        sink: Sink,
+        context: *mut c_void,
+        scratch: Option<&mut super::ChapterScratch>,
+    ) -> bool {
         if self.empty(href) {
             return false;
         }
@@ -150,10 +164,14 @@ impl Items<'_> {
                     self.now,
                     sink,
                     context,
+                    scratch,
                 )
             };
         }
         let Some(path) = self.normalize(href) else {
+            if let Some(scratch) = scratch {
+                scratch.memory_failure = true;
+            }
             return false;
         };
         if self.protection.is_encrypted(&path) {
@@ -164,6 +182,8 @@ impl Items<'_> {
                     &path,
                     sink,
                     context,
+                    #[cfg(not(feature = "app-test"))]
+                    scratch,
                 )
             };
             if !ok {
@@ -173,7 +193,7 @@ impl Items<'_> {
         } else {
             unsafe {
                 Archive::new(self.path, self.resources, self.leaves)
-                    .stream(&path, chunk, early_stop, sink, context)
+                    .stream_reserved(&path, chunk, early_stop, sink, context, scratch)
             }
         }
     }

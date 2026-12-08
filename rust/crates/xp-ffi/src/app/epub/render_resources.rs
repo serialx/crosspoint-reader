@@ -8,6 +8,8 @@ pub(crate) mod renderer;
 #[cfg(feature = "reader-strips")]
 #[path = "render_resources/replay.rs"]
 pub(crate) mod replay;
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+extern crate alloc;
 use crate::app::{abi, resources::Buffer};
 #[cfg(feature = "reader-strips")]
 use core::mem::MaybeUninit;
@@ -215,6 +217,7 @@ pub(super) struct StatusReading {
     not(feature = "reader-strips"),
     not(feature = "app-test")
 ))]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(super) struct ActionLabels {
     pub(super) messages: [*const u8; 2],
@@ -236,12 +239,34 @@ pub(super) struct PageReceipt {
     pub(super) left: i16,
     pub(super) top: i16,
     pub(super) status_top: i16,
-    pub(super) orientation: u8,
+    pub(super) display: PageDisplay,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Clone, Copy)]
+pub(super) struct PageDisplay(u8);
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl PageDisplay {
+    pub(super) fn new(orientation: u8, text_aa: bool, clean_base: bool) -> Self {
+        debug_assert!(orientation < 4);
+        Self(orientation | (u8::from(text_aa) << 2) | (u8::from(clean_base) << 3))
+    }
+    pub(super) fn orientation(self) -> u8 {
+        self.0 & 3
+    }
+    pub(super) fn text_aa(self) -> bool {
+        self.0 & 4 != 0
+    }
+    pub(super) fn clean_base(self) -> bool {
+        self.0 & 8 != 0
+    }
 }
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 #[derive(Clone, Copy)]
 pub(super) struct ImageReceipt {
+    pub(super) staged: bool,
     pub(super) generation: u32,
     pub(super) dither: bool,
     pub(super) mixed: bool,
@@ -447,6 +472,63 @@ impl Strips {
         }
         self.release_idle();
         false
+    }
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[derive(Default)]
+pub(crate) struct Highlights(alloc::vec::Vec<[i16; 4]>);
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl Highlights {
+    pub(super) fn add(&mut self, x: i32, y: i32, w: i32, h: i32) -> bool {
+        // Clamp to the longest logical panel edge before narrowing.
+        let left = x.clamp(0, 792);
+        let top = y.clamp(0, 792);
+        let right = x.saturating_add(w).clamp(0, 792);
+        let bottom = y.saturating_add(h).clamp(0, 792);
+        if right <= left || bottom <= top {
+            return true;
+        }
+        if let Some(last) = self.0.last_mut() {
+            if last[1] as i32 == top
+                && last[3] as i32 == bottom
+                && last[0] as i32 <= right
+                && last[2] as i32 >= left
+            {
+                last[0] = last[0].min(left as i16);
+                last[2] = last[2].max(right as i16);
+                return true;
+            }
+        }
+        if self.0.try_reserve(1).is_err() {
+            return false;
+        }
+        self.0
+            .push([left as i16, top as i16, right as i16, bottom as i16]);
+        true
+    }
+
+    fn bottom(&self) -> i32 {
+        self.0.iter().map(|r| i32::from(r[3])).max().unwrap_or(0)
+    }
+
+    fn copy(&self) -> Option<Self> {
+        let mut copy = alloc::vec::Vec::new();
+        copy.try_reserve_exact(self.0.len()).ok()?;
+        copy.extend_from_slice(&self.0);
+        Some(Self(copy))
+    }
+
+    unsafe fn paint(&self, target: &xp_core::glyph::GlyphTarget) {
+        if self.0.is_empty() {
+            return;
+        }
+        let bytes = core::slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
+        if let Some(mut surface) = xp_core::glyph::Surface::new(target, bytes) {
+            for &[l, t, r, b] in &self.0 {
+                surface.shade(l.into(), t.into(), (r - l).into(), (b - t).into());
+            }
+        }
     }
 }
 

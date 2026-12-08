@@ -33,23 +33,16 @@ bool InflateStream::init(const bool streaming) {
   const size_t alignment = xp_inflate_state_align();
   const size_t stateAligned = (stateSize + alignment - 1) & ~(alignment - 1);
   const size_t needed = stateAligned + (streaming ? WINDOW_SIZE : 0);
-  const bool ownFirst = buildscratch::preferOwned();
-  arenaBase = ownFirst ? nullptr : buildscratch::claim(needed);
+  arenaBase = buildscratch::preferOwned() ? nullptr : buildscratch::claim(needed);
   if (!arenaBase) {
     state = malloc(stateSize);
     if (state && streaming) window = static_cast<uint8_t*>(malloc(WINDOW_SIZE));
     if (!state || (streaming && !window)) {
       const bool missingState = !state;
-      if (ownFirst) {
-        deinit();
-        arenaBase = buildscratch::claim(needed);
-      }
-      if (!arenaBase) {
-        outOfMemory = true;
-        logAllocationFailure(missingState ? "state" : "window", missingState ? stateSize : WINDOW_SIZE);
-        deinit();
-        return false;
-      }
+      outOfMemory = true;
+      logAllocationFailure(missingState ? "state" : "window", missingState ? stateSize : WINDOW_SIZE);
+      deinit();
+      return false;
     }
   }
   if (arenaBase) {

@@ -40,12 +40,25 @@ pub unsafe extern "C" fn xp_app_test_protection_stream(
     path: app_abi::Text,
     sink: Sink,
     context: *mut c_void,
+    shortage: *mut bool,
 ) -> bool {
     let loan = core::mem::ManuallyDrop::new(ProtectionLoan {
         handle: NonNull::new(handle).unwrap(),
         leaves,
     });
-    unsafe { stream(&loan, resources, path.bytes().unwrap(), sink, context) }
+    let mut scratch = super::super::ChapterScratch::default();
+    let ok = unsafe {
+        stream(
+            &loan,
+            resources,
+            path.bytes().unwrap(),
+            sink,
+            context,
+            Some(&mut scratch),
+        )
+    };
+    unsafe { shortage.write(scratch.memory_failure) };
+    ok
 }
 
 #[no_mangle]

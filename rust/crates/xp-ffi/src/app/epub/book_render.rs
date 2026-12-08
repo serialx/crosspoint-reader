@@ -47,11 +47,100 @@ pub(super) unsafe extern "C" fn build_popup(context: *mut c_void) {
 unsafe extern "C" fn indexing_popup(context: *mut c_void) {
     let owner = &*context.cast::<EpubSession>();
     if owner.book_geometry().has_framebuffer != 0 {
-        owner.book_popup(ids::STR_INDEXING);
+        owner.indexing_popup(&owner.borrowed_resources());
     }
 }
 
 impl EpubSession {
+    fn reserve_indexing(&self, _access: &ResourceAccess<'_>) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self.preserve_page_on_shortage() {
+            let section = self.section(_access).expect("chapter before Indexing");
+            if !unsafe { ReaderSection::reserve_chapter(section) } {
+                unsafe { self.leaves.font_release(self.resources.font_owner) };
+                if !unsafe { ReaderSection::reserve_chapter(section) } {
+                    self.drop_section(_access);
+                    self.hold_page(_access);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) fn hold_page(&self, _access: &ResourceAccess<'_>) {
+        let (_has_page, _previous) = self
+            .with_recovery(|state, saved| {
+                saved.retry_position = Some(state.current);
+                saved.retry_gesture = false;
+                if let Some(committed) = saved.committed_position {
+                    state.current = committed;
+                }
+                state.retry_render = true;
+                state.auto_turn = false;
+                state.manual_turn = 0;
+                state.manual_touch = false;
+                state.build_popup = false;
+                (saved.committed_position.is_some(), saved.before_indexing)
+            })
+            .unwrap_or_default();
+        #[cfg(target_os = "none")]
+        if !_has_page {
+            unsafe { super::lifetime::xp_native_restore_navigation() };
+        } else if let Some(previous) = _previous {
+            let history = self.page_resources(_access);
+            if let Some(mut receipt) = history.receipt() {
+                let visible = receipt;
+                receipt.messages = previous.messages;
+                receipt.progress = previous.progress;
+                if unsafe { self.repaint_committed(_access, receipt) } {
+                    self.with_recovery(|_, saved| saved.before_indexing = None);
+                } else {
+                    history.remember(visible);
+                }
+            }
+        }
+    }
+
+    fn chapter_failed(
+        &self,
+        access: &ResourceAccess<'_>,
+        loan: Option<super::section_owner::FramebufferLoan>,
+    ) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        let memory = self.preserve_page_on_shortage()
+            && self
+                .section(access)
+                .is_some_and(|s| unsafe { s.as_ref().memory_failure });
+        self.drop_section(access);
+        if let Some(loan) = loan {
+            loan.end();
+        }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if memory {
+            self.hold_page(access);
+            return;
+        }
+        self.book_error(access, false);
+    }
+
     fn book_log(&self, severity: u8, text: &[u8]) {
         if unsafe { (self.leaves.log_enabled)(severity) } != 0 {
             unsafe {
@@ -147,10 +236,29 @@ impl EpubSession {
             recovering
         });
         let Some(section) = section else {
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                not(feature = "app-test")
+            ))]
+            if self.preserve_page_on_shortage() {
+                self.hold_page(access);
+                return false;
+            }
             self.book_error(access, false);
             return false;
         };
         let cached = unsafe { ReaderSection::load_cache(section, spec) };
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if !cached && self.preserve_page_on_shortage() && unsafe { section.as_ref().memory_failure }
+        {
+            self.chapter_failed(access, None);
+            return false;
+        }
         self.publish_section(access);
         if cached {
             self.model(|state| {
@@ -185,7 +293,10 @@ impl EpubSession {
                 self.book_log(0, b"Cache not found, building...");
             }
             if self.model(|state| state.deferred.percent) {
-                self.book_popup(ids::STR_INDEXING);
+                if !self.reserve_indexing(access) {
+                    return false;
+                }
+                self.indexing_popup(access);
                 self.set_render_refresh_counter(access, 1);
                 if !self.book_room(access) {
                     self.drop_section(access);
@@ -207,9 +318,7 @@ impl EpubSession {
                 self.publish_section(access);
                 if !created {
                     self.book_log(1, b"Failed to persist page data to SD");
-                    self.drop_section(access);
-                    loan.end();
-                    self.book_error(access, false);
+                    self.chapter_failed(access, Some(loan));
                     return false;
                 }
                 loan.end();
@@ -262,7 +371,10 @@ impl EpubSession {
                                 || target > BUILD_POPUP_PAGE_THRESHOLD)
                     };
                     if popup {
-                        self.book_popup(ids::STR_INDEXING);
+                        if !self.reserve_indexing(access) {
+                            return false;
+                        }
+                        self.indexing_popup(access);
                         self.set_render_refresh_counter(access, 1);
                     }
                     self.model(|state| state.build_popup = !popup);
@@ -314,9 +426,8 @@ impl EpubSession {
                     };
                     if !started {
                         self.book_log(1, b"Failed to start section build");
-                        self.drop_section(access);
                         self.model(|state| state.build_popup = false);
-                        self.book_error(access, false);
+                        self.chapter_failed(access, None);
                         return false;
                     }
                     while !self.book_complete(access)
@@ -336,9 +447,8 @@ impl EpubSession {
                         }
                         if !self.book_build_more(access) {
                             self.book_log(1, b"Failed during incremental section build");
-                            self.drop_section(access);
                             self.model(|state| state.build_popup = false);
-                            self.book_error(access, false);
+                            self.chapter_failed(access, None);
                             return false;
                         }
                     }
@@ -448,6 +558,37 @@ impl EpubSession {
                 core::ptr::addr_of_mut!((*ptr).spec),
             );
         }
+    }
+
+    pub(super) fn indexing_popup(&self, _access: &ResourceAccess<'_>) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self.preserve_page_on_shortage() {
+            self.remember_before_popup(_access);
+        }
+        self.book_popup(ids::STR_INDEXING);
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) fn remember_before_popup(&self, access: &ResourceAccess<'_>) {
+        let labels = self.page_resources(access).receipt().map(|receipt| {
+            super::render_resources::ActionLabels {
+                messages: receipt.messages,
+                progress: receipt.progress,
+            }
+        });
+        self.with_recovery(|_, saved| {
+            if saved.before_indexing.is_none() {
+                saved.before_indexing = labels;
+            }
+        });
     }
 
     fn book_popup(&self, label: u16) {
@@ -687,8 +828,7 @@ impl EpubSession {
         {
             if !self.book_build_more(access) {
                 self.book_log(1, b"Failed during incremental section build");
-                self.drop_section(access);
-                self.book_error(access, false);
+                self.chapter_failed(access, None);
                 return false;
             }
         }
@@ -712,7 +852,10 @@ impl EpubSession {
         if self.book_partial(access)
             && self.model(|state| state.current.page) >= self.book_page_count(access)
         {
-            self.book_popup(ids::STR_INDEXING);
+            if !self.reserve_indexing(access) {
+                return false;
+            }
+            self.indexing_popup(access);
             self.set_render_refresh_counter(access, 1);
         }
         while self.book_partial(access)
@@ -725,8 +868,7 @@ impl EpubSession {
                 self.publish_section(access);
                 if !started {
                     self.book_log(1, b"Failed to start partial extension build");
-                    self.drop_section(access);
-                    self.book_error(access, false);
+                    self.chapter_failed(access, None);
                     return false;
                 }
             }
@@ -741,23 +883,88 @@ impl EpubSession {
         succeeded
     }
 
+    pub(super) fn preserve_page_on_shortage(&self) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        {
+            self.recovery.is_some()
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        )))]
+        {
+            false
+        }
+    }
+
+    fn load_render_page(
+        &self,
+        access: &ResourceAccess<'_>,
+        section: super::session_section::Handle,
+        index: i32,
+    ) -> Result<Page, (super::page_owner::LoadError, Option<Page>)> {
+        use super::page_owner::LoadError;
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self.preserve_page_on_shortage() {
+            let load = || unsafe {
+                let page =
+                    ReaderSection::load_page_result(section, index).map_err(|err| (err, None))?;
+                if let Err(err) = self.try_assign_page_metadata(access, &page) {
+                    return Err((err, Some(page)));
+                }
+                Ok(page)
+            };
+            return match load() {
+                Err((LoadError::Memory, rejected)) => {
+                    drop(rejected);
+                    unsafe { self.leaves.font_release(self.resources.font_owner) };
+                    load()
+                }
+                result => result,
+            };
+        }
+        let page = unsafe { self.load_page(section, index) }.ok_or_else(|| {
+            self.book_log(1, b"Failed to load page from SD - clearing section cache");
+            (LoadError::Source, None)
+        })?;
+        if !self.assign_page_metadata(access, &page) {
+            self.book_log(1, b"Failed to copy page metadata - clearing section cache");
+            return Err((LoadError::Source, Some(page)));
+        }
+        Ok(page)
+    }
+
     #[inline(always)]
     fn book_render_page(&self, access: &ResourceAccess<'_>, viewport: &Viewport) -> bool {
         let section = self.section(access).expect("book section");
         let index = self.model(|state| state.current.page);
-        let page = unsafe { self.load_page(section, index) };
-        if page
-            .as_ref()
-            .is_none_or(|page| !self.assign_page_metadata(access, page))
-        {
-            self.book_log(
-                1,
-                if page.is_none() {
-                    b"Failed to load page from SD - clearing section cache"
-                } else {
-                    b"Failed to copy page metadata - clearing section cache"
-                },
-            );
+        let page = self.load_render_page(access, section, index);
+        let Ok(page) = page else {
+            #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+            if matches!(page, Err((super::page_owner::LoadError::Memory, _))) {
+                #[cfg(not(feature = "app-test"))]
+                self.hold_page(access);
+                #[cfg(feature = "app-test")]
+                self.model(|state| {
+                    state.retry_render = true;
+                    state.auto_turn = false;
+                    state.manual_turn = 0;
+                    state.manual_touch = false;
+                });
+                return false;
+            }
+            if self.preserve_page_on_shortage() {
+                self.book_log(1, b"Failed to load page from SD - clearing section cache");
+            }
             let give_up = self.model(|state| {
                 state.auto_turn = false;
                 state.page_retries = state.page_retries.wrapping_add(1);
@@ -779,8 +986,10 @@ impl EpubSession {
             }
             self.book_sync_error();
             return false;
+        };
+        if self.preserve_page_on_shortage() {
+            self.book_clear(access);
         }
-        let page = page.unwrap();
         let info = page.borrow().info(self.leaves);
         self.model(|state| {
             state.page_retries = 0;
@@ -794,6 +1003,15 @@ impl EpubSession {
         }
         let start = unsafe { (self.runtime.now_ms)() };
         if !self.book_contents(access, page, viewport) {
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                not(feature = "app-test")
+            ))]
+            if self.preserve_page_on_shortage() {
+                self.hold_page(access);
+                return false;
+            }
             self.model(|state| {
                 state.facts.frame_stale = true;
                 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -818,6 +1036,27 @@ impl EpubSession {
                 state.retry_render = false;
             }
         });
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self.preserve_page_on_shortage() {
+            let range = usize::try_from(index)
+                .ok()
+                .and_then(|index| unsafe { ReaderSection::building_page_range(section, index) });
+            let clips = self.has_clippings().then(|| {
+                let pages = self.model(|s| s.facts.section.map_or(0, |section| section.pages));
+                (pages, self.clipping_layout_signature())
+            });
+            self.with_recovery(|s, saved| {
+                saved.committed_position = Some(s.current);
+                saved.committed_range = range;
+                saved.committed_clips = clips;
+                saved.before_indexing = None;
+                saved.retry_position = None;
+            });
+        }
         self.mark_page_rendered(access);
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.book_render_hooks {
@@ -893,7 +1132,9 @@ impl EpubSession {
                 }
             }
         }
-        self.clear_page_metadata(access);
+        if !self.preserve_page_on_shortage() {
+            self.clear_page_metadata(access);
+        }
         let Some(book) = self.book(access) else {
             return;
         };
@@ -922,8 +1163,14 @@ impl EpubSession {
             self.model(|state| state.current.page = page);
         }
         self.book_apply_deferred(access);
-        self.book_clear(access);
+        let preserve = self.preserve_page_on_shortage();
+        if !preserve {
+            self.book_clear(access);
+        }
         if self.book_page_count(access) == 0 {
+            if preserve {
+                self.book_clear(access);
+            }
             self.book_log(0, b"No pages to render");
             self.book_error_text(ids::STR_EMPTY_CHAPTER);
             self.book_status(access);
@@ -937,6 +1184,9 @@ impl EpubSession {
         }
         let page = self.model(|state| state.current.page);
         if page < 0 || page as u32 >= self.book_page_count(access) as u32 {
+            if preserve {
+                self.book_clear(access);
+            }
             if unsafe { (self.leaves.log_enabled)(0) } != 0 {
                 self.book_log_formatted(
                     &[],

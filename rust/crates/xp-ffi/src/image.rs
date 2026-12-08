@@ -227,12 +227,44 @@ pub unsafe extern "C" fn xp_viewer_packed_rows(
     width: i32,
     height: i32,
     pixels: *const u8,
+    packing: u8,
 ) {
-    let stride = (width as usize).div_ceil(4);
+    let stride = match packing {
+        0 => (width as usize).div_ceil(4),
+        1 => (width as usize).div_ceil(8),
+        2 => ((width as usize).div_ceil(5) * 12).div_ceil(8),
+        _ => return,
+    };
     let data = core::slice::from_raw_parts(pixels, stride * height as usize);
     let mut writer = xp_core::image::frame::Writer::new(*t);
     for (dy, row) in data.chunks_exact(stride).enumerate() {
-        writer.packed_row(x, y + dy as i32, width, row);
+        if packing == 2 {
+            writer.begin_row(y + dy as i32);
+            let (start, end) = writer.columns(x, width);
+            for col in start..end {
+                let group = col as usize / 5;
+                let at = group * 3 / 2;
+                let word = u16::from_le_bytes([row[at], row[at + 1]]);
+                let value = (word >> ((group & 1) * 4)) & 0xfff;
+                let digit = (value / [1, 5, 25, 125, 625][col as usize % 5]) % 5;
+                let level = match digit {
+                    0 => 3,
+                    4 if t.mode == 0 => 0,
+                    _ => digit as u8 - 1,
+                };
+                writer.pixel(x + col, level, false);
+            }
+        } else if packing == 1 {
+            writer.begin_row(y + dy as i32);
+            let (start, end) = writer.columns(x, width);
+            for col in start..end {
+                if row[col as usize / 8] & (0x80 >> (col & 7)) == 0 {
+                    writer.pixel(x + col, 0, false);
+                }
+            }
+        } else {
+            writer.packed_row(x, y + dy as i32, width, row);
+        }
     }
 }
 

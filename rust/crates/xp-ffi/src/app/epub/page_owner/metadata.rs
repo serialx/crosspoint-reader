@@ -1,3 +1,4 @@
+use super::LoadError;
 use super::{app_abi, Page, XpEpubLeaves};
 use crate::app::{epub::book_owner::log, resources::Buffer};
 use core::slice;
@@ -28,11 +29,20 @@ impl Metadata {
         page: &Page,
     ) -> bool {
         self.clear();
+        self.try_assign(resources, leaves, page).is_ok()
+    }
+
+    pub(in crate::app::epub) fn try_assign(
+        &mut self,
+        resources: &'static app_abi::Resources,
+        leaves: &XpEpubLeaves,
+        page: &Page,
+    ) -> Result<(), LoadError> {
         let view = page.view();
         let notes = usize::from(view.footnote_count());
         let links = usize::from(view.link_count());
         if notes > 16 || links > 32 {
-            return false;
+            return Err(LoadError::Source);
         }
         let new_notes = Buffer::allocate(resources, app_abi::MEMORY_DEFAULT, notes * 288);
         if notes != 0 && new_notes.is_none() {
@@ -42,7 +52,7 @@ impl Metadata {
                 b"PGE",
                 format_args!("OOM: footnotes {} bytes", notes * 288),
             );
-            return false;
+            return Err(LoadError::Memory);
         }
         let new_links = Buffer::allocate(resources, app_abi::MEMORY_DEFAULT, links * 264);
         if links != 0 && new_links.is_none() {
@@ -52,12 +62,12 @@ impl Metadata {
                 b"PGE",
                 format_args!("OOM: links {} bytes", links * 264),
             );
-            return false;
+            return Err(LoadError::Memory);
         }
         if let Some(buffer) = &new_notes {
             for index in 0..notes {
                 let Ok((number, href)) = view.footnote(index as u16) else {
-                    return false;
+                    return Err(LoadError::Source);
                 };
                 unsafe {
                     let output = buffer.as_ptr().add(index * 288);
@@ -69,7 +79,7 @@ impl Metadata {
         if let Some(buffer) = &new_links {
             for index in 0..links {
                 let Ok(link) = view.link(index as u16) else {
-                    return false;
+                    return Err(LoadError::Source);
                 };
                 unsafe {
                     let output = buffer.as_ptr().add(index * 264);
@@ -87,7 +97,7 @@ impl Metadata {
         }
         self.footnotes = new_notes;
         self.links = new_links;
-        true
+        Ok(())
     }
 
     pub(in crate::app::epub) fn footnote_count(&self) -> u16 {

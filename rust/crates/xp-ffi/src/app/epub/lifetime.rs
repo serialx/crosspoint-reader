@@ -14,7 +14,7 @@ use core::{ffi::c_void, ptr::NonNull};
 ))]
 extern "C" {
     fn xp_native_book_index_complete();
-    fn xp_native_restore_navigation() -> bool;
+    pub(super) fn xp_native_restore_navigation() -> bool;
 }
 
 struct LoadedBook {

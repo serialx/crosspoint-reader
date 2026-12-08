@@ -1,4 +1,7 @@
-use super::{inflate::Inflater, log, File, Text, XpEpubLeaves};
+use super::{
+    inflate::{ChapterScratch, Inflater},
+    log, File, Text, XpEpubLeaves,
+};
 use crate::app::{abi, resources::Buffer};
 use core::{ffi::c_void, ptr, slice};
 use xp_core::{
@@ -51,7 +54,7 @@ impl<'a> Archive<'a> {
         self.last = None;
     }
 
-    fn details(&mut self) -> Option<Details> {
+    fn details(&mut self, shortage: &mut bool) -> Option<Details> {
         if let Some(details) = self.details {
             return Some(details);
         }
@@ -68,6 +71,7 @@ impl<'a> Archive<'a> {
         let Some(backing) =
             Buffer::allocate(self.resources, abi::MEMORY_DEFAULT, request.length as usize)
         else {
+            *shortage = true;
             self.error("Failed to allocate memory for EOCD scan buffer");
             return None;
         };
@@ -111,12 +115,12 @@ impl<'a> Archive<'a> {
         None
     }
 
-    fn lookup_open(&mut self, name: &[u8], remember: bool) -> Option<Entry> {
+    fn lookup_open(&mut self, name: &[u8], remember: bool, shortage: &mut bool) -> Option<Entry> {
         let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
         if self.last.is_some() && self.last_name.bytes() == name {
             return self.last;
         }
-        let details = self.details()?;
+        let details = self.details(shortage)?;
         let mut walker = Walker::new(
             details.central_offset,
             self.cursor.unwrap_or(details.central_offset),
@@ -142,7 +146,10 @@ impl<'a> Archive<'a> {
                 if !remember {
                     return Some(entry);
                 }
-                self.last_name.assign(name).ok()?;
+                if self.last_name.assign(name).is_err() {
+                    *shortage = true;
+                    return None;
+                }
                 self.last = Some(entry);
                 self.cursor = Some(entry.next_offset);
                 return Some(entry);
@@ -173,15 +180,19 @@ impl<'a> Archive<'a> {
             handle: file.handle,
             leaves,
         });
-        archive.0.lookup_open(name, false).is_some()
+        archive.0.lookup_open(name, false, &mut false).is_some()
     }
 
     pub(super) fn lookup(&mut self, name: &[u8]) -> Option<Entry> {
+        self.lookup_checked(name, &mut false)
+    }
+
+    pub(super) fn lookup_checked(&mut self, name: &[u8], shortage: &mut bool) -> Option<Entry> {
         let opened = self.file.is_none();
         if !self.open() {
             return None;
         }
-        let entry = self.lookup_open(name, true);
+        let entry = self.lookup_open(name, true, shortage);
         if opened {
             self.close();
         }
@@ -200,7 +211,7 @@ impl<'a> Archive<'a> {
         if !self.open() {
             return false;
         }
-        let ok = if let Some(details) = self.details() {
+        let ok = if let Some(details) = self.details(&mut false) {
             let mut walker = Walker::new(details.central_offset, details.central_offset);
             let mut bytes = [0; 256];
             // A short walk is failure; a deliberate visitor stop and the final end probe are valid.
@@ -233,8 +244,8 @@ impl<'a> Archive<'a> {
         ok
     }
 
-    fn prepare(&mut self, name: &[u8]) -> Option<Entry> {
-        let entry = self.lookup_open(name, true)?;
+    fn prepare(&mut self, name: &[u8], shortage: &mut bool) -> Option<Entry> {
+        let entry = self.lookup_open(name, true, shortage)?;
         let file = self.file.as_ref()?;
         let mut header = [0; 30];
         if !file.seek(entry.local_offset) || !file.read(&mut header) {
@@ -263,16 +274,30 @@ impl<'a> Archive<'a> {
         sink: Sink,
         context: *mut c_void,
     ) -> bool {
+        unsafe { self.stream_reserved(name, chunk, early_stop, sink, context, None) }
+    }
+
+    pub(super) unsafe fn stream_reserved(
+        &mut self,
+        name: &[u8],
+        chunk: usize,
+        early_stop: bool,
+        sink: Sink,
+        context: *mut c_void,
+        scratch: Option<&mut ChapterScratch>,
+    ) -> bool {
         let opened = self.file.is_none();
         if !self.open() {
             return false;
         }
-        let result = if let Some(entry) = self.prepare(name) {
+        let mut shortage = false;
+        let result = if let Some(entry) = self.prepare(name, &mut shortage) {
             let mut extract = Extract {
                 file: self.file.as_ref().unwrap(),
                 resources: self.resources,
                 leaves: self.leaves,
                 inflater: None,
+                scratch,
                 name,
                 sink,
                 context,
@@ -288,6 +313,9 @@ impl<'a> Archive<'a> {
                 )
             }
         } else {
+            if let Some(scratch) = scratch {
+                scratch.memory_failure = shortage;
+            }
             false
         };
         if opened {
@@ -304,12 +332,13 @@ impl<'a> Archive<'a> {
         if !self.open() {
             return None;
         }
-        let result = self.prepare(name).and_then(|entry| {
+        let result = self.prepare(name, &mut false).and_then(|entry| {
             let mut extract = Extract {
                 file: self.file.as_ref().unwrap(),
                 resources: self.resources,
                 leaves: self.leaves,
                 inflater: None,
+                scratch: None,
                 name,
                 sink: unused_sink,
                 context: ptr::null_mut(),
@@ -344,6 +373,7 @@ struct Extract<'a> {
     resources: &'static abi::Resources,
     leaves: &'static XpEpubLeaves,
     inflater: Option<Inflater>,
+    scratch: Option<&'a mut ChapterScratch>,
     name: &'a [u8],
     sink: Sink,
     context: *mut c_void,
@@ -364,7 +394,15 @@ impl Extract<'_> {
         }
         unsafe extern "C" fn allocate(raw: *mut c_void, len: usize) -> *mut u8 {
             let resources = unsafe { (*raw.cast::<Extract<'_>>()).resources };
-            unsafe { (resources.buffer_allocate)(abi::MEMORY_DEFAULT, len) }
+            let bytes = unsafe { (resources.buffer_allocate)(abi::MEMORY_DEFAULT, len) };
+            if bytes.is_null() {
+                if let Some(scratch) =
+                    unsafe { (*raw.cast::<Extract<'_>>()).scratch.as_deref_mut() }
+                {
+                    scratch.memory_failure = true;
+                }
+            }
+            bytes
         }
         unsafe extern "C" fn release(raw: *mut c_void, bytes: *mut u8) {
             let resources = unsafe { (*raw.cast::<Extract<'_>>()).resources };
@@ -379,7 +417,18 @@ impl Extract<'_> {
             let ctx = raw.cast::<Extract<'_>>();
             let (resources, leaves) = unsafe { ((*ctx).resources, (*ctx).leaves) };
             let inflater = unsafe { &mut (*ctx).inflater };
-            *inflater = Inflater::new(resources, leaves, streaming, fill, context);
+            let scratch = unsafe { (*ctx).scratch.as_deref_mut() };
+            if let Some(scratch) = scratch {
+                if let Some(storage) = scratch.reserved.take() {
+                    debug_assert!(streaming);
+                    *inflater = Some(Inflater::with_storage(storage, fill, context));
+                    return true;
+                }
+                *inflater = Inflater::new(resources, leaves, streaming, fill, context);
+                scratch.memory_failure = inflater.is_none();
+            } else {
+                *inflater = Inflater::new(resources, leaves, streaming, fill, context);
+            }
             inflater.is_some()
         }
         unsafe extern "C" fn exact(raw: *mut c_void, bytes: *mut u8, len: usize) -> bool {

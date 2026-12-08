@@ -25,6 +25,7 @@ extern "C" {
         owner: *const c_void,
         capture: Capture,
         sample: Option<&Sample>,
+        inline_actions: bool,
     );
 }
 
@@ -366,7 +367,7 @@ pub(super) unsafe fn publish(
     capture: Capture,
     sample: &Sample,
 ) {
-    xp_native_dictionary_publish(storage, owner, capture, Some(sample));
+    xp_native_dictionary_publish(storage, owner, capture, Some(sample), false);
 }
 
 pub(super) unsafe fn publish_lookup(drawing: &Drawing<'_>, visible: bool) {
@@ -387,6 +388,7 @@ pub(super) unsafe fn publish_lookup(drawing: &Drawing<'_>, visible: bool) {
         ptr::from_ref(drawing.owner).cast(),
         capture_lookup,
         Some(&sample),
+        true,
     );
 }
 
@@ -447,5 +449,6 @@ pub(in super::super) unsafe fn publish_footnote(owner: &Footnote) {
         ptr::from_ref(owner).cast(),
         capture_footnote,
         None,
+        false,
     );
 }

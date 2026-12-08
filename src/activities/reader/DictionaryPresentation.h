@@ -18,5 +18,5 @@ struct DictionarySample {
 using CaptureDictionary = DictionaryRows* (*)(const void*, const DictionarySample*, bool, XpAppText* firstPage);
 
 extern "C" void xp_native_dictionary_publish(void* storage, const void* owner, CaptureDictionary capture,
-                                             const DictionarySample* sample);
+                                             const DictionarySample* sample, bool inlineActions);
 #endif

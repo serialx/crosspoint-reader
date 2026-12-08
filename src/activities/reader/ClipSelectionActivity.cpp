@@ -591,7 +591,7 @@ struct ClipSelectionActivity::WordScenes {
                                        repeat, firstPage);
   };
   const DictionarySample sample{};
-  xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample);
+  xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample, false);
   return true;
 }
 #endif

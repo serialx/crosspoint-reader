@@ -13,6 +13,7 @@ class PreparedUiLabel {
   bool preparePlain(const GfxRenderer& renderer, int font, int x, int y, const char* text, bool black,
                     EpdFontFamily::Style style, bool rotated);
   bool prepare(const GfxRenderer& renderer, const XpUiCommand& command, const char* text, bool clockwise = false);
+  const char* singleLine() const { return count == 1 ? bytes : ""; }
   void draw(const GfxRenderer& renderer) const;
   bool prepareFlashPaint(const GfxRenderer& renderer);
 

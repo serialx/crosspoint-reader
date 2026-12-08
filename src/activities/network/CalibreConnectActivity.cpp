@@ -29,6 +29,9 @@ void CalibreConnectActivity::onEnter() {
   run(XP_UI_NETWORK_ENTER);
 }
 void CalibreConnectActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   Activity::onExit();
   run(XP_UI_NETWORK_EXIT);
 }
@@ -190,6 +193,11 @@ const char* CalibreConnectActivity::text(uint32_t handle) {
 }
 bool CalibreConnectActivity::rustSceneCurrent() const { return model.phase == renderingState.phase; }
 bool CalibreConnectActivity::buildRustScene(XpUiScene& scene) {
+  XpUiCalibreLayout layout;
+  uint32_t now;
+  return buildCalibreScene(scene, layout, now);
+}
+bool CalibreConnectActivity::buildCalibreScene(XpUiScene& scene, XpUiCalibreLayout& layout, uint32_t& now) {
   {
     ModelLock lock(*this);
     renderingState = model;
@@ -200,7 +208,7 @@ bool CalibreConnectActivity::buildRustScene(XpUiScene& scene) {
     width = renderer.getTextWidth(UI_12_FONT_ID, tr(STR_CALIBRE_STARTING));
   else if (renderingState.phase == XP_UI_CALIBRE_ERROR)
     width = renderer.getTextWidth(UI_12_FONT_ID, tr(STR_CONNECTION_FAILED), EpdFontFamily::BOLD);
-  const XpUiCalibreLayout layout{
+  layout = {
       {0, 0, static_cast<int16_t>(renderer.getScreenWidth()), static_cast<int16_t>(renderer.getScreenHeight())},
       UI_10_FONT_ID,
       UI_12_FONT_ID,
@@ -216,68 +224,142 @@ bool CalibreConnectActivity::buildRustScene(XpUiScene& scene) {
       static_cast<int16_t>(width),
       0};
   const XpUiBuffer buffer{commands, nullptr, 14, 0};
-  const auto now = renderingState.phase == XP_UI_CALIBRE_RUNNING && renderingState.completed_at > 0 ? millis() : 0;
+  now = renderingState.phase == XP_UI_CALIBRE_RUNNING && renderingState.completed_at > 0 ? millis() : 0;
   return xp_ui_network_calibre_view(&renderingState, &layout, now, &buffer, &scene) == 1;
 }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-bool CalibreConnectActivity::freeze(void* context, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-  auto& self = *static_cast<CalibreConnectActivity*>(context);
-  if (c.resource == XP_UI_NETWORK_HEADER) return frame.screenHeader(c, clip, tr(STR_CALIBRE_WIRELESS), nullptr, true);
-  if (c.resource == XP_UI_NETWORK_FOOTER)
-    return frame.footer(c, clip, self.mappedInput.mapLabels(tr(STR_EXIT), "", "", ""));
-  if (c.resource == XP_UI_CALIBRE_PROGRESS) {
-    struct Progress {
-      GfxRenderer& renderer;
-      uint32_t received, total;
-    } progress{self.renderer, self.renderingState.received, self.renderingState.total};
-    return frame.stamp(
-        ListBandPresentation::Ink::Black,
-        [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
-          const auto& value = *static_cast<Progress*>(p);
-          const auto& r = c->rect;
-          BaseTheme::paintProgressBar(value.renderer, Rect{r.x, r.y, r.w, r.h}, value.received, value.total);
-        },
-        &progress, c, clip, true);
-  }
-  if (c.resource != XP_UI_CALIBRE_SUBHEADER && c.resource != XP_UI_CALIBRE_RECEIVING_TEXT &&
-      c.resource != XP_UI_CALIBRE_COMPLETED_TEXT)
-    return frame.text(c, clip, self.text(c.resource));
+struct CalibreConnectActivity::Labels {
+  CalibreConnectActivity& activity;
+  const Presented& shown;
+};
 
-  const bool subheader = c.resource == XP_UI_CALIBRE_SUBHEADER, receiving = c.resource == XP_UI_CALIBRE_RECEIVING_TEXT;
-  const char* prefix = subheader   ? tr(STR_IP_ADDRESS_PREFIX)
-                       : receiving ? tr(STR_CALIBRE_RECEIVING)
-                                   : tr(STR_CALIBRE_RECEIVED);
-  const auto& suffix = subheader ? self.connectedIP : receiving ? self.currentUploadName : self.lastCompleteName;
-  const char* separator = receiving && !suffix.empty() ? ": " : "";
-  const size_t length = strlen(prefix) + strlen(separator) + suffix.size();
-  auto joined = makeUniqueNoThrow<char[]>(length + 1);
-  if (!joined) return false;
-  snprintf(joined.get(), length + 1, "%s%s%s", prefix, separator, suffix.c_str());
-  if (subheader) {
-    struct Subheader {
-      CalibreConnectActivity& self;
-      const char* ip;
-    } labels{self, joined.get()};
-    return frame.stamp(
-        ListBandPresentation::Ink::Both,
-        [](void* p, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect clip) {
-          const auto& l = *static_cast<Subheader*>(p);
-          networkui::paint(l.self.renderer, l.self.mappedInput, *cmd, clip,
-                           {networkui::Kind::Subheader, {l.self.connectedSSID.c_str(), l.ip}});
-        },
-        &labels, c, clip, true);
+bool CalibreConnectActivity::captureLabels(Presented& shown, const XpUiScene& scene) const {
+  if (connectedSSID.size() >= sizeof(shown.ssid)) return false;
+  memcpy(shown.ssid, connectedSSID.c_str(), connectedSSID.size() + 1);
+  const int n = snprintf(shown.address, sizeof(shown.address), "%s%s", tr(STR_IP_ADDRESS_PREFIX), connectedIP.c_str());
+  if (n < 0 || size_t(n) >= sizeof(shown.address)) return false;
+  for (unsigned i = 0; i < scene.command_count; ++i) {
+    const auto& c = scene.commands[i];
+    const bool receiving = c.resource == XP_UI_CALIBRE_RECEIVING_TEXT;
+    if (!receiving && c.resource != XP_UI_CALIBRE_COMPLETED_TEXT) continue;
+    const char* prefix = receiving ? tr(STR_CALIBRE_RECEIVING) : tr(STR_CALIBRE_RECEIVED);
+    const auto& name = receiving ? currentUploadName : lastCompleteName;
+    const char* separator = receiving && !name.empty() ? ": " : "";
+    const auto length = strlen(prefix) + strlen(separator) + name.size();
+    auto joined = makeUniqueNoThrow<char[]>(length + 1);
+    if (!joined) return false;
+    snprintf(joined.get(), length + 1, "%s%s%s", prefix, separator, name.c_str());
+    size_t count = 0;
+    const auto width = [](void* p, const char* s) {
+      return static_cast<GfxRenderer*>(p)->getTextWidth(SMALL_FONT_ID, s);
+    };
+    if (receiving && name.empty())
+      return strlcpy(shown.transfer, joined.get(), sizeof(shown.transfer)) < sizeof(shown.transfer);
+    const auto bytes = PreparedTextLines::capacity(length, 1);
+    auto line = makeUniqueNoThrow<char[]>(bytes);
+    if (!line || !PreparedTextLines::emit(joined.get(), c.rect.w - c.rect.x * 2, 1, false, width, &renderer, line.get(),
+                                          bytes, count))
+      return false;
+    return strlcpy(shown.transfer, line.get(), sizeof(shown.transfer)) < sizeof(shown.transfer);
   }
-  if (receiving && suffix.empty()) return frame.text(c, clip, joined.get());
-  const auto capacity = PreparedTextLines::capacity(length, 1);
-  auto line = makeUniqueNoThrow<char[]>(capacity);
-  size_t count = 0;
-  const auto width = [](void* p, const char* s) {
-    return static_cast<GfxRenderer*>(p)->getTextWidth(SMALL_FONT_ID, s);
-  };
-  return capacity && line &&
-         PreparedTextLines::emit(joined.get(), c.rect.w - c.rect.x * 2, 1, false, width, &self.renderer, line.get(),
-                                 capacity, count) &&
-         frame.text(c, clip, line.get());
+  return true;
+}
+
+bool CalibreConnectActivity::describe(void* context, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& labels = *static_cast<Labels*>(context);
+  switch (c.resource) {
+    case XP_UI_NETWORK_HEADER:
+      leaf.kind = SleepListLeaf::Kind::Header;
+      leaf.labels[0] = tr(STR_CALIBRE_WIRELESS);
+      leaf.back = true;
+      break;
+    case XP_UI_NETWORK_FOOTER: {
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      const auto hints = labels.activity.mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
+      leaf.labels[0] = hints.btn1;
+      leaf.labels[1] = hints.btn2;
+      leaf.labels[2] = hints.btn3;
+      leaf.labels[3] = hints.btn4;
+      break;
+    }
+    case XP_UI_CALIBRE_SUBHEADER:
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.labels[0] = labels.shown.ssid;
+      leaf.labels[1] = labels.shown.address;
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        struct Subheader {
+          GfxRenderer& renderer;
+          const SleepListLeaf& leaf;
+        } data{renderer, leaf};
+        return frame.stamp(
+            ListBandPresentation::Ink::Both,
+            [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+              const auto& data = *static_cast<Subheader*>(p);
+              const auto& r = c->rect;
+              GUI.drawSubHeader(data.renderer, Rect{r.x, r.y, r.w, r.h}, data.leaf.labels[0], data.leaf.labels[1]);
+            },
+            &data, c, clip, true);
+      };
+      break;
+    case XP_UI_CALIBRE_PROGRESS:
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.progress = {labels.shown.state.received, labels.shown.state.total};
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        struct Progress {
+          GfxRenderer& renderer;
+          const SleepListLeaf& leaf;
+        } data{renderer, leaf};
+        return frame.stamp(
+            ListBandPresentation::Ink::Black,
+            [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+              const auto& data = *static_cast<Progress*>(p);
+              const auto& r = c->rect;
+              BaseTheme::paintProgressBar(data.renderer, Rect{r.x, r.y, r.w, r.h}, data.leaf.progress.received,
+                                          data.leaf.progress.total);
+            },
+            &data, c, clip, true);
+      };
+      break;
+    case XP_UI_CALIBRE_RECEIVING_TEXT:
+    case XP_UI_CALIBRE_COMPLETED_TEXT:
+      leaf.labels[0] = labels.shown.transfer;
+      break;
+    default:
+      leaf.labels[0] = text(c.resource);
+      return leaf.labels[0] != nullptr;
+  }
+  return true;
+}
+
+bool CalibreConnectActivity::freeze(void* raw, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& labels = *static_cast<Labels*>(raw);
+  SleepListLeaf leaf;
+  return describe(raw, c, leaf) && freezeListLeaf(labels.activity.renderer, frame, c, clip, leaf);
+}
+
+bool CalibreConnectActivity::replay(void* raw, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                    bool repeat) {
+  auto& self = *static_cast<CalibreConnectActivity*>(raw);
+  const auto& shown = self.presented;
+  if (self.renderer.presentationSource() != &shown.receipt.source) return false;
+  auto commands = makeUniqueNoThrow<XpUiCommand[]>(14);
+  if (!commands) return false;
+  const XpUiBuffer buffer{commands.get(), nullptr, 14, 0};
+  XpUiScene scene{};
+  if (!xp_ui_network_calibre_view(&shown.state, &shown.layout, shown.now, &buffer, &scene) ||
+      scene.command_count != shown.receipt.commands)
+    return false;
+  Labels labels{self, shown};
+  if (repeat && rows) return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
+  if (!frame || (rows && !frame->ownScene())) return false;
+  frame->replay(shown.receipt);
+  auto bindings = self.rustResources();
+  bindings.context = &labels;
+  if (!frame->prepare(bindings, freeze, true) || !frame->reproducesOriginal()) return false;
+  return ListBandPresentation::deliver(std::move(frame), use, context, rows);
 }
 #endif
 void CalibreConnectActivity::render(RenderLock&&) {
@@ -285,13 +367,36 @@ void CalibreConnectActivity::render(RenderLock&&) {
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   std::unique_ptr<ListBandPresentation> bands;
+  std::unique_ptr<Presented> next;
 #endif
   {
     ResourceLock lock(*this);
     paintingUploadLabel.reset();
-    if (buildRustScene(scene)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      bands = prepareBandScene(scene, freeze);
+    if (display.getController() == HalDisplay::Controller::UC8253) {
+      forgetListPresentation();
+      ::new (&commands) Commands;
+      next = makeUniqueNoThrow<Presented>();
+    }
+    const bool built = next ? buildCalibreScene(scene, next->layout, next->now) : buildRustScene(scene);
+#else
+    const bool built = buildRustScene(scene);
+#endif
+    if (built) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (next && captureLabels(*next, scene)) {
+        next->state = renderingState;
+        next->receipt.source = {this, replay};
+        next->receipt.commands = scene.command_count;
+        Labels labels{*this, *next};
+        auto bindings = rustResources();
+        bindings.context = &labels;
+        bands = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+        if (bands) {
+          bands->record(next->receipt);
+          if (!bands->prepare(bindings, freeze, true) || !bands->install()) bands.reset();
+        }
+      }
 #endif
       scene.refresh = XP_UI_NONE;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -311,7 +416,14 @@ void CalibreConnectActivity::render(RenderLock&&) {
   }
   if (painted) renderer.displayBuffer();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (bands) LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+  if (bands) {
+    bands->publishRecord();
+    if (renderer.presentationSource() == &next->receipt.source) {
+      ::new (&presented) Presented(*next);
+      renderer.publishPresentation(&presented.receipt.source);
+    }
+    LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
+  }
 #endif
 }
 XpUiPaint CalibreConnectActivity::rustResources() {

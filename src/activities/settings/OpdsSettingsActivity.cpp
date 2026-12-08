@@ -211,10 +211,3 @@ const char* OpdsSettingsActivity::headerTitle() const {
   // New server creation uses STR_ADD_SERVER.
   return ui.new_server ? tr(STR_ADD_SERVER) : tr(STR_OPDS_BROWSER);
 }
-
-void OpdsSettingsActivity::drawFooter() {
-  CatalogUiActivity::drawFooter();
-  if (ui.save_error) {
-    GUI.drawPopup(renderer, tr(STR_ERROR_GENERAL_FAILURE));
-  }
-}

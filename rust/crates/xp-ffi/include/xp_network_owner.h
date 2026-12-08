@@ -47,6 +47,16 @@ typedef struct {
   const char* labels[4];
   uint8_t kind;
 } XpWifiPaintData;
+// Visible SSID, address, translated error and result count from the completed draw.
+typedef struct {
+  const char* error;
+  uint16_t real_count;
+  uint8_t selected[33], ip[16];
+} XpWifiPresentedText;
+void* xp_wifi_capture_text(void* owner, XpWifiPresentedText*);
+const XpUiCommand* xp_wifi_presented_commands(void* owner);
+bool xp_wifi_presented_labels(void* owner, const XpUiCommand*, const XpWifiPresentedText*, XpWifiPaintData*);
+void xp_native_wifi_forget(const void* slot);
 typedef struct {
   uint8_t (*allow_auto)(void*);
   void (*resource_lock)(void*, uint8_t acquire);

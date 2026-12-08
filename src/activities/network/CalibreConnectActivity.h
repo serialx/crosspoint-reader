@@ -11,7 +11,23 @@
 #include "network/CrossPointWebServer.h"
 class CalibreConnectActivity final : public RustActivityAdapter {
   XpUiCalibreState model{}, renderingState{};
-  XpUiCommand commands[14]{};
+  using Commands = XpUiCommand[14];
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Presented {
+    ListBandPresentation::Receipt receipt;
+    XpUiCalibreLayout layout;
+    XpUiCalibreState state;
+    uint32_t now;
+    char ssid[33], address[64], transfer[220];
+  };
+  static_assert(sizeof(Presented) <= sizeof(Commands));
+  union {
+    Commands commands{};
+    Presented presented;
+  };
+#else
+  Commands commands{};
+#endif
   std::unique_ptr<CrossPointWebServer> webServer;
   std::string connectedIP, connectedSSID, currentUploadName, lastCompleteName;
   // Keep the original label lifetime through progress-bar painting.
@@ -40,8 +56,13 @@ class CalibreConnectActivity final : public RustActivityAdapter {
   static const char* text(uint32_t);
   void onWifiSelectionComplete(bool connected);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Labels;
+  bool captureLabels(Presented&, const XpUiScene&) const;
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
 #endif
+  bool buildCalibreScene(XpUiScene&, XpUiCalibreLayout&, uint32_t&);
   bool buildRustScene(XpUiScene&) override;
   bool rustSceneCurrent() const override;
   XpUiPaint rustResources() override;

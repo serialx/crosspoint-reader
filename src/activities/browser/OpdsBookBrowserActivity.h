@@ -94,7 +94,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
     total = pageTotal;
   }
   mutable char pageText[32]{};
-  void drawFooter() override;
+  MappedInputManager::Labels footerLabels() override;
   void startBrowse() override;
   void downloadFinished(bool cancelled) override;
   void performSearch(const std::string& query) override;

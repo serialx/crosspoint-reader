@@ -3,6 +3,7 @@
 #include <freertos/semphr.h>
 #include <xp_ui_network.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,7 +13,22 @@
 #include "network/CrossPointWebServer.h"
 class CrossPointWebServerActivity final : public RustActivityAdapter {
   XpUiWebState model{}, renderingState{};
-  XpUiCommand commands[16]{};
+  using Commands = std::array<XpUiCommand, 16>;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Presented {
+    ListBandPresentation::Receipt receipt;
+    XpUiWebLayout layout;
+    XpUiWebState state;
+    char ssid[33], ip[16];
+  };
+  static_assert(sizeof(Presented) <= sizeof(Commands));
+  union {
+    Commands commands{};
+    Presented presented;
+  };
+#else
+  Commands commands{};
+#endif
   std::unique_ptr<CrossPointWebServer> webServer;
   std::string connectedIP, connectedSSID;
   std::optional<std::string> wifiConfig, primaryUrl, alternateUrl;
@@ -33,12 +49,16 @@ class CrossPointWebServerActivity final : public RustActivityAdapter {
   };
   struct CallContext;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  struct Labels;
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
 #endif
   void run(uint8_t event, uint8_t value = 0);
   static uint32_t service(void*, uint32_t, uint32_t);
   void onNetworkModeSelected(NetworkMode);
   void onWifiSelectionComplete(bool);
+  bool buildWebScene(XpUiScene&, XpUiWebLayout&);
   bool buildRustScene(XpUiScene&) override;
   bool rustSceneCurrent() const override;
   XpUiPaint rustResources() override;

@@ -20,10 +20,10 @@ struct Leaf {
   bool ownLabels() {
     if (value.kind == SleepListLeaf::Kind::Bytes) {
       if (!value.labels[0]) return false;
-      strings = makeUniqueNoThrow<char[]>(value.byteCount + 1);
+      strings = makeUniqueNoThrow<char[]>(value.bytes.size + 1);
       if (!strings) return false;
-      memcpy(strings.get(), value.labels[0], value.byteCount);
-      strings[value.byteCount] = 0;
+      memcpy(strings.get(), value.labels[0], value.bytes.size);
+      strings[value.bytes.size] = 0;
       value.labels[0] = strings.get();
       return true;
     }
@@ -174,7 +174,8 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
 
 static bool captureListOperands(GfxRenderer& renderer, const XpUiCommand* commands, unsigned capacity,
                                 const Receipt& receipt, void* owner, DescribeSleepLeaf describe, DetachedRows& out,
-                                DetachedRows* underlay, const OptionPopup* dialog, int selection) {
+                                DetachedRows* underlay, const OptionPopup* dialog, int selection,
+                                bool deferPixels = false) {
   if (!commands || !receipt.commands || receipt.commands > capacity) return false;
   auto list = makeUniqueNoThrow<SleepList>(renderer, receipt);
   if (!list) return false;
@@ -184,7 +185,7 @@ static bool captureListOperands(GfxRenderer& renderer, const XpUiCommand* comman
     if (!list->readerDialog) return false;
     list->selection = selection;
   }
-  if (!list->copy(commands, owner, describe) || !SleepList::prepare(list.get())) return false;
+  if (!list->copy(commands, owner, describe) || (!deferPixels && !SleepList::prepare(list.get()))) return false;
   static constexpr DetachedRows::Operations ops{
       [](void* raw, int y, int rows) { return static_cast<SleepList*>(raw)->pixels.band(y, rows); },
       [](void* raw) { delete static_cast<SleepList*>(raw); }, SleepList::prepare,
@@ -204,6 +205,14 @@ bool captureSleepList(GfxRenderer& renderer, const XpUiCommand* commands, unsign
                       const OptionPopup* dialog, int selection) {
   return renderer.presentationSource() == &receipt.source &&
          captureListOperands(renderer, commands, capacity, receipt, owner, describe, out, underlay, dialog, selection);
+}
+
+bool captureNetworkSleepList(GfxRenderer& renderer, const XpUiScene& scene, const Receipt& receipt, void* owner,
+                             DescribeSleepLeaf describe, DetachedRows& out) {
+  // Network teardown frees the radio heap before sleep first asks for pixels.
+  return renderer.presentationSource() == &receipt.source &&
+         captureListOperands(renderer, scene.commands, scene.command_count, receipt, owner, describe, out, nullptr,
+                             nullptr, 0, true);
 }
 
 bool captureSuspendedList(GfxRenderer& renderer, const XpUiCommand* commands, const Receipt& receipt,

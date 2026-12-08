@@ -385,12 +385,17 @@ def registered_call(caller, native, callee):
         for j in range(i + 1, i + 13)
         if "<WebServer::on(Uri const&, http_method, std::function<void ()>)>" in lines[j]
     ]
-    (address,) = [
-        re.search(r"# ([0-9a-f]+) <_flash_rodata_start", line)[1]
-        for line in lines[i - 9 : i]
-        if " <_flash_rodata_start" in line
-    ]
-    addr = int(address, 16)
+    uri_load = lines[i - 9 : i]
+    annotated = [m[1] for line in uri_load if (m := re.search(r"# ([0-9a-f]+) <_flash_rodata_start", line))]
+    if annotated:
+        (address,) = annotated
+        addr = int(address, 16)
+    else:
+        # With a zero low immediate, objdump prints mv without a rodata annotation.
+        (high,) = [m[1] for line in uri_load if (m := re.search(r"\blui\s+a1,0x([0-9a-f]+)", line))]
+        assert any(line.endswith("mv\ta1,a1") for line in uri_load)
+        addr = int(high, 16) << 12
+        address = f"{addr:x}"
     raw = subprocess.check_output(
         [
             tool,

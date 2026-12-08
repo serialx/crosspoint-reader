@@ -104,6 +104,7 @@ struct CalibreConnectActivity {
     explicit ModelLock(CalibreConnectActivity&) {}
   };
   static const char* text(uint32_t);
+  bool buildCalibreScene(XpUiScene&, XpUiCalibreLayout&, uint32_t&);
   bool buildRustScene(XpUiScene&);
   XpUiPaint rustResources();
 };

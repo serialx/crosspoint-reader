@@ -182,7 +182,7 @@ const char* OpdsBookBrowserActivity::browserTitle() const {
                                     : server.name.c_str();
 }
 
-void OpdsBookBrowserActivity::drawFooter() {
+MappedInputManager::Labels OpdsBookBrowserActivity::footerLabels() {
   MappedInputManager::Labels labels;
   switch (getState()) {
     case State::BROWSING: {
@@ -205,7 +205,7 @@ void OpdsBookBrowserActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return labels;
 }
 
 void OpdsBookBrowserActivity::startBrowse() {
@@ -776,6 +776,9 @@ void OpdsBookBrowserActivity::openPublicationDetail(const OpdsEntry& entry) {
     startBrowse();
     return;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!detailCoverPath.empty()) details->useTemporaryCover(detailCoverPath);
+#endif
   startActivityForResult(std::move(details), [this](const ActivityResult& result) {
     if (!detailCoverPath.empty()) {
       if (Storage.exists(detailCoverPath.c_str())) Storage.remove(detailCoverPath.c_str());

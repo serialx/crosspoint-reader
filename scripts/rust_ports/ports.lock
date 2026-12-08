@@ -1164,7 +1164,9 @@ EPUB.status_facts xp_hal_power_battery
 Legacy.create LANGUAGE_CODES
 Legacy.create XpAppCompatibility.home_action
 Legacy.create XpEpubBookBorrow.item_size
+Legacy.create XpEpubBookBorrow.spine
 Legacy.create XpEpubBookBorrow.stream
+Legacy.create XpEpubBookBorrow.toc
 Legacy.create xp_app_definition_open_native
 Legacy.create xp_app_dialog_push
 Legacy.create xp_app_event
@@ -1210,9 +1212,11 @@ Legacy.create xp_book_key_read
 Legacy.create xp_book_key_write
 Legacy.create xp_book_load
 Legacy.create xp_book_loan
+Legacy.create xp_book_lookup
 Legacy.create xp_book_metadata
 Legacy.create xp_book_metadata_cleanup
 Legacy.create xp_book_metadata_cumulative
+Legacy.create xp_book_metadata_entry
 Legacy.create xp_book_metadata_load
 Legacy.create xp_book_metadata_source
 Legacy.create xp_book_page_allocation
@@ -1350,6 +1354,7 @@ Legacy.create xp_page_builder_init
 Legacy.create xp_page_builder_line
 Legacy.create xp_page_decode_diagnostic
 Legacy.create xp_page_element
+Legacy.create xp_page_info
 Legacy.create xp_page_line
 Legacy.create xp_page_paint
 Legacy.create xp_page_position
@@ -2403,6 +2408,9 @@ xp_native_simple_band_prepare xp_ui_status_draw
 xp_native_simple_band_prepare xp_ui_status_glyphs
 xp_native_simple_band_prepare xp_ui_status_glyphs_drop
 xp_native_simple_band_prepare xp_ui_status_ink
+xp_native_simple_band_prepare xp_wifi_capture_text
+xp_native_simple_band_prepare xp_wifi_presented_commands
+xp_native_simple_band_prepare xp_wifi_presented_labels
 xp_native_simple_band_release xp_display_execute
 xp_native_simple_band_release xp_display_execute_source
 xp_native_toolbar_prepare xp_book_bidi_should_shape

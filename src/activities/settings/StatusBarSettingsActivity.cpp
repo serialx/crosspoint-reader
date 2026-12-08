@@ -192,6 +192,12 @@ void StatusBarSettingsActivity::prepareRows() {
 
 void StatusBarSettingsActivity::render(RenderLock&& lock) {
   if (optionPopup.processOver(renderer, mappedInput, this)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    renderStatusPreview();
+    return;
+  }
+#endif
   SettingsUiActivity::render(std::move(lock));
 }
 MappedInputManager::Labels StatusBarSettingsActivity::footerLabels() const {

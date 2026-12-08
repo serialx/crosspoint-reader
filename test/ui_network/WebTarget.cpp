@@ -123,6 +123,7 @@ struct CrossPointWebServerActivity {
   struct ModelLock {
     explicit ModelLock(CrossPointWebServerActivity&) {}
   };
+  bool buildWebScene(XpUiScene&, XpUiWebLayout&);
   bool buildRustScene(XpUiScene&);
   XpUiPaint rustResources();
 };

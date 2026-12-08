@@ -288,6 +288,10 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
 
 #include "ListBandPresentation.h"
 #include "MenuPresentation.h"
+#ifndef XP_HOME_BAND_TEST
+#include "WifiPresentation.h"
+#include "fontIds.h"
+#endif
 #include "SleepListSource.h"
 #include "activities/OwnedLegacyActivity.h"
 #include "activities/RustActivityAdapter.h"
@@ -331,6 +335,90 @@ struct SimpleBands {
 };
 
 #ifndef XP_HOME_BAND_TEST
+struct WifiBands : SimpleBands {
+  WifiPresentation next{};
+  WifiPresentation* slot = nullptr;
+  using SimpleBands::SimpleBands;
+};
+
+void* prepareWifiBands(const XpUiScene& scene, const XpUiPaint& resources, const char* count) {
+  auto owner = makeUniqueNoThrow<WifiBands>(renderer, scene, resources);
+  if (!owner) return nullptr;
+  owner->name = "Wi-Fi";
+  owner->headerId = XP_UI_WIFI_HEADER;
+  owner->title = tr(STR_WIFI_NETWORKS);
+  owner->trailing = count;
+  owner->slot = static_cast<WifiPresentation*>(xp_wifi_capture_text(resources.context, &owner->next.text));
+  if (owner->slot) {
+    owner->next.receipt.source = {resources.context, WifiPresentation::replay};
+    owner->next.receipt.commands = scene.command_count;
+    owner->frame.record(owner->next.receipt);
+  }
+  const XpUiPaint paint{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
+  if (!owner->frame.prepare(paint, SimpleBands::freeze, true) || !owner->frame.install()) return nullptr;
+  return owner.release();
+}
+
+// The message owner keeps the terminated text; its two-command work area holds this record.
+struct MessagePresentation {
+  ListBandPresentation::Receipt receipt;
+  const char* text;
+  int16_t x, y;
+  uint8_t style;
+  static bool describe(void* p, const XpUiCommand&, SleepListLeaf& leaf) {
+    leaf.labels[0] = static_cast<MessagePresentation*>(p)->text;
+    return true;
+  }
+  static bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* detached, bool repeat) {
+    auto& message = *static_cast<MessagePresentation*>(p);
+    XpUiCommand commands[2]{};
+    auto& clear = commands[0];
+    clear.rect = {0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
+                  static_cast<int16_t>(renderer.getScreenHeight())};
+    clear.kind = XP_UI_CLEAR;
+    clear.paint = 1;
+    auto& label = commands[1];
+    label.kind = XP_UI_TEXT_HANDLE;
+    label.resource = label.generation = 1;
+    label.font = UI_10_FONT_ID;
+    label.style = message.style;
+    label.rect = {message.x, message.y, 0, 0};
+    if (repeat && detached) return captureSleepList(renderer, commands, 2, message.receipt, p, describe, *detached);
+    XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_NONE, 0};
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+    if (!frame || (detached && !frame->ownScene())) return false;
+    frame->replay(message.receipt);
+    XpUiPaint paint{p, nullptr, nullptr,
+                    [](void*, uint32_t id, uint32_t gen) -> uint8_t { return id == 1 && gen == 1; }, nullptr};
+    if (!frame->prepare(
+            paint,
+            [](void* raw, ListBandPresentation& f, const XpUiCommand& c, XpUiRect clip) {
+              return f.text(c, clip, static_cast<MessagePresentation*>(raw)->text);
+            },
+            true) ||
+        !frame->reproducesOriginal())
+      return false;
+    return ListBandPresentation::deliver(std::move(frame), use, context, detached);
+  }
+  static bool record(SimpleBands& bands, const XpUiScene& scene, void* storage) {
+    static_assert(sizeof(MessagePresentation) <= 2 * sizeof(XpUiCommand));
+    static_assert(alignof(MessagePresentation) <= alignof(XpUiCommand));
+    if (!storage || scene.command_count != 2 || !scene.text || scene.commands[1].kind != XP_UI_TEXT ||
+        scene.commands[1].font != UI_10_FONT_ID)
+      return false;
+    const auto& command = scene.commands[1];
+    auto* message = new (storage) MessagePresentation{};
+    message->text = reinterpret_cast<const char*>(scene.text + command.text_start);
+    message->x = command.rect.x;
+    message->y = command.rect.y;
+    message->style = command.style;
+    message->receipt.source = {message, replay};
+    message->receipt.commands = 2;
+    bands.frame.record(message->receipt);
+    return true;
+  }
+};
+
 struct DialogFrame {
   void* layout;
   const void* parent;
@@ -448,11 +536,11 @@ struct QrPresentation {
       case 1004:
         leaf.kind = SleepListLeaf::Kind::Bytes;
         leaf.labels[0] = qr.payload;
-        leaf.byteCount = qr.length;
+        leaf.bytes.size = qr.length;
         leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                          const SleepListLeaf& qr) {
-          return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(qr.labels[0]), qr.byteCount,
-                                          c, clip);
+          return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(qr.labels[0]),
+                                          qr.bytes.size, c, clip);
         };
         return true;
       default:
@@ -560,6 +648,9 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       (scene->commands[0].kind != XP_UI_CLEAR &&
        ((screen != XP_SIMPLE_DIALOG && screen != XP_SIMPLE_PERCENT) || !operands)))
     return nullptr;
+#ifndef XP_HOME_BAND_TEST
+  if (screen == XP_SIMPLE_WIFI) return prepareWifiBands(*scene, *resources, title);
+#endif
   auto owner = makeUniqueNoThrow<SimpleBands>(renderer, *scene, *resources);
   if (!owner) return nullptr;
   switch (screen) {
@@ -626,6 +717,12 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       return nullptr;
 #endif
     }
+    case XP_SIMPLE_MESSAGE:
+      owner->name = "FullScreenMessage";
+#ifndef XP_HOME_BAND_TEST
+      if (!MessagePresentation::record(*owner, *scene, operands)) return nullptr;
+#endif
+      break;
     case XP_SIMPLE_PERCENT:
     case XP_SIMPLE_DIALOG:
       owner->name = "Dialog";
@@ -648,6 +745,17 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
 void xp_native_simple_band_release(void* ptr) {
   auto* owner = static_cast<SimpleBands*>(ptr);
 #ifndef XP_HOME_BAND_TEST
+  if (owner->headerId == XP_UI_WIFI_HEADER) {
+    auto* wifi = static_cast<WifiBands*>(owner);
+    wifi->frame.publishRecord();
+    if (wifi->slot && renderer.presentationSource() == &wifi->next.receipt.source) {
+      new (wifi->slot) WifiPresentation(wifi->next);
+      renderer.publishPresentation(&wifi->slot->receipt.source);
+    }
+    LOG_INF("FBF", "Wi-Fi bands=%u", wifi->frame.bands());
+    delete wifi;
+    return;
+  }
   owner->frame.publishRecord();
 #endif
   if (owner->name) LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());

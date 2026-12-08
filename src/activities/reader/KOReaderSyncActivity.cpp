@@ -371,8 +371,10 @@ void KOReaderSyncActivity::snapshotResources() {
   if (painting.phase == XP_KO_RESULT) paintingEpub = epub.get();
 }
 void KOReaderSyncActivity::prepareText() {
-  auto* book = paintingEpub;
-  paintingEpub = nullptr;
+  auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  presentedSpine = book ? remotePosition.spineIndex : -1;
+#endif
   {
     std::string released;
     released.swap(remoteChapter);
@@ -391,6 +393,22 @@ void KOReaderSyncActivity::prepareText() {
   if (!remoteProgress.device.empty())
     snprintf(deviceValue, sizeof(deviceValue), tr(STR_DEVICE_FROM_FORMAT), remoteProgress.device.c_str());
 }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool KOReaderSyncActivity::restoreChapterLabel() {
+  if (presentedSpine < 0) return true;
+  // Release waits for the Uploading draw. This Result loan holds its render lock.
+  Epub* book;
+  {
+    ModelLock lock(*this);
+    book = epub.get();
+  }
+  if (!book) return false;
+  const int toc = book->getTocIndexForSpineIndex(presentedSpine);
+  remoteChapter =
+      toc >= 0 ? book->getTocItem(toc).title : std::string(tr(STR_SECTION_PREFIX)) + std::to_string(presentedSpine + 1);
+  return true;
+}
+#endif
 const char* KOReaderSyncActivity::resourceText(uint32_t handle) const {
   switch (handle) {
     case 4:

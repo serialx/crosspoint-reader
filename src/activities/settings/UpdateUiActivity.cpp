@@ -14,15 +14,76 @@ UpdateUiActivity::ResourceLock::ResourceLock(UpdateUiActivity& owner) : mutex(ow
 UpdateUiActivity::ResourceLock::~ResourceLock() { xSemaphoreGiveRecursive(mutex); }
 UpdateUiActivity::~UpdateUiActivity() { vSemaphoreDelete(resourceMutex); }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-[[gnu::noinline]] std::unique_ptr<ListBandPresentation> UpdateUiActivity::prepareUpdateBands(const XpUiScene& scene) {
-  auto bands = prepareBandScene(scene, [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-    auto& self = *static_cast<UpdateUiActivity*>(p);
-    if (c.resource == 0x80000001u) return frame.screenHeader(c, clip, self.screenTitle(), self.headerSubtitle(), true);
-    if (c.resource == 0x80000002u)
-      return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
-    if (c.resource == 0x80000003u) return true;
-    return frame.text(c, clip, self.text(c.resource));
-  });
+bool UpdateUiActivity::freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& self = *static_cast<UpdateUiActivity*>(p);
+  if (c.resource == 0x80000001u) return frame.screenHeader(c, clip, self.screenTitle(), self.headerSubtitle(), true);
+  if (c.resource == 0x80000002u)
+    return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+  if (c.resource == 0x80000003u) return true;
+  return frame.text(c, clip, self.text(c.resource));
+}
+
+bool UpdateUiActivity::describe(void* p, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& self = *static_cast<UpdateUiActivity*>(p);
+  switch (c.resource) {
+    case 0x80000001u:
+      leaf.kind = SleepListLeaf::Kind::Header;
+      leaf.labels[0] = self.screenTitle();
+      leaf.labels[1] = self.headerSubtitle();
+      leaf.back = true;
+      return true;
+    case 0x80000002u: {
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      const auto hints = self.completed.footer;
+      leaf.labels[0] = hints.btn1;
+      leaf.labels[1] = hints.btn2;
+      leaf.labels[2] = hints.btn3;
+      leaf.labels[3] = hints.btn4;
+      return true;
+    }
+    case 0x80000003u:
+      // The progress geometry is in the scene. This resource only logged the update.
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.custom = [](GfxRenderer&, ListBandPresentation&, const XpUiCommand&, XpUiRect, const SleepListLeaf&) {
+        return true;
+      };
+      return true;
+    default:
+      leaf.labels[0] = self.text(c.resource);
+      return leaf.labels[0] != nullptr;
+  }
+}
+
+bool UpdateUiActivity::replay(void* p, PresentationSource::Use use, void* context, DetachedRows* rows, bool repeat) {
+  auto& self = *static_cast<UpdateUiActivity*>(p);
+  auto& receipt = self.completed.receipt;
+  ResourceLock lock(self);
+  const bool fonts = self.painting.kind == XP_UI_UPDATE_FONTS;
+  if (fonts) self.prepareText();
+  const XpUiBuffer buffer{self.commands.get(), nullptr, self.capacity, 0};
+  const bool ready =
+      repeat && rows ? captureSleepList(self.renderer, self.commands.get(), self.capacity, receipt, p, describe, *rows)
+                     : self.replayList(
+                           buffer, receipt,
+                           [](void* owner, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+                             auto& self = *static_cast<UpdateUiActivity*>(owner);
+                             SleepListLeaf leaf;
+                             return describe(owner, c, leaf) && freezeListLeaf(self.renderer, frame, c, clip, leaf);
+                           },
+                           use, context, rows);
+  if (fonts) self.releaseText();
+  return ready;
+}
+
+[[gnu::noinline]] std::unique_ptr<ListBandPresentation> UpdateUiActivity::prepareUpdateBands(
+    const XpUiScene& scene, ListBandPresentation::Receipt& receipt) {
+  if (display.getController() != HalDisplay::Controller::UC8253 || scene.refresh == XP_UI_NONE) return nullptr;
+  auto bands = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!bands) return nullptr;
+  receipt.source = {this, replay};
+  receipt.commands = scene.command_count;
+  bands->record(receipt);
+  if (!bands->prepare(rustResources(), freeze, true) || !bands->install()) return nullptr;
   if (bands) {
     for (unsigned i = 0; i < scene.command_count; ++i) {
       const auto& c = scene.commands[i];
@@ -37,16 +98,27 @@ void UpdateUiActivity::render(RenderLock&&) {
   XpUiScene scene{};
   bool painted = false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ListBandPresentation::Receipt receipt{};
+  MappedInputManager::Labels footer{};
   std::unique_ptr<ListBandPresentation> bands;
 #endif
   {
     ResourceLock resourceLock(*this);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (renderer.presentationSource() && renderer.presentationSource()->owner == this) {
+      forgetListPresentation();
+    }
+    ::new (&next) XpUiUpdateFeedback{};
+#endif
     if (buildRustScene(scene)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      bands = prepareUpdateBands(scene);
-      if (bands)
+      bands = prepareUpdateBands(scene, receipt);
+      if (bands) {
         painted = true;
-      else
+        for (unsigned i = 0; i < scene.command_count; ++i) {
+          if (scene.commands[i].resource == 0x80000002u) footer = hintLabels(scene.commands[i].font);
+        }
+      } else
 #endif
       {
         const auto paint = rustResources();
@@ -77,6 +149,11 @@ void UpdateUiActivity::render(RenderLock&&) {
       break;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands && receipt.commands) {
+    const auto list = next.list;
+    ::new (&completed) decltype(completed){list, receipt, footer};
+    renderer.publishPresentation(&completed.receipt.source);
+  }
   if (bands) LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
 #endif
 }
@@ -127,6 +204,9 @@ bool UpdateUiActivity::reserve(uint16_t count) {
 }
 void UpdateUiActivity::onEnter() { Activity::onEnter(); }
 void UpdateUiActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   closeRouting();
   commands.reset();
   capacity = 0;
@@ -348,7 +428,12 @@ void UpdateUiActivity::rustPublished() {
   xp_ui_updates_publish(&model, &painting, &next);
   feedback = next;
 }
-void UpdateUiActivity::hints(uint8_t kind) const {
+[[gnu::noinline]] void UpdateUiActivity::hints(uint8_t kind) const {
+  const auto labels = hintLabels(kind);
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+}
+
+MappedInputManager::Labels UpdateUiActivity::hintLabels(uint8_t kind) const {
   const char* back = tr(STR_BACK);
   const char* confirm = "";
   const char* up = "";
@@ -380,8 +465,7 @@ void UpdateUiActivity::hints(uint8_t kind) const {
       confirm = tr(STR_RETRY);
       break;
   }
-  const auto labels = mappedInput.mapLabels(back, confirm, up, down);
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return mappedInput.mapLabels(back, confirm, up, down);
 }
 const char* UpdateUiActivity::screenTitle() const {
   switch (painting.kind) {
@@ -409,9 +493,9 @@ XpUiPaint UpdateUiActivity::rustResources() {
             if (c->resource == 0x80000001) {
               GUI.drawHeader(self.renderer, Rect{r.x, r.y, r.w, r.h}, self.screenTitle(), self.headerSubtitle());
               self.afterHeader();
-            } else if (c->resource == 0x80000002)
+            } else if (c->resource == 0x80000002) {
               self.hints(c->font);
-            else if (c->resource == 0x80000003)
+            } else if (c->resource == 0x80000003)
               LOG_DBG("UI", "Drawing progress bar: current=%u, total=%u, percent=%d", unsigned(c->font), 100,
                       unsigned(c->font));
             else

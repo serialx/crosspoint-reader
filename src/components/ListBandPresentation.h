@@ -22,6 +22,7 @@ struct HeaderProps;
 struct Rect;
 }  // namespace freeink::ui
 struct HeaderSample;
+struct StatusPreviewSample;
 class SavedOptionDialog;
 class ListBandPresentation {
  public:
@@ -100,7 +101,7 @@ class ListBandPresentation {
   };
   void status(std::unique_ptr<StatusLayer> layer);
 #ifndef XP_HOME_BAND_TEST
-  bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding);
+  bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding, StatusPreviewSample* capture = nullptr);
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);

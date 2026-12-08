@@ -199,40 +199,10 @@ void WifiPhysical::layout(void* object, XpUiWifiLayout* out) {
 }
 
 void WifiPhysical::paint(void* object, const XpUiCommand* command, XpUiRect clip, const XpWifiPaintData* data) {
-  using networkui::Kind;
-  Kind kind = Kind::Text;
-  switch (static_cast<XpWifiDrawKind>(data->kind)) {
-    case XP_WIFI_DRAW_TEXT:
-      kind = Kind::Text;
-      break;
-    case XP_WIFI_DRAW_CENTERED:
-      kind = Kind::Centered;
-      break;
-    case XP_WIFI_DRAW_FLOW_TEXT:
-      kind = Kind::FlowText;
-      break;
-    case XP_WIFI_DRAW_WRAPPED:
-      kind = Kind::Wrapped;
-      break;
-    case XP_WIFI_DRAW_WRAPPED_BOTTOM:
-      kind = Kind::WrappedBottom;
-      break;
-    case XP_WIFI_DRAW_HEADER:
-      kind = Kind::Header;
-      break;
-    case XP_WIFI_DRAW_SUBHEADER:
-      kind = Kind::Subheader;
-      break;
-    case XP_WIFI_DRAW_FOOTER:
-      kind = Kind::Footer;
-      break;
-    case XP_WIFI_DRAW_HELP:
-      kind = Kind::Help;
-      break;
-  }
   auto& self = get(object);
-  networkui::paint(self.renderer, self.mappedInput, *command, clip,
-                   {kind, {data->labels[0], data->labels[1], data->labels[2], data->labels[3]}});
+  networkui::paint(
+      self.renderer, self.mappedInput, *command, clip,
+      {networkui::wifiKind(data->kind), {data->labels[0], data->labels[1], data->labels[2], data->labels[3]}});
 }
 
 void WifiPhysical::diagnostic(XpWifiDiagnostic event, XpAppText text, uint32_t bytes) {

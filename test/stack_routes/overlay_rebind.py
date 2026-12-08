@@ -458,6 +458,17 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
 
 
 def rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge):
+    message = "<xp_ffi::app::dialog::NativeHost as xp_ui::utility::owner::Host>::paint::<xp_ui::utility::owner::message::Empty>"
+    if message not in by_name:
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if message not in steps:
+                continue
+            pos = steps.index(message)
+            prior, following = steps[pos - 1], steps[pos + 1]
+            assert prior == "<xp_ffi::app::dialog::Target>::enter" and following == "xp_ffi::app::scene::paint"
+            proof.setdefault("inlined full-screen message", {})[name] = instruction_edge(prior, following)
+            del steps[pos]
     dialog_target = "<xp_ffi::app::dialog::Target>::render"
     dialog_view = "xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost>"
     dialog_host = "<xp_ffi::app::dialog::NativeHost as xp_ui::utility::owner::Host>::paint"

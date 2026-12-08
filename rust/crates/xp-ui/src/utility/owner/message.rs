@@ -17,7 +17,7 @@ pub struct Message<H: Host> {
     text: Text<H::Memory>,
     style: u8,
     refresh: Refresh,
-    commands: UnsafeCell<[Command; 2]>,
+    presentation: UnsafeCell<[Command; 2]>,
     gate: UnsafeCell<SceneGate>,
     result: UnsafeCell<Option<MessageResult>>,
     exited: UnsafeCell<bool>,
@@ -38,7 +38,7 @@ impl<H: Host> Message<H> {
             ptr::addr_of_mut!((*out).text).write(text);
             ptr::addr_of_mut!((*out).style).write(style);
             ptr::addr_of_mut!((*out).refresh).write(refresh);
-            ptr::addr_of_mut!((*out).commands).write_bytes(0, 1);
+            ptr::addr_of_mut!((*out).presentation).write_bytes(0, 1);
             ptr::addr_of_mut!((*out).gate).write(UnsafeCell::new(SceneGate::default()));
             ptr::addr_of_mut!((*out).result).write(UnsafeCell::new(None));
             ptr::addr_of_mut!((*out).exited).write(UnsafeCell::new(false));
@@ -70,17 +70,14 @@ impl<H: Host> Message<H> {
             self.host.log(Log::MessageBuild);
             return false;
         };
-        unsafe {
-            *self.commands.get() = commands;
-        }
         let scene = Scene {
-            commands: unsafe { &*self.commands.get() },
+            commands: &commands,
             text: self.text.terminated(),
             interactions: &[],
             generation: 0,
             refresh: self.refresh,
         };
-        let Some(_painted) = self.host.paint(&scene, &mut Empty) else {
+        let Some(_painted) = self.host.paint_message(&scene, &mut Empty, self.presentation.get()) else {
             self.host.log(Log::Paint);
             unsafe { &mut *self.gate.get() }.reject();
             return false;
@@ -106,6 +103,7 @@ impl<H: Host> Message<H> {
             unsafe {
                 *self.exited.get() = true;
             }
+            self.host.forget_message(self.presentation.get());
             self.host.log(Log::Exit);
         }
     }

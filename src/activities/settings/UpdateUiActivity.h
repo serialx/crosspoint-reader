@@ -54,7 +54,18 @@ class UpdateUiActivity : public RustActivityAdapter {
   StaticSemaphore_t resourceMutexStorage{};
   SemaphoreHandle_t resourceMutex = xSemaphoreCreateRecursiveMutexStatic(&resourceMutexStorage);
   Publication publication;
-  XpUiUpdateFeedback feedback{}, next{};
+  XpUiUpdateFeedback feedback{};
+  union {
+    XpUiUpdateFeedback next{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    // The active input bank is feedback. Reuse the build bank after publication.
+    struct {
+      XpUiListState list;
+      ListBandPresentation::Receipt receipt;
+      MappedInputManager::Labels footer;
+    } completed;
+#endif
+  };
   XpUiUpdateEffect pending{};
   std::unique_ptr<XpUiCommand[]> commands;
   uint16_t capacity = 0;
@@ -64,12 +75,16 @@ class UpdateUiActivity : public RustActivityAdapter {
   freeink::ui::GfxRendererTarget textTarget;
   char percentText[16]{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  std::unique_ptr<ListBandPresentation> prepareUpdateBands(const XpUiScene& scene);
+  static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  std::unique_ptr<ListBandPresentation> prepareUpdateBands(const XpUiScene&, ListBandPresentation::Receipt&);
 #endif
   bool reserve(uint16_t);
   const char* text(uint32_t) const;
   const char* screenTitle() const;
   void hints(uint8_t) const;
+  MappedInputManager::Labels hintLabels(uint8_t) const;
   XpUiUpdateResources resources();
   Publication* rustPublication() override { return &publication; }
   bool buildRustScene(XpUiScene&) override;

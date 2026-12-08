@@ -77,10 +77,41 @@ fn metric(value: i32) -> Result<i32, Error> {
         Err(Error::Invalid)
     }
 }
+/// The radio may change these operands before another frame reaches the panel.
+#[repr(C)]
+pub struct PresentedText {
+    error: *const c_char,
+    real_count: u16,
+    selected: [u8; 33],
+    ip: [u8; 16],
+}
 pub(super) struct View<'a, H: Host> {
     pub owner: &'a Wifi<H>,
 }
 impl<H: Host> Wifi<H> {
+    /// Called with rendering excluded. The published hit map already lives in Model.
+    pub fn presentation_storage(&self) -> *mut c_void {
+        unsafe { ptr::addr_of_mut!((*self.frame()).hits).cast() }
+    }
+    pub fn presented_commands(&self) -> *const Command {
+        unsafe { (*self.frame()).commands.as_slice().as_ptr() }
+    }
+    pub fn snapshot_text(&self) -> Option<PresentedText> {
+        let f = unsafe { &*self.frame() };
+        let mut result = PresentedText {
+            error: c"".as_ptr(), real_count: f.state.real_count, selected: [0; 33], ip: [0; 16],
+        };
+        // List painting loans the visible rows and releases the radio resource lock.
+        if f.state.phase != Phase::List as u8 {
+            let owned = unsafe { &*self.owned() };
+            let name = owned.selected.as_bytes();
+            if name.len() > 32 { return None; }
+            result.selected[..name.len()].copy_from_slice(name);
+            result.ip = owned.ip;
+            result.error = owned.error;
+        }
+        Some(result)
+    }
     fn row_text(&self, id: u32) -> *const c_char {
         let Some(h) = id.checked_sub(1) else {
             return ptr::null();
@@ -102,6 +133,15 @@ impl<H: Host> Wifi<H> {
         }
     }
     fn text(&self, id: u32) -> Result<*const c_char, Error> {
+        self.text_with(id, None)
+    }
+    fn selected<'a>(&'a self, saved: Option<&'a PresentedText>) -> &'a [u8] {
+        match saved {
+            Some(s) => &s.selected[..s.selected.iter().position(|&b| b == 0).unwrap_or(32)],
+            None => unsafe { (*self.owned()).selected.as_bytes() },
+        }
+    }
+    fn text_with(&self, id: u32, saved: Option<&PresentedText>) -> Result<*const c_char, Error> {
         use wifi_view::*;
         if id < HEADER {
             let text = self.row_text(id);
@@ -129,13 +169,13 @@ impl<H: Host> Wifi<H> {
             CANCEL => ids::STR_CANCEL,
             YES => ids::STR_YES,
             NO => ids::STR_NO,
-            ERROR => return Ok(unsafe { (*self.owned()).error }),
+            ERROR => return Ok(saved.map_or_else(|| unsafe { (*self.owned()).error }, |s| s.error)),
             PROMPT_SSID | TO_SSID | NETWORK_SSID | IP => {
-                let r = unsafe { &*self.owned() };
+                let ip = saved.map_or_else(|| unsafe { &(*self.owned()).ip }, |s| &s.ip);
                 let (prefix, source) = if id == IP {
                     (
                         ids::STR_IP_ADDRESS_PREFIX,
-                        &r.ip[..r.ip.iter().position(|b| *b == 0).unwrap_or(15)],
+                        &ip[..ip.iter().position(|b| *b == 0).unwrap_or(15)],
                     )
                 } else {
                     (
@@ -144,7 +184,7 @@ impl<H: Host> Wifi<H> {
                         } else {
                             ids::STR_NETWORK_PREFIX
                         },
-                        r.selected.as_bytes(),
+                        self.selected(saved),
                     )
                 };
                 let scratch = unsafe { &mut (*f).text };
@@ -157,7 +197,7 @@ impl<H: Host> Wifi<H> {
         };
         Ok(tr(lang, translation))
     }
-    fn paint_resource(&self, command: &Command, clip: Rect) {
+    pub fn labels(&self, command: &Command, saved: Option<&PresentedText>) -> Option<PaintData> {
         use wifi_view::*;
         let f = self.frame();
         let lang = unsafe { (*f).language };
@@ -168,13 +208,20 @@ impl<H: Host> Wifi<H> {
         };
         match command.resource {
             HEADER => {
+                if let Some(s) = saved {
+                    count(unsafe { &mut (*f).count_text }, lang, s.real_count).ok()?;
+                }
                 data.kind = DrawKind::Header;
                 data.labels[0] = t(ids::STR_WIFI_NETWORKS);
                 data.labels[1] = unsafe { ptr::addr_of!((*f).count_text).cast() };
             }
             SUBHEADER => {
                 data.kind = DrawKind::Subheader;
-                data.labels[0] = unsafe { ptr::addr_of!((*f).mac).cast() };
+                data.labels[0] = if saved.is_some() {
+                    unsafe { ptr::addr_of!((*self.owned()).mac).cast() }
+                } else {
+                    unsafe { ptr::addr_of!((*f).mac).cast() }
+                };
             }
             LIST_FOOTER | SAVED_FOOTER => {
                 data.kind = DrawKind::Footer;
@@ -221,7 +268,7 @@ impl<H: Host> Wifi<H> {
                 data.labels[0] = t(ids::STR_NETWORK_LEGEND);
             }
             TO_SSID | NETWORK_SSID => {
-                let source = unsafe { (*self.owned()).selected.as_bytes() };
+                let source = self.selected(saved);
                 let prefix = bytes(
                     lang,
                     if command.resource == TO_SSID {
@@ -245,9 +292,7 @@ impl<H: Host> Wifi<H> {
                         )
                     },
                 );
-                if result.is_err() {
-                    return;
-                }
+                result.ok()?;
                 data.kind = DrawKind::Centered;
                 data.labels[0] = scratch.as_z().as_ptr().cast();
             }
@@ -259,9 +304,7 @@ impl<H: Host> Wifi<H> {
                     _ if command.max_lines == 0 && command.align == 1 => DrawKind::Centered,
                     _ => DrawKind::Text,
                 };
-                let Ok(text) = self.text(id) else {
-                    return;
-                };
+                let text = self.text_with(id, saved).ok()?;
                 data.labels[0] = text;
                 if matches!(data.kind, DrawKind::FlowText) {
                     // Headers have finished; build restores these buffers before the next frame.
@@ -270,7 +313,12 @@ impl<H: Host> Wifi<H> {
                 }
             }
         }
-        unsafe { (self.physical().paint)(self.object(), command, clip, &data) };
+        Some(data)
+    }
+    fn paint_resource(&self, command: &Command, clip: Rect) {
+        if let Some(data) = self.labels(command, None) {
+            unsafe { (self.physical().paint)(self.object(), command, clip, &data) };
+        }
     }
 }
 impl<H: Host> Resources for View<'_, H> {

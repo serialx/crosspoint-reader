@@ -32,6 +32,56 @@ bool SettingsUiActivity::reserveCommands(uint16_t count) {
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool SettingsUiActivity::freezePreviewRow(void* owner, ListBandPresentation& frame, const XpUiCommand& c,
+                                          XpUiRect clip) {
+  auto& self = *static_cast<SettingsUiActivity*>(owner);
+  SleepListLeaf leaf;
+  return describeSleepRow(owner, c, leaf) && freezeListLeaf(self.renderer, frame, c, clip, leaf);
+}
+
+bool SettingsUiActivity::replayPreview(void* owner, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                       bool repeat) {
+  auto& self = *static_cast<SettingsUiActivity*>(owner);
+  const auto& receipt = self.preview.receipt;
+  if (repeat && rows)
+    return captureSleepList(self.renderer, self.commands.get(), self.commandCapacity, receipt, owner, describeSleepRow,
+                            *rows);
+  return self.replayList({self.commands.get(), nullptr, self.commandCapacity, 0}, receipt, freezePreviewRow, use,
+                         context, rows);
+}
+
+void SettingsUiActivity::renderStatusPreview() {
+  forgetListPresentation();
+  new (&building) Build{};
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    return;
+  }
+  struct Draw {
+    SettingsUiActivity& owner;
+    Preview result;
+  } draw{*this, {{{this, replayPreview}, {}, 0, scene.command_count}, {}}};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (frame) frame->record(draw.result.receipt);
+  const auto capture = [](void* raw, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& draw = *static_cast<Draw*>(raw);
+    if (c.resource == 0x80000003u)
+      return frame.statusPreview(c, clip, StatusBarSettingsActivity::previewCaptionPadding, &draw.result.sample);
+    return freezePreviewRow(&draw.owner, frame, c, clip);
+  };
+  if (!frame || !frame->collect(rustResources(), true) || !frame->freezeResources(capture, &draw) ||
+      !frame->install()) {
+    frame.reset();
+    paintRustScene(scene);
+    return;
+  }
+  finishPaintedScene(scene, true);
+  new (&preview) Preview(draw.result);
+  renderer.publishPresentation(&preview.receipt.source);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+}
+
 bool SettingsUiActivity::describeSleepRow(void* owner, const XpUiCommand& command, SleepListLeaf& leaf) {
   auto& self = *static_cast<SettingsUiActivity*>(owner);
   switch (command.resource) {
@@ -51,11 +101,10 @@ bool SettingsUiActivity::describeSleepRow(void* owner, const XpUiCommand& comman
       return true;
     }
     case 0x80000003u:
-      leaf.kind = SleepListLeaf::Kind::Custom;
-      leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
-                       const SleepListLeaf&) {
-        return frame.statusPreview(c, clip, StatusBarSettingsActivity::previewCaptionPadding);
-      };
+      leaf.kind = SleepListLeaf::Kind::Bytes;
+      leaf.labels[0] = reinterpret_cast<const char*>(&self.preview.sample);
+      leaf.bytes.size = sizeof(self.preview.sample);
+      leaf.custom = freezeStatusPreview;
       return true;
     case 0x80000004u:
     case 0x80000005u:
@@ -415,6 +464,7 @@ bool SettingsUiActivity::buildRustScene(XpUiScene& scene) {
   const auto fonts = uiScaleSpec();
   const auto device = textTarget.deviceContext();
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  auto& layout = building.layout;
   layout = {};
   auto& style = layout.list;
   style.screen = {0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
@@ -450,14 +500,14 @@ bool SettingsUiActivity::buildRustScene(XpUiScene& scene) {
   const auto services = resources();
   for (;;) {
     const XpUiBuffer buffer{commands.get(), nullptr, commandCapacity, 0};
-    const auto result = xp_ui_settings_view(&snapshot, &layout, &services, &buffer, &next, &scene, &nextHits);
+    const auto result = xp_ui_settings_view(&snapshot, &layout, &services, &buffer, &next, &scene, &building.hits);
     if (result == 1) return true;
     if (result != 2 || !reserveCommands(commandCapacity + 16)) return false;
   }
 }
 void SettingsUiActivity::rustPublished() {
   xp_ui_settings_list_publish(&state, &next, renderingScroll);
-  publishedHits = nextHits;
+  publishedHits = building.hits;
 }
 XpUiPaint SettingsUiActivity::rustResources() {
   return {this, nullptr, nullptr,

@@ -47,6 +47,15 @@ pub unsafe trait Host {
         scene: &'a Scene<'_>,
         resources: &mut impl Resources,
     ) -> Option<Self::Painted<'a>>;
+    fn paint_message<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        _storage: *mut [Command; 2],
+    ) -> Option<Self::Painted<'a>> {
+        self.paint(scene, resources)
+    }
+    fn forget_message(&self, _storage: *mut [Command; 2]) {}
     fn begin_dialog(&self, _layout: *mut Layout) -> *const core::ffi::c_void {
         core::ptr::null()
     }

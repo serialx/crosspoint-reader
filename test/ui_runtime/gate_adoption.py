@@ -67,7 +67,7 @@ struct SettingsUiActivity:RustActivityAdapter {
  struct Device {int16_t width=480,height=800;struct {int16_t left=0,top=0,right=0,bottom=0;}safeArea;};
  struct Target {Device deviceContext(){return {};}}textTarget;
  XpUiSettingsKind kind=XP_UI_SETTINGS_SECTION;
- XpUiListState state{},next{};XpUiSettingsHits publishedHits{},nextHits{};XpUiSettingsLayout layout{};
+ XpUiListState state{},next{};XpUiSettingsHits publishedHits{};struct {XpUiSettingsHits hits{};XpUiSettingsLayout layout{};} building;
  Publication publication;
  std::unique_ptr<XpUiCommand[]> commands;
  uint16_t commandCapacity=0,requestedCapacity=0;

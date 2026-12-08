@@ -210,6 +210,7 @@ impl Footnote {
     pub(super) fn forget_source(&self) {
         #[cfg(all(
             feature = "display-uc8253",
+            target_os = "none",
             not(feature = "reader-strips"),
             not(feature = "app-test")
         ))]
@@ -223,6 +224,7 @@ impl Footnote {
 }
 #[cfg(all(
     feature = "display-uc8253",
+    target_os = "none",
     not(feature = "reader-strips"),
     not(feature = "app-test")
 ))]

@@ -218,6 +218,7 @@ import xp_native_sd_diagnostic # Existing direct native ABI at 5ff7aa05; review 
 import xp_native_sd_directory_next # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_directory_open # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_close # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
+import xp_native_sd_source_identity # Reader page receipt checks the SD face path against its current FAT identity before replay. Both arguments are synchronous loans.
 import xp_native_sd_file_open # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_read # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_seek # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.

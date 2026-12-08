@@ -430,6 +430,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                 (*(*target.fonts).registry.generation).load(core::sync::atomic::Ordering::Acquire)
             }
         };
+        let font_identity = context.font_identity().ok_or(Refusal::Generation)?;
         self.attach(scratch, stamp)?;
         context.sample(sample);
         let mut status = self.status.borrow_mut();
@@ -449,7 +450,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                 context.remember_status(
                     sample,
                     status.orientation,
-                    super::super::font_identity(status.target.fonts),
+                    font_identity,
                     status.fingerprint(),
                     images,
                 );
@@ -911,6 +912,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
     let geometry = call.frame.owner.frame.page();
     let context = call.replay.context;
     let dither = !context.has_images();
+    let font_identity = context.font_identity()?;
     let mut status = Status::new(
         call.resources,
         geometry.status_top.try_into().ok()?,
@@ -953,7 +955,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
         context.remember_status(
             &sample,
             status.orientation,
-            super::super::font_identity(status.target.fonts),
+            font_identity,
             status.fingerprint(),
             Some(super::super::ImageReceipt {
                 staged: true,
@@ -989,9 +991,6 @@ impl FrozenPage {
         receipt: super::super::PageReceipt,
         sample: &crate::app::epub::render::BandStatus,
     ) -> Option<alloc::boxed::Box<Self>> {
-        if xp_core::crc32(bytes) != receipt.source_crc {
-            return None;
-        }
         if let Some(image) = receipt.images.filter(|image| image.staged) {
             if !Self::current_orientation(receipt.display.orientation()) {
                 return None;
@@ -1092,9 +1091,7 @@ impl FrozenPage {
         let mut status = Status::new(resources, receipt.status_top.try_into().ok()?, usize::MAX)?;
         let painter = sample.painter(&mut status.target)?;
         let lease = crate::font_runtime::FontReadLease::acquire(target.fonts)?;
-        if super::super::font_identity(target.fonts) != receipt.font_generation {
-            return None;
-        }
+
         let body = if receipt.images.is_none_or(|image| image.mixed) {
             Some(gray::OwnedGlyphs::prepare(
                 resources,

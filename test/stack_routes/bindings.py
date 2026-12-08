@@ -153,7 +153,7 @@ def data_for(a, b):
             )
             assert leaf["index"] == 10 and leaf["function"] == b
             if any(line.endswith(f"jalr\t{dst}") and any(f"lw\t{dst},40({base})" in prev for prev in lines[:i])
-                   for dst, base in (("s7", "s0"), ("s0", "s1"), ("s1", "s0"))):
+                   for dst, base in (("s7", "s0"), ("s0", "s1"), ("s1", "s0"), ("s8", "s1"))):
                 sites.append(pc(i))
             assert "<" + b + ">" in dis
             result = {

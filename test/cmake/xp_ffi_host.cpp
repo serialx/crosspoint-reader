@@ -228,6 +228,7 @@ __attribute__((weak)) bool xp_native_plugin_metadata(XpPluginMetadataStorage*, c
 __attribute__((weak)) size_t heap_caps_get_largest_free_block(uint32_t) { return 200 * 1024; }
 __attribute__((weak)) void xp_native_sd_handle_init(XpSdFileSlot*) { std::abort(); }
 __attribute__((weak)) void xp_native_sd_handle_destroy(XpSdFileSlot*) { std::abort(); }
+__attribute__((weak)) bool xp_native_sd_source_identity(const char*, uint32_t*) { std::abort(); }
 __attribute__((weak)) uint8_t xp_native_sd_file_open(XpSdFileSlot*, const char*, uint32_t*) { std::abort(); }
 __attribute__((weak)) int32_t xp_native_sd_file_read(XpSdFileSlot*, uint8_t*, size_t) { std::abort(); }
 __attribute__((weak)) uint8_t xp_native_sd_file_seek(XpSdFileSlot*, uint32_t) { std::abort(); }

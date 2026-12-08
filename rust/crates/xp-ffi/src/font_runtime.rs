@@ -724,13 +724,13 @@ pub(crate) unsafe fn miss(
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> Bitmap {
-    let mut fallback = core::mem::zeroed();
+    let fallback = ptr::addr_of_mut!((*draw).glyph);
     let glyph = if !resolved.is_null() {
         resolved
     } else if (*draw).kind == Kind::Bilinear as u8 {
         crate::font::xp_font_lookup(slot.read(), cp)
     } else {
-        crate::font::xp_font_metrics(slot.read(), cp, &mut fallback)
+        crate::font::xp_font_metrics(slot.read(), cp, fallback)
     };
     let font = slot.read();
     let mut result = Bitmap::MISS;
@@ -743,10 +743,13 @@ pub(crate) unsafe fn miss(
             );
         }
     } else {
-        (*draw).glyph = glyph.read();
+        let solid = resolved.is_null() && ptr::eq(glyph, fallback);
+        if !solid {
+            (*draw).glyph = glyph.read();
+        }
         (*draw).ascender = (*font).ascender;
         (*draw).two_bit = u8::from((*font).is2_bit);
-        (*draw).solid = u8::from(ptr::eq(glyph, &fallback));
+        (*draw).solid = u8::from(solid);
         if (*draw).solid == 0 {
             result = bitmap(owner, font, glyph);
         }

@@ -91,6 +91,8 @@ pub(crate) trait Context {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn prewarm_status(&self, target: &mut crate::page_render::direct::Target);
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn font_identity(&self) -> Option<u32>;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn remember_status(
         &self,
         _: &Self::BandStatus,

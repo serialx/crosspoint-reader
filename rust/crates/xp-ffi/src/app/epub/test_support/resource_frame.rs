@@ -95,6 +95,10 @@ impl renderer::Context for Callbacks {
         self.command(Kind::Status, 2);
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn font_identity(&self) -> Option<u32> {
+        Some(1)
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     type BandStatus = ();
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn freeze_status(&self) -> Option<()> {

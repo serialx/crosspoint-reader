@@ -34,6 +34,8 @@ extern "C" {
     #[cfg(not(target_has_atomic = "8"))]
     fn __atomic_exchange_1(value: *mut u8, desired: u8, order: i32) -> u8;
     fn xp_native_chapter_font_owner(context: *mut c_void) -> *const Owner;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(crate) fn xp_native_sd_source_identity(path: *const c_char, identity: *mut u32) -> bool;
     pub(crate) fn xp_native_sd_handle_init(slot: *mut Slot);
     pub(crate) fn xp_native_sd_handle_destroy(slot: *mut Slot);
     pub(crate) fn xp_native_sd_file_open(

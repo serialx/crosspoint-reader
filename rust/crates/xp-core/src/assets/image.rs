@@ -14,6 +14,9 @@ type Buffer = super::memory::Buffer<u8>;
 /// Target callbacks lend exclusive writable bytes through the next target call.
 /// Storage callbacks preserve that loan and never reenter the image state.
 pub unsafe trait Services {
+    fn retry_shortage(&mut self, _allocation_failed: bool) -> bool {
+        false
+    }
     fn open_cache(&mut self, path: &[u8]) -> bool;
     fn read(&mut self, bytes: &mut [u8]) -> usize;
     fn seek(&mut self, offset: usize);
@@ -461,7 +464,9 @@ impl State {
         };
         if !self.work.grow(path_len) {
             s.diagnostic(3, 0, 0);
-            self.remember(path);
+            if !s.retry_shortage(true) {
+                self.remember(path);
+            }
             return 2;
         }
         self.work.bytes_mut()[..end].copy_from_slice(&path[..end]);
@@ -489,7 +494,9 @@ impl State {
             }
             Some(false) => {
                 s.diagnostic(12, 0, 0);
-                self.remember(path);
+                if !s.retry_shortage(false) {
+                    self.remember(path);
+                }
                 2
             }
             Some(true) => {

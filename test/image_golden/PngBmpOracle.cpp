@@ -49,7 +49,8 @@ int main(int argc, char** argv) {
   else
     ok = PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(file, out, 37, 53);
   if ((owned || rejectScratch) && scratchAttempts != 1) std::abort();
-  if (ok && argc == 4 && owned != std::all_of(std::begin(scratch), std::end(scratch), [](auto b) { return b == 0xa5; }))
+  if (ok && argc == 4 &&
+      (owned || rejectScratch) != std::all_of(std::begin(scratch), std::end(scratch), [](auto b) { return b == 0xa5; }))
     std::abort();
   if (argc == 4) {
     auto* loan = buildscratch::claim(sizeof(scratch));

@@ -837,8 +837,7 @@ unsafe extern "C" fn prewarm(ctx: *mut c_void, _: i32, _: *const u8, _: usize, _
 pub(crate) unsafe fn prepare(plan: &mut GrayPlan, arena: &[u8], font: i32, x: i32, y: i32) {
     let Some(target) = snapshot() else { return };
     let t = &target.glyphs;
-    if target.inverted != 0 || t.strip != 0 || t.height != 528 || t.width != 792 || t.scanning != 0
-    {
+    if t.strip != 0 || t.height != 528 || t.width != 792 || t.scanning != 0 {
         return;
     }
     let normal = font_registry::xp_font_registry_provider(target.fonts.cast());

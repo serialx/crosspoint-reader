@@ -316,7 +316,7 @@ impl Engine<'_> {
         }
     }
     #[inline(always)]
-    fn run<const RESIDENT: bool>(mut self, strip_enabled: bool) {
+    fn run<const RESIDENT: bool>(mut self, strip_enabled: bool, inverted: bool) {
         let images = self.query(Query::HasImages) != 0;
         let decode = images && self.query(Query::ImagesNeedDecode) != 0;
         let manual = self.query(Query::TakeForced) != 0;
@@ -411,7 +411,7 @@ impl Engine<'_> {
         self.mark();
         if tiled {
             self.tiled(active, overlap, combined, absolute, text);
-        } else if any_gray {
+        } else if any_gray && !inverted {
             if self.command(Command::StoreBw) == 0 {
                 self.log(Log::StoreFailed);
                 if absolute {
@@ -468,14 +468,14 @@ pub fn render_buffered(renderer: &dyn Renderer, strip_enabled: bool) {
         renderer,
         next_mark: 2,
     }
-    .run::<false>(strip_enabled);
+    .run::<false>(strip_enabled, false);
 }
-pub fn render_resident(renderer: &dyn Renderer) {
+pub fn render_resident(renderer: &dyn Renderer, inverted: bool) {
     Engine {
         renderer,
         next_mark: 2,
     }
-    .run::<true>(false);
+    .run::<true>(false, inverted);
 }
 const _: () = {
     assert!(Query::Now as u8 == 0);

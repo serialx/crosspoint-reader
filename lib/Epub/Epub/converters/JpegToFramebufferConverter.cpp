@@ -161,6 +161,9 @@ struct JpegDimensionsContext {
   const std::string& path;
   ImageDimensions& dimensions;
   std::unique_ptr<JPEGDEC> jpeg;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool* shortage = nullptr;
+#endif
   bool opened = false;
   int result = 0;
   explicit JpegDimensionsContext(const std::string& path, ImageDimensions& dimensions)
@@ -196,6 +199,11 @@ struct JpegDimensionsContext {
   }
   static void diagnostic(void* raw, uint32_t event, uint32_t argument) {
     auto& c = *static_cast<JpegDimensionsContext*>(raw);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (c.shortage && (event == XP_BOOK_JPEG_EVENT_DIMENSION_ALLOCATION || event == XP_BOOK_JPEG_EVENT_DIMENSION_HEAP ||
+                       event == XP_BOOK_JPEG_EVENT_ALLOCATION || event == XP_BOOK_JPEG_EVENT_HEAP))
+      *c.shortage = true;
+#endif
     logJpegDiagnostic(c.path.c_str(), event == XP_BOOK_JPEG_EVENT_DIMENSIONS ? c.dimensions.width : 0,
                       event == XP_BOOK_JPEG_EVENT_DIMENSIONS ? c.dimensions.height : 0,
                       c.jpeg ? c.jpeg->getLastError() : 0, c.result, event, argument);
@@ -218,9 +226,14 @@ struct JpegRenderContext : JpegDimensionsContext {
     switch (static_cast<XpBookJpegOperation>(operation)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       case XP_BOOK_JPEG_OPEN: {
-        if (!c.config.resident) return JpegDimensionsContext::operation(&c, operation, argument);
+        if (!c.config.resident && !c.config.cacheOnlyShortage)
+          return JpegDimensionsContext::operation(&c, operation, argument);
         auto file = makeUniqueNoThrow<HalFile>();
-        if (!file || !Storage.openFileForRead("JPG", c.path, *file)) return 0;
+        if (!file) {
+          *c.shortage = true;
+          return 0;
+        }
+        if (!Storage.openFileForRead("JPG", c.path, *file)) return 0;
         const auto size = file->size();
         c.result =
             c.jpeg->open(file.release(), size, jpegClose, jpegRead, jpegSeek, argument ? jpegDrawCallback : nullptr);
@@ -291,6 +304,14 @@ struct JpegRenderContext : JpegDimensionsContext {
 };
 }  // namespace
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool JpegToFramebufferConverter::viewerDimensions(const std::string& path, ImageDimensions& out, bool& shortage) {
+  JpegDimensionsContext context{path, out};
+  context.shortage = &shortage;
+  const XpBookServices services{&context, JpegDimensionsContext::operation, nullptr, JpegDimensionsContext::diagnostic};
+  return xp_book_jpeg(&services, false);
+}
+#endif
 bool JpegToFramebufferConverter::getDimensionsStatic(const std::string& imagePath, ImageDimensions& out) {
   JpegDimensionsContext context{imagePath, out};
   const XpBookServices services{&context, JpegDimensionsContext::operation, nullptr, JpegDimensionsContext::diagnostic};
@@ -306,6 +327,9 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   cacheWritten = false;
   ImageDimensions dimensions;
   JpegRenderContext context{imagePath, dimensions, renderer, config, cacheWritten};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  context.shortage = config.resident ? &config.resident->shortage : config.cacheOnlyShortage;
+#endif
   const XpBookServices services{&context, JpegRenderContext::operation, nullptr, JpegRenderContext::diagnostic};
   return xp_book_jpeg(&services, true);
 }

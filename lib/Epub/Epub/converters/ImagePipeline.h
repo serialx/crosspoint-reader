@@ -67,13 +67,20 @@ class ImagePipeline {
  private:
   static void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     auto& self = *static_cast<ImagePipeline*>(raw);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (event == XP_IMAGE_DIAG_CacheAllocation || event == XP_IMAGE_DIAG_RowAllocation) {
+      if (self.config.resident) self.config.resident->shortage = true;
+      if (self.config.cacheOnlyShortage) *self.config.cacheOnlyShortage = true;
+    }
+#endif
     logImageDiagnostic(event, a, b, c, d, self.config.cachePath.c_str(), self.path);
   }
   static void target(void* context, XpImageTarget* out) {
     auto& self = *static_cast<ImagePipeline*>(context);
     *out = imageWriteTarget(self.renderer);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (self.config.resident) {
+    if (self.config.resident || self.config.cacheOnlyShortage) {
+      out->data = nullptr;
       out->rows = 0;
       out->len = 0;
     }

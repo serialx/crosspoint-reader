@@ -192,6 +192,21 @@ impl Decode<'_, '_> {
     }
     unsafe extern "C" fn diagnostic(raw: *mut c_void, event: u32, a: u32, b: u32, c: u32, d: u32) {
         let this = &mut *raw.cast::<Self>();
+        if event == image::Diagnostic::RowAllocation as u32
+            || (this.log.format == Format::Gif
+                && (event == GifEvent::DecoderAlloc as u32
+                    || event == GifEvent::PipelineAlloc as u32))
+            || (this.log.format == Format::Png
+                && [
+                    PngEvent::DecoderAlloc,
+                    PngEvent::PipelineAlloc,
+                    PngEvent::RowBuffer,
+                ]
+                .iter()
+                .any(|code| *code as u32 == event))
+        {
+            this.physical.shortage = true;
+        }
         if this.log.format == Format::Png {
             if event == PngEvent::FrameFormat as u32 {
                 this.log.color = a as i32;

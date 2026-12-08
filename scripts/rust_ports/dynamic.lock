@@ -856,6 +856,9 @@ _ZTVN12_GLOBAL__N_110BandViewerE@src/activities/util/BmpViewerActivity.cpp.o 5
 _ZTVN12_GLOBAL__N_110BandViewerE@src/activities/util/BmpViewerActivity.cpp.o 6
 _ZTVN12_GLOBAL__N_110BandViewerE@src/activities/util/BmpViewerActivity.cpp.o 8
 _ZTVN12_GLOBAL__N_110BandViewerE@src/activities/util/BmpViewerActivity.cpp.o 9
+_ZTVN12_GLOBAL__N_110WifiOriginE@src/components/WifiPresentation.cpp.o 2
+_ZTVN12_GLOBAL__N_110WifiOriginE@src/components/WifiPresentation.cpp.o 3
+_ZTVN12_GLOBAL__N_110WifiOriginE@src/components/WifiPresentation.cpp.o 5
 _ZTVN12_GLOBAL__N_111XPathParserE@KOReaderSync/ChapterXPathResolver.cpp.o 2
 _ZTVN12_GLOBAL__N_111XPathParserE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_111XPathParserE@KOReaderSync/ChapterXPathResolver.cpp.o 4
@@ -911,6 +914,9 @@ _ZTVN12_GLOBAL__N_117JoinNetworkOriginE@src/components/MenuPresentation.cpp.o 5
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 2
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 3
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 4
+_ZTVN12_GLOBAL__N_118DeleteConfirmationE@src/activities/library/LibraryListActivity.cpp.o 10
+_ZTVN12_GLOBAL__N_118DeleteConfirmationE@src/activities/library/LibraryListActivity.cpp.o 2
+_ZTVN12_GLOBAL__N_118DeleteConfirmationE@src/activities/library/LibraryListActivity.cpp.o 3
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 2
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_120ParagraphTextCounterE@KOReaderSync/ChapterXPathResolver.cpp.o 4
@@ -926,6 +932,9 @@ _ZTVN12_GLOBAL__N_122XPathParagraphResolverE@KOReaderSync/ChapterXPathResolver.c
 _ZTVN12_GLOBAL__N_122XPathParagraphResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 3
 _ZTVN12_GLOBAL__N_122XPathParagraphResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 4
 _ZTVN12_GLOBAL__N_122XPathParagraphResolverE@KOReaderSync/ChapterXPathResolver.cpp.o 5
+_ZTVN12_GLOBAL__N_124DeleteConfirmationOriginE@src/components/SimpleScreenPresentation.cpp.o 2
+_ZTVN12_GLOBAL__N_124DeleteConfirmationOriginE@src/components/SimpleScreenPresentation.cpp.o 3
+_ZTVN12_GLOBAL__N_124DeleteConfirmationOriginE@src/components/SimpleScreenPresentation.cpp.o 5
 _ZTVN16EndOfBookOptions10NavigationE 2
 _ZTVN16EndOfBookOptions10NavigationE 3
 _ZTVN16EndOfBookOptions10NavigationE 5

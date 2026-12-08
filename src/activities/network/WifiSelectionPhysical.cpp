@@ -142,6 +142,12 @@ struct WifiPhysical {
             [](void* o) { pluginevents::drain(&get(o).renderer); },
             diagnostic,
             [](void* o, uint8_t connected, XpAppText ssid, XpAppText ip) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+              auto& activity = get(o);
+              using After = WifiSelectionActivity::PopupAfter;
+              activity.returningToPopup = activity.popupAfter == After::AnyResult ||
+                                          activity.popupAfter == (connected ? After::Connect : After::Cancel);
+#endif
               ActivityResult result;
               result.isCancelled = !connected;
               if (connected) result.data = WifiResult{true, std::string(view(ssid)), std::string(view(ip))};

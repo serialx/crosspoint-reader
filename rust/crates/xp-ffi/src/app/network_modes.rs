@@ -50,7 +50,7 @@ pub(super) struct NativeHost {
         target_os = "none",
         not(feature = "simple-band-compare")
     ))]
-    restarting_join: Cell<bool>,
+    handoff_on_exit: Cell<bool>,
 }
 impl Drop for NativeHost {
     fn drop(&mut self) {
@@ -204,7 +204,8 @@ unsafe impl Host for NativeHost {
             target_os = "none",
             not(feature = "simple-band-compare")
         ))]
-        self.restarting_join.set(!cancelled && mode == 0);
+        // Back can restart Home when the Wi-Fi child has activated the radio.
+        self.handoff_on_exit.set(cancelled || mode == 0);
         unsafe {
             (XP_NETWORK_MODES_PHYSICAL.prepare_result_retire_n8)(
                 self.object.as_ptr(),
@@ -234,7 +235,7 @@ pub(super) fn create(object: NonNull<c_void>) -> Option<StableOwner<Modes>> {
             target_os = "none",
             not(feature = "simple-band-compare")
         ))]
-        restarting_join: Cell::new(false),
+        handoff_on_exit: Cell::new(false),
     })?;
     let owner = StableOwner::from(owner);
     owner.host().adopted.set(true);
@@ -271,7 +272,7 @@ pub(super) fn exit(target: NonNull<Modes>) {
         not(feature = "simple-band-compare")
     ))]
     {
-        if modes.host().restarting_join.get() {
+        if modes.host().handoff_on_exit.get() {
             extern "C" {
                 fn xp_native_join_network_handoff(
                     commands: *const Command,

@@ -119,7 +119,8 @@ uint32_t CalibreConnectActivity::service(void* context, uint32_t operation, uint
       break;
     }
     case XP_UI_CALIBRE_SELECT_WIFI:
-      self.startActivityForResult(std::make_unique<WifiSelectionActivity>(self.renderer, self.mappedInput),
+      self.startActivityForResult(std::make_unique<WifiSelectionActivity>(self.renderer, self.mappedInput,
+                                                                          WifiSelectionActivity::PopupAfter::Cancel),
                                   [&self](const ActivityResult& result) {
                                     if (!result.isCancelled) {
                                       const auto& wifi = std::get<WifiResult>(result.data);

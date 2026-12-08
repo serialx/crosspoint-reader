@@ -181,11 +181,21 @@ unsafe impl Host for NativeHost {
         target_os = "none",
         not(feature = "simple-band-compare")
     ))]
-    fn begin_dialog(&self, layout: *mut Layout) -> *const c_void {
+    fn begin_dialog(&self, layout: *mut Layout, retiring_selection: Option<u8>) -> *const c_void {
         extern "C" {
-            fn xp_native_dialog_begin(layout: *mut Layout) -> *const c_void;
+            fn xp_native_dialog_begin(
+                layout: *mut Layout,
+                object: *mut c_void,
+                selection: u8,
+            ) -> *const c_void;
         }
-        unsafe { xp_native_dialog_begin(layout) }
+        unsafe {
+            xp_native_dialog_begin(
+                layout,
+                self.object.as_ptr(),
+                retiring_selection.unwrap_or(u8::MAX),
+            )
+        }
     }
     #[cfg(all(
         feature = "display-uc8253",

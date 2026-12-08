@@ -1090,7 +1090,10 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
         return epubPage::selection(*target, *mapped, pages, count, *args);
       },
 
-      .child_wifi = []() -> void* { return makeLegacyActivity<WifiSelectionActivity>(*target, *mapped).release(); },
+      .child_wifi = []() -> void* {
+        return makeLegacyActivity<WifiSelectionActivity>(*target, *mapped, WifiSelectionActivity::PopupAfter::Connect)
+            .release();
+      },
       .child_sync = [](XpAppText path, const XpEpubPosition* current, const XpEpubSavedProgress* saved,
                        XpAppText chapter, uint8_t eventsOnly) -> void* {
         return makeLegacyActivity<KOReaderSyncActivity>(*target, *mapped, owned(path), position(*current),

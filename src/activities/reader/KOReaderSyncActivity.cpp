@@ -157,8 +157,9 @@ void KOReaderSyncActivity::onEnter() {
     return;
   }
   LOG_DBG("KOSync", "Launching WifiSelectionActivity...");
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                         [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
+  startActivityForResult(
+      std::make_unique<WifiSelectionActivity>(renderer, mappedInput, WifiSelectionActivity::PopupAfter::Cancel),
+      [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 void KOReaderSyncActivity::onExit() {
   KOReaderUiActivity::onExit();

@@ -56,7 +56,11 @@ pub unsafe trait Host {
         self.paint(scene, resources)
     }
     fn forget_message(&self, _storage: *mut [Command; 2]) {}
-    fn begin_dialog(&self, _layout: *mut Layout) -> *const core::ffi::c_void {
+    fn begin_dialog(
+        &self,
+        _layout: *mut Layout,
+        _retiring_selection: Option<u8>,
+    ) -> *const core::ffi::c_void {
         core::ptr::null()
     }
     fn paint_dialog<'a, S: Spec>(
@@ -306,7 +310,7 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             return false;
         }
         let frame = unsafe { &mut *self.frame.get() };
-        let parent = self.host.begin_dialog(&raw mut frame.layout);
+        let parent = self.host.begin_dialog(&raw mut frame.layout, None);
         let bank = self.model(|m| {
             frame.state = m.state;
             frame.feedback = m.feedback;
@@ -380,8 +384,9 @@ impl<H: Host, S: Spec> Dialog<H, S> {
             first
         });
         if first {
+            let frame = unsafe { &mut *self.frame.get() };
             self.host
-                .begin_dialog(unsafe { &raw mut (*self.frame.get()).layout });
+                .begin_dialog(&raw mut frame.layout, Some(frame.state.selected));
             unsafe { &mut *self.storage.get() }.clear();
             self.host.log(Log::Exit);
         }

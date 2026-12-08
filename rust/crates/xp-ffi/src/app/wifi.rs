@@ -193,11 +193,57 @@ unsafe impl Host for NativeHost {
     not(feature = "simple-band-compare")
 ))]
 mod present {
+    use super::super::alloc::boxed::Box;
     use super::*;
     use xp_ui::{
         network::{wifi_owner::PresentedText, wifi_physical::PaintData},
         scene::Command,
     };
+    type Origin = wifi_owner::SavedView<Global>;
+
+    #[no_mangle]
+    extern "C" fn xp_wifi_take_origin(owner: &Wifi, used: u16) -> *mut Origin {
+        owner
+            .take_saved_view(usize::from(used))
+            .map_or(core::ptr::null_mut(), Box::into_raw)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_wifi_release_origin(origin: *mut Origin) {
+        unsafe { drop(Box::from_raw(origin)) };
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_wifi_rebuild_origin(
+        origin: &Origin,
+        text: &PresentedText,
+        object: NonNull<c_void>,
+        commands: *mut Command,
+        count: &mut u16,
+    ) -> *mut Wifi {
+        let Some(app) = app() else {
+            return core::ptr::null_mut();
+        };
+        let Some(view) = Wifi::try_new(NativeHost {
+            app,
+            object,
+            adopted: Cell::new(false),
+        }) else {
+            return core::ptr::null_mut();
+        };
+        let commands = unsafe { core::slice::from_raw_parts_mut(commands, usize::from(*count)) };
+        let Some(used) = view.rebuild_saved_view(origin, text, commands) else {
+            return core::ptr::null_mut();
+        };
+        *count = used as u16;
+        Box::into_raw(view)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_wifi_release_restored(view: *mut Wifi) {
+        unsafe { drop(Box::from_raw(view)) };
+    }
+
     #[no_mangle]
     unsafe extern "C" fn xp_wifi_capture_text(
         owner: &Wifi,
@@ -252,7 +298,19 @@ pub(super) fn enter(target: NonNull<Wifi>) {
 }
 #[inline(never)]
 pub(super) fn exit(target: NonNull<Wifi>) {
-    unsafe { target.as_ref() }.exit();
+    let wifi = unsafe { target.as_ref() };
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    {
+        extern "C" {
+            fn xp_native_wifi_handoff(object: *mut c_void, slot: *mut c_void);
+        }
+        unsafe { xp_native_wifi_handoff(wifi.host().object(), wifi.presentation_storage()) };
+    }
+    wifi.exit();
 }
 #[inline(never)]
 pub(super) fn poll(target: NonNull<Wifi>) {

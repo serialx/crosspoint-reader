@@ -550,11 +550,22 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
   promptDeleteBookByPath(path, title);
 }
 
+namespace {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+class DeleteConfirmation final : public ConfirmationActivity {
+ public:
+  using ConfirmationActivity::ConfirmationActivity;
+  bool handsOffDeleteConfirmation() const override { return true; }
+};
+#else
+using DeleteConfirmation = ConfirmationActivity;
+#endif
+}  // namespace
+
 void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
   // The dialog and the delete both want the card; reopen when we resume.
   index.close();
-  auto confirmation =
-      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title);
+  auto confirmation = makeUniqueNoThrow<DeleteConfirmation>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title);
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: delete confirmation");
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");

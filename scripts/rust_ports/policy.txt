@@ -852,7 +852,7 @@ owned xp_native_toolbar_prepare xp_assets_qr_band qr # Paint the captured QR mod
 owned xp_settings_shell_theme_reload xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
 
 import xp_native_join_network_handoff # Freeze the completed transfer selector viewport under the render lock before its visit is destroyed.
-owned xp_native_join_network_handoff xp_app_event app # The temporary native row adapter references Activity’s event vtable. Rebuilding only calls its layout and resource methods.
+owned xp_native_join_network_handoff xp_app_event app # The temporary native row adapter references Activity's event vtable. Rebuilding only calls its layout and resource methods.
 owned xp_native_join_network_handoff xp_assets_qr_band qr # The shared patch walker includes the QR painter. The mode selector supplies icon and text patches.
 owned xp_native_join_network_handoff xp_book_bidi_should_shape textm # Shape translated selector labels during reconstruction.
 owned xp_native_join_network_handoff xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
@@ -883,3 +883,68 @@ owned xp_native_join_network_handoff xp_ui_status_draw ui # Paint the sampled se
 owned xp_native_join_network_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
 owned xp_native_join_network_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
 owned xp_native_join_network_handoff xp_ui_status_ink ui # Paint the sampled selector header.
+
+import xp_native_wifi_handoff # Transfer the displayed Wi-Fi operands before Settings restarts. No callbacks are passed.
+owned xp_native_wifi_handoff xp_app_event app # The temporary native row adapter references Activity's event vtable. Rebuilding only calls its layout and resource methods.
+owned xp_native_wifi_handoff xp_assets_qr_band qr # The shared patch walker includes the QR painter. The Wi-Fi selector supplies icon and text patches.
+owned xp_native_wifi_handoff xp_assets_qr_bitmap qr # The shared widget binding includes QR rendering. The Wi-Fi selector draws names and status text.
+owned xp_native_wifi_handoff xp_assets_qr_draw qr # The shared widget binding includes the QR branch.
+owned xp_native_wifi_handoff xp_assets_qr_plan qr # The shared widget binding includes QR layout.
+owned xp_native_wifi_handoff xp_book_bidi_should_shape textm # Shape translated selector labels during reconstruction.
+owned xp_native_wifi_handoff xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_wifi_handoff xp_display_execute_source display # The shared presenter references source transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_wifi_handoff xp_font_glyph_miss font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_lookup font # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_record_text font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_provider font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_query font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_source font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_scanning font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_end font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_load_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_pin_resident font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_scan_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_hal_clock_format clock # Format the previously sampled header.
+owned xp_native_wifi_handoff xp_hal_clock_read clock # The common header path reuses the saved header readings.
+owned xp_native_wifi_handoff xp_hal_power_battery power # The shared header supports the saved battery sample.
+owned xp_native_wifi_handoff xp_i18n_get i18n # Resolve the static selector labels in the active language.
+owned xp_native_wifi_handoff xp_native_draw_pixels textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_native_resolve textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_native_width textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_sd_font_prewarm font_sd # Prepare fonts for the saved selector.
+owned xp_native_wifi_handoff xp_ui_render ui # Validate the reconstructed selector scene.
+owned xp_native_wifi_handoff xp_ui_replay_band ui # Repaint the selector into a private band.
+owned xp_native_wifi_handoff xp_ui_status_draw ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_ink ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_wifi_presented_commands ui # The live presenter borrows the original visit commands. The outgoing view builds a temporary scene.
+owned xp_native_wifi_handoff xp_wifi_presented_labels ui # Resolve the saved network labels for the displayed frame.
+owned xp_native_wifi_handoff xp_wifi_rebuild_origin ui # Rebuild the Wi-Fi view without entering the radio activity.
+owned xp_native_wifi_handoff xp_wifi_release_origin ui # Release the saved viewport at replacement.
+owned xp_native_wifi_handoff xp_wifi_release_restored ui # Release the temporary view after freezing its resources.
+owned xp_native_wifi_handoff xp_wifi_take_origin ui # Take the last displayed state and visible row labels under the render lock.
+
+owned xp_native_dialog_begin xp_assets_qr_band qr # The shared patch walker includes the QR painter. The mode dialog supplies icon and text patches.
+owned xp_native_dialog_begin xp_book_bidi_should_shape textm # Shape translated dialog labels during reconstruction.
+owned xp_native_dialog_begin xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_dialog_begin xp_display_execute_source display # The shared presenter references source transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_dialog_begin xp_font_glyph_miss font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_lookup font # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_record_text font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_provider font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_query font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_source font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_scanning font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_end font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_load_pixels font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_pin_resident font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_scan_pixels font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_i18n_get i18n # Resolve the confirmation labels in the active language.
+owned xp_native_dialog_begin xp_native_draw_pixels textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_native_resolve textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_native_width textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_sd_font_prewarm font_sd # Prepare fonts for the saved dialog.
+owned xp_native_dialog_begin xp_ui_render ui # Validate the reconstructed dialog scene.
+owned xp_native_dialog_begin xp_ui_replay_band ui # Repaint the dialog into a private band.
+owned xp_native_dialog_begin xp_ui_utility_view ui # Rebuild the completed confirmation from its text and selected button.

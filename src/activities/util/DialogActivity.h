@@ -16,6 +16,7 @@ class DialogActivity : public Activity {
   virtual void releaseLaunch() {}
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   virtual void recordSelection(uint8_t) {}
+  virtual bool handsOffDeleteConfirmation() const { return false; }
 #endif
   void layout(XpUiUtilityLayout&) const;
   XpUiMetrics metrics() const;

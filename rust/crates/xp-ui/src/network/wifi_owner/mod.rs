@@ -1,6 +1,8 @@
 //! Wi-Fi visit ownership; radio stays physical, native results retain ZC1 compatibility.
 extern crate alloc;
 mod effects;
+mod origin;
+pub use origin::SavedView;
 mod view;
 use super::{
     wifi::{self, Phase},

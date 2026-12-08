@@ -289,7 +289,9 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
 #include "ListBandPresentation.h"
 #include "MenuPresentation.h"
 #ifndef XP_HOME_BAND_TEST
+#include "NavigationList.h"
 #include "WifiPresentation.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "fontIds.h"
 #endif
 #include "SleepListSource.h"
@@ -504,6 +506,25 @@ struct DialogPresentation {
   }
 };
 
+class DeleteConfirmationOrigin final : public NavigationList {
+  const XpUiMetrics metrics;
+  const uint8_t selection;
+  std::unique_ptr<char[]> title;
+
+ public:
+  DeleteConfirmationOrigin(const DialogActivity& activity, const ListBandPresentation::Receipt& shown,
+                           uint8_t selection, std::unique_ptr<char[]> title)
+      : NavigationList(::renderer, shown), metrics(activity.metrics()), selection(selection), title(std::move(title)) {}
+
+ private:
+  bool rebuild(DetachedRows& rows) override {
+    auto frame = prepareConfirmationFrame(renderer, mappedInputManager, metrics, tr(STR_DELETE_ITEM_CONFIRM),
+                                          title.get(), selection);
+    if (!frame) return false;
+    frame->replay(receipt);
+    return frame->reproducesOriginal() && ListBandPresentation::deliver(std::move(frame), nullptr, nullptr, &rows);
+  }
+};
 struct QrPresentation {
   ListBandPresentation::Receipt receipt;
   const XpUiCommand* commands;
@@ -616,10 +637,25 @@ struct KeyboardReplay {
 }  // namespace
 
 #ifndef XP_HOME_BAND_TEST
-extern "C" const PresentationSource* xp_native_dialog_begin(void* layout) {
+extern "C" const PresentationSource* xp_native_dialog_begin(void* layout, void* object, uint8_t selection) {
   const auto* source = renderer.presentationSource();
   if (source && static_cast<const void*>(source) == layout) {
-    const auto* parent = static_cast<const DialogPresentation*>(layout)->parent;
+    const auto& dialog = *static_cast<const DialogPresentation*>(layout);
+    const auto* parent = dialog.parent;
+    if (selection <= 1 && !parent) {
+      auto* activity = nativeActivity(object)->dialog();
+      if (activity->handsOffDeleteConfirmation()) {
+        const char* body = dialog.label(dialog.owner, nullptr, 2);
+        if (body) {
+          const size_t length = strlen(body) + 1;
+          if (auto copy = makeUniqueNoThrow<char[]>(length)) {
+            memcpy(copy.get(), body, length);
+            NavigationList::handoff(renderer, new (std::nothrow) DeleteConfirmationOrigin(*activity, dialog.receipt,
+                                                                                          selection, std::move(copy)));
+          }
+        }
+      }
+    }
     renderer.forgetPresentation(source);
     return static_cast<const PresentationSource*>(parent);
   }
@@ -635,7 +671,7 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
   owner->title = title;
   owner->frame.replay(replay.original, false);
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  return owner->frame.ownScene() && owner->frame.prepare(bindings, SimpleBands::freeze) &&
+  return owner->frame.ownScene() && owner->frame.prepare(bindings, SimpleBands::freeze, true) &&
          owner->frame.reproducesOriginal() && owner->frame.releaseDetachedRows(replay.pixels);
 }
 
@@ -736,9 +772,7 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       return nullptr;
   }
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  const bool allowOutputInversion = screen == XP_SIMPLE_SETTINGS_ROOT || screen == XP_SIMPLE_NETWORK_MODES;
-  if (!owner->frame.prepare(bindings, SimpleBands::freeze, allowOutputInversion) || !owner->frame.install())
-    return nullptr;
+  if (!owner->frame.prepare(bindings, SimpleBands::freeze, true) || !owner->frame.install()) return nullptr;
   return owner.release();
 }
 

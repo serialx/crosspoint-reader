@@ -79,11 +79,12 @@ fn metric(value: i32) -> Result<i32, Error> {
 }
 /// The radio may change these operands before another frame reaches the panel.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct PresentedText {
-    error: *const c_char,
+    pub(super) error: *const c_char,
     real_count: u16,
-    selected: [u8; 33],
-    ip: [u8; 16],
+    pub(super) selected: [u8; 33],
+    pub(super) ip: [u8; 16],
 }
 pub(super) struct View<'a, H: Host> {
     pub owner: &'a Wifi<H>,

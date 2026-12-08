@@ -130,7 +130,9 @@ struct Activity {
   }
 };
 struct WifiSelectionActivity {
+  enum class PopupAfter { Cancel };
   WifiSelectionActivity(GfxRenderer&, MappedInputManager&) {}
+  WifiSelectionActivity(GfxRenderer&, MappedInputManager&, PopupAfter when) { assert(when == PopupAfter::Cancel); }
 };
 constexpr int WL_CONNECTED = 1, WIFI_MODE_NULL = 0;
 struct {

@@ -316,8 +316,10 @@ enum class WifiSelectionState {
   FORGET_PROMPT
 };
 struct WifiSelectionActivity : Activity {
+  enum class PopupAfter { Cancel };
   WifiSelectionActivity() = default;
   WifiSelectionActivity(GfxRenderer&, MappedInputManager&) {}
+  WifiSelectionActivity(GfxRenderer&, MappedInputManager&, PopupAfter when) { assert(when == PopupAfter::Cancel); }
   WifiSelectionState state = WifiSelectionState::SCANNING;
   size_t selectedNetworkIndex = 0, realNetworkCount = 0;
   std::vector<WifiNetworkInfo> networks;

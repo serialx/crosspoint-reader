@@ -192,19 +192,15 @@ uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPai
   auto* owner = static_cast<release_fixture::SimpleBands*>(
       release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources, nullptr));
   freezingReleaseResources = false;
-  if (display.inverted && kind != XP_SIMPLE_SETTINGS_ROOT) {
-    assert(!owner && !display.source && display.pixels == prior);
-  } else {
-    assert(owner && display.source && display.pixels == prior);
-    checkBandPaint(reference, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
-                   [&](uint8_t* dest, int start, int rows) {
-                     screenHeap::beginBand();
-                     assert(owner->frame.paintRows(dest, start, rows));
-                     screenHeap::endBand();
-                   });
-    release_fixture::xp_native_simple_band_release(owner);
-    assert(!display.source);
-  }
+  assert(owner && display.source && display.pixels == prior);
+  checkBandPaint(reference, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
+                 [&](uint8_t* dest, int start, int rows) {
+                   screenHeap::beginBand();
+                   assert(owner->frame.paintRows(dest, start, rows));
+                   screenHeap::endBand();
+                 });
+  release_fixture::xp_native_simple_band_release(owner);
+  assert(!display.source);
   display.controller = HalDisplay::Controller::Other;
   display.pixels = reference;
   return 1;

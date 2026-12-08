@@ -29,7 +29,17 @@ const _: () = assert!(core::mem::size_of::<Facts>() == 40);
     not(any(test, feature = "app-test"))
 ))]
 extern "C" {
-    fn xp_native_popup_band(message: *const u8, rect: *mut Rect, percent: i32) -> bool;
+    fn xp_native_popup_band(message: *const u8, rect: *mut Rect, percent: i32, white: bool)
+        -> bool;
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(any(test, feature = "app-test"))
+))]
+pub(super) unsafe fn white_popup(text: Text) -> bool {
+    xp_native_popup_band(text.data, &mut Rect::default(), 0, true)
 }
 
 impl Resources {
@@ -43,7 +53,7 @@ impl Resources {
             #[cfg(all(feature = "display-uc8253", target_os = "none"))]
             {
                 let mut rect = Rect::default();
-                if xp_native_popup_band(text.data, &mut rect, 0) {
+                if xp_native_popup_band(text.data, &mut rect, 0, false) {
                     return rect;
                 }
             }
@@ -65,7 +75,7 @@ impl Resources {
             #[cfg(all(feature = "display-uc8253", target_os = "none"))]
             {
                 let mut bounds = rect;
-                if xp_native_popup_band(ptr::null(), &mut bounds, percent) {
+                if xp_native_popup_band(ptr::null(), &mut bounds, percent, false) {
                     return;
                 }
             }

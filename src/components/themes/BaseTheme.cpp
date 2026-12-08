@@ -19,6 +19,7 @@
 #include <PresentationSource.h>
 
 #include "activities/RenderLock.h"
+#include "components/ListBandPresentation.h"
 #endif
 #include "I18n.h"
 #include "RecentBooksStore.h"
@@ -630,11 +631,16 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
 }  // namespace
 
 extern GfxRenderer renderer;
-extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent) {
+extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white) {
   if (display.getController() != HalDisplay::Controller::UC8253) return false;
   const char* text = reinterpret_cast<const char*>(message);
   auto box = text ? BaseTheme::popupBounds(renderer, text) : Rect{bounds->x, bounds->y, bounds->w, bounds->h};
-  if (!drawSourcePopup(renderer, {text, box, percent, refreshPopup})) return false;
+  const PopupRequest request{text, box, percent, refreshPopup};
+  if (white) {
+    if (!RenderLock::heldByCaller() || !ListBandPresentation::showWhitePopup(renderer, request)) return false;
+  } else if (!drawSourcePopup(renderer, request)) {
+    return false;
+  }
   *bounds = {static_cast<int16_t>(box.x), static_cast<int16_t>(box.y), static_cast<int16_t>(box.width),
              static_cast<int16_t>(box.height)};
   return true;

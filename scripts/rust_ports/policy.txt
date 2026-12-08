@@ -192,6 +192,7 @@ import xp_dialog_launch # Existing direct native ABI at 5ff7aa05; review its hea
 import xp_dialog_layout # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_dialog_log # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_dialog_metrics # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
+import xp_dialog_record_selection # Copies the selected row of a completed dialog to its still-live native parent. No callback or retained frame.
 import xp_dialog_release_launch # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_display_platform_increment # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_keyboard_chrome # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
@@ -546,6 +547,19 @@ physical xp_native_popup_band xp_display_abort xp_display_capabilities xp_displa
 owned xp_native_popup_band xp_font_registry_provider font_runtime # Measure the translated popup with the current UI font.
 owned xp_native_popup_band xp_font_registry_query font_runtime # Read the metrics for the UI font.
 owned xp_native_popup_band xp_native_width font_runtime # Use the existing renderer's text width for the popup bounds.
+owned xp_native_popup_band xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_popup_band xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_popup_band xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_popup_band xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_popup_band xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_popup_band xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_popup_band xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned xp_native_popup_band xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned xp_native_popup_band xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
+owned xp_native_popup_band xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_popup_band xp_native_resolve textm # Resolve a label font.
+owned xp_native_popup_band xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_popup_band xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
 owned xp_native_home_band_replay xp_i18n_get i18n # The common popup compositor translates option-footer labels when replaying a native list dialog.
 import xp_native_reader_source # A completed UC8253 page publishes its live session under the render lock and forgets it on exit.
 callback xp_native_reader_source # Native consumers freeze the guarded page while its session is alive. Detached rows own the glyphs and status masks.
@@ -559,7 +573,6 @@ dispatch epub.detached.band root:Runtime.console_service|Legacy.create _ZN12_GLO
 owned Runtime.console_service xp_epub_frozen_rows RUNTIME-SHOT # A frozen reader page supplies immutable rows after the render lock is released.
 owned Legacy.create xp_epub_frozen_rows RUNTIME-SLEEP # The entering-sleep and Quick Resume views compose with the detached reader page.
 import xp_native_toolbar_prepare # Freeze the page and toolbar scene before installing the UC8253 source.
-import xp_native_restore_reader_labels # Restore the original message and progress to the buffered toolbar underlay.
 callback xp_native_toolbar_prepare # Toolbar bindings last through geometry and glyph capture. The source owns all operands used in the upload.
 import xp_native_toolbar_release # Detach the menu source after the stock FAST operation.
 physical xp_native_toolbar_prepare xp_display_execute xp_display_execute_source # The SDK owns installation and detachment of the strip producer.
@@ -587,7 +600,10 @@ owned xp_native_toolbar_prepare xp_epub_page_operands RUNTIME-READER # Transfer 
 owned xp_native_toolbar_prepare xp_epub_page_operands_release RUNTIME-READER # Release the transferred operands at the end of the sleep draw.
 owned xp_native_toolbar_prepare xp_epub_page_reopen RUNTIME-READER # Prepare a fresh page from the transferred operands after reader teardown.
 owned xp_native_toolbar_prepare xp_epub_release_page RUNTIME-READER # Release the operations and source operands after replay.
+owned xp_native_toolbar_prepare xp_epub_toolbar_operands RUNTIME-READER # Save visible labels, layout and selection for a deferred baseline.
+owned xp_native_toolbar_prepare xp_epub_toolbar_operands_release RUNTIME-READER # Release the deferred toolbar operands at finish.
 owned xp_native_toolbar_prepare xp_epub_toolbar_popup RUNTIME-READER # Validate the reader-owned option dialog before copying its labels.
+owned xp_native_toolbar_prepare xp_epub_toolbar_reopen RUNTIME-READER # Rebuild the dismissed toolbar when the driver requests its baseline.
 owned xp_native_toolbar_prepare xp_epub_toolbar_spare RUNTIME-READER # Borrow the unused command tail for the committed toolbar description.
 owned xp_native_toolbar_prepare xp_epub_toolbar_text RUNTIME-READER # Resolve the visible label while its command builder is alive.
 owned xp_native_toolbar_prepare xp_hal_clock_format clock # Format the visible header clock.
@@ -661,17 +677,6 @@ owned xp_native_reader_source xp_native_resolve textm # Resolve a label font.
 owned xp_native_reader_source xp_native_width textm # Measure the label.
 owned xp_native_reader_source xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
 owned xp_native_reader_source xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
-owned xp_native_restore_reader_labels xp_book_bidi_should_shape textm # Check shaping for the restored label.
-owned xp_native_restore_reader_labels xp_font_glyph_miss font_runtime # Resolve a missing glyph in the buffered label.
-owned xp_native_restore_reader_labels xp_font_record_text font_runtime # Record the buffered label for the font scanner.
-owned xp_native_restore_reader_labels xp_font_registry_provider font_registry # Read the current label font provider.
-owned xp_native_restore_reader_labels xp_font_registry_query font_registry # Read the buffered label metrics.
-owned xp_native_restore_reader_labels xp_font_registry_source font_registry # Bind the buffered label glyph source.
-owned xp_native_restore_reader_labels xp_font_scanning font_runtime # Inspect the active glyph target.
-owned xp_native_restore_reader_labels xp_native_draw_pixels textm # Paint the buffered label pixels.
-owned xp_native_restore_reader_labels xp_native_resolve textm # Resolve the label font.
-owned xp_native_restore_reader_labels xp_native_width textm # Measure the restored popup label.
-owned xp_native_restore_reader_labels xp_sd_font_prewarm font_sd # Prepare SD glyphs for the stock canvas before its refresh.
 owned xp_native_home_band_replay xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.
 owned xp_native_home_band_replay xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
 owned xp_native_keyboard_rows xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.

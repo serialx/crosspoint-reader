@@ -45,6 +45,12 @@ pub(super) struct NativeHost {
     app: &'static App,
     object: NonNull<c_void>,
     adopted: Cell<bool>,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    restarting_join: Cell<bool>,
 }
 impl Drop for NativeHost {
     fn drop(&mut self) {
@@ -193,6 +199,12 @@ unsafe impl Host for NativeHost {
         unsafe { (self.app.runtime.touch_feedback)(0) };
     }
     fn complete(&self, cancelled: bool, mode: u8) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        self.restarting_join.set(!cancelled && mode == 0);
         unsafe {
             (XP_NETWORK_MODES_PHYSICAL.prepare_result_retire_n8)(
                 self.object.as_ptr(),
@@ -217,6 +229,12 @@ pub(super) fn create(object: NonNull<c_void>) -> Option<StableOwner<Modes>> {
         app: app()?,
         object,
         adopted: Cell::new(false),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        restarting_join: Cell::new(false),
     })?;
     let owner = StableOwner::from(owner);
     owner.host().adopted.set(true);
@@ -252,7 +270,20 @@ pub(super) fn exit(target: NonNull<Modes>) {
         target_os = "none",
         not(feature = "simple-band-compare")
     ))]
-    super::scene::forget_command_source(modes.command_range());
+    {
+        if modes.host().restarting_join.get() {
+            extern "C" {
+                fn xp_native_join_network_handoff(
+                    commands: *const Command,
+                    count: usize,
+                    state: *const xp_ui::model::ListState,
+                );
+            }
+            let (commands, capacity) = modes.command_range();
+            unsafe { xp_native_join_network_handoff(commands, capacity, &modes.rendered_state()) };
+        }
+        super::scene::forget_command_source(modes.command_range());
+    }
     modes.exit();
 }
 #[inline(never)]
@@ -276,3 +307,32 @@ mod tests;
 
 #[cfg(feature = "app-test")]
 mod capture;
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+/// # Safety
+/// The caller supplies a private array of 24 commands and synchronous layout and row services.
+#[no_mangle]
+unsafe extern "C" fn xp_join_network_commands(
+    commands: &mut [Command; 24],
+    state: &xp_ui::model::ListState,
+    layout: &Layout,
+    resources: &mut Services,
+) -> u16 {
+    let mut shown = *state;
+    shown.pending_scroll = 0;
+    shown.follow = 0;
+    let count = resources.count;
+    xp_ui::network::modes::build(
+        commands,
+        &mut Default::default(),
+        shown,
+        *layout,
+        resources,
+        count,
+    )
+    .map_or(0, |(_, used)| used as u16)
+}

@@ -90,6 +90,10 @@ impl<H: Host> Modes<H> {
             24,
         )
     }
+    /// Exit holds the render lock, so the last built viewport cannot change.
+    pub fn rendered_state(&self) -> ListState {
+        unsafe { (*self.frame.get()).next }
+    }
     fn model<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
         self.host.lock();
         let _guard = Guard(&self.host);

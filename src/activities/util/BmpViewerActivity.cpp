@@ -1029,12 +1029,11 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
       }
 #endif
       const auto filename = filePath.substr(filePath.find_last_of('/') + 1);
-      const auto* title = tr(STR_SET_SLEEP_COVER_CONFIRM);
       std::unique_ptr<ConfirmationActivity> confirmation;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (auto* receipt = displayedImage()) {
-        confirmation =
-            makeUniqueNoThrow<CoverConfirmation>(renderer, mappedInput, title, filename, receipt->confirmedSelection);
+        confirmation = makeUniqueNoThrow<CoverConfirmation>(renderer, mappedInput, tr(STR_SET_SLEEP_COVER_CONFIRM),
+                                                            filename, receipt->confirmedSelection);
         if (confirmation) {
           receipt->confirmedSelection = UINT8_MAX;
           receipt->coverLoading = false;
@@ -1042,7 +1041,8 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
       } else
 #endif
       {
-        confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, title, filename);
+        confirmation =
+            makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_SET_SLEEP_COVER_CONFIRM), filename);
       }
       if (!confirmation) {
         LOG_ERR("BMP", "OOM: sleep cover confirmation (%zu bytes)", sizeof(ConfirmationActivity));

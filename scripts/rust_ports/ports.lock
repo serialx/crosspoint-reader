@@ -1604,6 +1604,7 @@ Legacy.create xp_ui_updates_delay
 Legacy.create xp_ui_updates_init
 Legacy.create xp_ui_updates_input
 Legacy.create xp_ui_updates_interest
+Legacy.create xp_ui_updates_keeps_frame
 Legacy.create xp_ui_updates_notify
 Legacy.create xp_ui_updates_percent
 Legacy.create xp_ui_updates_publish

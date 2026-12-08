@@ -152,3 +152,9 @@ pub unsafe fn publish(state: *mut State, snapshot: *const State, feedback: *cons
 pub unsafe fn percent(state: *const State) -> u32 {
     unsafe { state.as_ref() }.map_or(0, |s| s.percent())
 }
+
+/// # Safety
+/// State is aligned and live for this call.
+pub unsafe fn keeps_frame(state: *const State) -> u8 {
+    unsafe { state.as_ref() }.is_some_and(|s| s.valid() && view::keeps_frame(s)) as u8
+}

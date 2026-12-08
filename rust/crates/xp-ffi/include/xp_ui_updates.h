@@ -94,6 +94,7 @@ XpUiUpdateEffect xp_ui_updates_input(XpUiUpdateState* state, const XpUiInput* in
                                      uint8_t published, int32_t row_count, int32_t family_count);
 uint8_t xp_ui_updates_sleep(const XpUiUpdateState* state);
 uint8_t xp_ui_updates_delay(const XpUiUpdateState* state);
+uint8_t xp_ui_updates_keeps_frame(const XpUiUpdateState* state);
 uint32_t xp_ui_updates_percent(const XpUiUpdateState* state);
 uint8_t xp_ui_updates_view(const XpUiUpdateState* state, const XpUiUpdateLayout* layout,
                            const XpUiUpdateResources* resources, const XpUiBuffer* buffer, XpUiUpdateFeedback* feedback,

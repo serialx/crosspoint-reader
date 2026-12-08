@@ -104,14 +104,9 @@ void UpdateUiActivity::render(RenderLock&&) {
 #endif
   {
     ResourceLock resourceLock(*this);
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (renderer.presentationSource() && renderer.presentationSource()->owner == this) {
-      forgetListPresentation();
-    }
-    ::new (&next) XpUiUpdateFeedback{};
-#endif
     if (buildRustScene(scene)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (!scene.commands) return;
       bands = prepareUpdateBands(scene, receipt);
       if (bands) {
         painted = true;
@@ -366,8 +361,19 @@ XpUiUpdateResources UpdateUiActivity::resources() {
 bool UpdateUiActivity::buildRustScene(XpUiScene& scene) {
   {
     ModelLock lock(*this);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    // A throttled progress update leaves the completed scene and its sampled labels on glass.
+    if (display.getController() == HalDisplay::Controller::UC8253 && xp_ui_updates_keeps_frame(&model)) {
+      scene = {};
+      return true;
+    }
+#endif
     painting = model;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+  ::new (&next) XpUiUpdateFeedback{};
+#endif
   prepareRows();
   prepareText();
   const auto percentage = xp_ui_updates_percent(&painting);

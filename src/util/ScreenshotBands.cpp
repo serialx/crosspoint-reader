@@ -53,7 +53,7 @@ BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
     for (int r = 0; written && painted && r < count; ++r)
       written = file.write(rotated.get() + r * fileStride, fileStride) == fileStride;
   }
-  file.close();
+  written = file.close() && written;
   if (painted && written) return BandScreenshot::NeedsFeedback;
   Storage.remove(filename);
   return painted ? BandScreenshot::Failed : BandScreenshot::Refused;
@@ -92,13 +92,12 @@ void capture(void* context, PresentationRows& source) {
                     renderer.getScreenWidth() - left - right - 3,
                     renderer.getScreenHeight() - top - bottom - 3};
   ResidentImageFrame frame(renderer, Feedback::paint, &feedback);
-  // The buffered fallback still holds the original picture while feedback is displayed.
   if (!frame.install(UINT8_MAX, display.isInverted())) return;
   renderer.displayBuffer();
   delay(1000);
   feedback.border = false;
   frame.repaintFirstBand();
-  renderer.cleanupGrayscaleWithFrameBuffer();
+  display.cleanupGrayscaleBuffers(nullptr);
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   renderer.publishPresentation(&c.source);
   LOG_INF("FBF", "Screenshot feedback bands=%u", frame.bands());

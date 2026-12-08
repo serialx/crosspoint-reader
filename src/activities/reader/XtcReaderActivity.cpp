@@ -233,13 +233,14 @@ bool paintXtcBand(const XpResidentXtc* page, const XpGlyphTarget& target, uint8_
 }
 using ResidentXtc = std::unique_ptr<XpResidentXtc, decltype(&xp_xtc_resident_drop)>;
 
-ResidentXtc reopenXtcPage(const char* path, uint32_t index, uint8_t orientation, uint32_t expected) {
+ResidentXtc reopenXtcPage(const char* path, uint32_t index, uint8_t orientation, uint32_t expected,
+                          bool current = false) {
   ResidentXtc page(nullptr, xp_xtc_resident_drop);
   auto source = makeUniqueNoThrow<xtc::XtcParser>();
   if (!source || source->open(path) != xtc::XtcError::OK) return page;
   uint32_t generation = orientation;
   page.reset(source->loadResidentPage(index, &generation));
-  if (generation != expected) page.reset();
+  if (!current && generation != expected) page.reset();
   return page;
 }
 
@@ -272,11 +273,12 @@ struct DetachedXtc {
   ResidentXtc page{nullptr, xp_xtc_resident_drop};
   std::unique_ptr<uint8_t[]> scratch;
 
+  bool allowChangedSource = false;
   static bool prepare(void* raw) {
     auto& self = *static_cast<DetachedXtc*>(raw);
     if (self.page && self.scratch) return true;
-    self.page =
-        reopenXtcPage(self.path.get(), self.displayed.page, self.displayed.orientation, self.displayed.generation);
+    self.page = reopenXtcPage(self.path.get(), self.displayed.page, self.displayed.orientation,
+                              self.displayed.generation, self.allowChangedSource);
     if (!self.page) return false;
     if (!self.status.prepare(self.displayed, self.target)) return false;
     self.scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
@@ -308,6 +310,7 @@ struct DetachedXtc {
     if (!self->path) return false;
     memcpy(self->path.get(), name.c_str(), name.size() + 1);
     self->displayed = displayed;
+    self->allowChangedSource = out.allowChangedSource;
     t.orientation = displayed.orientation;
     if (displayed.status && displayed.value.title.len) {
       const auto n = displayed.value.title.len;

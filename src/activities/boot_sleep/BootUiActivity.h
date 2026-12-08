@@ -24,13 +24,27 @@ class BootUiActivity : public RustActivityAdapter {
       if (owner.viewsValid) owner.publishRustScene(XpUiScene{});
     }
   };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct SleepStandby {
+    std::unique_ptr<XpUiCommand[]> commands;
+    std::unique_ptr<ListBandPresentation> frame;
+    freeink::X3BandTransfer* parked = nullptr;
+    ~SleepStandby() {
+      if (parked) display.swapIdleResidentSource(parked);
+    }
+  };
+  bool reserveSleepScreen(SleepStandby& standby, bool dark);
+#endif
   struct ViewData {
     const char* subtitle = nullptr;
     const char* error = nullptr;
     const std::vector<std::string>* description = nullptr;
     const std::vector<std::string>* panic = nullptr;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    DetachedRows* underlay = nullptr;
+    union {
+      DetachedRows* underlay = nullptr;
+      SleepStandby* standby;
+    };
 #endif
   };
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags = 0);
@@ -50,7 +64,7 @@ class BootUiActivity : public RustActivityAdapter {
   bool paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags);
   bool paintImageErrorBands(const XpUiScene& scene);
   bool presentMoonScene(const XpUiScene& scene, DetachedRows& underlay);
-  bool presentSleepScene(const XpUiScene& scene, bool invert);
+  bool presentSleepScene(const XpUiScene& scene, bool invert, SleepStandby* standby);
 #endif
   const ViewData* activeView = nullptr;
   bool deferPublication = false, viewsValid = true;

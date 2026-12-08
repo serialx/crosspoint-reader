@@ -7,6 +7,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalPowerManager.h>
+#include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
@@ -22,6 +23,7 @@
 #include "RustAppResources.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
+#include "boot_sleep/SleepFrame.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
@@ -393,7 +395,11 @@ void ActivityManager::goToReader(std::string path, bool fastInitial) {
 void ActivityManager::goToSleep(bool fromTimeout) {
   XpAppEvent event{.kind = XP_APP_SLEEP_REQUESTED};
   event.value.sleep_from_timeout = fromTimeout;
-  send(event);
+  [[maybe_unused]] const bool accepted = send(event);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!accepted && display.getController() == HalDisplay::Controller::UC8253 && Storage.exists(SLEEP_FRAME_FILE))
+    Storage.remove(SLEEP_FRAME_FILE);
+#endif
 }
 void ActivityManager::goToBoot() { navigate({.kind = XP_APP_BOOT}); }
 void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::Style style) {

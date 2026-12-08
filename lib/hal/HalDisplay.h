@@ -14,6 +14,8 @@ class HalDisplay {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   bool setResidentTextSource(XpDisplaySource* source);
+  // Only the sleep transition parks a prepared fallback while another source draws.
+  void swapIdleResidentSource(freeink::X3BandTransfer*& standby) { einkDisplay.swapIdleResidentSource(standby); }
   void abandonResidentText();
 #endif
 

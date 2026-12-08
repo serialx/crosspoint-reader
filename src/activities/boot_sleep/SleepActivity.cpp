@@ -25,13 +25,12 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "SleepCoverCache.h"
+#include "SleepFrame.h"
 #include "SleepOverlayPixels.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/util/ViewerImagePresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-
-enum class SleepCanvas : uint8_t { Logical, NeedsInversion, Buffered };
 
 struct SleepCover {
   const Bitmap& bitmap;
@@ -366,20 +365,6 @@ AlphaScanResult scanForUsefulAlpha(HalFile& file, const OverlayBmpInfo& info, ui
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-void normalizeBufferedCanvas(GfxRenderer& renderer, SleepCanvas& canvas) {
-  if (canvas == SleepCanvas::NeedsInversion) {
-    renderer.invertScreen();
-    canvas = SleepCanvas::Logical;
-  }
-}
-
-void useBufferedOverlay(GfxRenderer& renderer, SleepCanvas& canvas, DetachedRows* background) {
-  normalizeBufferedCanvas(renderer, canvas);
-  if (background) background->reset();
-  // A failed decoder can leave visible ink for the next file in the stock search order.
-  canvas = SleepCanvas::Buffered;
-}
-
 struct PngOverlay {
   const std::string& path;
   const RenderConfig& config;
@@ -466,8 +451,8 @@ struct PngOverlay {
 #endif
 
 AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& renderer, const char* pathForLog,
-                                                  SleepCanvas* canvas, const SleepCover* cover,
-                                                  DetachedRows* background, bool invert) {
+                                                  bool banded, const SleepCover* cover, DetachedRows* background,
+                                                  bool invert) {
   const Bitmap* grayCover = cover ? cover->gray : nullptr;
   OverlayBmpInfo info;
   if (!parseOverlayBmpHeader(file, info, false)) return AlphaOverlayResult::NotAlphaOverlay;
@@ -486,7 +471,7 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
   LOG_DBG("SLP", "Rendering transparent overlay: %s (%dx%d)", pathForLog, info.width, info.height);
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (canvas && *canvas != SleepCanvas::Buffered && background && *background && !cover) {
+  if (banded && background && !cover) {
     auto art = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, invert);
     if (art &&
         readTransparentOverlay(file, info, placement, renderer, row.get(),
@@ -494,13 +479,12 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
         art->show(true))
       return AlphaOverlayResult::Rendered;
   }
-  if (canvas && *canvas != SleepCanvas::Buffered && cover &&
-      display.getController() == HalDisplay::Controller::UC8253 &&
+  if (banded && cover && display.getController() == HalDisplay::Controller::UC8253 &&
       showAlphaCoverBands(renderer, *cover, file, info, placement, row.get()))
     return AlphaOverlayResult::Rendered;
-  if (canvas) useBufferedOverlay(renderer, *canvas, background);
+  if (banded) return AlphaOverlayResult::Error;
 #else
-  (void)canvas;
+  (void)banded;
 #endif
   if (!renderTransparentOverlayPass(file, info, placement, renderer, row.get(), TransparentOverlayPass::BW))
     return AlphaOverlayResult::Error;
@@ -643,7 +627,13 @@ struct SleepBackground {
            frame->prepareRaster(
                [](void* ctx, const XpGlyphTarget& strip) {
                  const auto& old = *static_cast<SleepBackground*>(ctx);
-                 old.copy(strip.buffer, old.page.band(strip.originY, strip.rows), strip.bufferLen);
+                 if (old.page) {
+                   const auto* data = old.page.band(strip.originY, strip.rows);
+                   if (!data) return false;
+                   old.copy(strip.buffer, data, strip.bufferLen);
+                 } else {
+                   memset(strip.buffer, 0xff, strip.bufferLen);
+                 }
                  return true;
                },
                this, nullptr) &&
@@ -712,72 +702,92 @@ constexpr PresentationSource frozenBeforeExit{
 void SleepActivity::prepareForSleep() {
   if (display.getController() != HalDisplay::Controller::UC8253) return;
   auto* entry = std::get_if<Entering>(&state);
-  auto* source = renderer.presentationSource();
-  if (entry && source && source->captureDetachedRows(entry->previous, planForEntry().preserve_frame))
+  auto* source = renderer.displayedSource();
+  if (!entry) return;
+  const auto plan = planForEntry();
+  entry->previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
+  if (source && source->captureDetachedRows(entry->previous, plan.preserve_frame))
     renderer.publishPresentation(&frozenBeforeExit);
+}
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void SleepActivity::refreshSleepSource(const XpUiSleepPlan& plan, DetachedRows& previous) {
+  RenderLock lock(RenderLock::Mode::Try);
+  const auto* latest = lock.ownsLock() ? renderer.displayedSource() : nullptr;
+  if (latest == &frozenBeforeExit) return;
+  // An activity exit can replace the captured page, for example with the viewer's white screen.
+  previous.reset();
+  previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
+  if (latest) latest->captureDetachedRows(previous, plan.preserve_frame);
+}
+
+[[gnu::noinline]] void SleepActivity::showQuickSleep(DetachedRows& previous) {
+  const bool shown = previous.prepare() && paintBootView(XP_UI_BOOT_MOON, XP_UI_NONE, {.underlay = &previous});
+  previous.reset();
+  if (shown) return;
+  if (Storage.exists(SLEEP_FRAME_FILE)) Storage.remove(SLEEP_FRAME_FILE);
+  display.setInverted(false);
+  SleepStandby standby;
+  if (reserveSleepScreen(standby, true)) {
+    display.swapIdleResidentSource(standby.parked);
+    renderer.displayBuffer(kSleepClean);
+  }
+}
+
+[[gnu::noinline]] void SleepActivity::prepareSleepArtwork(const XpUiSleepPlan& plan, SleepStandby& standby,
+                                                          DetachedRows& previous, DetachedRows& background) {
+  const auto orientation = renderer.getOrientation();
+  if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Portrait);
+  reserveSleepScreen(standby, plan.dark_default);
+  renderer.setOrientation(orientation);
+  if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+  if (standby.parked) {
+    previous.prepare();
+    SleepBackground underlay{previous, plan.invert_frame != 0};
+    underlay.present(renderer);
+  }
+  if (plan.preserve_frame && previous.releasePixels()) background.swap(previous);
+  previous.reset();
+  if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Portrait);
+  if (plan.release_fonts) releaseSdFontCachesForDecode(renderer);
 }
 #endif
 
 void SleepActivity::onEnter() {
   Activity::onEnter();
-  const auto sleepPlan = planForEntry();
+  const auto plan = planForEntry();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  DetachedRows backgroundSource;
-  auto* entry = std::get_if<Entering>(&state);
-  if (entry && display.getController() == HalDisplay::Controller::UC8253) {
-    {
-      RenderLock lock(RenderLock::Mode::Try);
-      const auto* latest = lock.ownsLock() ? renderer.presentationSource() : nullptr;
-      if (latest != &frozenBeforeExit) {
-        entry->previous.reset();
-        // Exit may have replaced the page, for example with the image viewer's white frame.
-        if (latest) latest->captureDetachedRows(entry->previous, sleepPlan.preserve_frame);
-      }
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    auto& previous = std::get<Entering>(state).previous;
+    refreshSleepSource(plan, previous);
+    if (plan.route == XP_UI_SLEEP_QUICK) return showQuickSleep(previous);
+    if (plan.normalize_polarity) display.setInverted(false);
+    SleepStandby standby;
+    DetachedRows background;
+    prepareSleepArtwork(plan, standby, previous, background);
+    state.emplace<Drawing>(Drawing{plan});
+    renderSleepRoute(plan.route, &background);
+    if (standby.parked && drawing().plan.route == XP_UI_SLEEP_DEFAULT) {
+      display.swapIdleResidentSource(standby.parked);
+      renderer.displayBuffer(kSleepClean);
     }
-    if (sleepPlan.route == XP_UI_SLEEP_QUICK && entry->previous.prepare()) {
-      paintBootView(XP_UI_BOOT_MOON, XP_UI_NONE, {.underlay = &entry->previous});
-      entry->previous.reset();
-      return;
-    }
+    return;
   }
 #endif
-  if (sleepPlan.normalize_polarity) display.setInverted(false);
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
-    canvas = sleepPlan.invert_frame ? SleepCanvas::NeedsInversion : SleepCanvas::Logical;
-  else
-#endif
-      if (sleepPlan.invert_frame)
-    renderer.invertScreen();
-  if (sleepPlan.route != XP_UI_SLEEP_QUICK) {
+  if (plan.normalize_polarity) display.setInverted(false);
+  if (plan.invert_frame) renderer.invertScreen();
+  if (plan.route != XP_UI_SLEEP_QUICK) {
     if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-    bool painted = false;
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (entry && entry->previous.prepare()) {
-      SleepBackground background{entry->previous, sleepPlan.invert_frame != 0};
-      painted = background.present(renderer);
-      if (sleepPlan.preserve_frame && entry->previous.releasePixels()) backgroundSource.swap(entry->previous);
-      entry->previous.reset();
-    }
-#endif
-    if (!painted) {  // cppcheck-suppress knownConditionTrueFalse // UC8253 sets painted from the band upload.
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      normalizeBufferedCanvas(renderer, canvas);
-#endif
-      if (sleepPlan.preserve_frame)
-        drawSleepPopupPreservingFrame(renderer);
-      else
-        GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-    }
+    if (plan.preserve_frame)
+      drawSleepPopupPreservingFrame(renderer);
+    else
+      GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
     if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-    if (sleepPlan.release_fonts) releaseSdFontCachesForDecode(renderer);
+    if (plan.release_fonts) releaseSdFontCachesForDecode(renderer);
   }
-  state.emplace<Drawing>(Drawing{sleepPlan});
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  renderSleepRoute(sleepPlan.route, backgroundSource ? &backgroundSource : nullptr);
-#else
-  renderSleepRoute(sleepPlan.route);
-#endif
+  state.emplace<Drawing>(Drawing{plan});
+  renderSleepRoute(plan.route);
 }
 
 void SleepActivity::renderSleepRoute(const uint8_t route, DetachedRows* background) {
@@ -806,26 +816,26 @@ SleepActivity::BmpProbe SleepActivity::renderScreenReadyBmp(HalFile& file, const
       source.getBpp() > 2)
     return BmpProbe::NeedsConversion;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 &&
-      showSleepBitmapBands(renderer, source, path, false, false))
-    return BmpProbe::Rendered;
+  if (display.getController() == HalDisplay::Controller::UC8253)
+    return showSleepBitmapBands(renderer, source, path, false, false) ? BmpProbe::Rendered : BmpProbe::Refused;
 #endif
   renderBitmapSleepScreen(source);
   return BmpProbe::Rendered;
 }
 
-bool SleepActivity::renderBmpFile(HalFile& file, const char* path, const BmpSource source,
-                                  const bool originalThresholds) {
+SleepActivity::BmpProbe SleepActivity::renderBmpFile(HalFile& file, const char* path, const BmpSource source,
+                                                     const bool originalThresholds) {
   Bitmap bitmap(file, source == BmpSource::Original, originalThresholds);
-  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
-  if (source == BmpSource::Cache && !bitmap.hasCompletePixelData()) return false;
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) return BmpProbe::Invalid;
+  if (source == BmpSource::Cache && !bitmap.hasCompletePixelData()) return BmpProbe::Invalid;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 &&
-      showSleepBitmapBands(renderer, bitmap, path, source == BmpSource::Original, originalThresholds))
-    return true;
+  if (display.getController() == HalDisplay::Controller::UC8253)
+    return showSleepBitmapBands(renderer, bitmap, path, source == BmpSource::Original, originalThresholds)
+               ? BmpProbe::Rendered
+               : BmpProbe::Refused;
 #endif
   renderBitmapSleepScreen(bitmap);
-  return true;
+  return BmpProbe::Rendered;
 }
 
 bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
@@ -833,6 +843,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
   if (!Storage.openFileForRead("SLP", path, file)) return false;
   LOG_DBG("SLP", "Loading: %s", path.c_str());
   switch (renderScreenReadyBmp(file, path.c_str())) {
+    case BmpProbe::Refused:
     case BmpProbe::Invalid:
       return false;
     case BmpProbe::Rendered:
@@ -859,7 +870,9 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
       }
       HalFile cached;
       if (Storage.openFileForRead("SLP", paths.final, cached)) {
-        if (renderBmpFile(cached, paths.final, BmpSource::Cache)) return true;
+        const auto result = renderBmpFile(cached, paths.final, BmpSource::Cache);
+        if (result == BmpProbe::Rendered) return true;
+        if (result == BmpProbe::Refused) return false;
         cached.close();
         Storage.remove(paths.final);
       }
@@ -867,7 +880,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
     LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
   }
 
-  return renderBmpFile(file, path.c_str(), BmpSource::Original, thresholds);
+  return renderBmpFile(file, path.c_str(), BmpSource::Original, thresholds) == BmpProbe::Rendered;
 }
 
 void SleepActivity::renderCustomSleepScreen() {
@@ -891,8 +904,7 @@ void SleepActivity::renderCustomSleepScreen() {
 void SleepActivity::renderDefaultSleepScreen() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    paintBootView(XP_UI_BOOT_SLEEP, XP_UI_HALF, ViewData{tr(STR_SLEEPING)},
-                  drawing().plan.dark_default ? darkSleep : 0);
+    drawing().plan.route = XP_UI_SLEEP_DEFAULT;
     return;
   }
 #endif
@@ -913,9 +925,6 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
   if (!preserveBackground) {
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (canvas == SleepCanvas::NeedsInversion) canvas = SleepCanvas::Logical;
-#endif
     renderer.clearScreen();
   }
 
@@ -997,11 +1006,8 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
 }
 
 bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog, DetachedRows* background) {
-  SleepCanvas* buffered = nullptr;
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) buffered = &canvas;
-#endif
-  const auto alphaResult = tryRenderTransparentOverlayBmp(file, renderer, pathForLog, buffered, drawing().cover,
+  const bool banded = display.getController() == HalDisplay::Controller::UC8253;
+  const auto alphaResult = tryRenderTransparentOverlayBmp(file, renderer, pathForLog, banded, drawing().cover,
                                                           background, drawing().plan.invert_frame);
   if (alphaResult == AlphaOverlayResult::Rendered) return true;
   if (alphaResult == AlphaOverlayResult::Error) return false;
@@ -1022,10 +1028,9 @@ bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog
   // drawBitmap leaves white pixels untouched; skipping the initial clear makes
   // them transparent while retaining the existing grayscale pipeline.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (canvas != SleepCanvas::Buffered && display.getController() == HalDisplay::Controller::UC8253 &&
-      showSleepOverlayBitmap(renderer, drawing().cover, background, drawing().plan.invert_frame, pathForLog, bitmap))
-    return true;
-  if (display.getController() == HalDisplay::Controller::UC8253) useBufferedOverlay(renderer, canvas, background);
+  if (display.getController() == HalDisplay::Controller::UC8253)
+    return showSleepOverlayBitmap(renderer, drawing().cover, background, drawing().plan.invert_frame, pathForLog,
+                                  bitmap);
 #endif
   renderBitmapSleepScreen(bitmap, true);
   return true;
@@ -1051,14 +1056,12 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path, Detache
   LOG_DBG("SLP", "Rendering transparent PNG overlay: %s (%dx%d)", path.c_str(), dimensions.width, dimensions.height);
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (canvas != SleepCanvas::Buffered && background && *background && !drawing().cover) {
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (drawing().cover) return showPngCoverBands(renderer, *drawing().cover, {path, config, dimensions.height});
+    if (!background) return false;
     auto art = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, drawing().plan.invert_frame);
-    if (art && art->readPng(path, config) && art->show(true)) return true;
+    return art && art->readPng(path, config) && art->show(true);
   }
-  if (canvas != SleepCanvas::Buffered && drawing().cover && display.getController() == HalDisplay::Controller::UC8253 &&
-      showPngCoverBands(renderer, *drawing().cover, {path, config, dimensions.height}))
-    return true;
-  if (display.getController() == HalDisplay::Controller::UC8253) useBufferedOverlay(renderer, canvas, background);
 #endif
   if (!converter.decodeToFramebuffer(path, renderer, config)) return false;
   const bool absolute = renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
@@ -1117,6 +1120,13 @@ void SleepActivity::renderTransparentCustomSleepScreen(DetachedRows* background)
   if (drawing().cover) {
     // Show the plain cover.
     const Bitmap& cover = drawing().cover->bitmap;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (display.getController() == HalDisplay::Controller::UC8253) {
+      if (!showSleepBitmapBands(renderer, cover, drawing().cover->path.c_str(), false, false))
+        renderDefaultSleepScreen();
+      return;
+    }
+#endif
     drawing().cover = nullptr;
     if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover);
   }
@@ -1182,9 +1192,18 @@ bool SleepActivity::renderCoverSleepScreen() {
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (!drawing().plan.overlay_cover && display.getController() == HalDisplay::Controller::UC8253 &&
-          showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false))
+      if (display.getController() == HalDisplay::Controller::UC8253) {
+        if (!drawing().plan.overlay_cover)
+          return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
+        SleepCover cover{bitmap, coverBmpPath,
+                         bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER
+                             ? &bitmap
+                             : nullptr};
+        drawing().cover = &cover;
+        renderTransparentCustomSleepScreen();
+        drawing().cover = nullptr;
         return true;
+      }
 #endif
       SleepCover cover{bitmap, coverBmpPath};
       if (drawing().plan.overlay_cover) drawing().cover = &cover;
@@ -1208,7 +1227,7 @@ void SleepActivity::renderLastScreenSleepScreen() {
 void SleepActivity::renderBlankSleepScreen() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    paintBootView(XP_UI_BOOT_BLANK, XP_UI_HALF);
+    if (!paintBootView(XP_UI_BOOT_BLANK, XP_UI_HALF)) renderDefaultSleepScreen();
     return;
   }
 #endif

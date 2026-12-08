@@ -800,9 +800,13 @@ for name, row in spec["routes"].items():
     if toc_query in steps and toc_read in by_name:
         i = steps.index(toc_query)
         if steps[i+1:i+2] in ([text_read], ["<xp_ffi::app::epub::book_owner::cache::Cursor>::row"]):
-            if not any(c["name"] == steps[i+1] for c in by_name[toc_query]["calls"]):
+            target = steps[i+1]
+            if target == text_read and target not in by_name:
+                # Cursor::text can fold into BookCache::toc while Cursor::string stays out of line.
+                target = "<xp_ffi::app::epub::book_owner::cache::Cursor>::string"
+            if not any(c["name"] == target for c in by_name[toc_query]["calls"]):
                 proof["folded_render"].setdefault(name, []).extend(
-                    [call_edge(toc_query, toc_read), call_edge(toc_read, steps[i+1])]
+                    [call_edge(toc_query, toc_read), call_edge(toc_read, target)]
                 )
                 steps.insert(i+1, toc_read)
     runner = "xp_ffi::app::epub::render_resources::renderer::run::<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>"

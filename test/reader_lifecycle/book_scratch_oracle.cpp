@@ -179,10 +179,10 @@ int main(int argc, char**) {
   constexpr uint8_t ownedStreaming = 6;
   run(ownedStreaming, 0);
   for (size_t fault : {0, 1}) {
-    expectBorrow = true;
+    const auto before = claims;
     nativeFailAfter = fault;
-    run(ownedStreaming, 0);
-    expectBorrow = false;
+    run(ownedStreaming, 1);
+    assert(claims == before);
     assert(buildscratch::claim(1) == block);
     nativeFailAfter = fault;
     run(ownedStreaming, 1);

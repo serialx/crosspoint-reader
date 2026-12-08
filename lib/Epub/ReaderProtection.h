@@ -12,6 +12,7 @@ enum class StreamStage : uint8_t { Prepare, Read };
 // ProbeOpen borrows a NUL-terminated path and returns whether the HAL file opened.
 uint8_t readerProtectionIndex(void* storage, uint8_t stage, XpAppText path);
 void* readerProtectionFinish(void* storage, uint8_t stage, const uint8_t* key, size_t length);
+// Read returns 1 on success, 2 on a known scratch allocation failure, and 0 on other failures.
 uint8_t readerProtectionStream(void* handle, void* storage, uint8_t stage, XpAppText path, XpBookSink sink,
                                void* context);
 }  // namespace freeink::content

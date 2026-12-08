@@ -40,7 +40,7 @@ impl InflateStorage {
         resources: &'static abi::Resources,
         leaves: &'static XpEpubLeaves,
         streaming: bool,
-        #[cfg(any(feature = "display-uc8253", feature = "app-test"))] attempt: ScratchAttempt<'_>,
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))] prefer_owned: bool,
     ) -> Option<Self> {
         let state_layout = Layout::new::<InflateState>();
         let aligned = state_layout.pad_to_align().size();
@@ -48,19 +48,14 @@ impl InflateStorage {
         #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
         let lease = ScratchLease::claim(leaves, needed);
         #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-        let lease = match &attempt {
-            ScratchAttempt::Stock => ScratchLease::claim(leaves, needed),
-            ScratchAttempt::Owned(_) => None,
-            ScratchAttempt::Loan => Some(ScratchLease::claim(leaves, needed)?),
+        let lease = if prefer_owned {
+            None
+        } else {
+            ScratchLease::claim(leaves, needed)
         };
         let heap_state = if lease.is_none() {
             let Some(state) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
             else {
-                #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-                if let ScratchAttempt::Owned(failure) = attempt {
-                    *failure = (c"state", state_layout.size());
-                    return None;
-                }
                 unsafe {
                     (leaves.inflate_oom_log)(
                         abi::Text::from_terminated(c"state".to_bytes_with_nul()),
@@ -87,11 +82,6 @@ impl InflateStorage {
                 NonNull::new(unsafe { lease.bytes.as_ptr().add(aligned) })
             } else {
                 let Some(window) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, WINDOW) else {
-                    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-                    if let ScratchAttempt::Owned(failure) = attempt {
-                        *failure = (c"window", WINDOW);
-                        return None;
-                    }
                     unsafe {
                         (leaves.inflate_oom_log)(
                             abi::Text::from_terminated(c"window".to_bytes_with_nul()),
@@ -146,6 +136,12 @@ impl InflateStorage {
 #[path = "../test_support/book_scratch.rs"]
 mod tests;
 
+#[derive(Default)]
+pub(in crate::app::epub) struct ChapterScratch {
+    pub(super) reserved: Option<InflateStorage>,
+    pub(in crate::app::epub) memory_failure: bool,
+}
+
 pub(super) struct Inflater {
     storage: InflateStorage,
     input: *const u8,
@@ -168,20 +164,30 @@ impl Inflater {
         fill: xp_core::book_io::zip_read::FillFn,
         fill_context: *mut core::ffi::c_void,
     ) -> Option<Self> {
-        Some(Self {
-            #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
-            storage: InflateStorage::new(resources, leaves, streaming)?,
+        #[cfg(feature = "display-uc8253")]
+        let prefer_owned = {
+            use super::super::render_resources::physical::{Physical, Query};
+            leaves.query(Query::IsUc8253) != 0
+        };
+        #[cfg(all(feature = "app-test", not(feature = "display-uc8253")))]
+        let prefer_owned = false;
+        let storage = InflateStorage::new(
+            resources,
+            leaves,
+            streaming,
             #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-            storage: {
-                #[cfg(feature = "display-uc8253")]
-                let prefer_owned = {
-                    use super::super::render_resources::physical::{Physical, Query};
-                    leaves.query(Query::IsUc8253) != 0
-                };
-                #[cfg(not(feature = "display-uc8253"))]
-                let prefer_owned = false;
-                InflateStorage::for_panel(resources, leaves, streaming, prefer_owned)?
-            },
+            prefer_owned,
+        )?;
+        Some(Self::with_storage(storage, fill, fill_context))
+    }
+
+    pub(super) fn with_storage(
+        storage: InflateStorage,
+        fill: xp_core::book_io::zip_read::FillFn,
+        fill_context: *mut core::ffi::c_void,
+    ) -> Self {
+        Self {
+            storage,
             input: core::ptr::null(),
             available: 0,
             fill,
@@ -192,7 +198,7 @@ impl Inflater {
             pending_start: 0,
             pending_length: 0,
             one_shot_start: core::ptr::null_mut(),
-        })
+        }
     }
 
     // The output is writable for max bytes. Non-streaming calls use contiguous,
@@ -313,44 +319,5 @@ impl Inflater {
             }
         }
         true
-    }
-}
-
-#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-pub(super) enum ScratchAttempt<'a> {
-    Stock,
-    Owned(&'a mut (&'static core::ffi::CStr, usize)),
-    Loan,
-}
-
-#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-impl InflateStorage {
-    pub(super) fn for_panel(
-        resources: &'static abi::Resources,
-        leaves: &'static XpEpubLeaves,
-        streaming: bool,
-        prefer_owned: bool,
-    ) -> Option<Self> {
-        if !prefer_owned {
-            return Self::new(resources, leaves, streaming, ScratchAttempt::Stock);
-        }
-        let mut failure = (c"state", Layout::new::<InflateState>().size());
-        Self::new(
-            resources,
-            leaves,
-            streaming,
-            ScratchAttempt::Owned(&mut failure),
-        )
-        .or_else(|| Self::new(resources, leaves, streaming, ScratchAttempt::Loan))
-        .or_else(|| {
-            let (name, bytes) = failure;
-            unsafe {
-                (leaves.inflate_oom_log)(
-                    abi::Text::from_terminated(name.to_bytes_with_nul()),
-                    bytes as u32,
-                )
-            };
-            None
-        })
     }
 }

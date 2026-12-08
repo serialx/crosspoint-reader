@@ -15,6 +15,12 @@ mod input;
 mod lifecycle;
 mod owner;
 mod queries;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+pub(super) use queries::PageRange;
 mod text;
 mod toc;
 pub(super) use image::FramebufferLoan;
@@ -30,6 +36,43 @@ mod driver_tests;
 mod fixture;
 #[cfg(feature = "app-test")]
 mod tests;
+
+fn retain_on_shortage(leaves: &super::abi::XpEpubLeaves) -> bool {
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    {
+        use super::render_resources::physical::{Physical, Query};
+        leaves.query(Query::IsUc8253) != 0
+    }
+    #[cfg(not(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    )))]
+    {
+        let _ = leaves;
+        false
+    }
+}
+
+fn retry_allocation<T>(
+    resources: &abi::Resources,
+    leaves: &super::abi::XpEpubLeaves,
+    mut allocate: impl FnMut() -> T,
+    shortage: impl FnOnce(&T) -> bool,
+) -> T {
+    let result = allocate();
+    if shortage(&result) && retain_on_shortage(leaves) {
+        drop(result);
+        unsafe { leaves.font_release(resources.font_owner) };
+        allocate()
+    } else {
+        result
+    }
+}
 
 struct PagePosition {
     offset: u32,

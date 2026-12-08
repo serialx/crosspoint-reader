@@ -32,6 +32,7 @@ pub(super) unsafe fn stream(
     now: unsafe extern "C" fn() -> u32,
     sink: Sink,
     sink_context: *mut c_void,
+    scratch: Option<&mut super::ChapterScratch>,
 ) -> bool {
     let start = unsafe { now() };
     let Some(file) = File::open(leaves, path, c"TXT") else {
@@ -52,7 +53,7 @@ pub(super) unsafe fn stream(
         &[b"Converting TXT/MD to HTML: ", path.bytes()],
         format_args!(" ({} bytes)", size),
     );
-    let result = unsafe { convert(path, &file, resources, leaves, sink, sink_context) };
+    let result = unsafe { convert(path, &file, resources, leaves, sink, sink_context, scratch) };
     let elapsed = unsafe { now() }.wrapping_sub(start);
     log::message(
         leaves,
@@ -73,11 +74,15 @@ unsafe fn convert(
     leaves: &'static XpEpubLeaves,
     sink: Sink,
     sink_context: *mut c_void,
+    scratch: Option<&mut super::ChapterScratch>,
 ) -> bool {
     // Preserve both native allocation attempts and default-memory placement.
     let input = Buffer::allocate(resources, abi::MEMORY_DEFAULT, txt::BUFFER_SIZE);
     let output = Buffer::allocate(resources, abi::MEMORY_DEFAULT, txt::BUFFER_SIZE);
     let (Some(input), Some(output)) = (input, output) else {
+        if let Some(scratch) = scratch {
+            scratch.memory_failure = true;
+        }
         log::message(
             leaves,
             1,

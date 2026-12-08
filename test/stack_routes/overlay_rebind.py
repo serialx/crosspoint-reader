@@ -274,7 +274,23 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
 
         active = blocks[toolbar]
         moved = re.search(r"mv\s+(s\d+),a6\b", active[:2200])
-        if moved and re.search(r"jalr\s+a4\s*$", active, re.M):
+        painter = "<xp_ffi::app::epub::children::owned::Toolbar>::paint"
+        indirect_owner = toolbar
+        if painter in by_name and f"<{painter}>" in active:
+            indirect_owner = painter
+            assert moved
+            forwarded = re.search(r"mv\s+a7," + moved[1] + r"\n(?:[^\n]*\n){0,4}[^\n]*<" + re.escape(painter) + ">", active)
+            assert forwarded
+            body = blocks[painter]
+            saved = re.search(r"sw\s+a7,(\d+)\(sp\)", body)
+            assert saved
+            loaded = re.search(r"lw\s+a3," + saved[1] + r"\(sp\)\n", body[saved.end():])
+            assert loaded
+            after = body[saved.end()+loaded.end():]
+            call = re.search(r"jalr\s+a3\s*$", after, re.M)
+            assert call and not re.search(r"\s\w+\s+a3,|\s(?:jal|jalr)\s+", after[:call.start()])
+            dispatched = " ".join([moved[0], forwarded[0], saved[0], loaded[0], call[0]])
+        elif moved and re.search(r"jalr\s+a4\s*$", active, re.M):
             # The menu operands add setup instructions after the FnMut dispatch pointer was reloaded.
             store = re.search(r"sw\s+" + moved[1] + r",(\d+)\(sp\)", active[moved.end() :])
             assert store
@@ -302,7 +318,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         )
         att["edges"].append(
             dict(
-                caller=toolbar,
+                caller=indirect_owner,
                 callee=closure,
                 kind="linked toolbar FnMut slot",
                 source="rust/crates/xp-ffi/src/app/epub/overlay_view.rs",
@@ -313,7 +329,8 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         for name, route in spec["routes"].items():
             steps = route["segments"]
             if toolbar in steps and steps[steps.index(toolbar) + 1 : steps.index(toolbar) + 2] == [scene]:
-                steps.insert(steps.index(toolbar) + 1, closure)
+                i = steps.index(toolbar) + 1
+                steps[i:i] = [closure] if indirect_owner == toolbar else [indirect_owner, closure]
                 proof.setdefault("toolbar scene callback", {})[name] = instruction_edge(closure, scene)
     native = "OptionPopup::render(GfxRenderer const&) const"
     helpers = [

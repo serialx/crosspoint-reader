@@ -95,7 +95,8 @@ tool = linked._prefix(cfg, "default") + "objdump"
 @cache
 def call_edge(caller, callee):
     function = by_name[caller]
-    edge = next(edge for edge in function["calls"] if edge["name"] == callee)
+    edge = next((edge for edge in function["calls"] if edge["name"] == callee), None)
+    assert edge is not None, (caller, callee)
     pc = int(edge["pc"], 16)
     excerpt = subprocess.check_output(
         [tool, "-d", f"--start-address={pc - 4:#x}", f"--stop-address={pc + 4:#x}", str(candidate)],
@@ -306,6 +307,20 @@ old_build = "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::driver::Bu
 new_build = "<xp_ffi::app::epub::section_owner::driver::BuildOwner as core::ops::drop::Drop>::drop"
 old_stream = "<xp_ffi::app::epub::book_owner::Protection>::stream"
 new_stream = "xp_ffi::app::epub::book_owner::protection::stream"
+items_stream = "<xp_ffi::app::epub::book_owner::items::Items>::stream"
+reserved_stream = items_stream + "_reserved"
+def protection_callback_register(body):
+    load, = re.finditer(r"lw\s+(s[01]),40\(s[01]\)", body)
+    register = load[1]
+    tail = body[load.end():]
+    calls = list(re.finditer(rf"jalr\s+{register}\n", tail))
+    assert len(calls) == 2
+    assert not re.search(rf"\b(?:lw|mv|li|addi?)\s+{register},", tail[:calls[-1].start()])
+    return register
+
+
+def stream_caller(name):
+    return reserved_stream if name == items_stream and items_stream not in by_name else name
 proof["build_drop"] = {}
 proof["protection_stream"] = {}
 for name, row in spec["routes"].items():
@@ -325,9 +340,9 @@ for name, row in spec["routes"].items():
             .split("\n" + fun["address"] + " <", 1)[1]
             .split("\n\n", 1)[0]
         )
-        assert re.search(r"lw\s+s0,40\(s1\)", body) and len(re.findall(r"jalr\s+s0\n", body)) == 2
+        register = protection_callback_register(body)
         proof["protection_stream"][name] = dict(
-            incoming=call_edge(steps[i - 1], new_stream), body=body, target=leaf
+            incoming=call_edge(stream_caller(steps[i - 1]), new_stream), body=body, target=leaf
         )
         att["edges"].append(
             dict(
@@ -335,7 +350,7 @@ for name, row in spec["routes"].items():
                 callee=leaf["function"],
                 kind="linked callback table and field offset",
                 source="rustEpubResources protection_stream, XpEpubLeaves slot 10",
-                mechanism="Both jalr s0 instructions dispatch through the single table entry at byte offset 40.",
+                mechanism=f"Both jalr {register} instructions dispatch through the single table entry at byte offset 40.",
             )
         )
         steps[i] = new_stream
@@ -539,8 +554,7 @@ for original, checked, patch in (
     # Verify each altered edge before normalizing these two reference differences.
     if old_stream not in by_name:
         body = blocks[new_stream]
-        assert re.search(r"lw\s+s0,40\(s1\)", body)
-        assert len(re.findall(r"jalr\s+s0\n", body)) == 2
+        protection_callback_register(body)
         stream_leaf = next(l for l in leaves if l["field"] == "protection_stream")
         assert stream_leaf["index"] == 10
     if patch == "x3-default.patch":
@@ -555,7 +569,9 @@ for original, checked, patch in (
             original = original_routes[label]["segments"]
             if stable_definition in by_name and stable_definition in original and definition_drop in chain:
                 i = chain.index(definition_drop)
-                proof["folded definition drop"] = instruction_edge(chain[i-1], stable_definition)
+                caller = chain[i - 1]
+                target = stable_definition if f"<{stable_definition}>" in blocks[caller] else definition_drop
+                proof.setdefault("folded definition drop", {})[label] = instruction_edge(caller, target)
                 chain[i] = stable_definition
             if label in proof["build_drop"] and old_build in chain:
                 i = chain.index(old_build)
@@ -598,7 +614,7 @@ for original, checked, patch in (
                     chain[i] = target
             if old_stream not in by_name and old_stream in chain:
                 i = chain.index(old_stream)
-                call_edge(chain[i-1], new_stream)
+                call_edge(stream_caller(chain[i-1]), new_stream)
                 assert chain[i+1] == stream_leaf["function"]
                 chain[i] = new_stream
     else:
@@ -619,6 +635,98 @@ for original, checked, patch in (
         continue
     assert expected == json.loads(checked.read_text()), patch
 # This qualification starts from the checked route table and only selects physical edges from this ELF.
+for label, drop in proof.get("folded definition drop", {}).items():
+    if drop["callee"] == definition_drop:
+        chain = spec["routes"][label]["segments"]
+        chain[chain.index(stable_definition)] = definition_drop
+        target = chain[chain.index(definition_drop) + 1]
+        old = next(e for e in att["edges"] if e["caller"] == stable_definition and e["callee"] == target)
+        if not any(e["caller"] == definition_drop and e["callee"] == target for e in att["edges"]):
+            # DefinitionPhysical.payload_drop is its fourth physical callback.
+            assert "XpDefinitionPayloadStorage*)" in target
+            body = blocks[definition_drop]
+            load = re.search(r"lw\s+a1,12\(a0\)\n[^\n]+addi\s+a0,s0,\d+\n[^\n]+jalr\s+a1", body)
+            assert load, body
+            proof["definition payload destruction"] = load.group()
+            att["edges"].append(dict(old, caller=definition_drop))
+# The chapter passes its reserved scratch. Other callers enter the same owner with None.
+if items_stream not in by_name:
+    for label, row in spec["routes"].items():
+        chain = row["segments"]
+        if items_stream not in chain:
+            continue
+        i = chain.index(items_stream)
+        chapter = chain[i - 2].endswith("ReaderSection>::start")
+        first = i - 1
+        if chapter:
+            first = i - 2
+            chapter_stream = "xp_ffi::app::epub::book_owner::queries::stream_chapter"
+            if chapter_stream in by_name:
+                chain[i - 1] = chapter_stream
+            else:
+                chain.pop(i - 1)
+                i -= 1
+        chain[i] = reserved_stream
+        last = i + 1
+        archive = "<xp_ffi::app::epub::book_owner::zip::Archive>::stream_reserved"
+        if chain[last] == "xp_core::book_io::zip_read::stream" and archive in by_name:
+            chain.insert(last, archive)
+            last += 1
+        proof.setdefault("reserved inflate", {})[label] = [
+            call_edge(chain[j], chain[j + 1]) for j in range(first, last)
+        ]
+
+# Allocation retries can keep the chapter operation inside a specialized closure.
+chapter_start = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start"
+build_owner = "<xp_ffi::app::epub::section_owner::driver::BuildOwner>::"
+chapter_steps = {
+    build_owner + "load_css": "xp_ffi::app::epub::section_owner::book::CssStatus",
+    build_owner + "allocate": "core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>",
+    "xp_ffi::app::epub::section_owner::book::toc": "core::result::Result<alloc::vec::Vec<xp_ffi::app::resources::Text>",
+}
+for label, row in spec["routes"].items():
+    steps = row["segments"]
+    if chapter_start not in steps:
+        continue
+    index = steps.index(chapter_start) + 1
+    step = steps[index]
+    if step not in chapter_steps:
+        continue
+    called = {edge["name"] for edge in by_name[chapter_start]["calls"]}
+    if step in called:
+        continue
+    retry, = (n for n in called if n.startswith("xp_ffi::app::epub::section_owner::retry_allocation::<" + chapter_steps[step]))
+    target = step if step in by_name else steps[index + 1]
+    via = [retry]
+    nested = {edge["name"] for edge in by_name[retry]["calls"]}
+    if target not in nested:
+        closure, = (n for n in nested if n.startswith(chapter_start + "::{closure") and
+                    any(edge["name"] == target for edge in by_name[n]["calls"]))
+        via.append(closure)
+    path = [chapter_start, *via, target]
+    proof.setdefault("chapter allocation retries", {})[label] = [call_edge(a, b) for a, b in zip(path, path[1:])]
+    steps[index:index + (step != target)] = via
+
+# Typed shortage propagation changes the reader's page load call chain.
+old_load = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page"
+typed_load = old_load + "_result"
+render_load = "<xp_ffi::app::epub::EpubSession>::load_render_page"
+toolbar_open = "<xp_ffi::app::epub::children::toolbar_owner::ToolbarSlot>::open"
+for name, row in spec["routes"].items():
+    steps = row["segments"]
+    if old_load in steps and old_load not in by_name:
+        i = steps.index(old_load)
+        via = [typed_load]
+        if steps[i - 1] == "<xp_ffi::app::epub::EpubSession>::render":
+            via.insert(0, render_load)
+        path = [steps[i - 1], *via, steps[i + 1]]
+        proof.setdefault("typed page load", {})[name] = [call_edge(a, b) for a, b in zip(path, path[1:])]
+        steps[i:i + 1] = via
+    if toolbar_open in steps and toolbar_open not in by_name:
+        i = steps.index(toolbar_open)
+        proof["inlined toolbar open"] = call_edge(steps[i - 1], steps[i + 1])
+        steps.pop(i)
+
 simple_proof = qualify_simple_screens(spec["routes"], by_name, blocks, call_edge)
 (work / "simple-screens.json").write_text(json.dumps(simple_proof, indent=2) + "\n")
 # Some layouts keep Page::load out of line and fold its FileSlot wrapper into the section.
@@ -652,6 +760,16 @@ text_read = "<xp_ffi::app::resources::Text>::read::<<xp_ffi::app::epub::book_own
 proof["folded_render"] = {}
 for name, row in spec["routes"].items():
     steps = row["segments"]
+    toc_query = "xp_ffi::app::epub::book_owner::queries::toc"
+    toc_read = "<xp_ffi::app::epub::book_owner::BookCache>::toc"
+    if toc_query in steps and toc_read in by_name:
+        i = steps.index(toc_query)
+        if steps[i+1:i+2] in ([text_read], ["<xp_ffi::app::epub::book_owner::cache::Cursor>::row"]):
+            if not any(c["name"] == steps[i+1] for c in by_name[toc_query]["calls"]):
+                proof["folded_render"].setdefault(name, []).extend(
+                    [call_edge(toc_query, toc_read), call_edge(toc_read, steps[i+1])]
+                )
+                steps.insert(i+1, toc_read)
     runner = "xp_ffi::app::epub::render_resources::renderer::run::<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>"
     if runner not in by_name and runner in steps:
         i = steps.index(runner)
@@ -805,6 +923,24 @@ for name, row in spec["routes"].items():
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
         steps[i:i+1] = replacement
+# Extracted helpers retain the caller's stack frame while walking the same leaves.
+session = "<xp_ffi::app::epub::EpubSession>::"
+toolbar = "<xp_ffi::app::epub::children::owned::Toolbar>::"
+extracted = {
+    toolbar + "render": (toolbar + "paint", {"xp_ui::list::view_rows", "<xp_ffi::app::epub::children::physical::Physical>::sample_theme"}),
+    session + "loop_reader": (session + "loop_prewarm", {"xp_ffi::page_render::direct::paint_current"}),
+    session + "draw_clipping_highlights": (session + "visit_highlights", {session + "find_clipping", session + "clipping_row", "<xp_ffi::app::epub::page_view::View>::word_font"}),
+}
+for name, row in spec["routes"].items():
+    steps = row["segments"]
+    for caller, (helper, callees) in extracted.items():
+        if caller not in steps or helper not in by_name:
+            continue
+        i = steps.index(caller) + 1
+        if i < len(steps) and steps[i] in callees and not any(c["name"] == steps[i] for c in by_name[caller]["calls"]):
+            proof.setdefault("extracted reader functions", {}).setdefault(name, []).extend(
+                [instruction_edge(caller, helper), instruction_edge(helper, steps[i])])
+            steps.insert(i, helper)
 rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options)
 slot_drop = "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop"
 section_close = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::close"

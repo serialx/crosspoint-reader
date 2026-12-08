@@ -52,23 +52,23 @@ pub(super) unsafe fn toc(book: NonNull<c_void>, spine: i32) -> Result<Vec<Text>,
     let mut end = first;
     let mut capacity = 0;
     while end < total {
-        let (owner, anchor) = unsafe { queries::chapter_anchor(book.as_ptr(), end) }?;
-        if owner != spine {
+        let row = unsafe { queries::chapter_toc(book.as_ptr(), end) }?;
+        if i32::from(row.spine_index) != spine {
             break;
         }
-        capacity += usize::from(!anchor.is_empty());
+        capacity += usize::from(!row.anchor.is_empty());
         end += 1;
     }
     result
         .try_reserve_exact(capacity)
         .map_err(|_| LoadError::Memory)?;
     for index in first..end {
-        let (_, anchor) = unsafe { queries::chapter_anchor(book.as_ptr(), index) }?;
-        if !anchor.is_empty() {
+        let row = unsafe { queries::chapter_toc(book.as_ptr(), index) }?;
+        if !row.anchor.is_empty() {
             if result.len() == result.capacity() {
                 return Err(LoadError::Source);
             }
-            result.push(Text::copy(&anchor).map_err(|_| LoadError::Memory)?);
+            result.push(Text::copy(&row.anchor).map_err(|_| LoadError::Memory)?);
         }
     }
     Ok(result)

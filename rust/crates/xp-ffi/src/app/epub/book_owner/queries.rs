@@ -96,15 +96,14 @@ pub(in crate::app::epub) unsafe fn chapter_spine(
     Ok((row.href, row.toc_index))
 }
 
-pub(in crate::app::epub) unsafe fn chapter_anchor(
+pub(in crate::app::epub) unsafe fn chapter_toc(
     raw: *mut c_void,
     index: i32,
-) -> Result<(i32, alloc::vec::Vec<u8>), LoadError> {
-    let row = unsafe { owner(raw) }
+) -> Result<cache::Toc, LoadError> {
+    unsafe { owner(raw) }
         .cache
         .toc(index)
-        .map_err(chapter_error)?;
-    Ok((i32::from(row.spine_index), row.anchor))
+        .map_err(chapter_error)
 }
 
 pub(crate) unsafe extern "C" fn spine(

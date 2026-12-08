@@ -25,7 +25,7 @@ class Xtc {
   std::string cachePath;
   std::unique_ptr<xtc::XtcParser> parser;
   bool loaded;
-  bool generateImage(bool, int) const;
+  bool generateImage(bool, int, bool* outOfMemory = nullptr) const;
 
  public:
   explicit Xtc(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)), loaded(false) {
@@ -68,7 +68,7 @@ class Xtc {
   // Thumbnail support (for Continue Reading card)
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
-  bool generateThumbBmp(int height) const;
+  bool generateThumbBmp(int height, bool* outOfMemory = nullptr) const;
 
   // Page access
   uint32_t getPageCount() const;

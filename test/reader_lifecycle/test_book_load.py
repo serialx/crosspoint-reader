@@ -82,8 +82,6 @@ inline void logPrintf(const char* level, const char* origin, const char* format,
     common = (HERE / 'book_items_oracle.cpp').read_text().split('extern "C" int64_t xp_epub_test_items')[0]
     common = replace_once(common, definition(common, 'class Txt {') + ';', '')
     common = replace_once(common, definition(common, 'struct BookMetadataCache {') + ';', '')
-    common = replace_once(common, 'bool readItemContentsToStream(const std::string&, Print&, size_t, bool) const;',
-                          'bool readItemContentsToStream(const std::string&, Print&, size_t, bool = false) const;')
     common = replace_once(common, '  struct ItemContext;', '''  std::string cachePath, contentBasePath, tocNcxItem, tocNavItem, protectionError;
   std::vector<std::string> cssFiles;
   std::unique_ptr<BookMetadataCache> bookMetadataCache;

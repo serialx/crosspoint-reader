@@ -24,6 +24,7 @@ void InflateStream::logAllocationFailure(const char* allocation, size_t bytes) {
 InflateStream::~InflateStream() { deinit(); }
 
 bool InflateStream::init(const bool streaming) {
+  outOfMemory = false;
   // Every consumer constructs a fresh stream per operation, so acquire storage
   // from scratch each init (releasing any prior backing first).
   deinit();
@@ -44,6 +45,7 @@ bool InflateStream::init(const bool streaming) {
         arenaBase = buildscratch::claim(needed);
       }
       if (!arenaBase) {
+        outOfMemory = true;
         logAllocationFailure(missingState ? "state" : "window", missingState ? stateSize : WINDOW_SIZE);
         deinit();
         return false;

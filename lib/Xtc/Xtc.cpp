@@ -154,13 +154,13 @@ std::string Xtc::getThumbBmpPath() const { return cachePath + xp_book_path(XpBoo
 std::string Xtc::getThumbBmpPath(int height) const {
   return cachePath + xp_book_path(XpBookPath::ThumbPrefix) + std::to_string(height) + ".bmp";
 }
-bool Xtc::generateThumbBmp(int height) const { return generateImage(true, height); }
-bool Xtc::generateImage(bool thumb, int height) const {
+bool Xtc::generateThumbBmp(int height, bool* outOfMemory) const { return generateImage(true, height, outOfMemory); }
+bool Xtc::generateImage(bool thumb, int height, bool* outOfMemory) const {
   struct Context {
     const Xtc& book;
     bool thumb;
     int height;
-    Context(const Xtc& book, bool thumb, int height) : book(book), thumb(thumb), height(height) {}
+    bool* outOfMemory;
     xtc::PageInfo page{};
     uint8_t depth = 0;
     XpBookXtcThumbnail plan{};
@@ -172,7 +172,7 @@ bool Xtc::generateImage(bool thumb, int height) const {
     std::optional<CopyFiles> copy;
     HalFile image;
     std::string path() const { return thumb ? book.getThumbBmpPath(height) : book.getCoverBmpPath(); }
-  } context{*this, thumb, height};
+  } context{.book = *this, .thumb = thumb, .height = height, .outOfMemory = outOfMemory};
   const XpBookXtcCoverServices services{
       &context,
       [](void* opaque, uint32_t op) -> size_t {
@@ -191,7 +191,7 @@ bool Xtc::generateImage(bool thumb, int height) const {
           case XP_BOOK_XTC_FIRST:
             return book.parser->getPageInfo(0, ctx.page);
           case XP_BOOK_XTC_GENERATE_COVER:
-            return book.generateCoverBmp();
+            return book.generateImage(false, 0, ctx.outOfMemory);
           case XP_BOOK_XTC_OPEN_SOURCE:
             return Storage.openFileForRead("XTC", book.getCoverBmpPath(), ctx.copy.emplace().source);
           case XP_BOOK_XTC_OPEN_TARGET:
@@ -229,6 +229,7 @@ bool Xtc::generateImage(bool thumb, int height) const {
                   plan->width, plan->height, plan->scale);
         }
         ctx.scratch = makeUniqueNoThrow<uint8_t[]>(bitmap + row);
+        if (!ctx.scratch && ctx.outOfMemory) *ctx.outOfMemory = true;
         return bool(ctx.scratch);
       },
       [](void* opaque, uint32_t event, [[maybe_unused]] size_t bytes) {

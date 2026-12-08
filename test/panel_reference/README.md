@@ -129,3 +129,11 @@ receipt with the trace. Earlier shared-runner captures carry the raw wire and
 journal digests in their original `capture.json` manifest and authenticate the
 observed flash from that pinned journal. Simple-screen captures require the
 producer receipt for every role.
+
+### Pending toolbar screenshot
+
+With an EPUB toolbar refresh pending, the physical screenshot chord must save the complete BMP and draw both feedback frames. Run the paired control with a buffered stock image and the candidate. The tools directory contains the emulator CLI, QEMU and the wire plugin. The control checks the 53,918-byte BMP, all 317 intervals and all 16 refresh triggers, including the bordered previous plane.
+
+```sh
+python3 test/panel_reference/toolbar_feedback.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
+```

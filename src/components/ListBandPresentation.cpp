@@ -1123,8 +1123,10 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   return true;
 }
 
-void ListBandPresentation::publishRecord() {
-  if (recording && mirrored == height && complete) renderer.publishPresentation(&recording->source);
+PresentationSource* ListBandPresentation::publishRecord() {
+  if (!recording || mirrored != height || !complete) return nullptr;
+  renderer.publishPresentation(&recording->source);
+  return &recording->source;
 }
 
 bool ListBandPresentation::reproducesOriginal() { return original && !statusLayers && checkPixels(original->pixelCrc); }

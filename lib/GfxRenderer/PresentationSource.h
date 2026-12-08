@@ -1,5 +1,7 @@
 #pragma once
 
+#include <xp_display.h>
+
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +23,8 @@ struct PresentationRows {
   void* owner;
   bool (*paint)(void*, uint8_t*, int, int);
   bool (*popup)(void*, const PopupRequest&) = nullptr;
+  // Only a source-backed pending refresh can borrow the bordered screenshot during its finish.
+  XpDisplaySource** screenshotBaseline = nullptr;
   bool paintRows(uint8_t* dest, int first, int rows) const { return paint(owner, dest, first, rows); }
 };
 
@@ -89,7 +93,8 @@ struct PresentationSource {
   using Replay = bool (*)(void*, Use, void*, DetachedRows*, bool repeat);
   void* owner;
   Replay replay;
-  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached) {
+  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached,
+                      XpDisplaySource** screenshotBaseline = nullptr) {
     if (detached) {
       detached->swap(rows);
       return;
@@ -100,6 +105,7 @@ struct PresentationSource {
                               memcpy(out, data, count * DetachedRows::stride);
                               return true;
                             }};
+    source.screenshotBaseline = screenshotBaseline;
     use(context, source);
   }
   bool captureDetachedRows(DetachedRows& out, bool repeat = false) const {

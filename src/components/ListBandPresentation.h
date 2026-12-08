@@ -79,7 +79,7 @@ class ListBandPresentation {
     publishPopup = publish;
   }
   bool reproducesOriginal();
-  void publishRecord();
+  PresentationSource* publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
   bool prepareMessages(const Popup* messages, unsigned length, bool immediate = false, uint8_t* sharedStrip = nullptr);

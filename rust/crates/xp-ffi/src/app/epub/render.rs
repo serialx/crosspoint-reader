@@ -204,11 +204,23 @@ impl Context for RenderContext<'_, '_> {
         }
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn font_identity(&self) -> Option<u32> {
+        let owner = self.access.owner;
+        unsafe {
+            super::render_resources::font_identity(
+                owner.leaves,
+                owner.resources,
+                self.page.arena(),
+                self.geometry().font,
+            )
+        }
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn remember_status(
         &self,
         status: &Self::BandStatus,
         orientation: u8,
-        font_generation: u32,
+        font_identity: u32,
         status_crc: u32,
         images: Option<super::render_resources::ImageReceipt>,
     ) {
@@ -250,7 +262,7 @@ impl Context for RenderContext<'_, '_> {
             },
             source_crc: xp_core::crc32(self.page.arena()),
             status_crc,
-            font_generation,
+            font_identity,
             display: super::render_resources::PageDisplay::new(
                 orientation,
                 self.text_aa(),
@@ -461,7 +473,7 @@ impl EpubSession {
             return false;
         };
         let view = page.borrow();
-        if xp_core::crc32(view.arena()) != saved.source_crc {
+        if !saved.matches(self.leaves, self.resources, view.arena()) {
             return false;
         }
         let context = RenderContext {
@@ -507,16 +519,7 @@ impl EpubSession {
         if view.has_images() != receipt.images.is_some() {
             return None;
         }
-        let _scan = super::render_resources::PageFontScan::builtin(
-            self.leaves,
-            self.resources,
-            Some((
-                view.arena(),
-                receipt.font,
-                receipt.left.into(),
-                receipt.top.into(),
-            )),
-        )?;
+        let _scan = receipt.scan(self.leaves, self.resources, view.arena())?;
         let mut sample = self.previous_status(access, receipt)?;
         sample.highlights = self.prepare_highlights(
             access,
@@ -761,11 +764,7 @@ mod replay {
     use super::{renderer::FrozenPage, BandStatus, EpubSession};
     use crate::app::{
         abi::Resources,
-        epub::{
-            abi::XpEpubLeaves,
-            render_resources::{PageFontScan, PageReceipt},
-            section_owner::CachedSection,
-        },
+        epub::{abi::XpEpubLeaves, render_resources::PageReceipt, section_owner::CachedSection},
     };
 
     struct SavedPage {
@@ -821,11 +820,7 @@ mod replay {
             let page = saved.section.committed_page(saved.index, saved.range)?;
             let bytes = page.borrow().arena();
             let r = saved.receipt;
-            let _scan = PageFontScan::builtin(
-                saved.leaves,
-                saved.resources,
-                Some((bytes, r.font, r.left.into(), r.top.into())),
-            )?;
+            let _scan = r.scan(saved.leaves, saved.resources, bytes)?;
             FrozenPage::prepare(saved.resources, bytes, r, &saved.status)
         };
         prepare().map_or(core::ptr::null_mut(), Box::into_raw)

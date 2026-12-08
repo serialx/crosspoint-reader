@@ -61,12 +61,12 @@ impl<'a> PageFontScan<'a> {
         resources: &abi::Resources,
         body: Option<(&[u8], i32, i32, i32)>,
     ) -> Option<Self> {
-        let mut scope = Self {
+        let empty = || Self {
             leaves,
             scan: FontScan::EMPTY,
         };
         let Some((bytes, font, x, y)) = body else {
-            return Some(scope);
+            return Some(empty());
         };
         let owner = resources
             .font_owner
@@ -79,8 +79,23 @@ impl<'a> PageFontScan<'a> {
                 .face(registry.at(i).unwrap().id)
                 .is_some()
         }) {
-            return Some(scope);
+            return Some(empty());
         }
+        Self::scan_body(leaves, resources, bytes, font, x, y)
+    }
+
+    unsafe fn scan_body(
+        leaves: &'a super::abi::XpEpubLeaves,
+        resources: &abi::Resources,
+        bytes: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+    ) -> Option<Self> {
+        let mut scope = Self {
+            leaves,
+            scan: FontScan::EMPTY,
+        };
         if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
             return None;
         }
@@ -97,30 +112,79 @@ impl Drop for PageFontScan<'_> {
     }
 }
 
-// Bundled face descriptors remain in flash while adjacent-page prewarm replaces their bitmap cache.
+// SD mini descriptors move during prewarm. Only the files and styles selected by
+// this page, including its possible fallback faces, belong in the receipt.
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-pub(super) unsafe fn font_identity(owner: *const crate::font_registry::Owner) -> u32 {
+#[inline(never)]
+pub(super) unsafe fn font_identity(
+    leaves: &super::abi::XpEpubLeaves,
+    resources: &abi::Resources,
+    bytes: &[u8],
+    font: i32,
+) -> Option<u32> {
+    let owner = resources
+        .font_owner
+        .get()
+        .cast::<crate::font_registry::Owner>();
+    let _lease = crate::font_runtime::FontReadLease::acquire(owner)?;
     let registry = &(*owner).registry;
-    let mut identity = 2166136261u32;
-    for i in 0..registry.len() {
-        let entry = registry.at(i).unwrap();
-        for value in [entry.id, entry.fallback, i32::from(entry.points)] {
-            identity = (identity ^ value as u32).wrapping_mul(16_777_619);
-        }
-        for &slot in &entry.slots {
-            if slot.is_null() {
-                continue;
+    let settings = leaves.settings(resources.font_owner, false);
+    let mut hash = xp_core::crc32(settings.font_family.bytes()?);
+    let mut add = |value: u32| {
+        hash = (hash ^ value).wrapping_mul(16_777_619);
+    };
+    add(u32::from(settings.font_size));
+    let mut seen = 0u32;
+    const _: () = assert!(xp_core::font::loaded::CAPACITY <= u32::BITS as usize);
+    let mut include = |mut id: i32| -> Option<()> {
+        while let Some(index) = (0..registry.len()).find(|&i| registry.at(i).unwrap().id == id) {
+            if seen & (1 << index) != 0 {
+                break;
             }
-            let data = slot.read();
-            if let Some(face) = data.as_ref() {
-                if !face.glyph_miss_ctx.is_null() || face.vector_bitmap_handler.is_some() {
-                    return (*registry.generation).load(core::sync::atomic::Ordering::Acquire);
+            seen |= 1 << index;
+            let entry = registry.at(index)?;
+            add(entry.id as u32);
+            add(u32::from(entry.points));
+            add(entry.fallback as u32);
+            if let Some(face) = crate::font_sd::control(owner).face(id) {
+                let mut file = 0;
+                if !crate::font_sd::xp_native_sd_source_identity(face.path().as_ptr(), &mut file) {
+                    return None;
+                }
+                add(xp_core::crc32(face.path().to_bytes()));
+                add(file);
+                add(face.parsed().content_hash());
+            } else {
+                for slot in entry.slots {
+                    add(slot.as_ref().copied().unwrap_or(ptr::null()) as usize as u32);
                 }
             }
-            identity = (identity ^ data as usize as u32).wrapping_mul(16_777_619);
+            if entry.fallback == 0 {
+                break;
+            }
+            id = entry.fallback;
+        }
+        Some(())
+    };
+    include(font)?;
+    let page = xp_core::page::Page::open(bytes).ok()?;
+    for i in 0..page.element_count() {
+        let element = page.element(i).ok()?;
+        match element.tag().ok()? {
+            1 => {
+                let line = element.line().ok()?;
+                include(line.block_font(font).ok()?)?;
+                if let Some(variants) = line.fonts().ok()? {
+                    for id in variants.into_iter().filter(|id| *id != 0) {
+                        include(id)?;
+                    }
+                }
+            }
+            4 => include(element.record().ok()?.values[2] as i32)?,
+            _ => {}
         }
     }
-    identity
+    Some(hash)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,12 +298,44 @@ pub(super) struct PageReceipt {
     pub(super) images: Option<ImageReceipt>,
     pub(super) source_crc: u32,
     pub(super) status_crc: u32,
-    pub(super) font_generation: u32,
+    pub(super) font_identity: u32,
     pub(super) font: i32,
     pub(super) left: i16,
     pub(super) top: i16,
     pub(super) status_top: i16,
     pub(super) display: PageDisplay,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl PageReceipt {
+    pub(super) unsafe fn matches(
+        &self,
+        leaves: &super::abi::XpEpubLeaves,
+        resources: &abi::Resources,
+        bytes: &[u8],
+    ) -> bool {
+        xp_core::crc32(bytes) == self.source_crc
+            && font_identity(leaves, resources, bytes, self.font) == Some(self.font_identity)
+    }
+
+    pub(super) unsafe fn scan<'a>(
+        &self,
+        leaves: &'a super::abi::XpEpubLeaves,
+        resources: &abi::Resources,
+        bytes: &[u8],
+    ) -> Option<PageFontScan<'a>> {
+        if !self.matches(leaves, resources, bytes) {
+            return None;
+        }
+        PageFontScan::scan_body(
+            leaves,
+            resources,
+            bytes,
+            self.font,
+            self.left.into(),
+            self.top.into(),
+        )
+    }
 }
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]

@@ -64,6 +64,10 @@ impl EpubSession {
         let mut input = core::mem::MaybeUninit::uninit();
         unsafe { self.leaves.input_snapshot(input.as_mut_ptr()) };
         let input = unsafe { input.assume_init() };
+        if input.released & xp_ui::model::BACK != 0 {
+            self.model(|state| state.toolbar_retry = Pending::None);
+            return false;
+        }
         if input.released != 0
             || input.touch_flags & xp_ui::model::TOUCH_RELEASED != 0
             || input.swipe != 0

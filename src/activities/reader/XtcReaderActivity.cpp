@@ -175,8 +175,8 @@ void XtcReaderActivity::renderBook() {
   if (!xtc) {
     return;
   }
-
-  if (renderPage()) {
+  // The UC8253 defers the turn when both page preparations run out of memory.
+  if (renderPage()) {  // cppcheck-suppress knownConditionTrueFalse
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (auto* retry = retryState()) {
       ModelLock lock(*this);

@@ -370,12 +370,19 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         (jump,) = re.findall(r"[^\n]*jalr\s+" + reg + r"\n", blocks[inst])
         parent = "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render"
         edge = instruction_edge(parent, inst)
-        for route in spec["routes"].values():
+        number = "<xp_ffi::app::epub::children::footnote::Number>::paint"
+        paint = "xp_ffi::app::scene::paint"
+        for name, route in spec["routes"].items():
             steps = route["segments"]
             if footnote in steps:
                 at = steps.index(footnote)
                 assert at > 0 and steps[at - 1] == parent
                 steps[at] = inst
+                if steps[at + 1:at + 2] == [paint] and any(c["name"] == number for c in by_name[inst]["calls"]):
+                    proof.setdefault("footnote number", {})[name] = [
+                        instruction_edge(inst, number), instruction_edge(number, paint)
+                    ]
+                    steps.insert(at + 1, number)
         (baseline,) = [a for a in att["edges"] if a["caller"] == footnote and a["callee"] == log]
         att["edges"].append(
             dict(

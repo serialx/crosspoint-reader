@@ -327,10 +327,10 @@ void check(const XpAppResources& resources, unsigned lines, bool overflow, unsig
   assert(transfers == 15 && !source && output == expected && live.empty());
   if (fail) {
     const char* reason = fail == 4 ? "status-target" : "plan-allocation";
-    assert(declined == 1 && installed == 0 && refusals == std::vector<std::string>{reason});
-    assert(footerPaints == 0 && samples == 0 && publications == 0);
+    assert(declined == 1 && installed == 1 && refusals == std::vector<std::string>{reason});
+    assert(footerPaints == (footerOverlap ? 2u : 1u) && samples == 1 && publications == 1);
   } else if (overflow) {
-    assert(installed == 0 && refusals == std::vector<std::string>{"plan-capacity"});
+    assert(installed == 1 && refusals == std::vector<std::string>{"plan-capacity"});
   } else {
     // Growing the pointer-per-glyph plan would hide a missing packed retry.
     assert(largestRequest < 13 * 1024);
@@ -364,15 +364,14 @@ void runStyle(const XpAppResources& resources, const StyleCase& scenario, bool r
   auto* owner = xp_epub_test_render_resources_create();
   xp_epub_test_render_resources_run(owner, &c, &resources, arena.data(), arena.size(), 1, footerY);
   xp_epub_test_render_resources_destroy(owner);
-  assert(live.empty() && !source && transfers == 15 && output == expected);
-  assert(installAttempts == unsigned(scenario.admitted));
-  assert(installed == unsigned(scenario.admitted && !reject));
-  if (!scenario.admitted)
-    assert(refusals == std::vector<std::string>{"unsupported-plan"});
-  else if (reject)
-    assert(refusals == std::vector<std::string>{"source-install"});
-  else
-    assert(refusals.empty());
+  assert(live.empty() && !source);
+  if (reject) {
+    assert(!transfers && !installed && installAttempts == 2);
+    assert(refusals == std::vector<std::string>(2, scenario.admitted ? "source-install" : "unsupported-plan"));
+  } else {
+    assert(transfers == 15 && output == expected && installAttempts == 1 && installed == 1);
+    assert(refusals == (scenario.admitted ? std::vector<std::string>{} : std::vector<std::string>{"unsupported-plan"}));
+  }
   rejectInstall = false;
 }
 void checkStyles(const XpAppResources& resources, const char* archiveDir, bool bufferedOnly, bool expectStyles) {

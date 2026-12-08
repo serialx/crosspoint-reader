@@ -390,6 +390,23 @@ impl EpubSession {
         unsafe { (*self.guarded_ptr(access)).page_metadata.clear() };
     }
 
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) fn try_assign_page_metadata(
+        &self,
+        access: &ResourceAccess<'_>,
+        page: &super::page::Page,
+    ) -> Result<(), super::page_owner::LoadError> {
+        unsafe {
+            (*self.guarded_ptr(access))
+                .page_metadata
+                .try_assign(self.resources, self.leaves, page)
+        }
+    }
+
     pub(super) fn assign_page_metadata(
         &self,
         access: &ResourceAccess<'_>,

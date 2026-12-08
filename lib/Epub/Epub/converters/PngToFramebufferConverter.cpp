@@ -46,6 +46,11 @@ void progress(void* context) {
 }
 void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
   auto& self = *static_cast<Context*>(raw);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (self.config.resident && (event == XP_PNG_DIAG_DecoderAlloc || event == XP_IMAGE_DIAG_CacheAllocation ||
+                               event == XP_IMAGE_DIAG_RowAllocation))
+    self.config.resident->shortage = true;
+#endif
   if (event >= XP_IMAGE_DIAG_CacheBand && event <= XP_IMAGE_DIAG_JpegSummary) {
     logImageDiagnostic(event, a, b, c, d, self.config.cachePath.c_str(), self.path, self.color, self.depth);
     return;

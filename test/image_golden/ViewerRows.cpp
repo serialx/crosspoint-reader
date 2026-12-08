@@ -77,7 +77,7 @@ int main() {
         constexpr int chunkRows = 8192 / rowBytes;
         for (int i = 0; i < srcHeight; i += chunkRows) {
           xp_viewer_packed_rows(&target, left, top + i, srcWidth, std::min(chunkRows, srcHeight - i),
-                                source.data() + i * rowBytes);
+                                source.data() + i * rowBytes, false);
         }
       });
     }

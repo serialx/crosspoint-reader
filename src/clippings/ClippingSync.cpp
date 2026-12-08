@@ -141,10 +141,11 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
   } unload;
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
-  auto owned = buildscratch::preferOwned() ? makeUniqueNoThrow<char[]>(BUFFER_SIZE) : nullptr;
+  const bool ownScratch = buildscratch::preferOwned();
+  auto owned = ownScratch ? makeUniqueNoThrow<char[]>(BUFFER_SIZE) : nullptr;
   const auto releaseScratch = [](char* bytes) { buildscratch::release(reinterpret_cast<uint8_t*>(bytes)); };
-  auto borrow = [] { return reinterpret_cast<char*>(buildscratch::claim(BUFFER_SIZE)); };
-  std::unique_ptr<char[], decltype(releaseScratch)> loan(owned ? nullptr : borrow(), releaseScratch);
+  std::unique_ptr<char[], decltype(releaseScratch)> loan(
+      ownScratch ? nullptr : reinterpret_cast<char*>(buildscratch::claim(BUFFER_SIZE)), releaseScratch);
   char* buffer = owned ? owned.get() : loan.get();
 #else
   auto owned = makeUniqueNoThrow<char[]>(BUFFER_SIZE);
@@ -152,16 +153,6 @@ bool clippingSync::run(const std::string& bookPath, const std::string& documentH
 #endif
   auto http = makeUniqueNoThrow<freeink::SecureHttpClient>();
   auto heap = HalMemory::getDefaultHeap();
-#if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3
-  // Leave the stock headroom for TLS and response parsing beside the permanent frame.
-  if (owned && (!http || heap.freeBytes < 40000 || heap.largestBlockBytes < 20000)) {
-    owned.reset();
-    loan.reset(borrow());
-    buffer = loan.get();
-    if (!http && buffer) http = makeUniqueNoThrow<freeink::SecureHttpClient>();
-    heap = HalMemory::getDefaultHeap();
-  }
-#endif
   if (!buffer || !http || heap.freeBytes < 40000 || heap.largestBlockBytes < 20000) {
     LOG_ERR("CLIP", "Insufficient heap for clipping sync");
     return false;

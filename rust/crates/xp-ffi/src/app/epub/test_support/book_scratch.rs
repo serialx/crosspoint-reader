@@ -16,8 +16,7 @@ pub unsafe extern "C" fn xp_epub_test_scratch(
     context: *mut c_void,
 ) -> u8 {
     let own_first = kind == 6;
-    let Some(mut storage) = InflateStorage::for_panel(resources, leaves, kind != 5, own_first)
-    else {
+    let Some(mut storage) = InflateStorage::new(resources, leaves, kind != 5, own_first) else {
         return 1;
     };
     assert!(storage.history().iter().all(|&byte| byte == 0));

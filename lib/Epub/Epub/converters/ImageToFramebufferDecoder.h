@@ -16,6 +16,7 @@ struct ImageDimensions {
 struct ResidentPixelOutput {
   void* context;
   bool (*io)(void*, uint32_t, const uint8_t*, size_t);
+  mutable bool shortage = false;
 };
 
 struct RenderConfig {
@@ -29,6 +30,7 @@ struct RenderConfig {
   std::string cachePath;            // If non-empty, decoder will write pixel cache to this path
 #if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3
   const ResidentPixelOutput* resident = nullptr;
+  bool* cacheOnlyShortage = nullptr;
 #endif
   bool hasPixelOutput() const {
 #if FREEINK_DEVICE_X3 && CONFIG_IDF_TARGET_ESP32C3

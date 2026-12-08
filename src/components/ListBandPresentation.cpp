@@ -602,7 +602,7 @@ bool ListBandPresentation::prepareOverlay(Raster underlay, void* page, XpUiPaint
   raster = underlay;
   rasterOwner = page;
   releaseRaster = release;
-  if (!ownScene() || !collect(bindings)) return false;
+  if (!ownScene() || !collect(bindings, true)) return false;
   auto stampResource = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
     const auto& bindings = *static_cast<const XpUiPaint*>(ctx);
     return frame.stamp(Ink::Both, bindings.resource, bindings.context, command, clip, command.kind != XP_UI_BITMAP);
@@ -624,6 +624,23 @@ bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release rele
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
   scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
   return complete = scratch != nullptr;
+}
+
+bool ListBandPresentation::prepareWhite() {
+  return prepareRaster(
+      [](void*, const XpGlyphTarget& band) {
+        memset(band.buffer, 255, band.bufferLen);
+        return true;
+      },
+      nullptr, nullptr);
+}
+
+bool ListBandPresentation::showWhitePopup(GfxRenderer& renderer, const PopupRequest& request) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
+  if (!frame || !frame->prepareWhite()) return false;
+  Receipt white{};
+  frame->replay(white, false);
+  return frame->submitPopup(request);
 }
 
 bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index) {
@@ -702,6 +719,21 @@ bool ListBandPresentation::prepareSavedReaderDialog(const SavedOptionDialog& pop
   dialog.saved = &popup;
   dialog.value = selection;
   return prepareOption(dialog);
+}
+
+XpDisplaySource* ListBandPresentation::baselineRows() {
+  if (!complete || display.isInverted() != wireInverted ||
+      fontTableGeneration.load(std::memory_order_acquire) != fontGeneration || !paintRows(scratch.get(), 480, 48))
+    return nullptr;
+  mirror = false;
+  source = {sizeof(source), this, scratch.get(), bandBytes, bandRows, width, feed};
+  return &source;
+}
+
+bool ListBandPresentation::deferBaseline(HalDisplay::DeferredBaseline* baseline) {
+  if (!installed || !display.deferResidentBaseline(baseline)) return false;
+  installed = false;
+  return true;
 }
 
 bool ListBandPresentation::prepareReaderDialog(const OptionPopup& popup) {

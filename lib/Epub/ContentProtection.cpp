@@ -86,6 +86,11 @@ class ProtectedBookDecryptor : public ContentDecryptor {
   }
 
   bool prepare() { return source_.ensureOpen(); }
+  bool streamMemoryFailure() const {
+    // The pinned SDK initializes raw miniz with a valid stream and fixed window bits.
+    const auto& error = book_->lastError();
+    return error == "inflate setup failed" || error == "insufficient memory for content stream";
+  }
   bool readPrepared(const std::string& itemPath, ContentChunkSink sink, void* context) {
     if (!book_->decryptEntryToSink(source_, crypto(), itemPath, sink, context)) {
       LOG_ERR("CPRO", "Decrypt failed: %s (%s), free=%u max_block=%u", itemPath.c_str(), book_->lastError().c_str(),
@@ -185,7 +190,8 @@ uint8_t readerProtectionStream(void* handle, void* storage, uint8_t stage, XpApp
       },
       &output);
   item->~basic_string();
-  return result;
+  if (result) return 1;
+  return book.streamMemoryFailure() ? 2 : 0;
 }
 
 std::unique_ptr<ContentDecryptor> openProtectedBook(const std::string& epubPath, std::string& err) {

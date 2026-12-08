@@ -266,6 +266,11 @@ int main() {
     add("pending edit");
     fake::syncHeap = scenario == 2 ? 68000 : 100000;
     if (scenario == 1) fake::failAlloc = 0;
+    if (scenario != 0) {
+      assert(!runSync());
+      assert(fake::requests == 0);
+      fake::syncHeap = 100000;
+    }
     assert(runSync());
     assert(fake::uploads.size() == 1);
     released();
@@ -279,6 +284,7 @@ int main() {
     assert(!clippingSync::run(book, "hash"));
   }
   assert(fake::requests == 0);
+  fake::syncHeap = 100000;
   assert(runSync());
   assert(fake::uploads.size() == 1 && fake::uploads[0].find("retry this edit") != std::string::npos);
 #endif

@@ -902,6 +902,9 @@ _ZTVN12_GLOBAL__N_113XtcBandReaderE@src/activities/reader/XtcReaderActivity.cpp.
 _ZTVN12_GLOBAL__N_114HomeNavigationE@src/components/ListBandChrome.cpp.o 2
 _ZTVN12_GLOBAL__N_114HomeNavigationE@src/components/ListBandChrome.cpp.o 3
 _ZTVN12_GLOBAL__N_114HomeNavigationE@src/components/ListBandChrome.cpp.o 5
+_ZTVN12_GLOBAL__N_117CoverConfirmationE@src/activities/util/BmpViewerActivity.cpp.o 10
+_ZTVN12_GLOBAL__N_117CoverConfirmationE@src/activities/util/BmpViewerActivity.cpp.o 2
+_ZTVN12_GLOBAL__N_117CoverConfirmationE@src/activities/util/BmpViewerActivity.cpp.o 3
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 2
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 3
 _ZTVN12_GLOBAL__N_117PopupPresentationE@src/components/PopupPresentation.cpp.o 4

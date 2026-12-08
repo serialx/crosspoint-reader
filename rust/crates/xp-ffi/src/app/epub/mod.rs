@@ -97,6 +97,12 @@ pub(super) struct EpubSession {
     #[cfg(feature = "app-test")]
     legacy_pages: core::cell::Cell<Option<&'static test_support::legacy_page::LegacyPageServices>>,
     state: UnsafeCell<State>,
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    recovery: Option<Box<UnsafeCell<state::PageRecovery>>>,
     guarded: GuardedCell,
     leaves: &'static abi::XpEpubLeaves,
     input_services: core::cell::OnceCell<&'static xp_ui::reader::input::Services>,
@@ -168,6 +174,23 @@ impl EpubSession {
         resources: &'static app_abi::Resources,
     ) -> Option<Box<Self>> {
         let path = Text::copy(path).ok()?;
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        let recovery = {
+            use render_resources::physical::{Physical, Query};
+            if leaves.query(Query::IsUc8253) != 0 {
+                Some(unsafe {
+                    super::stable_owner::allocate(|p: *mut UnsafeCell<state::PageRecovery>| {
+                        p.write(Default::default())
+                    })
+                }?)
+            } else {
+                None
+            }
+        };
         let owner = NonNull::new(unsafe { alloc(Layout::new::<Self>()) }.cast::<Self>())?;
         // Construction runs on the loop task, before publishing this allocation.
         unsafe {
@@ -182,6 +205,12 @@ impl EpubSession {
             core::ptr::addr_of_mut!((*ptr).legacy_pages).write(core::cell::Cell::new(None));
             core::ptr::addr_of_mut!((*ptr).state)
                 .write(UnsafeCell::new(State::new(fast_initial, frequency)));
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                not(feature = "app-test")
+            ))]
+            core::ptr::addr_of_mut!((*ptr).recovery).write(recovery);
             GuardedCell::initialize(core::ptr::addr_of_mut!((*ptr).guarded));
             core::ptr::addr_of_mut!((*ptr).leaves).write(leaves);
             core::ptr::addr_of_mut!((*ptr).input_services).write(core::cell::OnceCell::new());
@@ -247,6 +276,19 @@ impl EpubSession {
         unsafe { (self.runtime.model_lock)() };
         let _unlock = Unlock(self.runtime);
         update(unsafe { &mut *self.state.get() })
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    fn with_recovery<R>(
+        &self,
+        update: impl FnOnce(&mut State, &mut state::PageRecovery) -> R,
+    ) -> Option<R> {
+        let recovery = self.recovery.as_ref()?;
+        Some(self.model(|state| update(state, unsafe { &mut *recovery.get() })))
     }
 
     fn set_child_intent(&self, intent: state::ChildIntent) {

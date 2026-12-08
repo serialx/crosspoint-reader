@@ -4,6 +4,7 @@
 #include <xp_ui_boot.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "ReaderActivity.h"
@@ -21,13 +22,20 @@ class XtcReaderActivity : public ReaderActivity {
     std::string title;
   };
 
-  void renderPage();
+  bool renderPage();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
  protected:
+  struct Retry {
+    uint32_t committed = 0;
+    std::optional<uint32_t> requested;
+  };
+  virtual Retry* retryState() { return nullptr; }
   virtual XtcPresentation* displayedPage() { return nullptr; }
 
  private:
-  bool renderResidentPage();
+  enum class PageRenderResult { Drawn, Memory, Unreadable };
+  PageRenderResult renderResidentPage();
+  bool retryPage();
   static bool replayPage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   static bool replayBarePage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
 #endif

@@ -99,7 +99,7 @@ mod committed {
         type BandStatus;
         fn sample(&self, status: &mut Self::BandStatus);
     }
-    struct Reader<'a> { access: Access<'a> }
+    struct Reader<'a> { access: Access<'a>, recovery: Option<()> }
     impl Context for Reader<'_> {
         type BandStatus = BandStatus;
         METHOD
@@ -113,7 +113,7 @@ mod committed {
         }
         READS.with(|n| n.set(0));
         let owner = Owner { leaves: Leaves { status_facts: sensor }, published: RefCell::new(Vec::new()) };
-        let reader = Reader { access: Access { owner: &owner } };
+        let mut reader = Reader { access: Access { owner: &owner }, recovery: None };
         let frozen = || BandStatus { facts: Facts { marker: 79 }, publication: (Some(17), true, 3) };
         let _abandoned = frozen();
         assert!(owner.published.borrow().is_empty());
@@ -121,6 +121,12 @@ mod committed {
         let mut accepted = frozen();
         reader.sample(&mut accepted);
         assert_eq!(accepted.facts.marker, 80);
+        assert_eq!(READS.with(Cell::get), 1);
+        assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
+        reader.recovery = Some(());
+        let mut recovered = frozen();
+        reader.sample(&mut recovered);
+        assert_eq!(recovered.facts.marker, 79);
         assert_eq!(READS.with(Cell::get), 1);
         assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
     }

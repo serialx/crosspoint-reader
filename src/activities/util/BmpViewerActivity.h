@@ -33,13 +33,14 @@ class BmpViewerActivity : public BootUiActivity {
   void doSetSleepCover();
   bool canSetSleepCover() const;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  bool renderResidentFile(class ImageToFramebufferDecoder& decoder, const struct RenderConfig& config, bool gray);
-  bool renderResidentBitmap(const Bitmap& source, int x, int y);
+  bool drawViewerImage(ViewerUnderlay&);
+  bool finishViewerImage(int progress);
 #endif
   bool renderImage();
   void paintImageView(ViewerUnderlay* outgoing = nullptr);
   void enterImage(ViewerUnderlay* outgoing);
-  bool saveJpegSleepCover();
+  bool saveJpegSleepCover(bool& shortage);
+  bool copySleepCover(const char* destination, bool& shortage);
 
   std::string filePath;
   std::vector<std::string> siblingImages;
@@ -49,7 +50,9 @@ class BmpViewerActivity : public BootUiActivity {
   virtual ViewerReceipt* displayedImage() { return nullptr; }
 
  private:
+  friend struct ViewerUnderlay;
   static bool replayImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayCover(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   static bool replayBareImage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   bool committedImage = false;
   uint8_t committedHints = 0;

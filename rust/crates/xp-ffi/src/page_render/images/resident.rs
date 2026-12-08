@@ -7,6 +7,7 @@ use xp_core::image::frame::Writer;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Placement<'a> {
+    pub(crate) on_screen: bool,
     pub(crate) path: &'a [u8],
     pub(crate) source: &'a [u8],
     pub(crate) x: i32,
@@ -37,13 +38,14 @@ impl<'a> Placement<'a> {
             let (x, y) = element.position().map_err(|_| LoadError::Unavailable)?;
             let (x, y) = (left + i32::from(x), top + i32::from(y));
             let (width, height) = (i32::from(width), i32::from(height));
-            if x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h {
+            if width <= 0 || height <= 0 {
                 return Err(LoadError::Unavailable);
             }
             placements
                 .try_reserve(1)
                 .map_err(|_| LoadError::Allocation)?;
             placements.push(Placement {
+                on_screen: x >= 0 && y >= 0 && x + width <= w && y + height <= h,
                 path,
                 source,
                 x,
@@ -63,8 +65,8 @@ impl<'a> Placement<'a> {
         let mut target =
             unsafe { crate::page_render::gray::snapshot() }.ok_or(LoadError::Unavailable)?;
         for p in placements {
-            if unsafe { super::needs_decode(p.path, p.width, p.height) } {
-                unsafe { p.decode(&mut target) };
+            if p.on_screen && unsafe { super::needs_decode(p.path, p.width, p.height) } {
+                unsafe { p.decode(&mut target)? };
             }
         }
         Ok(())
@@ -76,7 +78,7 @@ impl<'a> Placement<'a> {
 
     // The ordinary asset owner retains failed paths. No target pixels are needed for cache creation.
     #[inline(never)]
-    pub(crate) unsafe fn decode(&self, target: &mut Target) {
+    pub(crate) unsafe fn decode(&self, target: &mut Target) -> Result<(), LoadError> {
         let t = &mut target.glyphs;
         let (screen_width, screen_height) = if t.orientation & 1 == 0 {
             (t.height, t.width)
@@ -107,6 +109,8 @@ impl<'a> Placement<'a> {
             file: file.as_mut(),
             cache: c"".as_ptr().cast(),
             initialized: false,
+            shortage: false,
+            retry_shortage: true,
             dither_images: false,
             write_cache: true,
         };
@@ -126,6 +130,11 @@ impl<'a> Placement<'a> {
             },
             &mut io,
         );
+        if io.shortage {
+            Err(LoadError::Allocation)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -191,6 +200,18 @@ impl ResidentImage {
             height,
             ..
         } = *placement;
+        if !placement.on_screen {
+            // The asset renderer skips an image extending beyond the logical screen.
+            return Ok(Self {
+                chunks: Vec::new(),
+                x,
+                y,
+                width: 0,
+                stride: 0,
+                rows_per_chunk: 0,
+                bottom: y,
+            });
+        }
         let path = cache_path(path).ok_or(LoadError::Allocation)?;
         let mut file = core::pin::pin!(File {
             storage: FileStorage {
@@ -204,6 +225,8 @@ impl ResidentImage {
             file: file.as_mut(),
             cache: path.as_ptr(),
             initialized: false,
+            shortage: false,
+            retry_shortage: true,
             dither_images: false,
             write_cache: true,
         };
@@ -273,5 +296,12 @@ impl ResidentImage {
                 writer.packed_row(self.x, y + dy as i32, self.width as i32, row);
             }
         }
+        super::preserve_polarity(
+            target,
+            self.x,
+            self.y,
+            self.width as i32,
+            self.bottom - self.y,
+        );
     }
 }

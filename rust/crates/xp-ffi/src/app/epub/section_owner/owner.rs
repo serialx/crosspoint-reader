@@ -14,14 +14,22 @@ use core::{alloc::Layout, ffi::c_void, ptr::NonNull};
 
 pub(in crate::app::epub) struct ReaderSection {
     pub(super) path: Text,
-    pub(super) spine: i32,
+    pub(in crate::app::epub) spine: i32,
     pub(super) book: NonNull<c_void>,
     pub(super) readable: LoadState,
     pub(super) resources: &'static abi::Resources,
     pub(super) leaves: &'static XpEpubLeaves,
     pub(super) build: Option<BuildOwner>,
     pub(super) complete: bool,
+    pub(in crate::app::epub) memory_failure: bool,
     pub(super) progress: Progress,
+}
+
+#[cfg(feature = "display-uc8253")]
+#[repr(C)]
+struct BandSection {
+    section: ReaderSection,
+    scratch: super::super::book_owner::ChapterScratch,
 }
 
 #[derive(Default)]
@@ -48,8 +56,27 @@ impl ReaderSection {
         resources: &'static abi::Resources,
         leaves: &'static XpEpubLeaves,
     ) -> Option<NonNull<Self>> {
-        let path = unsafe { Self::cache_path(book, spine) }?;
-        let raw = NonNull::new(unsafe { alloc(Layout::new::<Self>()) }.cast::<Self>())?;
+        let path = super::retry_allocation(
+            resources,
+            leaves,
+            || unsafe { Self::cache_path(book, spine) },
+            Option::is_none,
+        )?;
+        let layout = Layout::new::<Self>();
+        #[cfg(feature = "display-uc8253")]
+        let band = super::retain_on_shortage(leaves);
+        #[cfg(feature = "display-uc8253")]
+        let layout = if band {
+            Layout::new::<BandSection>()
+        } else {
+            layout
+        };
+        let raw = super::retry_allocation(
+            resources,
+            leaves,
+            || NonNull::new(unsafe { alloc(layout) }.cast::<Self>()),
+            Option::is_none,
+        )?;
         unsafe {
             raw.as_ptr().write(Self {
                 path,
@@ -60,10 +87,25 @@ impl ReaderSection {
                 leaves,
                 build: None,
                 complete: false,
+                memory_failure: false,
                 progress: Progress::default(),
-            })
+            });
+            #[cfg(feature = "display-uc8253")]
+            if band {
+                core::ptr::addr_of_mut!((*raw.cast::<BandSection>().as_ptr()).scratch)
+                    .write(Default::default());
+            }
         };
         Some(raw)
+    }
+
+    // The factory selects this layout using the panel, which stays fixed until reboot.
+    #[cfg(feature = "display-uc8253")]
+    pub(super) unsafe fn chapter_scratch(
+        raw: NonNull<Self>,
+    ) -> *mut super::super::book_owner::ChapterScratch {
+        debug_assert!(super::retain_on_shortage(unsafe { raw.as_ref().leaves }));
+        unsafe { core::ptr::addr_of_mut!((*raw.cast::<BandSection>().as_ptr()).scratch) }
     }
 
     pub(super) unsafe fn cache_path(book: NonNull<c_void>, spine: i32) -> Option<Text> {
@@ -82,6 +124,11 @@ impl ReaderSection {
 
     pub(in crate::app::epub) unsafe fn close(raw: NonNull<Self>) {
         unsafe { Self::suspend(raw) };
+        #[cfg(feature = "display-uc8253")]
+        if super::retain_on_shortage(unsafe { raw.as_ref().leaves }) {
+            unsafe { drop(Box::from_raw(raw.cast::<BandSection>().as_ptr())) };
+            return;
+        }
         unsafe { drop(Box::from_raw(raw.as_ptr())) };
     }
 
@@ -91,7 +138,15 @@ impl ReaderSection {
         let result = {
             let mut io =
                 unsafe { CacheFile::new(&(*owner).path, (*owner).resources, (*owner).leaves) };
-            if io.prepare_temporary().is_err() {
+            if super::retry_allocation(
+                unsafe { (*owner).resources },
+                unsafe { (*owner).leaves },
+                || io.prepare_temporary(),
+                Result::is_err,
+            )
+            .is_err()
+            {
+                unsafe { (*owner).memory_failure = true };
                 return false;
             }
             section_cache::load(&mut io, expected, &mut state)

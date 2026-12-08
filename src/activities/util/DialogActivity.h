@@ -14,6 +14,9 @@ class DialogActivity : public Activity {
   DialogActivity* dialog() final { return this; }
   virtual XpDialogLaunch launch() const = 0;
   virtual void releaseLaunch() {}
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  virtual void recordSelection(uint8_t) {}
+#endif
   void layout(XpUiUtilityLayout&) const;
   XpUiMetrics metrics() const;
   void footer(XpUiRect, const XpAppText*) const;

@@ -53,7 +53,7 @@ fn missing_gray_scratch_finishes_the_same_bw_turn_after_admission_or_rejection()
             events: Default::default(),
         };
         if admitted {
-            render::render_resident(&page);
+            render::render_resident(&page, false);
         } else {
             render::render_buffered(&page, false);
         }

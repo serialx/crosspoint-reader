@@ -151,6 +151,15 @@ impl list::Resources for ClippingRows<'_> {
 // Keep this transient clear scene off the list's render frame.
 #[inline(never)]
 unsafe fn loading(services: &abi::Resources, screen: Rect) -> Result<(), Error> {
+    let message = unsafe { services.translate(STR_LOADING_POPUP) };
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(any(test, feature = "app-test"))
+    ))]
+    if unsafe { crate::app::popup::white_popup(message) } {
+        return Ok(());
+    }
     let command = Command {
         kind: Kind::Clear as u8,
         rect: screen,
@@ -178,7 +187,7 @@ unsafe fn loading(services: &abi::Resources, screen: Rect) -> Result<(), Error> 
     if unsafe { crate::app::scene::paint(services, &scene, &paint) } == 0 {
         return Err(Error::Invalid);
     }
-    unsafe { services.popup_draw(services.translate(STR_LOADING_POPUP)) };
+    unsafe { services.popup_draw(message) };
     Ok(())
 }
 impl Clippings {

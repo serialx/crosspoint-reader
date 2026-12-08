@@ -97,7 +97,7 @@ TEST_F(InflateStreamTest, BorrowedFramebufferDecodesAcrossWindowWrapsWithoutHeap
   buildscratch::release(framebuffer.data());
 }
 
-TEST_F(InflateStreamTest, Uc8253ReleasesOwnedStateAndWindowOrUsesTheLoan) {
+TEST_F(InflateStreamTest, Uc8253ReleasesOwnedStorageOnShortage) {
   BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8253;
   buildscratch::lend(framebuffer.data(), framebuffer.size());
   for (size_t failure : {0, 1, 2}) {
@@ -106,12 +106,12 @@ TEST_F(InflateStreamTest, Uc8253ReleasesOwnedStateAndWindowOrUsesTheLoan) {
     framebuffer.fill(0xa5);
     {
       InflateStream stream;
-      ASSERT_TRUE(stream.init(true));
+      ASSERT_EQ(stream.init(true), failure == 0);
       EXPECT_EQ(liveAllocations, failure ? 0u : 2u);
-      verifyOutput(stream);
+      if (!failure) verifyOutput(stream);
     }
     EXPECT_EQ(liveAllocations, 0u);
-    EXPECT_EQ(std::all_of(framebuffer.begin(), framebuffer.end(), [](auto b) { return b == 0xa5; }), failure == 0);
+    EXPECT_TRUE(std::all_of(framebuffer.begin(), framebuffer.end(), [](auto b) { return b == 0xa5; }));
   }
   ASSERT_EQ(buildscratch::claim(1), framebuffer.data());
   failOnAttempt = allocationAttempts + 2;

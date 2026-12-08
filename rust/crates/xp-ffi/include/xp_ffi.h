@@ -856,7 +856,7 @@ typedef struct {
   uint8_t mode, orientation, absolute;
 } XpImageTarget;
 void xp_viewer_packed_rows(const XpImageTarget* target, int32_t x, int32_t y, int32_t width, int32_t height,
-                           const uint8_t* pixels);
+                           const uint8_t* pixels, uint8_t packing);
 
 void xp_sleep_overlay_rows(const XpImageTarget* target, int32_t y, int32_t width, int32_t rows, const uint8_t* pixels,
                            const uint8_t* coverage);

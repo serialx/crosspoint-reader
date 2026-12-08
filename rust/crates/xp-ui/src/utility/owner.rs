@@ -183,6 +183,10 @@ impl<H: Host, S: Spec> Dialog<H, S> {
         let labels = unsafe { &(*self.frame.get()).labels };
         self.spec.text(&self.host, labels, handle, consume)
     }
+    /// The presentation callback borrows the just-built frame under the render lock.
+    pub unsafe fn frame_selection(&self) -> u8 {
+        unsafe { (*self.frame.get()).state.selected }
+    }
     pub fn ready(&self) -> bool {
         self.model(|m| m.ready)
     }

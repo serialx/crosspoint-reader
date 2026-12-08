@@ -4,7 +4,7 @@ use core::{cell::Cell, ffi::c_void};
 
 const FILE_NOT_FOUND: i32 = 1;
 const PAGE_OUT_OF_RANGE: i32 = 5;
-const MEMORY_ERROR: i32 = 8;
+pub const MEMORY_ERROR: i32 = 8;
 
 #[repr(u32)]
 enum Diagnostic {

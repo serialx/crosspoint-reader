@@ -400,7 +400,9 @@ int main(int argc, char** argv) {
     assert(xp_test_live_allocations() == initial);
     xp_epub_test_render_resources_destroy(owner);
     residentOperations = panel.residentOperations;
-    assert(live.empty() && panel.trace.size() > (textAA ? 50u : 10u));
+    assert(live.empty());
+    const bool presented = !panel.trace.empty();
+    if (presented) assert(panel.trace.size() > (textAA ? 50u : 10u));
     printf(
         "resident=%u refusal=%u source=%u allocations=%u refused=%u installs=%u accepted=%u scan=%u visible=%u "
         "cs_frames=%zu\n",
@@ -408,7 +410,7 @@ int main(int argc, char** argv) {
         panel.trace.size());
     fflush(stdout);
     // Prewarm samples once. Only one subsequent status may supply visible pixels.
-    assert(scanSamples == 1 && publications == (sequencedImage ? 2u : 1u));
+    assert(scanSamples == 1 && publications == (presented ? (sequencedImage ? 2u : 1u) : 0u));
     const unsigned samples = 1 + visibleSamples;
     assert(clocks == samples && batteries == samples && notes == samples);
     assert(statusBytes.back() == 0x4b);
@@ -441,19 +443,20 @@ int main(int argc, char** argv) {
       assert(allocations == (fullImage ? 17u : 6u));  // Page lists, packed rows, descriptors, path and presentation.
       for (size_t index = 0; index < allocations; ++index) {
         failImageAllocation = index;
-        assert(run(true, 0, false) == reference);
-        assert(accepted == 0 && reasons == std::vector<std::string>{"image-allocation"});
+        assert(run(true, 0, false).empty());
+        assert(accepted == 0 && reasons == std::vector<std::string>(2, "image-allocation"));
       }
       failImageAllocation = SIZE_MAX;
-      assert(run(true, 0, true) == reference);
-      assert(accepted == 0 && reasons == std::vector<std::string>{"source-install"});
+      assert(run(true, 0, true).empty());
+      assert(accepted == 0 && reasons == std::vector<std::string>(2, "source-install"));
     }
     return 0;
   }
+  compareWaveforms = true;
   const auto golden = run(false, 0, false);
   for (unsigned fail : {1u, 2u, 3u}) {
     auto result = run(true, fail, false);
-    assert(refusals == 1 && installs == 0 && visibleSamples == 1 && result == golden);
+    assert(refusals == 1 && installs == 1 && accepted == 1 && visibleSamples == 1 && result == golden);
     const char* expected[] = {"scratch-allocation", "status-target", "plan-allocation"};
     assert(reasons == std::vector<std::string>{expected[fail - 1]});
     assert(requests.at(0) == 7920);
@@ -461,21 +464,23 @@ int main(int argc, char** argv) {
     if (fail == 3) assert(requests.at(2) > 12000 && requests.at(2) < 13000);
   }
   rejectMirror = true;
-  assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"mirror"});
+  assert(run(true, 0, false).empty() && reasons == std::vector<std::string>(2, "mirror"));
   rejectMirror = false;
   rejectFirstBand = true;
   assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"first-band"});
-  auto runPinned = [&] { assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"font-writer"}); };
+  auto runPinned = [&] {
+    assert(run(true, 0, false).empty() && reasons == std::vector<std::string>(2, "font-writer"));
+  };
   xp_epub_test_while_font_pinned(&fonts, &runPinned, [](void* p) { (*static_cast<decltype(runPinned)*>(p))(); });
   auto result = run(true, 0, true);
-  assert(refusals == 1 && installs == 1 && !accepted && visibleSamples == 1 && result == golden);
-  assert(reasons == std::vector<std::string>{"source-install"});
+  assert(refusals == 2 && installs == 2 && !accepted && visibleSamples == 0 && result.empty());
+  assert(reasons == std::vector<std::string>(2, "source-install"));
   run(true, 0, false);
   assert(reasons.empty());
   assert(!refusals && accepted == 1 && detaches == 1 && visibleSamples == 1);
   changedBeforePin = true;
-  assert(run(true, 0, false) == golden && accepted == 1 && detaches == 1 && visibleSamples == 1);
-  assert(reasons == std::vector<std::string>{"font-generation"});
+  assert(run(true, 0, false).empty() && accepted == 2 && detaches == 2 && visibleSamples == 0);
+  assert(reasons == std::vector<std::string>(2, "font-generation"));
   changedBeforePin = false;
   compareWaveforms = true;
   for (bool cold : {false, true}) {
@@ -488,8 +493,8 @@ int main(int argc, char** argv) {
         assert(!accepted && !residentOperations);
         assert(run(true, 0, false) == buffered);
         assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
-        assert(run(true, 0, true) == buffered);
-        assert(!accepted && !residentOperations && reasons == std::vector<std::string>{"source-install"});
+        assert(run(true, 0, true).empty());
+        assert(!accepted && !residentOperations && reasons == std::vector<std::string>(2, "source-install"));
       }
     }
   }

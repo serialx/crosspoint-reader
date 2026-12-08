@@ -4,7 +4,7 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-#include <esp_heap_caps.h>
+#include <FontCacheManager.h>
 #include <xp_xtc_status.h>
 #endif
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
@@ -59,7 +59,12 @@ bool drawPagePixels(GfxRenderer& renderer, const uint8_t* bytes, uint32_t length
                         }};
   return xp_ui_boot_view(&layout, &metrics, &buffer, &scene) && renderer.drawUiScene(scene, &paint) && context.painted;
 }
-void drawPageError(GfxRenderer& renderer, const char* text) {
+bool drawPageError(GfxRenderer& renderer, const char* text
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+                   ,
+                   PresentationSource::Use use = nullptr, void* owner = nullptr, DetachedRows* detached = nullptr
+#endif
+) {
   struct Context {
     GfxRenderer& renderer;
     const char* text;
@@ -87,11 +92,26 @@ void drawPageError(GfxRenderer& renderer, const char* text) {
                           const auto& c = *static_cast<Context*>(p);
                           c.renderer.drawUiText(*command, clip, c.text);
                         }};
-  if (!xp_ui_boot_view(&layout, &metrics, &buffer, &scene) || !renderer.drawUiScene(scene, &paint)) {
+  if (!xp_ui_boot_view(&layout, &metrics, &buffer, &scene)) return false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+    auto capture = [](void* p, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
+      return frame.text(command, clip, static_cast<Context*>(p)->text);
+    };
+    if (!frame || (detached && !frame->ownScene()) || !frame->prepare(paint, capture, true)) return false;
+    if (use || detached) return ListBandPresentation::deliver(std::move(frame), use, owner, detached);
+    if (!frame->install()) return false;
+    renderer.displayBuffer();
+    return true;
+  }
+#endif
+  if (!renderer.drawUiScene(scene, &paint)) {
     LOG_ERR("RUI", "Cannot build XTC error scene");
-    return;
+    return false;
   }
   renderer.displayBuffer();
+  return true;
 }
 }  // namespace
 
@@ -108,6 +128,9 @@ bool XtcReaderActivity::loadBook() {
   xtc = std::move(loadedXtc);
   xtc->setupCacheDir();
   loadProgress();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (auto* retry = retryState()) retry->committed = state.page;
+#endif
   return true;
 }
 
@@ -130,6 +153,14 @@ bool XtcReaderActivity::handleFormatInput() {
 
   // Enter chapter selection activity on Confirm release or touch menu gesture
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if ((mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back) || touchMenu) &&
+      retryPage()) {
+    requestUpdate();
+    return true;
+  }
+#endif
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
     if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
     openChapterSelection();
@@ -144,9 +175,16 @@ void XtcReaderActivity::renderBook() {
   if (!xtc) {
     return;
   }
-
-  renderPage();
-  saveProgress();
+  // The UC8253 defers the turn when both page preparations run out of memory.
+  if (renderPage()) {  // cppcheck-suppress knownConditionTrueFalse
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (auto* retry = retryState()) {
+      ModelLock lock(*this);
+      retry->committed = state.page;
+    }
+#endif
+    saveProgress();
+  }
 }
 
 XtcReaderActivity::StatusBarInfo XtcReaderActivity::getStatusBarInfo() const {
@@ -200,7 +238,7 @@ struct XtcPresentation {
   ReaderActionLabels actions{};
   uint32_t page, generation;
   uint8_t orientation;
-  bool status;
+  bool status, error;
   XpEpubStatusFacts facts;
   XpEpubStatus value;
   XpUiXtcOverlay overlay;
@@ -208,6 +246,8 @@ struct XtcPresentation {
 
 namespace {
 class XtcBandReader final : public XtcReaderActivity {
+  Retry retry;
+  Retry* retryState() override { return &retry; }
   XtcPresentation displayed{};
   XtcPresentation* displayedPage() override { return &displayed; }
 
@@ -221,7 +261,7 @@ class XtcBandReader final : public XtcReaderActivity {
 std::unique_ptr<XtcReaderActivity> XtcReaderActivity::create(GfxRenderer& renderer, MappedInputManager& input,
                                                              std::string path, bool fast) {
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    if (auto reader = makeUniqueNoThrow<XtcBandReader>(renderer, input, std::move(path), fast)) return reader;
+    return makeUniqueNoThrow<XtcBandReader>(renderer, input, std::move(path), fast);
   }
   return makeUniqueNoThrow<XtcReaderActivity>(renderer, input, std::move(path), fast);
 }
@@ -351,6 +391,7 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
                                        bool) {
   auto& self = *static_cast<XtcReaderActivity*>(raw);
   const auto& saved = *self.displayedPage();
+  if (saved.error) return drawPageError(self.renderer, tr(STR_PAGE_LOAD_ERROR), use, context, detached);
   if (detached) return DetachedXtc::capture(*detached, self.bookPath, saved, self.renderer);
   struct Raster {
     ResidentXtc page;
@@ -376,15 +417,16 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
   return ListBandPresentation::deliver(std::move(frame), use, context, nullptr);
 }
 
-[[gnu::noinline]] bool XtcReaderActivity::renderResidentPage() {
-  if (display.isInverted()) return false;
+[[gnu::noinline]] XtcReaderActivity::PageRenderResult XtcReaderActivity::renderResidentPage() {
   const auto depth = xtc->getBitDepth();
   const bool visibleStatus = depth == 1 && SETTINGS.statusBarSpec().xtcMode != CrossPointSettings::XTC_STATUS_BAR_HIDE;
   auto* presentation = displayedPage();
   uint32_t generation = renderer.getOrientation();
   std::unique_ptr<XpResidentXtc, decltype(&xp_xtc_resident_drop)> page(
       xtc->loadResidentPage(state.page, presentation ? &generation : nullptr), xp_xtc_resident_drop);
-  if (!page) return false;
+  if (!page) {
+    return xtc->getLastError() == xtc::XtcError::MEMORY_ERROR ? PageRenderResult::Memory : PageRenderResult::Unreadable;
+  }
 #if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
   XpEpubStatusFacts facts{};
   XpEpubStatus value{};
@@ -421,11 +463,11 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
       if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) title = xtc->residentTitle();
       value.title = {reinterpret_cast<const uint8_t*>(title.data()), title.size()};
       status.reset(xp_xtc_status_prepare(&facts, &value, &overlay));
-      if (!status) return false;
+      if (!status) return PageRenderResult::Memory;
     }
   }
 #else
-  if (visibleStatus) return false;
+  if (visibleStatus) return PageRenderResult::Memory;
 #endif
   struct Paint {
     const XpResidentXtc* page;
@@ -444,9 +486,9 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
         return true;
       },
       &paint);
-  if (!frame.install()) {
+  if (!frame.install(0, display.isInverted())) {
     LOG_DBG("XTR", "Band refusal: source-install");
-    return false;
+    return PageRenderResult::Memory;
   }
 #if !XP_STRIP_RENDER && !defined(XP_APP_TEST)
   if (status) {
@@ -486,6 +528,7 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
   }
   if (presentation) {
     presentation->actions = {};
+    presentation->error = false;
     presentation->page = state.page;
     presentation->generation = generation;
     presentation->orientation = renderer.getOrientation();
@@ -501,28 +544,47 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
     renderer.publishPresentation(this, replayPage);
   }
   markPageRendered();
-  return true;
+  return PageRenderResult::Drawn;
 }
 #endif
 
-void XtcReaderActivity::renderPage() {
+bool XtcReaderActivity::renderPage() {
   const uint16_t pageWidth = xtc->getPageWidth();
   const uint16_t pageHeight = xtc->getPageHeight();
   const uint8_t bitDepth = xtc->getBitDepth();
   const size_t pageBufferSize = bitDepth == 2 ? pageWidth * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2
                                               : ((static_cast<size_t>(pageWidth) + 7) / 8) * pageHeight;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  // A fragmented heap must still produce the stock memory-error page and progress file.
-  if (display.getController() == HalDisplay::Controller::UC8253 &&
-      heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT) >= pageBufferSize && renderResidentPage())
-    return;
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    for (int attempt = 0; attempt != 2; ++attempt) {
+      const auto result = renderResidentPage();
+      if (result == PageRenderResult::Drawn) return true;
+      if (result == PageRenderResult::Unreadable && drawPageError(renderer, tr(STR_PAGE_LOAD_ERROR))) {
+        if (auto* saved = displayedPage()) {
+          saved->actions = {};
+          saved->error = true;
+          renderer.publishPresentation(this, replayPage);
+        }
+        return true;
+      }
+      if (!attempt) {
+        if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
+      }
+    }
+    ModelLock lock(*this);
+    auto* retry = retryState();
+    if (retry) {
+      retry->requested = state.page;
+      state.page = retry->committed;
+    }
+    return false;
+  }
 #endif
-
   uint8_t* pageBuffer = static_cast<uint8_t*>(malloc(pageBufferSize));
   if (!pageBuffer) {
     LOG_ERR("XTR", "Failed to allocate page buffer (%lu bytes)", pageBufferSize);
     drawPageError(renderer, tr(STR_MEMORY_ERROR));
-    return;
+    return true;
   }
 
   size_t bytesRead = xtc->loadPage(state.page, pageBuffer, pageBufferSize);
@@ -531,7 +593,7 @@ void XtcReaderActivity::renderPage() {
             xtc::errorToString(xtc->getLastError()));
     free(pageBuffer);
     drawPageError(renderer, tr(STR_PAGE_LOAD_ERROR));
-    return;
+    return true;
   }
 
   renderer.clearScreen();
@@ -544,7 +606,7 @@ void XtcReaderActivity::renderPage() {
   if (bitDepth == 2) {
     if (!drawPage(0)) {
       free(pageBuffer);
-      return;
+      return true;
     }
 
     if (renderRefreshCounter() <= 1) {
@@ -568,14 +630,14 @@ void XtcReaderActivity::renderPage() {
     renderer.clearScreen(0x00);
     if (!drawPage(1)) {
       free(pageBuffer);
-      return;
+      return true;
     }
     renderer.copyGrayscaleLsbBuffers();
 
     renderer.clearScreen(0x00);
     if (!drawPage(2)) {
       free(pageBuffer);
-      return;
+      return true;
     }
     renderer.copyGrayscaleMsbBuffers();
 
@@ -584,7 +646,7 @@ void XtcReaderActivity::renderPage() {
     renderer.clearScreen();
     if (!drawPage(0)) {
       free(pageBuffer);
-      return;
+      return true;
     }
 
     renderer.cleanupGrayscaleWithFrameBuffer();
@@ -593,11 +655,11 @@ void XtcReaderActivity::renderPage() {
 
     LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", state.page + 1, xtc->getPageCount());
     markPageRendered();
-    return;
+    return true;
   } else {
     if (!drawPage(0)) {
       free(pageBuffer);
-      return;
+      return true;
     }
   }
 
@@ -615,13 +677,32 @@ void XtcReaderActivity::renderPage() {
 
   LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", state.page + 1, xtc->getPageCount(), bitDepth);
   markPageRendered();
+  return true;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool XtcReaderActivity::retryPage() {
+  auto* retry = retryState();
+  if (!retry) return false;
+  ModelLock lock(*this);
+  if (!retry->requested) return false;
+  state.page = *retry->requested;
+  retry->requested.reset();
+  return true;
+}
+#endif
+
 bool XtcReaderActivity::pageTurn(bool isForward) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (retryPage()) return true;
+#endif
   return xtc && xp_ui_xtc_turn(&state, xtc->getPageCount(), isForward ? 1 : -1, false);
 }
 
 bool XtcReaderActivity::skipPages(int amount) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (retryPage()) return true;
+#endif
   return xtc && xp_ui_xtc_turn(&state, xtc->getPageCount(), amount, true);
 }
 

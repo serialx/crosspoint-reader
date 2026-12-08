@@ -87,10 +87,7 @@ impl EpubSession {
         if unsafe { (*geometry.as_ptr()).has_framebuffer } == 0 {
             return;
         }
-        unsafe {
-            let label = self.resources.translate(xp_core::i18n::ids::STR_INDEXING);
-            self.resources.popup_draw(label);
-        }
+        self.indexing_popup(access);
         let frame = self.active_frame(access);
         if let Some(frame) = frame {
             unsafe { (*frame.as_ptr()).base.refresh_counter = 1 };
@@ -164,6 +161,17 @@ impl EpubSession {
             unsafe { (self.runtime.notify_render)() };
         }
         if !built {
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                not(feature = "app-test")
+            ))]
+            if self.preserve_page_on_shortage() && unsafe { section.as_ref().memory_failure } {
+                self.model(|s| s.next_page = s.current.page);
+                self.drop_section(&access);
+                self.hold_page(&access);
+                return;
+            }
             unsafe {
                 (self.leaves.log)(
                     1,

@@ -19,10 +19,8 @@ pub(in crate::app::epub) use bands::FrozenPage;
 #[cfg(feature = "display-uc8253")]
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
-    Inverted,
     Images,
     ImageAllocation,
-    Clippings,
     Mirror,
     Scratch,
     StatusTarget,
@@ -46,10 +44,8 @@ impl Refusal {
         context.log(
             0,
             match self {
-                Self::Inverted => b"Band refusal: inverted",
                 Self::ImageAllocation => b"Band refusal: image-allocation",
                 Self::Images => b"Band refusal: images",
-                Self::Clippings => b"Band refusal: clippings",
                 Self::Mirror => b"Band refusal: mirror",
                 Self::Scratch => b"Band refusal: scratch-allocation",
                 Self::StatusTarget => b"Band refusal: status-target",
@@ -70,6 +66,11 @@ impl Refusal {
 pub(crate) trait Context {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     type BandStatus;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn freeze_highlights(&self) -> Option<super::Highlights> {
+        Some(Default::default())
+    }
+
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn freeze_status(&self) -> Option<Self::BandStatus>;
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -99,6 +100,10 @@ pub(crate) trait Context {
         _: Option<super::ImageReceipt>,
     ) {
     }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn release_optional_caches(&self) {}
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn remember_transient(&self) {}
     fn now(&self) -> u32;
     fn has_images(&self) -> bool;
     #[cfg(feature = "display-uc8253")]
@@ -165,21 +170,25 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     if strips {
         render::prewarm(&call, || prewarm_status(&call));
-        match bands::render(&call) {
-            Ok(committed) => return committed,
-            Err(reason) => reason.log(context),
-        }
-        if !context.text_only() {
-            let (mirror, len) = physical.framebuffer();
-            if mirror.is_null() || len != bands::MIRROR_BYTES {
-                return false;
+        let attempt = || {
+            let reason = match bands::render(&call) {
+                Ok(committed) => return committed,
+                Err(reason) => reason,
+            };
+            reason.log(context);
+            if matches!(
+                reason,
+                Refusal::Images | Refusal::UnsupportedPlan | Refusal::PlanCapacity
+            ) {
+                return bands::stage_plane(&call).unwrap_or(false);
             }
+            false
+        };
+        if attempt() {
+            return true;
         }
-        if call.frame.owner.frame.page().placeholder_sent {
-            call.execute(Command::Clear(255));
-        }
-        render::render_buffered(&call, false);
-        return true;
+        context.release_optional_caches();
+        return attempt();
     }
     render::render(&call, strips);
     // The pinned callback context outlives the lease's final detach callback.

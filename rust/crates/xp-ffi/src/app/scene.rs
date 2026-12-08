@@ -26,6 +26,7 @@ pub(super) enum SimpleScreen {
     Wifi,
     Qr,
     Percent,
+    ReaderList,
 }
 
 #[cfg(all(
@@ -96,7 +97,7 @@ impl Drop for Painted<'_> {
 ))]
 #[inline(always)]
 pub(super) unsafe fn try_bands<'a>(
-    _scene: &'a xp_ui::scene::Scene<'_>,
+    _scene: &xp_ui::scene::Scene<'a>,
     screen: SimpleScreen,
     value: *const u8,
     length: usize,
@@ -123,7 +124,7 @@ pub(super) unsafe fn try_bands<'a>(
 ))]
 #[inline(always)]
 pub(super) unsafe fn try_bands_with_owner<'a>(
-    _scene: &'a xp_ui::scene::Scene<'_>,
+    _scene: &xp_ui::scene::Scene<'a>,
     screen: SimpleScreen,
     value: *const u8,
     length: usize,

@@ -495,13 +495,13 @@ typedef struct XpEpubLeaves {
   // Choice has already run synchronously. Handle changed last after this call returns.
   void (*popup_input)(void* popup, XpEpubPopupInput* out);
   void (*popup_paint)(void* popup);
-  void (*popup_process_render)(void* popup);
+  uint8_t (*popup_process_render)(void* popup, const void* source);
   void* (*end_open)(void);
   void (*end_close)(void* end);
   void (*end_load)(void* end, XpAppText path);
   uint8_t (*end_menu_active)(void* end);
   void (*end_input)(void* end, void (*result)(void* context, uint8_t action, XpAppText selected_path), void* context);
-  void (*end_paint)(void* end);
+  uint8_t (*end_paint)(void* end);
   // Fixture-only fields/signatures (HOST-RETIRE); absent from firmware.
 #ifdef XP_APP_TEST
   uint8_t (*recents_remove)(XpAppText path);

@@ -8,6 +8,7 @@
 #include <xp_simple_screen.h>
 #include <xp_ui_boot.h>
 #include <xp_ui_network.h>
+#include <xp_ui_reader_chrome.h>
 
 #include <bitset>
 #include <cassert>

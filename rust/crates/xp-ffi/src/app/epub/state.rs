@@ -1,3 +1,5 @@
+extern crate alloc;
+
 pub(super) use xp_ui::reader::SessionAccounting;
 
 #[derive(Clone, Copy, Default)]
@@ -67,13 +69,26 @@ pub(super) struct BasePublication {
     pub(super) rendered: bool,
     pub(super) remembered: bool,
 }
-#[derive(Clone, Copy, Default)]
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) type MenuBackground = Option<alloc::boxed::Box<super::children::menu_underlay::Visit>>;
+#[cfg(not(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+)))]
+pub(super) type MenuBackground = ();
+
+#[derive(Default)]
 pub(super) enum ChildIntent {
     #[default]
     None,
-    Menu,
+    Menu(MenuBackground),
     Chapter,
-    Percent,
+    Percent(MenuBackground),
     TextSettings {
         from_overlay: bool,
     },

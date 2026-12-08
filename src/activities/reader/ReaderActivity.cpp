@@ -237,8 +237,7 @@ uint8_t ReaderActivity::runBase(uint8_t operation, uint8_t a, uint8_t b) {
           o.endOfBookOptions->loadOnce(o.bookPath);
           break;
         case XP_UI_READER_BASE_COMMAND_END_RENDER:
-          o.endOfBookOptions->render(o.renderer, o.mappedInput);
-          break;
+          return o.endOfBookOptions->render(o.renderer, o.mappedInput);
         case XP_UI_READER_BASE_COMMAND_END_INPUT:
           nonRenderResources().openPath.emplace();
           return static_cast<uint32_t>(

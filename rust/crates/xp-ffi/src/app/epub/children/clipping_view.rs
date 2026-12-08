@@ -37,30 +37,58 @@ impl ClippingRows<'_> {
         self.window.row(i32::from(index))
     }
 }
+fn clipping_text(window: &Window, services: &abi::Resources, handle: u32) -> Option<abi::Text> {
+    let key = match handle {
+        list::HEADER => Some(STR_CLIPPINGS),
+        list::EMPTY => Some(STR_NO_CLIPPINGS),
+        list::HELP => Some(STR_HOLD_SELECT_TO_DELETE),
+        _ => None,
+    };
+    if let Some(key) = key {
+        return Some(unsafe { services.translate(key) });
+    }
+    let row = window.row(i32::from(RowSlot::decode(handle)?.0))?;
+    match RowSlot::decode(handle)?.1 {
+        RowSlot::Label => Some(if row.chapter[0] == 0 {
+            unsafe { services.translate(STR_CLIPPINGS) }
+        } else {
+            let end = row.chapter.iter().position(|byte| *byte == 0)?;
+            abi::Text::from_terminated(&row.chapter[..=end])
+        }),
+        RowSlot::Subtitle => Some(abi::Text::from_terminated(
+            &row.preview[..=row.preview_length],
+        )),
+        _ => None,
+    }
+}
 impl Rows for ClippingRows<'_> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn replay_labels(&self) -> drawing::ReplayLabels {
+        unsafe extern "C" fn label(
+            p: *const core::ffi::c_void,
+            s: *const core::ffi::c_void,
+            h: u32,
+            _: u8,
+        ) -> *const u8 {
+            drawing::data(clipping_text(
+                unsafe { &*p.cast::<Window>() },
+                unsafe { &*s.cast::<abi::Resources>() },
+                h,
+            ))
+        }
+        drawing::ReplayLabels {
+            owner: core::ptr::from_ref(&*self.window).cast(),
+            context: core::ptr::from_ref(self.services).cast(),
+            text: Some(label),
+        }
+    }
+
     fn text(&self, handle: u32) -> Option<abi::Text> {
-        let key = match handle {
-            list::HEADER => Some(STR_CLIPPINGS),
-            list::EMPTY => Some(STR_NO_CLIPPINGS),
-            list::HELP => Some(STR_HOLD_SELECT_TO_DELETE),
-            _ => None,
-        };
-        if let Some(key) = key {
-            return Some(unsafe { self.services.translate(key) });
-        }
-        let row = self.row_for(handle)?;
-        match RowSlot::decode(handle)?.1 {
-            RowSlot::Label => Some(if row.chapter[0] == 0 {
-                unsafe { self.services.translate(STR_CLIPPINGS) }
-            } else {
-                let end = row.chapter.iter().position(|byte| *byte == 0)?;
-                abi::Text::from_terminated(&row.chapter[..=end])
-            }),
-            RowSlot::Subtitle => Some(abi::Text::from_terminated(
-                &row.preview[..=row.preview_length],
-            )),
-            _ => None,
-        }
+        clipping_text(self.window, self.services, handle)
     }
     fn valid(&self, handle: u32) -> bool {
         self.text(handle).is_some()
@@ -165,16 +193,17 @@ impl Clippings {
         fill: &mut dyn FnMut(i32, &mut Row),
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
+        frame.list.forget_source();
         let snapshot = self.model.with(|model| model.state);
         if let Err(error) =
             unsafe { physical.sample_theme(services, &mut frame.list.theme, ThemeMode::List) }
         {
-            self.model.with(|model| model.painted(&frame.list, false));
+            self.model.with(|model| model.painted(None));
             return Err(error);
         }
         if frame.initial && count > 0 {
             if let Err(error) = unsafe { loading(services, frame.list.theme.screen) } {
-                self.model.with(|model| model.painted(&frame.list, false));
+                self.model.with(|model| model.painted(None));
                 return Err(error);
             }
         }
@@ -195,13 +224,14 @@ impl Clippings {
                 &mut rows,
                 count,
                 ROWS as u16,
+                true,
             )
         };
         self.model
-            .with(|model| model.painted(&frame.list, result.is_ok()));
-        if let Ok(prepared) = result {
-            unsafe { (services.refresh)(prepared.refresh as u8) };
+            .with(|model| model.painted(result.as_ref().ok().map(|paint| paint.frame)));
+        if let Ok(prepared) = &result {
+            unsafe { (services.refresh)(prepared.list.refresh as u8) };
         }
-        result.map(|prepared| prepared.command_count)
+        result.map(|prepared| prepared.list.command_count)
     }
 }

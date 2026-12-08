@@ -101,7 +101,7 @@ class ListBandPresentation {
   bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding);
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
-                    const freeink::Icon* actionIcon = nullptr);
+                    const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
   bool captureHeader(freeink::ui::HeaderProps& props, freeink::ui::Rect bounds, Paint paint, void* owner,
                      const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool pageFontPixels(int font, const char* text, uint8_t styles);

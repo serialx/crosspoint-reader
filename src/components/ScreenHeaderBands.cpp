@@ -172,7 +172,7 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
 }  // namespace
 
 bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, const char* title, const char* trailing,
-                                        bool back, const freeink::Icon* actionIcon) {
+                                        bool back, const freeink::Icon* actionIcon, const HeaderSample* frozen) {
   if (!title && GUI.homeThemeKind() == 3) return true;
   struct Chrome {
     GfxRenderer& renderer;
@@ -181,9 +181,9 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   };
   auto chrome = makeUniqueNoThrow<Chrome>(renderer);
   if (!chrome) return false;
-  const HeaderSample* saved = nullptr;
+  const HeaderSample* saved = frozen;
 #ifndef XP_HOME_BAND_TEST
-  saved = savedHeader();
+  if (!saved) saved = savedHeader();
 #endif
   // Some native owners discard their formatted labels before the panel refresh.
   const size_t titleBytes = title ? strlen(title) + 1 : 0;
@@ -199,13 +199,13 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
                          saved ? saved : &initial);
   if (actionIcon) chrome->header.setTrailingIcon(fui::bitmapFromIcon(*actionIcon));
   auto* owned = chrome.release();
-  return captureHeader(
-      owned->header.properties(), owned->header.bounds(),
-      [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
-        const auto& chrome = *static_cast<Chrome*>(p);
-        chrome.header.paint(chrome.renderer);
-      },
-      owned, c, clip, [](void* p) { delete static_cast<Chrome*>(p); });
+  auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+    const auto& chrome = *static_cast<Chrome*>(p);
+    chrome.header.paint(chrome.renderer);
+  };
+  auto release = [](void* p) { delete static_cast<Chrome*>(p); };
+  if (frozen) return stamp(Ink::Both, paint, owned, c, clip, true, release);
+  return captureHeader(owned->header.properties(), owned->header.bounds(), paint, owned, c, clip, release);
 }
 
 bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect band, Paint paint, void* owner,

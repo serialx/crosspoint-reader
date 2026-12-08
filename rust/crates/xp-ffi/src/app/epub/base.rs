@@ -478,12 +478,15 @@ impl EpubSession {
                 }
             }
             self.render_operation(access, Command::Clear(255));
+            let mut presented = false;
             if let Some(end) = self.end_options(access) {
                 unsafe { (self.leaves.end_load)(end.as_ptr(), self.path().wire()) };
                 self.mark_end_ready(access);
-                unsafe { (self.leaves.end_paint)(end.as_ptr()) };
+                presented = unsafe { (self.leaves.end_paint)(end.as_ptr()) } != 0;
             }
-            self.render_operation(access, Command::Display(Refresh::Fast));
+            if !presented {
+                self.render_operation(access, Command::Display(Refresh::Fast));
+            }
             self.end_rendered();
             self.mark_page_rendered(access);
             self.complete_session(access);

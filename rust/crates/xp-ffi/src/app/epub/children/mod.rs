@@ -23,6 +23,12 @@ mod launch;
 mod list;
 mod menu;
 mod menu_actions;
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) mod menu_underlay;
 mod menu_view;
 mod owned;
 mod parent;

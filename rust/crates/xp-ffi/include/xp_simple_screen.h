@@ -24,6 +24,7 @@ enum {
   XP_SIMPLE_WIFI,
   XP_SIMPLE_QR,
   XP_SIMPLE_PERCENT,
+  XP_SIMPLE_READER_LIST,
 };
 
 typedef struct {
@@ -32,8 +33,27 @@ typedef struct {
   XpUiPaint* paint;
 } XpSimpleChrome;
 
+struct HeaderSample;
+typedef struct {
+  const void* owner;
+  const void* context;
+  const char* (*text)(const void*, const void*, uint32_t, uint8_t);
+} XpReaderLabels;
+typedef struct {
+  const char* (*text)(void*, uint32_t);
+  const struct HeaderSample* frozen;
+  struct HeaderSample* observed;
+  uint8_t kind;
+  uint8_t flags;
+  void* storage;
+  XpReaderLabels labels;
+  bool (*rebuild)(const void*, const void*, uint16_t, void*);
+  void* delivery;
+  uint16_t overlay_count;
+} XpReaderListResources;
+
 // The owner copies the descriptor and freezes the resources. Scene arrays remain borrowed through release.
-void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* value, size_t length, const XpUiScene* scene,
+void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, size_t length, const XpUiScene* scene,
                                     const XpUiPaint* resources, void* keyboard);
 void xp_native_simple_band_release(void* owner);
 

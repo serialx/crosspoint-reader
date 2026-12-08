@@ -266,8 +266,10 @@ pub unsafe extern "C" fn xp_epub_test_menu_open(raw: *mut c_void) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn xp_epub_test_menu_confirm(raw: *mut c_void, action: i32) {
-    (&*raw.cast::<EpubSession>())
-        .confirm_reader_menu(action, super::super::menu::MenuOrigin::ChildResult);
+    (&*raw.cast::<EpubSession>()).confirm_reader_menu(
+        action,
+        super::super::menu::MenuOrigin::ChildResult(Default::default()),
+    );
 }
 #[no_mangle]
 pub unsafe extern "C" fn xp_epub_test_menu_build_more(raw: *mut c_void) {

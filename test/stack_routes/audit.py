@@ -765,6 +765,16 @@ for name, row in spec["routes"].items():
         assert any("jr\t" in line for line in edge["instructions"])
         proof["folded_render"].setdefault(name, []).append(edge)
         steps[-1] = owner
+    menu = "<xp_ffi::app::epub::EpubSession>::open_reader_menu"
+    progress = "xp_ffi::app::epub::children::launch::menu_progress"
+    if menu in steps and progress in by_name:
+        i = steps.index(menu)
+        if steps[i + 1:i + 2] in (["<xp_ffi::app::resources::Text>::assign_parts"], ["core::fmt::write"]):
+            target = steps[i + 1]
+            if not any(c["name"] == target for c in by_name[menu]["calls"]):
+                proof["folded_render"].setdefault(name, []).extend(
+                    (instruction_edge(menu, progress), instruction_edge(progress, target)))
+                steps.insert(i + 1, progress)
     clipping_log = "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log"
     if clipping_log in steps:
         i = steps.index(clipping_log)
@@ -808,6 +818,28 @@ if slot_drop not in by_name:
             ])
             steps[i] = section_close
 rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge)
+# The End painter's lambda ordinal depends on the physical port signatures.
+end_leaf = next(leaf for leaf in leaves if leaf["field"] == "end_paint")
+end_view = "EndOfBookOptions::render(GfxRenderer&, MappedInputManager const&)"
+for name, route in spec["routes"].items():
+    chain = route["segments"]
+    if not name.startswith("native-endofbook-theme-"):
+        continue
+    i = chain.index(end_view)
+    prior, old = chain[i - 2 : i]
+    current = end_leaf["function"]
+    if old == current:
+        continue
+    # The table slot is loaded and called with the retained options handle.
+    offset = end_leaf["index"] * 4
+    call = re.search(rf"lw\s+(\w+),{offset}\(\w+\)\n[^\n]*\bmv\s+a0,\w+\n[^\n]*\bjalr\s+\1\b", blocks[prior])
+    assert call, (prior, offset)
+    proof.setdefault("end options port", {})[name] = [call[0], instruction_edge(current, end_view)]
+    if not any((edge["caller"], edge["callee"]) == (prior, current) for edge in att["edges"]):
+        att["edges"].append(dict(caller=prior, callee=current, kind="linked EPUB end_paint slot",
+                                 source="linked-epub-leaves.json", mechanism=call[0]))
+    chain[i - 1] = current
+attestations.write_text(json.dumps(att, indent=2) + "\n")
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
 (work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 routes, edges = linked.routes(cfg, work, inspection, leaves, calls)

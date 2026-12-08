@@ -690,6 +690,21 @@ owned xp_native_simple_band_prepare xp_epub_page_operands_release RUNTIME-READER
 owned xp_native_simple_band_prepare xp_epub_page_reopen RUNTIME-READER # Reopen the percent interval underlay for the selected sleep art.
 owned xp_native_simple_band_prepare xp_epub_release_page RUNTIME-READER # Release the reader source after the interval refresh.
 
+physical EPUB.end_paint xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # The admitted end menu presents its FAST update while the list source is live.
+owned EPUB.end_paint xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.end_paint xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.end_paint xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.end_paint xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned EPUB.end_paint xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+
+owned EPUB.end_paint xp_hal_clock_format clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_hal_clock_read clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_hal_power_battery power # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_draw ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_glyphs ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_glyphs_drop ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_ink ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+
 import xp_native_dictionary_publish # Register the completed child and its live capture callback in the guarded renderer.
 callback xp_native_dictionary_publish # Renderer consumers call the registered function under the render lock. Child exit invalidates the owner.
 import xp_native_definition_band_own_title # Detach the borrowed header title into the consumer before sleep teardown.

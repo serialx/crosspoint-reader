@@ -108,7 +108,7 @@ impl EpubSession {
     // Application calls this while failed stack reservation still holds its lock.
     pub(in crate::app) unsafe fn child_install_failed(&self) {
         let access = self.borrowed_resources();
-        self.model(|state| state.child = super::state::ChildIntent::None);
+        self.set_child_intent(super::state::ChildIntent::None);
         self.clear_selection_metadata(&access);
         self.request_update();
     }

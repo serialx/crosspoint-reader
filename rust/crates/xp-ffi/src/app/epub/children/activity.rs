@@ -184,7 +184,18 @@ impl ChildTarget {
                 if let Some(handle) = unsafe { (*owner.popup.get()).handle } {
                     if unsafe { (parent.leaves.popup_active)(handle.as_ptr()) } != 0 {
                         unsafe {
-                            (parent.leaves.popup_process_render)(handle.as_ptr());
+                            #[cfg(all(
+                                feature = "display-uc8253",
+                                target_os = "none",
+                                not(feature = "simple-band-compare")
+                            ))]
+                            super::menu_underlay::obscured(parent);
+                            if !(*owner.frame.get()).list.present_popup(parent, handle) {
+                                (parent.leaves.popup_process_render)(
+                                    handle.as_ptr(),
+                                    core::ptr::null(),
+                                );
+                            }
                         }
                         return true;
                     }
@@ -199,6 +210,12 @@ impl ChildTarget {
                             bluetooth: settings.ble_enabled != 0,
                             frontlight: parent.runtime.frontlight_state() != 0,
                         },
+                        #[cfg(all(
+                            feature = "display-uc8253",
+                            target_os = "none",
+                            not(feature = "simple-band-compare")
+                        ))]
+                        parent,
                     )
                 }
                 .is_ok()
@@ -220,6 +237,12 @@ impl ChildTarget {
                     |layout| {
                         (physical.utility_layout)(layout);
                     },
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "simple-band-compare")
+                    ))]
+                    (parent, physical),
                     #[cfg(all(
                         feature = "display-uc8253",
                         target_os = "none",

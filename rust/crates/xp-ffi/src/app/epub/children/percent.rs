@@ -53,12 +53,19 @@ impl PercentLabels {
         }
     }
 }
-struct Labels<'a> {
+pub(super) struct Labels<'a> {
     services: &'a abi::Resources,
     storage: &'a PercentLabels,
 }
 impl Labels<'_> {
-    fn text(&self, handle: u32) -> Option<abi::Text> {
+    pub(super) fn new<'b>(
+        services: &'static abi::Resources,
+        storage: &'b PercentLabels,
+    ) -> Labels<'b> {
+        Labels { services, storage }
+    }
+
+    pub(super) fn text(&self, handle: u32) -> Option<abi::Text> {
         Some(match handle {
             utility::TITLE => unsafe { self.services.translate(STR_GO_TO_PERCENT) },
             utility::CONFIRM => unsafe { self.services.translate(STR_CONFIRM) },
@@ -72,11 +79,15 @@ impl Labels<'_> {
             _ => return None,
         })
     }
-    unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
+    pub(super) unsafe extern "C" fn valid(
+        context: *mut c_void,
+        handle: u32,
+        generation: u32,
+    ) -> u8 {
         let this = unsafe { &*context.cast::<Self>() };
         u8::from(generation == 1 && (handle == utility::FOOTER || this.text(handle).is_some()))
     }
-    unsafe extern "C" fn paint(
+    pub(super) unsafe extern "C" fn paint(
         context: *mut c_void,
         _: *const GlyphTarget,
         command: *const Command,
@@ -141,6 +152,12 @@ impl Percent {
         #[cfg(all(
             feature = "display-uc8253",
             target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
             not(feature = "reader-strips"),
             not(feature = "app-test"),
             not(feature = "simple-band-compare")
@@ -151,8 +168,6 @@ impl Percent {
         #[cfg(all(
             feature = "display-uc8253",
             target_os = "none",
-            not(feature = "reader-strips"),
-            not(feature = "app-test"),
             not(feature = "simple-band-compare")
         ))]
         Self::forget_source(&frame.layout);
@@ -162,6 +177,12 @@ impl Percent {
             self.paint(
                 services,
                 log,
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                reader,
                 #[cfg(all(
                     feature = "display-uc8253",
                     target_os = "none",
@@ -183,6 +204,12 @@ impl Percent {
         &self,
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
         #[cfg(all(
             feature = "display-uc8253",
             target_os = "none",
@@ -216,6 +243,28 @@ impl Percent {
             resource_valid: Some(Labels::valid),
             resource: Some(Labels::paint),
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if unsafe {
+            super::menu_underlay::present(
+                reader.0,
+                reader.1,
+                self,
+                &labels,
+                &view,
+                (&raw mut frame.layout).cast(),
+                core::ptr::null_mut(),
+                || {
+                    self.publish(frame.controls);
+                    (services.refresh)(refresh as u8);
+                },
+            )
+        } {
+            return Ok(count);
+        }
         #[cfg(all(
             feature = "display-uc8253",
             target_os = "none",
@@ -360,6 +409,14 @@ impl Percent {
         };
         labels.text(handle).map_or(core::ptr::null(), |v| v.data)
     }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Percent {
     fn forget_source(layout: &utility::Layout) {
         crate::app::scene::forget_command_source((core::ptr::from_ref(layout).cast(), 1));
     }
@@ -367,8 +424,6 @@ impl Percent {
 #[cfg(all(
     feature = "display-uc8253",
     target_os = "none",
-    not(feature = "reader-strips"),
-    not(feature = "app-test"),
     not(feature = "simple-band-compare")
 ))]
 impl Drop for Percent {

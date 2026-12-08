@@ -38,6 +38,12 @@ class XtcReaderChapterSelectionActivity final : public RustActivityAdapter {
                                              const std::shared_ptr<Xtc>& xtc, uint32_t currentPage);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   void render(RenderLock&& lock) override;
+
+ private:
+  static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+
+ public:
 #endif
   void onEnter() override;
   void onExit() override;

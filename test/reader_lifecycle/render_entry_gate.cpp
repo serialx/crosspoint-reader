@@ -406,10 +406,12 @@ static const XpEpubLeaves& physicalLeaves() {
       active->record("render-services");
       return &renderServices;
     };
-    table.popup_process_render = [](void* popup) {
+    table.popup_process_render = [](void* popup, const void* source) -> uint8_t {
+      assert(!source);
       recoveryCallback();
       assert(popup == &active->popup && active->popupActive);
       active->record("popup-process-render");
+      return 1;
     };
     return table;
   }();

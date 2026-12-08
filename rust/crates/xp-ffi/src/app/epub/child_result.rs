@@ -6,13 +6,19 @@ use super::{
 };
 
 impl EpubSession {
-    fn menu_result(&self, action: Option<i32>, orientation: u8, page_turn: u8) {
+    fn menu_result(
+        &self,
+        action: Option<i32>,
+        orientation: u8,
+        page_turn: u8,
+        background: super::state::MenuBackground,
+    ) {
         if self.settings(false).orientation != orientation {
             self.apply_orientation(orientation);
         }
         self.toggle_auto_page_turn(page_turn);
         if let Some(action) = action {
-            self.confirm_reader_menu(action, super::menu::MenuOrigin::ChildResult);
+            self.confirm_reader_menu(action, super::menu::MenuOrigin::ChildResult(background));
         }
     }
 
@@ -47,7 +53,7 @@ impl EpubSession {
         let intent = self.model(|state| core::mem::take(&mut state.child));
         match (intent, result) {
             (
-                ChildIntent::Menu,
+                ChildIntent::Menu(background),
                 ReaderChildResult::Menu {
                     action,
                     selected,
@@ -58,12 +64,17 @@ impl EpubSession {
                 if selected.is_some() {
                     self.model(|state| state.selected_menu_action = selected);
                 }
-                self.menu_result(action.map(|action| action as i32), orientation, page_turn);
+                self.menu_result(
+                    action.map(|action| action as i32),
+                    orientation,
+                    page_turn,
+                    background,
+                );
             }
             (ChildIntent::Chapter, ReaderChildResult::Chapter(Some(chapter))) => {
                 self.apply_chapter_result(chapter.spine, chapter.anchor);
             }
-            (ChildIntent::Percent, ReaderChildResult::Percent(Some(value))) => {
+            (ChildIntent::Percent(_), ReaderChildResult::Percent(Some(value))) => {
                 self.jump_to_percent(i32::from(value));
             }
             (ChildIntent::Footnote { reopen_menu }, ReaderChildResult::Footnote(href)) => {
@@ -79,7 +90,7 @@ impl EpubSession {
                 self.apply_clipping_position(position.spine, position.page, position.offset);
             }
             (ChildIntent::Chapter, ReaderChildResult::Chapter(None))
-            | (ChildIntent::Percent, ReaderChildResult::Percent(None))
+            | (ChildIntent::Percent(_), ReaderChildResult::Percent(None))
             | (ChildIntent::Qr, ReaderChildResult::QrClosed) => self.open_reader_menu(),
             _ => self.request_update(),
         }
@@ -149,13 +160,14 @@ impl EpubSession {
         let cancelled = result.is_none_or(|result| result.cancelled != 0);
         match intent {
             ChildIntent::None => {}
-            ChildIntent::Menu => {
+            ChildIntent::Menu(background) => {
                 if let Some(result) = result.filter(|result| result.kind == app_abi::RESULT_MENU) {
                     let menu = &result.value.menu;
                     self.menu_result(
                         (!cancelled).then_some(menu.action),
                         menu.orientation,
                         menu.page_turn_option,
+                        background,
                     );
                 } else {
                     self.request_update();
@@ -166,7 +178,7 @@ impl EpubSession {
                     .filter(|result| !cancelled && result.kind == app_abi::RESULT_CHAPTER)
                     .map(|result| &result.value.chapter),
             ),
-            ChildIntent::Percent => {
+            ChildIntent::Percent(_) => {
                 if let Some(result) =
                     result.filter(|result| !cancelled && result.kind == app_abi::RESULT_PERCENT)
                 {

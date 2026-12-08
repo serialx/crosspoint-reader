@@ -3,10 +3,13 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "ReaderChromeListActivity.h"
+#include "components/ListBandPresentation.h"
+#include "components/ReaderListPresentation.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "util/NextBookFinder.h"
@@ -16,6 +19,12 @@ namespace fui = freeink::ui;
 EndOfBookOptions::EndOfBookOptions(GfxRenderer& renderer) : renderer(renderer), textTarget(makeUiTarget(renderer)) {
   xp_ui_reader_list_init(&state, 0);
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+EndOfBookOptions::~EndOfBookOptions() {
+  renderer.forgetPresentation(reinterpret_cast<const PresentationSource*>(&theme));
+}
+#endif
 
 void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
   if (isLoaded.load(std::memory_order_acquire)) return;
@@ -125,11 +134,14 @@ XpUiReaderRows EndOfBookOptions::resources() {
       1};
 }
 
-void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& input) {
+bool EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& input) {
   XpUiReaderListState snapshot{};
   taskENTER_CRITICAL(&mutex);
   snapshot = state;
   taskEXIT_CRITICAL(&mutex);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(reinterpret_cast<const PresentationSource*>(&theme));
+#endif
   sampleReaderChromeTheme(renderer, theme);
   const auto rows = resources();
   const XpUiBuffer buffer{commands, nullptr, 16, 0};
@@ -143,7 +155,10 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
     suppressed |= lastHeld;
     suppressedContact |= lastContact;
     taskEXIT_CRITICAL(&mutex);
-    return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (display.getController() == HalDisplay::Controller::UC8253) return true;
+#endif
+    return false;
   }
   renderingInput = &input;
   const XpUiPaint paint{
@@ -160,7 +175,57 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
         } else
           self.renderer.drawUiText(*command, clip, self.text(command->resource));
       }};
-  const bool valid = renderer.drawUiScene(scene, &paint);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253 && presentBands(scene, paint, nextHits)) return true;
+#endif
+  const bool painted = renderer.drawUiScene(scene, &paint);
+  publish(painted, nextHits);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!painted && display.getController() == HalDisplay::Controller::UC8253) return true;
+#endif
+  return false;
+}
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool EndOfBookOptions::presentBands(XpUiScene scene, XpUiPaint paint, const XpUiReaderHitLayout& hits) {
+  // The reader clears the canvas before this scene. Its existing command array has room for the clear.
+  if (scene.command_count >= std::size(commands)) return false;
+  const auto count = scene.command_count;
+  std::move_backward(commands, commands + count, commands + count + 1);
+  commands[0] = {};
+  commands[0].kind = XP_UI_CLEAR;
+  commands[0].rect = theme.screen;
+  commands[0].paint = 1;
+  ++scene.command_count;
+  XpReaderListResources args{};
+  args.kind = XP_UI_READER_END;
+  args.storage = &theme;
+  args.text = [](void* owner, uint32_t h) { return static_cast<const EndOfBookOptions*>(owner)->text(h); };
+  args.labels = {this, nullptr, [](const void* owner, const void*, uint32_t h, uint8_t) {
+                   return static_cast<const EndOfBookOptions*>(owner)->text(h);
+                 }};
+  ListBandPresentation frame(renderer, scene);
+  recordReaderList(frame, scene, args);
+  const auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    const auto& self = *static_cast<EndOfBookOptions*>(p);
+    if (c.resource == XP_UI_READER_FOOTER)
+      return frame.footer(c, clip,
+                          self.renderingInput->mapLabels(tr(STR_BACK), tr(STR_OPEN), tr(STR_DIR_UP), tr(STR_DIR_DOWN)));
+    return frame.text(c, clip, self.text(c.resource));
+  };
+  if (!frame.prepare(paint, freeze, true) || !frame.install()) {
+    std::move(commands + 1, commands + count + 1, commands);
+    return false;
+  }
+  publish(true, hits);
+  renderer.displayBuffer();
+  frame.publishRecord();
+  LOG_INF("FBF", "End of book bands=%u", frame.bands());
+  return true;
+}
+#endif
+
+void EndOfBookOptions::publish(bool valid, const XpUiReaderHitLayout& nextHits) {
   taskENTER_CRITICAL(&mutex);
   ready = valid;
   sceneFailed = !valid;

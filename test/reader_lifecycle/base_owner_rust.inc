@@ -485,8 +485,8 @@ static const LegacyEpubLeaves leaves = [] {
   table.physical.end_load = [](void* end, XpAppText value) {
     locked(); assert(end == liveEnd && end); path(value); liveEnd->loadOnce(active->bookPath);
   };
-  table.physical.end_paint = [](void* end) {
-    locked(); assert(end == liveEnd && end); liveEnd->render(active->renderer, active->mappedInput);
+  table.physical.end_paint = [](void* end) -> uint8_t {
+    locked(); assert(end == liveEnd && end); liveEnd->render(active->renderer, active->mappedInput); return 0;
   };
   table.physical.end_menu_active = [](void* end) -> uint8_t {
     unlocked(); assert(end == liveEnd && end); return liveEnd->menuActive();

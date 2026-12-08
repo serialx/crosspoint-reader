@@ -4,6 +4,7 @@
 #include <Memory.h>
 
 #include "PreparedStatusPreview.h"
+#include "ReaderListPresentation.h"
 #include "UITheme.h"
 #include "util/QrUtils.h"
 
@@ -283,6 +284,8 @@ uint8_t xp_native_simple_next_band(void* context, bool prepareText) {
 #endif
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <xp_ui_reader_chrome.h>
+
 #include "ListBandPresentation.h"
 #include "MenuPresentation.h"
 #include "SleepListSource.h"
@@ -550,8 +553,9 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
 
 #endif
 
-void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* title, size_t length, const XpUiScene* scene,
+void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, size_t length, const XpUiScene* scene,
                                     const XpUiPaint* resources, void* operands) {
+  const auto* title = static_cast<const char*>(value);
   if (display.getController() != HalDisplay::Controller::UC8253 || !scene->command_count ||
       (scene->commands[0].kind != XP_UI_CLEAR &&
        ((screen != XP_SIMPLE_DIALOG && screen != XP_SIMPLE_PERCENT) || !operands)))
@@ -606,6 +610,22 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const char* title, si
       owner->title = tr(STR_WIFI_NETWORKS);
       owner->trailing = title;
       break;
+    case XP_SIMPLE_READER_LIST: {
+#ifndef XP_HOME_BAND_TEST
+      if (!value || length != sizeof(XpReaderListResources)) return nullptr;
+      const auto& args = *static_cast<const XpReaderListResources*>(value);
+      if (args.delivery) {
+        if (!deliverReaderList(*scene, *resources, args)) return nullptr;
+        owner->name = nullptr;
+      } else {
+        if (!prepareReaderList(owner->frame, *scene, *resources, args)) return nullptr;
+        owner->name = args.frozen ? "Menu percent" : "Reader list";
+      }
+      return owner.release();
+#else
+      return nullptr;
+#endif
+    }
     case XP_SIMPLE_PERCENT:
     case XP_SIMPLE_DIALOG:
       owner->name = "Dialog";
@@ -628,7 +648,7 @@ void xp_native_simple_band_release(void* ptr) {
 #ifndef XP_HOME_BAND_TEST
   owner->frame.publishRecord();
 #endif
-  LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());
+  if (owner->name) LOG_INF("FBF", "%s bands=%u", owner->name, owner->frame.bands());
   delete owner;
 }
 #endif

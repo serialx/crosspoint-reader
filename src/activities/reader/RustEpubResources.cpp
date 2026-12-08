@@ -1077,7 +1077,16 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->active = popup.isActive();
           },
       .popup_paint = [](void* handle) { static_cast<OptionPopup*>(handle)->render(*target); },
-      .popup_process_render = [](void* handle) { static_cast<OptionPopup*>(handle)->processRender(*target, *mapped); },
+      .popup_process_render = [](void* handle, const void* slot) -> uint8_t {
+        auto& popup = *static_cast<OptionPopup*>(handle);
+        if (!slot) return popup.processRender(*target, *mapped);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        const auto* source = target->presentationSource();
+        return source && source == slot && popup.processOver(*target, *mapped, source->owner);
+#else
+        return false;
+#endif
+      },
       .end_open = []() -> void* { return makeUniqueNoThrow<EndOfBookOptions>(*target).release(); },
       .end_close = [](void* handle) { delete static_cast<EndOfBookOptions*>(handle); },
       .end_load = [](void* handle, XpAppText path) { static_cast<EndOfBookOptions*>(handle)->loadOnce(owned(path)); },
@@ -1088,7 +1097,9 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             const auto action = static_cast<EndOfBookOptions*>(handle)->handleMenuInput(*mapped, &path);
             result(context, static_cast<uint8_t>(action), text(path));
           },
-      .end_paint = [](void* handle) { static_cast<EndOfBookOptions*>(handle)->render(*target, *mapped); },
+      .end_paint = [](void* handle) -> uint8_t {
+        return static_cast<EndOfBookOptions*>(handle)->render(*target, *mapped);
+      },
 
 #ifdef XP_APP_TEST
       .recents_remove = [](XpAppText path) -> uint8_t { return RECENT_BOOKS.removeByPath(owned(path)); },

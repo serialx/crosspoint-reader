@@ -716,6 +716,19 @@ for label, row in spec["routes"].items():
     target = step if step in by_name else steps[index + 1]
     via = [retry]
     nested = {edge["name"] for edge in by_name[retry]["calls"]}
+    if step == "xp_ffi::app::epub::section_owner::book::toc" and target.endswith("book_owner::queries::toc"):
+        # The typed chapter query can inline into the closure and call the cache directly.
+        cache_read = "<xp_ffi::app::epub::book_owner::BookCache>::toc"
+        closures = [n for n in nested if n.startswith(chapter_start + "::{closure") and
+                    any(edge["name"] == cache_read for edge in by_name[n]["calls"])]
+        if closures:
+            closure, = closures
+            path = [chapter_start, retry, closure, cache_read, steps[index + 2]]
+            proof.setdefault("chapter allocation retries", {})[label] = [
+                call_edge(a, b) for a, b in zip(path, path[1:])
+            ]
+            steps[index:index + 2] = [retry, closure, cache_read]
+            continue
     if target not in nested:
         closure, = (n for n in nested if n.startswith(chapter_start + "::{closure") and
                     any(edge["name"] == target for edge in by_name[n]["calls"]))

@@ -2,16 +2,12 @@
 use super::render_resources::ActionLabels;
 use super::{page_owner::LoadError, section_owner::ReaderSection};
 use super::{
-    render::xp_native_reader_source,
     render_resources::physical::{Physical, Query},
     render_resources::renderer::FrozenPage,
     EpubSession, ResourceAccess,
 };
 use core::{ffi::c_void, ptr};
-use xp_ui::{
-    ffi::{Paint, SceneView},
-    reader::render::Command,
-};
+use xp_ui::ffi::{Paint, SceneView};
 
 extern "C" {
     fn xp_native_toolbar_prepare(
@@ -21,8 +17,8 @@ extern "C" {
         paint: *const Paint,
         popup: *mut c_void,
         labels: *const ActionLabels,
+        deferred: bool,
     ) -> *mut c_void;
-    fn xp_native_restore_reader_labels(labels: &ActionLabels);
     fn xp_native_toolbar_release(frame: *mut c_void);
 }
 
@@ -43,28 +39,10 @@ impl EpubSession {
         })
     }
 
-    unsafe fn restore_toolbar_canvas(
+    unsafe fn toolbar_page(
         &self,
-        page: &mut FrozenPage,
-        labels: Option<&ActionLabels>,
-    ) -> bool {
-        let (dest, length) = self.leaves.framebuffer();
-        if dest.is_null() || length != 99 * 528 {
-            return false;
-        }
-        let painted = (0..528u16)
-            .step_by(80)
-            .all(|y| page.paint(dest.add(99 * usize::from(y)), y, (528 - y).min(80)));
-        if painted {
-            if let Some(labels) = labels {
-                xp_native_restore_reader_labels(labels);
-            }
-        }
-        painted
-    }
-
-    unsafe fn retry_toolbar_source(&self, access: &ResourceAccess<'_>) -> Result<(), LoadError> {
-        self.leaves.font_release(self.resources.font_owner);
+        access: &ResourceAccess<'_>,
+    ) -> Result<super::Box<FrozenPage>, LoadError> {
         let section = self.section(access).ok_or(LoadError::Source)?;
         let receipt = self
             .page_resources(access)
@@ -72,11 +50,8 @@ impl EpubSession {
             .ok_or(LoadError::Source)?;
         let page =
             ReaderSection::load_page_result(section, self.model(|state| state.current.page))?;
-        self.paint_buffered_toolbar_base(access, &page, receipt)?;
-        if let Some(labels) = self.toolbar_underlay_labels(access) {
-            xp_native_restore_reader_labels(&labels);
-        }
-        Ok(())
+        self.freeze_loaded_page(access, &page, receipt)
+            .ok_or(LoadError::Memory)
     }
 
     // A pending transition owns the next complete input gesture. The last uploaded
@@ -107,22 +82,16 @@ impl EpubSession {
         &self,
         access: &ResourceAccess<'_>,
     ) -> Result<bool, LoadError> {
-        if !self.page_resources(access).overlay_backing() {
+        if self.leaves.query(Query::IsUc8253) == 0 {
             (self.leaves.render_restore_bw)(0);
             return Ok(true);
         }
-        let ready = if let Some(mut page) = self.freeze_page(access) {
-            self.restore_toolbar_canvas(&mut page, self.toolbar_underlay_labels(access).as_ref())
-        } else {
-            self.retry_toolbar_source(access)?;
-            true
-        };
-        if ready {
-            self.page_resources(access).mark_restored_percent();
-        } else {
-            self.page_resources(access).set_overlay_backing(false);
-        }
-        Ok(ready)
+        let _page = self.toolbar_page(access).or_else(|_| {
+            self.leaves.font_release(self.resources.font_owner);
+            self.toolbar_page(access)
+        })?;
+        self.page_resources(access).mark_restored_percent();
+        Ok(true)
     }
 
     #[inline(never)]
@@ -132,91 +101,56 @@ impl EpubSession {
         opening: bool,
     ) -> bool {
         // No-shadow refresh reads the baseline again when the next stock operation settles it.
-        if self.leaves.query(Query::AsyncRefresh) != 0 {
+        let deferred = self.leaves.query(Query::AsyncRefresh) != 0;
+        if self.leaves.query(Query::IsUc8253) == 0 {
             return false;
         }
         let history = self.page_resources(access);
-        let replacing_toolbar = history.overlay_backing();
-        if !replacing_toolbar
-            && (!opening
-                || history.receipt().is_none()
-                || !xp_native_reader_source(ptr::from_ref(self).cast_mut().cast(), 2))
-        {
-            return false;
+        if opening && !history.overlay_backing() && history.receipt().is_none() {
+            // The page has not committed yet. Its ordinary render will reopen the menu.
+            self.request_update();
+            return true;
         }
-        let mut page = match self.freeze_page(access) {
-            Some(page) => Some(page),
-            None if !replacing_toolbar => return false,
-            None => match self.retry_toolbar_source(access) {
-                Ok(()) => None,
-                Err(LoadError::Memory) => {
-                    self.model(|state| state.toolbar_retry = Pending::Menu);
-                    return true;
-                }
-                Err(LoadError::Source) => {
+        let popup = self
+            .overlay_popup(access)
+            .filter(|p| (self.leaves.popup_active)(p.as_ptr()) != 0);
+        let labels = self.toolbar_underlay_labels(access);
+        for attempt in 0..2 {
+            if attempt != 0 {
+                self.leaves.font_release(self.resources.font_owner);
+            }
+            let mut page = match self.toolbar_page(access) {
+                Ok(page) => page,
+                Err(LoadError::Source) if attempt != 0 => {
                     history.set_overlay_backing(false);
                     self.model(|state| state.page_stored = false);
                     self.request_update();
                     return true;
                 }
-            },
-        };
-        let mut frame = ptr::null_mut();
-        let mut stock = false;
-        let labels = self.toolbar_underlay_labels(access);
-        let restore = |page: &mut Option<super::Box<FrozenPage>>| {
-            if replacing_toolbar
-                && page
-                    .as_mut()
-                    .is_some_and(|p| !self.restore_toolbar_canvas(p, labels.as_ref()))
-            {
-                return false;
-            }
-            let stored = self.render_operation(access, Command::StoreBw) != 0;
-            self.model(|state| state.page_stored = stored);
-            history.set_overlay_backing(false);
-            true
-        };
-        let popup = self
-            .overlay_popup(access)
-            .filter(|p| (self.leaves.popup_active)(p.as_ptr()) != 0);
-        let mut page_ready = true;
-        self.render_overlay_to(access, &mut |view, paint| {
-            if let Some(p) = page.as_deref_mut() {
+                Err(_) => continue,
+            };
+            let mut frame = ptr::null_mut();
+            self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(
                     ptr::from_ref(self).cast(),
-                    ptr::from_mut(p).cast(),
+                    ptr::from_mut(&mut *page).cast(),
                     view,
                     paint,
                     popup.map_or(ptr::null_mut(), |p| p.as_ptr()),
                     labels.as_ref().map_or(ptr::null(), ptr::from_ref),
+                    deferred,
                 );
-            }
+                !frame.is_null()
+            });
             if !frame.is_null() {
+                self.push_overlay_refresh(access);
+                xp_native_toolbar_release(frame);
+                history.set_overlay_backing(true);
+                self.model(|state| state.page_stored = true);
                 return true;
             }
-            stock = true;
-            page_ready = restore(&mut page);
-            page_ready && crate::app::scene::paint(self.resources, view, paint) != 0
-        });
-        if frame.is_null() && !stock {
-            page_ready = restore(&mut page);
         }
-        if !page_ready {
-            self.request_update();
-            return true;
-        }
-        if frame.is_null() {
-            if let Some(popup) = popup {
-                (self.leaves.popup_paint)(popup.as_ptr());
-            }
-        }
-        self.push_overlay_refresh(access);
-        if !frame.is_null() {
-            xp_native_toolbar_release(frame);
-            history.set_overlay_backing(true);
-            self.model(|state| state.page_stored = true);
-        }
+        self.model(|state| state.toolbar_retry = Pending::Menu);
         true
     }
 }

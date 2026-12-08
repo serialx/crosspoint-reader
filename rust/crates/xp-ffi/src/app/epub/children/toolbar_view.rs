@@ -126,6 +126,13 @@ struct Drawing<'a, 'b, 'c> {
         not(feature = "app-test")
     ))]
     spare: &'a mut [Command],
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    layout: (&'a xp_ui::model::ListState, &'a list::Theme),
 }
 impl Drawing<'_, '_, '_> {
     unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
@@ -216,7 +223,7 @@ impl Toolbar {
         unsafe {
             self.forget_command_source()
         };
-        let result = unsafe { self.paint(services, physical, content, fill, paint_scene) };
+        let result = unsafe { self.paint(services, physical, content, fill, paint_scene, None) };
         if result.is_err() {
             self.model.with(|model| {
                 model.ready = false;
@@ -232,6 +239,7 @@ impl Toolbar {
         content: &Content<'_>,
         fill: &mut dyn FnMut(i32, &mut ToolbarRow) -> bool,
         paint_scene: &mut ToolbarPaint<'_>,
+        previous_theme: Option<&list::Theme>,
     ) -> Result<u16, Error> {
         let count = u16::try_from(content.count.max(0)).map_err(|_| Error::Invalid)?;
         let mut state = self.model.with(|model| model.navigation);
@@ -239,7 +247,7 @@ impl Toolbar {
             .selected
             .clamp(-1, (content.count.max(0) - 1).max(-1));
         state.active = -1;
-        state.follow = u8::from(state.selected >= 0);
+        state.follow = u8::from(previous_theme.is_none() && state.selected >= 0);
         let frame = unsafe { &mut *self.frame.get() };
         let ToolbarFrame {
             commands,
@@ -251,13 +259,17 @@ impl Toolbar {
             next,
             next_hits,
         } = frame;
-        unsafe {
-            physical.sample_theme(
-                services,
-                theme,
-                xp_ui::reader_chrome::runtime::ThemeMode::Toolbar,
-            )
-        }?;
+        if let Some(saved) = previous_theme {
+            *theme = *saved;
+        } else {
+            unsafe {
+                physical.sample_theme(
+                    services,
+                    theme,
+                    xp_ui::reader_chrome::runtime::ThemeMode::Toolbar,
+                )
+            }?;
+        }
         if !commands.recover(services) {
             return Err(Error::Capacity);
         }
@@ -365,6 +377,13 @@ impl Toolbar {
                         not(feature = "app-test")
                     ))]
                     spare,
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "reader-strips"),
+                        not(feature = "app-test")
+                    ))]
+                    layout: (next, theme),
                 };
                 let paint = Paint {
                     context: (&mut drawing as *mut Drawing<'_, '_, '_>).cast(),
@@ -410,5 +429,132 @@ impl Toolbar {
 impl Drop for Toolbar {
     fn drop(&mut self) {
         unsafe { self.forget_command_source() };
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+mod baseline {
+    extern crate alloc;
+    use super::*;
+    use crate::app::{resources::Text, stable_owner::allocate};
+    use alloc::{boxed::Box, vec::Vec};
+    use xp_ui::model::ListState;
+
+    struct SavedToolbar {
+        layout: ListState,
+        theme: list::Theme,
+        model: toolbar::Model,
+        title: [Text; 3],
+        count: i32,
+        first: u16,
+        rows: Vec<ToolbarRow>,
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_toolbar_operands(
+        drawing: &Drawing<'_, '_, '_>,
+    ) -> *mut SavedToolbar {
+        let capture = || {
+            let data = drawing.rows;
+            let c = data.content;
+            let copy = |text: Option<&CStr>| Text::copy(text.map_or(&[][..], CStr::to_bytes)).ok();
+            let title = [copy(c.chapter)?, copy(c.page_info)?, copy(c.panel_title)?];
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(usize::from(*data.count)).ok()?;
+            for row in data.rows.get(..usize::from(*data.count))? {
+                rows.push(ToolbarRow {
+                    label: Text::copy(row.label.bytes()).ok()?,
+                    value: Text::copy(row.value.bytes()).ok()?,
+                    toggle: row.toggle,
+                    checked: row.checked,
+                });
+            }
+            let model = toolbar::Model {
+                panel: c.panel.into(),
+                dense_rows: c.dense.into(),
+                active_tool: c.active_tool,
+                progress_permille: c.progress_permille,
+                chapter_title: c.chapter.is_some().into(),
+                page_info: c.page_info.is_some().into(),
+                panel_title: c.panel_title.is_some().into(),
+                ..Default::default()
+            };
+            allocate(|out: *mut SavedToolbar| {
+                out.write(SavedToolbar {
+                    layout: *drawing.layout.0,
+                    theme: *drawing.layout.1,
+                    model,
+                    title,
+                    count: c.count,
+                    first: *data.first,
+                    rows,
+                });
+            })
+        };
+        capture().map_or(core::ptr::null_mut(), Box::into_raw)
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_toolbar_reopen(
+        saved: &SavedToolbar,
+        ctx: *mut c_void,
+        draw: unsafe extern "C" fn(*mut c_void, &SceneView, &Paint) -> bool,
+    ) -> bool {
+        let Some(app) = crate::app::app() else {
+            return false;
+        };
+        let Some(physical) = app.child_drawing else {
+            return false;
+        };
+        let Some(toolbar) = Toolbar::try_new(app.runtime) else {
+            return false;
+        };
+        toolbar.model.with(|s| s.navigation = saved.layout);
+        let title = |index: usize, present: u32| {
+            (present != 0).then(|| CStr::from_ptr(saved.title[index].wire().data.cast()))
+        };
+        let m = &saved.model;
+        let content = Content {
+            panel: m.panel != 0,
+            dense: m.dense_rows != 0,
+            active_tool: m.active_tool,
+            progress_permille: m.progress_permille,
+            chapter: title(0, m.chapter_title),
+            page_info: title(1, m.page_info),
+            panel_title: title(2, m.panel_title),
+            count: saved.count,
+            selected: saved.layout.selected,
+        };
+        toolbar
+            .paint(
+                app.resources,
+                physical,
+                &content,
+                &mut |index, dest| {
+                    let Some(row) = index
+                        .checked_sub(i32::from(saved.first))
+                        .and_then(|i| saved.rows.get(i as usize))
+                    else {
+                        return false;
+                    };
+                    dest.toggle = row.toggle;
+                    dest.checked = row.checked;
+                    dest.label.assign(row.label.bytes()).is_ok()
+                        && dest.value.assign(row.value.bytes()).is_ok()
+                },
+                &mut |scene, paint| draw(ctx, scene, paint),
+                Some(&saved.theme),
+            )
+            .is_ok()
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn xp_epub_toolbar_operands_release(saved: *mut SavedToolbar) {
+        drop(Box::from_raw(saved));
     }
 }

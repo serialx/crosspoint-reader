@@ -435,6 +435,7 @@ void readMargins(GfxRenderer& renderer, int32_t* out) {
 extern GfxRenderer renderer;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
 #include "components/ReaderActionPresentation.h"
+#include "components/ResidentImageFrame.h"
 #include "components/SleepListSource.h"
 extern "C" {
 bool xp_epub_page_actions(void* owner, ReaderActionLabels*, bool publish);
@@ -445,6 +446,10 @@ struct XpFrozenEpubPage;
 XpFrozenEpubPage* xp_epub_freeze_page(void* owner);
 bool xp_epub_frozen_rows(XpFrozenEpubPage*, uint8_t* dest, uint16_t first, uint16_t count);
 void xp_epub_release_page(XpFrozenEpubPage*);
+struct XpSavedToolbar;
+XpSavedToolbar* xp_epub_toolbar_operands(void* drawing);
+void xp_epub_toolbar_operands_release(XpSavedToolbar*);
+bool xp_epub_toolbar_reopen(const XpSavedToolbar*, void*, bool (*)(void*, const XpUiScene*, const XpUiPaint*));
 struct XpSavedPage;
 XpSavedPage* xp_epub_page_operands(void* owner);
 XpFrozenEpubPage* xp_epub_page_reopen(const XpSavedPage*);
@@ -639,26 +644,17 @@ extern "C" bool xp_native_reader_source(void* owner, uint8_t operation) {
     case 1:
       renderer.publishPresentation(owner, EpubPageRows::replay);
       return true;
+    case 4:
+      return xp_native_restore_navigation && xp_native_restore_navigation();
     default:
       const auto* source = renderer.presentationSource();
       return source && source->owner == owner && source->replay == EpubPageRows::replay;
   }
 }
 
-extern "C" void xp_native_restore_reader_labels(const ReaderActionLabels* labels) {
-  for (unsigned i = 0; i < 2 && labels->messages[i]; ++i) {
-    const auto box = BaseTheme::popupBounds(renderer, labels->messages[i]);
-    BaseTheme::paintPopup(renderer, labels->messages[i], box);
-    if (labels->progress[i] != ReaderActionLabels::noProgress)
-      BaseTheme::paintPopupProgress(renderer, box, labels->progress[i]);
-  }
-}
-
-extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, const XpUiScene* scene,
-                                           const XpUiPaint* paint, const OptionPopup* popup,
-                                           const ReaderActionLabels* labels) {
-  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
-  if (!frame) return nullptr;
+namespace {
+bool prepareToolbarLayers(ListBandPresentation& frame, XpFrozenEpubPage* page, const XpUiPaint& paint,
+                          const ReaderActionLabels* labels) {
   auto paintPage = [](void* p, const XpGlyphTarget& band) {
     return xp_epub_frozen_rows(static_cast<XpFrozenEpubPage*>(p), band.buffer, band.originY, band.rows);
   };
@@ -666,25 +662,84 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
     auto background = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
     if (!background || !background->prepareRaster(paintPage, page, nullptr) ||
         !ReaderActionPresentation::prepare(*background, *labels))
-      return nullptr;
-    if (!frame->prepareOverlay(
+      return false;
+    if (!frame.prepareOverlay(
             [](void* p, const XpGlyphTarget& band) {
               return static_cast<ListBandPresentation*>(p)->paintRows(band.buffer, band.originY, band.rows);
             },
-            background.release(), *paint, [](void* p) { delete static_cast<ListBandPresentation*>(p); }))
-      return nullptr;
-  } else if (!frame->prepareOverlay(paintPage, page, *paint)) {
-    return nullptr;
+            background.release(), paint, [](void* p) { delete static_cast<ListBandPresentation*>(p); }))
+      return false;
+  } else if (!frame.prepareOverlay(paintPage, page, paint)) {
+    return false;
   }
-  if ((popup && !frame->prepareReaderDialog(*popup)) || !frame->install()) return nullptr;
+  return true;
+}
+
+struct ToolbarBaseline : HalDisplay::DeferredBaseline {
+  std::unique_ptr<XpSavedToolbar, decltype(&xp_epub_toolbar_operands_release)> toolbar{
+      nullptr, xp_epub_toolbar_operands_release};
+  std::unique_ptr<XpSavedPage, decltype(&xp_epub_page_operands_release)> page{nullptr, xp_epub_page_operands_release};
+  std::unique_ptr<SavedOptionDialog> dialog;
+  int selection = 0;
+  ReaderActionLabels labels{};
+  EpubPageRows::Page preparedPage{nullptr, xp_epub_release_page};
+  std::unique_ptr<ListBandPresentation> frame;
+
+  using DeferredBaseline = HalDisplay::DeferredBaseline;
+  ToolbarBaseline() : DeferredBaseline{prepare, [](DeferredBaseline* p) { delete static_cast<ToolbarBaseline*>(p); }} {}
+  static XpDisplaySource* prepare(DeferredBaseline* p) {
+    auto& saved = *static_cast<ToolbarBaseline*>(p);
+    saved.preparedPage.reset(xp_epub_page_reopen(saved.page.get()));
+    if (!saved.preparedPage) return nullptr;
+    const bool ready = xp_epub_toolbar_reopen(
+        saved.toolbar.get(), &saved, [](void* ctx, const XpUiScene* scene, const XpUiPaint* paint) {
+          auto& saved = *static_cast<ToolbarBaseline*>(ctx);
+          saved.frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
+          return saved.frame &&
+                 prepareToolbarLayers(*saved.frame, saved.preparedPage.get(), *paint,
+                                      saved.labels.messages[0] ? &saved.labels : nullptr) &&
+                 (!saved.dialog || saved.frame->prepareSavedReaderDialog(*saved.dialog, saved.selection));
+        });
+    return ready ? saved.frame->baselineRows() : nullptr;
+  }
+};
+
+struct ToolbarUpdate : ListBandPresentation {
+  using ListBandPresentation::ListBandPresentation;
+  std::unique_ptr<ToolbarBaseline> baseline;
+};
+}  // namespace
+
+extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, const XpUiScene* scene,
+                                           const XpUiPaint* paint, const OptionPopup* popup,
+                                           const ReaderActionLabels* labels, bool deferred) {
+  auto frame = makeUniqueNoThrow<ToolbarUpdate>(renderer, *scene);
+  if (!frame || !prepareToolbarLayers(*frame, page, *paint, labels) || (popup && !frame->prepareReaderDialog(*popup)))
+    return nullptr;
+  if (deferred) {
+    auto saved = makeUniqueNoThrow<ToolbarBaseline>();
+    if (!saved) return nullptr;
+    saved->page.reset(xp_epub_page_operands(owner));
+    saved->toolbar.reset(xp_epub_toolbar_operands(paint->context));
+    if (!saved->page || !saved->toolbar) return nullptr;
+    if (labels) saved->labels = *labels;
+    if (popup) {
+      saved->dialog = SavedOptionDialog::capture(*popup);
+      if (!saved->dialog) return nullptr;
+      saved->selection = popup->currentSelection();
+    }
+    frame->baseline = std::move(saved);
+  }
+  if (!frame->install()) return nullptr;
   ToolbarPresentation::record(*frame, owner, *scene, *paint, popup);
   if (popup) popup->publishGeometry();
   return frame.release();
 }
 
 extern "C" void xp_native_toolbar_release(void* frame) {
-  std::unique_ptr<ListBandPresentation> finished(static_cast<ListBandPresentation*>(frame));
+  std::unique_ptr<ToolbarUpdate> finished(static_cast<ToolbarUpdate*>(frame));
   finished->publishRecord();
+  if (finished->baseline && finished->deferBaseline(finished->baseline.get())) finished->baseline.release();
   LOG_INF("FBF", "Reader toolbar bands=%u", finished->bands());
 }
 #endif

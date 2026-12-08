@@ -41,7 +41,7 @@ uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPai
 void xp_native_home_band_forget(const void* home);
 void xp_native_home_band_release(void*);
 // message is a terminated translation, or null to update the supplied progress bounds.
-bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent);
+bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white);
 
 // Theme/state snapshot only; no font queries or painting.
 typedef struct {

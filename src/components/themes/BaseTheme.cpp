@@ -17,9 +17,11 @@
 #include "BaseTheme.h"
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 #include <PresentationSource.h>
+#include <esp_memory_utils.h>
 
 #include "activities/RenderLock.h"
 #include "components/ListBandPresentation.h"
+#include "components/PopupPresentation.h"
 #endif
 #include "I18n.h"
 #include "RecentBooksStore.h"
@@ -610,7 +612,18 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
                      const PresentationSource* provided = nullptr) {
   if (display.getController() != HalDisplay::Controller::UC8253) return false;
   auto draw = [&] {
+    if (!provided && renderer.bufferedPresentation()) {
+      if (request.message)
+        BaseTheme::paintPopup(renderer, request.message, request.bounds);
+      else
+        BaseTheme::paintPopupProgress(renderer, request.bounds, request.progress);
+      request.refresh(renderer);
+      return true;
+    }
     auto* source = provided ? provided : renderer.presentationSource();
+    const bool needsOwnedLabel = request.message && !esp_ptr_in_drom(request.message);
+    if (!provided && (!source || needsOwnedLabel || OwnedPresentation::from(renderer.displayedSource())))
+      return presentTransientPopup(const_cast<GfxRenderer&>(renderer), request);
     if (!source) return false;
     struct Submission {
       const PopupRequest& request;
@@ -622,7 +635,7 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
           update.drawn = rows.popup && rows.popup(rows.owner, update.request);
         },
         &update);
-    return update.drawn;
+    return update.drawn || (!provided && presentTransientPopup(const_cast<GfxRenderer&>(renderer), request));
   };
   if (RenderLock::heldByCaller()) return draw();
   RenderLock lock(RenderLock::Mode::Try);
@@ -638,8 +651,8 @@ extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, i
   const PopupRequest request{text, box, percent, refreshPopup};
   if (white) {
     if (!RenderLock::heldByCaller() || !ListBandPresentation::showWhitePopup(renderer, request)) return false;
-  } else if (!drawSourcePopup(renderer, request)) {
-    return false;
+  } else {
+    drawSourcePopup(renderer, request);
   }
   *bounds = {static_cast<int16_t>(box.x), static_cast<int16_t>(box.y), static_cast<int16_t>(box.width),
              static_cast<int16_t>(box.height)};
@@ -655,7 +668,10 @@ bool BaseTheme::drawPopupFrom(const GfxRenderer& renderer, const PresentationSou
 Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) const {
   const auto bounds = popupBounds(renderer, message);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (drawSourcePopup(renderer, {message, bounds, 0, refreshPopup})) return bounds;
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    drawSourcePopup(renderer, {message, bounds, 0, refreshPopup});
+    return bounds;
+  }
 #endif
   paintPopup(renderer, message, bounds);
   renderer.displayBuffer();
@@ -664,7 +680,10 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) cons
 
 void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (drawSourcePopup(renderer, {nullptr, layout, progress, refreshPopup})) return;
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    drawSourcePopup(renderer, {nullptr, layout, progress, refreshPopup});
+    return;
+  }
 #endif
   paintPopupProgress(renderer, layout, progress);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);

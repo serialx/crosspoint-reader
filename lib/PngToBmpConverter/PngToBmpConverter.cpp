@@ -14,6 +14,7 @@ struct Context {
   HalFile& input;
   Print& output;
   int width, height;
+  bool* outOfMemory;
 };
 size_t read(void* context, uint32_t offset, uint8_t* bytes, size_t length) {
   auto& file = static_cast<Context*>(context)->input;
@@ -27,15 +28,25 @@ bool write(void* context, uint32_t, const uint8_t* bytes, size_t length) {
 void progress(void*) { vTaskDelay(1); }
 void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
   const auto& self = *static_cast<Context*>(raw);
+  switch (event) {
+    case XP_PNG_DIAG_Scanline:
+    case XP_PNG_DIAG_Inflate:
+    case XP_PNG_DIAG_RowScratch:
+    case XP_PNG_DIAG_Atkinson1:
+    case XP_PNG_DIAG_Atkinson2:
+    case XP_PNG_DIAG_Accumulators:
+      if (self.outOfMemory) *self.outOfMemory = true;
+      break;
+  }
   logPngDiagnostic(event, a, b, c, d, self.width, self.height);
 }
 }  // namespace
 
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
-                                                   bool oneBit, bool crop, bool originalThresholds) {
+                                                   bool oneBit, bool crop, bool originalThresholds, bool* outOfMemory) {
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
   if (pngFile.size() > UINT32_MAX) return false;
-  Context context{pngFile, bmpOut, targetWidth, targetHeight};
+  Context context{pngFile, bmpOut, targetWidth, targetHeight, outOfMemory};
   const XpPngServices services{&context,  read, nullptr, write, progress, static_cast<uint32_t>(pngFile.size()),
                                diagnostic};
   const XpPngBmpConfig config{targetWidth, targetHeight, oneBit, crop, originalThresholds};
@@ -62,6 +73,6 @@ bool PngToBmpConverter::pngFileToBmpStreamWithSize(HalFile& pngFile, Print& bmpO
 }
 
 bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,
-                                                       int targetMaxHeight) {
-  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+                                                       int targetMaxHeight, bool* outOfMemory) {
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, outOfMemory);
 }

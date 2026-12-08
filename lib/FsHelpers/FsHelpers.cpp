@@ -82,10 +82,8 @@ std::string normalisePath(std::string_view path) {
   return result;
 }
 
-bool naturalLess(const std::string& str1, const std::string& str2) {
+bool naturalLess(const char* s1, const char* s2) {
   // Naive natural sort: numeric-aware, case-insensitive
-  const char* s1 = str1.c_str();
-  const char* s2 = str2.c_str();
 
   // ctype functions require unsigned char values: passing a negative char (UTF-8
   // bytes above 0x7f with signed char) is undefined behavior
@@ -129,14 +127,16 @@ bool naturalLess(const std::string& str1, const std::string& str2) {
   return *s1 == '\0' && *s2 != '\0';
 }
 
-void sortFileList(std::vector<std::string>& strs) {
-  std::sort(begin(strs), end(strs), [](const std::string& str1, const std::string& str2) {
-    // Directories first
-    bool isDir1 = str1.back() == '/';
-    bool isDir2 = str2.back() == '/';
-    if (isDir1 != isDir2) return isDir1;
+bool directoryEntryLess(const char* lhs, const char* rhs) {
+  const bool leftDir = lhs[strlen(lhs) - 1] == '/';
+  const bool rightDir = rhs[strlen(rhs) - 1] == '/';
+  return leftDir != rightDir ? leftDir : naturalLess(lhs, rhs);
+}
 
-    return naturalLess(str1, str2);
+void sortFileList(std::vector<std::string>& strs) {
+  std::sort(begin(strs), end(strs), [](const std::string& lhs, const std::string& rhs) {
+    if ((lhs.back() == '/') != (rhs.back() == '/')) return lhs.back() == '/';
+    return naturalLess(lhs, rhs);
   });
 }
 

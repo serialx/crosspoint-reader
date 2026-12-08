@@ -16,6 +16,8 @@ class HalDisplay {
   using DeferredBaseline = EInkDisplay::DeferredBaseline;
   bool deferResidentBaseline(DeferredBaseline*);
   bool setResidentTextSource(XpDisplaySource* source);
+  // Only the sleep transition parks a prepared fallback while another source draws.
+  void swapIdleResidentSource(freeink::X3BandTransfer*& standby) { einkDisplay.swapIdleResidentSource(standby); }
   void abandonResidentText();
 #endif
 

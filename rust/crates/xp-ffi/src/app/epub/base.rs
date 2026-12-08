@@ -79,8 +79,12 @@ impl EpubSession {
             (self.leaves.fonts_ensure_loaded)()
         };
         self.apply_reader_initial_orientation();
+        self.finish_entry_load();
+    }
+
+    pub(super) fn finish_entry_load(&self) {
         if !self.entry_load_book() {
-            if !self.handle_load_failure() {
+            if !self.waiting_for_index_memory() && !self.handle_load_failure() {
                 self.finish();
             }
             return;

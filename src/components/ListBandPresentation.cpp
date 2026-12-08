@@ -440,8 +440,8 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   XpPageTarget page{};
   renderer.pageTarget(page);
   target = page.glyphs;
-  if (!target.buffer || target.width != width || target.height != height || target.stride != stride || target.strip ||
-      target.scanning || target.plane != GfxRenderer::BW)
+  if (target.width != width || target.height != height || target.stride != stride || target.strip || target.scanning ||
+      target.plane != GfxRenderer::BW)
     return false;
   for (unsigned i = 0; i < scene.command_count; ++i) {
     switch (scene.commands[i].kind) {
@@ -617,8 +617,8 @@ bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release rele
   XpPageTarget page{};
   renderer.pageTarget(page, false);
   target = page.glyphs;
-  if (!target.buffer || target.width != width || target.height != height || target.stride != stride || target.strip ||
-      target.scanning || target.plane != GfxRenderer::BW)
+  if (target.width != width || target.height != height || target.stride != stride || target.strip || target.scanning ||
+      target.plane != GfxRenderer::BW)
     return false;
   wireInverted = display.isInverted();
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
@@ -674,6 +674,10 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index) {
           c.popup.options->paintFrozenDialog(c.renderer, c.popup.value);
           return;
         }
+        if (c.popup.kind == Popup::Kind::Progress) {
+          BaseTheme::paintPopupProgress(c.renderer, *c.popup.progressBounds, c.popup.value);
+          return;
+        }
         BaseTheme::paintPopup(c.renderer, c.popup.message, c.box);
         if (c.popup.value != INT16_MIN) BaseTheme::paintPopupProgress(c.renderer, c.box, c.popup.value);
       },
@@ -691,6 +695,16 @@ void ListBandPresentation::useDetachedUnderlay(const DetachedRows& page) {
     memcpy(band.buffer, rows, band.bufferLen);
     return true;
   };
+}
+
+bool ListBandPresentation::prepareMessages(const Popup* messages, unsigned length) {
+  popupMasks = makeUniqueNoThrow<Leaf[]>(length);
+  if (!popupMasks) return false;
+  for (unsigned i = 0; i < length; ++i) {
+    if (!capturePopup(messages[i], i)) return false;
+  }
+  popupCount = length;
+  return true;
 }
 
 bool ListBandPresentation::prepareOption(const Popup& popup) {
@@ -814,7 +828,7 @@ bool ListBandPresentation::checkPixels(uint32_t expected) {
 #endif
 
 bool ListBandPresentation::install(const bool writeMirror) {
-  mirror = writeMirror;
+  mirror = writeMirror && target.buffer;
   if (!complete || display.isInverted() != wireInverted ||
       fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
     return false;

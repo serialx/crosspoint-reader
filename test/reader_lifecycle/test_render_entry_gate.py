@@ -31,8 +31,8 @@ def main():
         expected_assertion = 'value.ready'
     else:
         path = lifetime
-        before = 'self.model(|state| state.ready = true);\n        loaded'
-        after = 'self.model(|state| state.ready = loaded);\n        loaded'
+        before = 'let ready = !self.waiting_for_index_memory();'
+        after = 'let ready = loaded;'
         mutant = 'failed-entry-remains-unready'
         expected_assertion = 'a.ready == b.ready'
     original = (ROOT / 'rust' / path).read_text()

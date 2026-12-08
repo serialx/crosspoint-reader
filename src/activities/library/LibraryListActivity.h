@@ -4,6 +4,7 @@
 #include <freertos/semphr.h>
 #include <xp_ui_home.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -33,6 +34,10 @@ class LibraryListActivity final : public RustActivityAdapter {
 
  private:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class Navigation;
+  class ReplayWindow;
+  ReplayWindow* replayWindow = nullptr;
+  enum class RebuildInput : uint8_t { Idle, WaitForPress, WaitForRelease };
   static bool withPresentationRows(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool);
   static bool describeSleepLeaf(void*, const XpUiCommand&, SleepListLeaf&);
   static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
@@ -52,8 +57,12 @@ class LibraryListActivity final : public RustActivityAdapter {
     ResourceLock(const ResourceLock&) = delete;
     ResourceLock& operator=(const ResourceLock&) = delete;
   };
+  size_t windowCount() const;
   int listCount(const XpUiLibraryState* model = nullptr) const;
   XpUiLibraryState state{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::atomic<RebuildInput> rebuildInput = RebuildInput::Idle;
+#endif
   bool resourcesChanged = true;  // Reject viewport feedback after a resource transaction.
   Publication publication;
   XpUiHomeListHits publishedHits{};
@@ -76,8 +85,13 @@ class LibraryListActivity final : public RustActivityAdapter {
     std::string headerSearchTitle;
   } frame;
   bool nativeLongPress = false, nativeLongTouch = false;
-  int nativeTouchX = 0, nativeTouchY = 0;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   uint8_t touchFeedback = 0;
+#endif
+  int nativeTouchX = 0, nativeTouchY = 0;
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+  uint8_t touchFeedback = 0;
+#endif
   Publication* rustPublication() override { return &publication; }
   XpUiInterest rustInterest(uint32_t) const override;
   XpUiEffect updateRust(const XpUiInput&) override;
@@ -101,7 +115,9 @@ class LibraryListActivity final : public RustActivityAdapter {
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
   // user asks.
-  bool rebuildIndex();
+  enum class Rebuild { Finished, AwaitInput };
+  Rebuild rebuildIndex();
+  void finishEntry();
 
   // Input
   void openSelectedBook();
@@ -151,7 +167,7 @@ class LibraryListActivity final : public RustActivityAdapter {
   int pinnedCount(const XpUiLibraryState* model = nullptr) const;
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
-  void resolvePinned();
+  bool resolvePinned();
   // Direction-space translation of the matched rows. Call on sort toggles.
   void refreshOverlap();
 
@@ -181,6 +197,7 @@ class LibraryListActivity final : public RustActivityAdapter {
     int16_t heading = -1;
     bool subtitle = false;
   };
+  const WindowRow& windowItem(size_t index) const;
   std::vector<WindowRow> winItems;
   uint16_t windowStart = 0;
   std::vector<std::string> winTitles;

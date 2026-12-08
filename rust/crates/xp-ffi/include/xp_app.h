@@ -38,8 +38,14 @@ uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*)
 void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused);
 uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay);
 uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
+void xp_native_home_band_handoff(const void* home, const void* widths);
+void* xp_app_home_navigation_take(const void* home, const void* widths);
+void xp_app_home_navigation_drop(void* navigation);
+uint8_t xp_app_home_navigation_replay(const void* navigation, void* replay);
 void xp_native_home_band_forget(const void* home);
 void xp_native_home_band_release(void*);
+void xp_native_book_index_complete(void);
+bool xp_native_restore_navigation(void);
 // message is a terminated translation, or null to update the supplied progress bounds.
 bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white);
 
@@ -341,6 +347,7 @@ typedef uint8_t XpAppMemoryDomain;
 enum { XP_APP_MEMORY_DEFAULT, XP_APP_MEMORY_PSRAM_ONLY };
 typedef uint8_t XpAppBookKind;
 enum { XP_APP_BOOK_REFLOWABLE, XP_APP_BOOK_XTC };
+enum { XP_APP_THUMB_FAILED, XP_APP_THUMB_SAVED, XP_APP_THUMB_NO_MEMORY };
 
 #ifdef XP_APP_TEST
 typedef XpAppText (*XpAppTranslate)(uint16_t string_id);

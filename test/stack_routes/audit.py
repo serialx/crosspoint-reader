@@ -323,12 +323,35 @@ def stream_caller(name):
     return reserved_stream if name == items_stream and items_stream not in by_name else name
 proof["build_drop"] = {}
 proof["protection_stream"] = {}
+input_close_edges = {}
+
+
+def rebind_build_drop(steps):
+    i = steps.index(old_build)
+    incoming = call_edge(steps[i - 1], new_build)
+    steps[i] = new_build
+    services = "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::services::BuildServices>"
+    if steps[i + 1] != services or any(call["name"] == services for call in by_name[new_build]["calls"]):
+        return [incoming, call_edge(new_build, steps[i + 1])]
+    # LLVM folded BuildServices into BuildOwner. Its Input still closes the live file.
+    input_drop = "<xp_ffi::app::epub::section_owner::input::Input as core::ops::drop::Drop>::drop"
+    edge = call_edge(new_build, input_drop)
+    leaf = next(row for row in leaves if row["field"] == "file_close")
+    assert steps[i + 2] == leaf["function"] and leaf["index"] * 4 == 164
+    block = (work / "all-disassembly.txt").read_text().split(f"<{input_drop}>:\n", 1)[1].split("\n\n", 1)[0]
+    hit = re.search(r"([0-9a-f]+):[^\n]*lw\s+(\w+),164\(\w+\)\n([0-9a-f]+):[^\n]*jalr\s+\2\b", block)
+    assert hit, block
+    input_close_edges[input_drop] = dict(caller=input_drop, callee=leaf["function"],
+        kind="linked callback table and field offset", source="XpEpubLeaves.file_close",
+        mechanism=f"lw at {hit[1]}, jalr at {hit[3]} through file_close offset 164")
+    steps[i + 1] = input_drop
+    return [incoming, edge, dict(instructions=hit[0], target=leaf)]
+
+
 for name, row in spec["routes"].items():
     steps = row["segments"]
     if old_build in steps and old_build not in by_name:
-        i = steps.index(old_build)
-        proof["build_drop"][name] = [call_edge(steps[i - 1], new_build), call_edge(new_build, steps[i + 1])]
-        steps[i] = new_build
+        proof["build_drop"][name] = rebind_build_drop(steps)
     if old_stream in steps and old_stream not in by_name:
         i = steps.index(old_stream)
         leaf = next(l for l in leaves if l["field"] == "protection_stream")
@@ -574,9 +597,7 @@ for original, checked, patch in (
                 proof.setdefault("folded definition drop", {})[label] = instruction_edge(caller, target)
                 chain[i] = stable_definition
             if label in proof["build_drop"] and old_build in chain:
-                i = chain.index(old_build)
-                assert proof["build_drop"][label] == [call_edge(chain[i - 1], new_build), call_edge(new_build, chain[i + 1])]
-                chain[i] = new_build
+                assert rebind_build_drop(chain) == proof["build_drop"][label]
             if label in proof["font"] and font_old in chain:
                 i = chain.index(font_old)
                 assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
@@ -589,11 +610,6 @@ for original, checked, patch in (
                 chain.insert(i + 1, second["caller"])
             rebind_sd_prewarm(label, chain)
             rebind_dimensions(label, chain)
-            if old_build in chain and label in proof["build_drop"]:
-                i = chain.index(old_build)
-                assert proof["build_drop"][label] == [call_edge(chain[i - 1], new_build),
-                                                       call_edge(new_build, chain[i + 1])]
-                chain[i] = new_build
             if inflate in by_name and inflate in original and inflate not in chain:
                 i = original.index(inflate)
                 caller, callee = original[i - 1], original[i + 1]
@@ -634,6 +650,7 @@ for original, checked, patch in (
         assert expected == actual, patch
         continue
     assert expected == json.loads(checked.read_text()), patch
+att["edges"].extend(input_close_edges.values())
 # This qualification starts from the checked route table and only selects physical edges from this ELF.
 for label, drop in proof.get("folded definition drop", {}).items():
     if drop["callee"] == definition_drop:

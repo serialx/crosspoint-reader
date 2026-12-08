@@ -516,7 +516,7 @@ bool BmpViewerActivity::finishViewerImage(int progress) {
   receipt->actions = {};
   receipt->actions.messages[0] = tr(STR_LOADING_POPUP);
   receipt->actions.progress[0] = progress;
-  if (receipt->selected < 0 && xp_native_restore_navigation) xp_native_restore_navigation();
+  if (receipt->selected < 0) xp_native_restore_navigation();
   return true;
 }
 #endif

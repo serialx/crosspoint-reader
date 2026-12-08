@@ -580,9 +580,11 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
             c.token = c.minted;
             std::string{}.swap(c.minted);
             break;
-          case XP_PLUGIN_DELIVERY_TOAST:
-            GUI.drawPopup(*c.renderer, c.substituted(c.handler.toast).c_str());
+          case XP_PLUGIN_DELIVERY_TOAST: {
+            const auto message = c.substituted(c.handler.toast);
+            GUI.drawPopup(*c.renderer, message.c_str());
             break;
+          }
         }
         return 0;
       }};

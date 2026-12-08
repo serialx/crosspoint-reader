@@ -216,6 +216,13 @@ bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect ban
   // A replay already owns the sample used when the header was published.
   if (original) return stamp(Ink::Both, paint, owner, c, clip, true);
 #endif
+  return captureLiveHeader(chrome, band, paint, owner, c, clip, release != nullptr);
+}
+
+// A committed header has one layout. Keep live status layout enumeration off its replay stack.
+[[gnu::noinline]] bool ListBandPresentation::captureLiveHeader(fui::HeaderProps& chrome, fui::Rect band, Paint paint,
+                                                               void* owner, const XpUiCommand& c, XpUiRect clip,
+                                                               bool retained) {
   auto sample = makeUniqueNoThrow<HeaderStatus>(renderer, *this, cursor);
   if (!sample || !sample->prepare(renderer, chrome, band)) return false;
   const bool ready = sample->layouts([&](int left, int right, bool changes) {
@@ -225,7 +232,7 @@ bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect ban
       if (chooseHeaderVariant(cursor, left, right)) return true;
       if (!headerVariant(left, right)) return false;
     }
-    return stamp(Ink::Both, paint, owner, c, clip, true, nullptr, release != nullptr);
+    return stamp(Ink::Both, paint, owner, c, clip, true, nullptr, retained);
   });
   variant = nullptr;
   if (!ready) return false;

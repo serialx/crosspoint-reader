@@ -95,12 +95,7 @@ impl EpubSession {
             .unwrap_or_default();
         #[cfg(target_os = "none")]
         if !_has_page {
-            unsafe {
-                super::render::xp_native_reader_source(
-                    core::ptr::from_ref(self).cast_mut().cast(),
-                    4,
-                )
-            };
+            unsafe { super::lifetime::xp_native_restore_navigation() };
         } else if let Some(previous) = _previous {
             let history = self.page_resources(_access);
             if let Some(mut receipt) = history.receipt() {

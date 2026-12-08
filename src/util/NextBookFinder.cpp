@@ -82,3 +82,33 @@ std::vector<std::string> NextBookFinder::findNextBooks(const std::string& curren
 
   return result;
 }
+
+int NextBookFinder::readNextLabels(const char* folder, const char* currentName, std::unique_ptr<char[]>* labels,
+                                   size_t capacity) {
+  auto dir = Storage.open(folder);
+  if (!dir || !dir.isDirectory() || capacity == 0) return -1;
+  auto name = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
+  if (!name) return -1;
+  size_t count = 0;
+  dir.rewindDirectory();
+  for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
+    if (file.isDirectory()) continue;
+    if (!file.getName(name.get(), NAME_BUFFER_SIZE)) return -1;
+    if ((!SETTINGS.showHiddenFiles && name[0] == '.') || !isSupportedBookFile(name.get()) ||
+        !FsHelpers::naturalLess(currentName, name.get()))
+      continue;
+    size_t at = 0;
+    while (at < count && FsHelpers::naturalLess(labels[at].get(), name.get())) ++at;
+    if (at == capacity) continue;
+    const size_t bytes = strlen(name.get()) + 1;
+    auto next = makeUniqueNoThrow<char[]>(bytes);
+    if (!next) return -1;
+    memcpy(next.get(), name.get(), bytes);
+    count = std::min(count + 1, capacity);
+    for (size_t i = count - 1; i > at; --i) labels[i] = std::move(labels[i - 1]);
+    labels[at] = std::move(next);
+  }
+  for (size_t i = 0; i < count; ++i)
+    if (char* dot = strrchr(labels[i].get(), '.')) *dot = 0;
+  return static_cast<int>(count);
+}

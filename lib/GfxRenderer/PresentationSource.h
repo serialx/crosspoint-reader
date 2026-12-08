@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -50,6 +51,8 @@ struct DetachedRows {
     operations = &ops;
   }
   explicit operator bool() const { return operations != nullptr; }
+  // Capture input for Quick Resume, whose saved image follows the current file.
+  bool allowChangedSource = false;
   bool prepare() {
     if (!operations) return false;
     if (!operations->prepare || operations->prepare(owner)) return true;
@@ -96,4 +99,47 @@ struct PresentationSource {
     return replay(owner, nullptr, nullptr, &out, repeat);
   }
   bool withPresentationRows(Use use, void* context) const { return replay(owner, use, context, nullptr, false); }
+};
+
+// The renderer owns an overlay or a navigation receipt until the next presentation.
+class OwnedPresentation : public PresentationSource {
+ public:
+  const PresentationSource* root() const { return underlying; }
+  bool isOverlay() const { return underlying != this; }
+  void replaceUnderlay(const PresentationSource* source) {
+    auto* next = from(source);
+    if (next) next->retain();
+    if (pinned) pinned->release();
+    pinned = next;
+    underlying = source;
+  }
+  static OwnedPresentation* from(const PresentationSource* source) {
+    return source && source->replay == visit ? static_cast<OwnedPresentation*>(source->owner) : nullptr;
+  }
+  void retain() { references.fetch_add(1, std::memory_order_relaxed); }
+  void release() {
+    if (references.fetch_sub(1, std::memory_order_acq_rel) == 1) delete this;
+  }
+
+ protected:
+  OwnedPresentation() : PresentationSource{this, visit}, underlying(this) {}
+  explicit OwnedPresentation(const PresentationSource* parent) : PresentationSource{this, visit} {
+    replaceUnderlay(parent);
+  }
+  virtual ~OwnedPresentation() {
+    if (pinned) pinned->release();
+  }
+  virtual bool rows(Use, void*, DetachedRows*, bool) = 0;
+
+ private:
+  const PresentationSource* underlying;
+  OwnedPresentation* pinned = nullptr;
+  std::atomic<unsigned> references{1};
+  static bool visit(void* raw, Use use, void* context, DetachedRows* detached, bool repeat) {
+    auto* self = static_cast<OwnedPresentation*>(raw);
+    self->retain();
+    const bool ok = self->rows(use, context, detached, repeat);
+    self->release();
+    return ok;
+  }
 };

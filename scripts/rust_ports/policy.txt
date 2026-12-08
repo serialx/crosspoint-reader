@@ -174,7 +174,7 @@ rustfill XpEpubBookBorrow.spine (?:_ZNK4Epub12getSpineItemEi|_ZZNK4Epub12getSpin
 rustfill XpEpubBookBorrow.toc (?:_ZNK4Epub10getTocItemEi|_ZZNK4Epub10getTocItemEiENUlPvPK9XpEpubTocE_4_FUNES0_S3_) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.cumulative (?:_ZNK4Epub26getCumulativeSpineItemSizeEi) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.spine_for_size (?:_ZNK4Epub20getSpineIndexForSizeEj) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
-rustfill XpEpubBookBorrow.stream (?:_ZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5Printjb|_ZZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbENUlPvPKhjE_4_FUNESA_SC_j) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
+rustfill XpEpubBookBorrow.stream (?:_ZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbPb|_ZZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbPbENUlPvPKhjE_4_FUNESB_SD_j) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.item_size (?:_ZNK4Epub11getItemSizeERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPj) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 callback EPUB.child_selection # XpEpubOwnedPage.destroy is retained until the deferred selection child releases the page.
 import XP_NETWORK_MODES_PHYSICAL # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
@@ -751,3 +751,85 @@ owned xp_native_dictionary_publish xp_native_resolve textm # Resolve a label fon
 owned xp_native_dictionary_publish xp_native_width textm # Measure the label.
 owned xp_native_dictionary_publish xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
 owned xp_native_dictionary_publish xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_popup_band xp_book_bidi_should_shape textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_glyph_miss font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_lookup font # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_record_text font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_registry_source font_registry # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_scanning font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_screen_end font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_screen_pin_resident font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_i18n_get i18n # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_native_draw_pixels textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_native_resolve textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_sd_font_prewarm font_sd # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_ui_replay_band ui # Draw the retained popup text and its underlay synchronously.
+owned xp_settings_shell_theme_reload xp_font_screen_end font_runtime # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_font_screen_pin_resident font_runtime # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_i18n_get i18n # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_ui_replay_band ui # Theme popup methods use the same source painter.
+import xp_native_home_band_handoff # End the Home visit after taking the last screen's book paths and navigation state.
+callback xp_native_home_band_handoff # Home exposes its fallible snapshot synchronously under the activity render lock.
+owned xp_native_home_band_handoff xp_app_home_navigation_take home # Move the outgoing Home book paths out of the retiring owner.
+owned xp_native_home_band_handoff xp_app_home_navigation_drop home # Release the Home navigation inputs at the replacement presentation.
+owned xp_native_home_band_handoff xp_app_home_navigation_replay home # Rebuild the former Home list for a transition popup.
+owned xp_native_home_band_handoff xp_app_home_band_replay home # Freeze the rebuilt commands and their current on-card resources for this update.
+owned xp_native_popup_band xp_font_cache_release font_runtime # Release optional SD glyph caches before retrying a refused list reconstruction.
+owned xp_settings_shell_theme_reload xp_font_cache_release font_runtime # Release optional glyphs when replaying a transition popup during a theme change.
+owned EPUB.end_close xp_book_bidi_should_shape textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_display_execute display # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_display_execute_source display # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_glyph_miss font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_lookup font # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_record_text font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_provider font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_query font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_source font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_scanning font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_end font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_load_pixels font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_pin_resident font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_scan_pixels font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_i18n_get i18n # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_draw_pixels textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_resolve textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_width textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_sd_font_prewarm font_sd # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_list_init ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_list_view ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_theme_compose ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_render ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_replay_band ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+
+import xp_native_book_index_complete # Mark the stock white working canvas after indexing. No arguments or callbacks.
+import xp_native_restore_navigation # Synchronously repaint the retained list origin after a refusal. No arguments or callbacks.
+physical xp_native_restore_navigation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Present the previous navigation screen through its synchronous band update.
+owned xp_native_restore_navigation xp_font_scanning font_runtime # Check that the physical row target is ready before recovery.
+owned xp_native_restore_navigation xp_book_bidi_should_shape textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_glyph_miss font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_lookup font # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_record_text font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_provider font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_query font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_source font_registry # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_end font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_load_pixels font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_pin_resident font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_scan_pixels font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_i18n_get i18n # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_draw_pixels textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_resolve textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_width font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_sd_font_prewarm font_sd # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_boot_view ui # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_render ui # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_replay_band ui # Rebuild the boot splash if it was the origin of the failed book open.
+
+import xp_native_home_restore_cover_underlay # Repaint the committed Home selection after thumbnail generation runs out of memory.
+owned xp_native_home_restore_cover_underlay xp_app_home_band_replay home # Rebuild the Home scene without its thumbnail progress message.
+owned xp_native_home_restore_cover_underlay xp_font_scanning font_runtime # Check the physical row target before sending recovery bands.
+physical xp_native_home_restore_cover_underlay xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Send the restored selection using the stock synchronous Home update.
+import xp_native_reader_menu_handoff # Adopt the departing reader menu operands only while their completed source is current.
+owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_drop RUNTIME-READER # Release the title, progress and menu selection when the replacement completes.
+owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_rows RUNTIME-READER # Rebuild the menu with its recorded header for the next Indexing popup.
+import xp_native_end_buffered_visit # Clear eligibility for the departing activity's unowned framebuffer before its model is destroyed.

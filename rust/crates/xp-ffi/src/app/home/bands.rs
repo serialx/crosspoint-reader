@@ -11,7 +11,9 @@ use core::{
     ptr::{self, NonNull},
 };
 
+mod navigation;
 mod sleep;
+pub(super) use navigation::handoff;
 
 type Draw = unsafe extern "C" fn(*mut c_void, *const GlyphTarget, *const Command, Rect);
 #[repr(C)]
@@ -29,6 +31,7 @@ extern "C" {
         owner: *const c_void,
         unused: *mut Command,
     ) -> *mut c_void;
+    fn xp_native_home_restore_cover_underlay(owner: *const c_void);
     fn xp_native_home_band_forget(owner: *const c_void);
     fn xp_native_home_band_replay(
         replay: *mut c_void,
@@ -76,6 +79,10 @@ fn resources(bindings: &StableOwner<Bindings>) -> Paint {
         text: None,
         clear: None,
     }
+}
+
+pub(super) fn restore_cover_underlay(home: &Home) {
+    unsafe { xp_native_home_restore_cover_underlay(ptr::from_ref(home).cast()) };
 }
 
 pub(super) fn forget(home: &Home) {

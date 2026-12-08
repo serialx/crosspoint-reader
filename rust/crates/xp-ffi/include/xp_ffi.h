@@ -1642,7 +1642,7 @@ typedef struct {
   uint16_t books, folders, duplicates, unreadable;
   uint32_t walk_ms;
   uint16_t unchanged, added, renamed, removed, enriched, parsed, reused;
-  uint8_t replaced, ranks_degraded, dedup_degraded;
+  uint8_t replaced, ranks_degraded, dedup_degraded, out_of_memory;
 } XpLibraryStats;
 typedef struct {
   void* context;

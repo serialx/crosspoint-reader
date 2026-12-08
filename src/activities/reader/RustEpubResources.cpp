@@ -644,8 +644,6 @@ extern "C" bool xp_native_reader_source(void* owner, uint8_t operation) {
     case 1:
       renderer.publishPresentation(owner, EpubPageRows::replay);
       return true;
-    case 4:
-      return xp_native_restore_navigation && xp_native_restore_navigation();
     default:
       const auto* source = renderer.presentationSource();
       return source && source->owner == owner && source->replay == EpubPageRows::replay;

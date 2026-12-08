@@ -13,7 +13,11 @@ std::string normalisePath(std::string_view path);
 
 // Numeric-aware, case-insensitive comparison ("2" < "10"). Returns true when str1 orders
 // before str2. Same ordering sortFileList applies within the file/directory groups.
-bool naturalLess(const std::string& str1, const std::string& str2);
+bool naturalLess(const char* lhs, const char* rhs);
+inline bool naturalLess(const std::string& lhs, const std::string& rhs) {
+  return naturalLess(lhs.c_str(), rhs.c_str());
+}
+bool directoryEntryLess(const char* lhs, const char* rhs);
 
 void sortFileList(std::vector<std::string>& strs);
 

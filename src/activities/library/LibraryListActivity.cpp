@@ -84,7 +84,7 @@ void LibraryListActivity::onEnter() {
                              index.header().metadataEnabled != readMetadata;
   if (rebuildNeeded) {
     index.close();
-    if (rebuildIndex() == Rebuild::AwaitInput) return;
+    if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
   }
   finishEntry();
@@ -330,7 +330,7 @@ LibraryListActivity::Rebuild LibraryListActivity::rebuildIndex() {
   index.close();
   library::BuildStats stats;
   const auto build = [&] { return library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0); };
-  bool ok = build();
+  bool ok = build();  // Only the UC8253 can wait for input after a failed retry.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (!ok && bands && stats.outOfMemory) {
     if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
@@ -497,7 +497,7 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 // the filter) around it.
 void LibraryListActivity::promptRebuildIndex() {
   RenderLock lock(*this);
-  if (rebuildIndex() == Rebuild::AwaitInput) return;
+  if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
   if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
   resetAfterRebuild();
   requestUpdate(true);
@@ -572,7 +572,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
         if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
-        if (rebuildIndex() == Rebuild::AwaitInput) return;
+        if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
       }
       if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
       if (!result.isCancelled) {

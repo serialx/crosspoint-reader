@@ -40,16 +40,16 @@ class ConfirmationTranslationsTest(unittest.TestCase):
                 self.assertNotIn("?", values[key])
 
     def test_callers_use_complete_question_keys(self):
-        for filename, key in (
-            ("src/activities/home/FileBrowserActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
-            ("src/activities/library/LibraryListActivity.cpp", "STR_DELETE_ITEM_CONFIRM"),
-            ("src/activities/util/BmpViewerActivity.cpp", "STR_SET_SLEEP_COVER_CONFIRM"),
+        for filename, dialog, key in (
+            ("src/activities/home/FileBrowserActivity.cpp", "ConfirmationActivity", "STR_DELETE_ITEM_CONFIRM"),
+            ("src/activities/library/LibraryListActivity.cpp", "DeleteConfirmation", "STR_DELETE_ITEM_CONFIRM"),
+            ("src/activities/util/BmpViewerActivity.cpp", "ConfirmationActivity", "STR_SET_SLEEP_COVER_CONFIRM"),
         ):
             with self.subTest(filename=filename):
                 text = (ROOT / filename).read_text()
                 normalized = re.sub(r"\(\s+", "(", " ".join(text.split()))
                 self.assertIn(
-                    f"makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr({key}),",
+                    f"makeUniqueNoThrow<{dialog}>(renderer, mappedInput, tr({key}),",
                     normalized,
                 )
                 self.assertNotIn('tr(STR_DELETE) + std::string("? ")', text)

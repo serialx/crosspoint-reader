@@ -376,8 +376,8 @@ struct PngOverlay {
                                                                         bool gray, const PngOverlay* png = nullptr) {
   const int width = renderer.getScreenWidth(), height = renderer.getScreenHeight();
   const int coverWidth = cover.bitmap.getWidth(), coverHeight = cover.bitmap.getHeight();
-  if (coverWidth > width || coverHeight > height) return nullptr;
   const auto placement = calculateBitmapPlacement(coverWidth, coverHeight, renderer);
+  const PlacedSleepBitmap place(cover.bitmap, renderer, placement.x, placement.y, placement.cropX, placement.cropY);
   auto frame = makeUniqueNoThrow<ViewerImagePresentation>(renderer, 0, 0, width, height, gray);
   if (!frame) return nullptr;
   HalFile file;
@@ -388,7 +388,7 @@ struct PngOverlay {
     return nullptr;
   const auto filter = SETTINGS.sleepScreenCoverFilter;
   auto read = [&](int first, int end) {
-    if (!frame->readCoverRows(bitmap, placement.x, placement.y, first, end)) return false;
+    if (!frame->readCoverRows(bitmap, place, first, end)) return false;
     if (filter != CrossPointSettings::NO_FILTER)
       frame->flattenCover(filter == CrossPointSettings::INVERTED_BLACK_AND_WHITE, first, end);
     return true;

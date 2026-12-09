@@ -138,7 +138,8 @@ PlacedSleepBitmap::PlacedSleepBitmap(const Bitmap& bitmap, const GfxRenderer& re
       scale(ratio),
       cropped(crop) {}
 
-bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, Pixel pixel, bool* shortage) const {
+bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, Pixel pixel, bool* shortage,
+                             int firstRow, int endRow) const {
   const int fileBytes = bitmap.getRowBytes();
   if (fileBytes <= 0 || fileBytes > 8192 || x < 0 || y < 0 || width <= 0 || height <= 0) return false;
   const size_t packed = (bitmap.getWidth() + 3) / 4;
@@ -148,10 +149,16 @@ bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, P
     return false;
   }
   const bool oneBitFast = bitmap.is1Bit() && !cropped;
+  bool seekFirst = firstRow >= 0;
   for (int i = 0; i < bitmap.getHeight() - cropTop; ++i) {
     const int logicalY = bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i;
     const int destY = static_cast<int>(std::floor((logicalY - cropTop) * scale));
     if (!oneBitFast && destY >= screenEnd) break;
+    if (firstRow >= 0 && (y + destY < firstRow || y + destY >= endRow)) continue;
+    if (seekFirst) {
+      if (!bitmap.seekUnditheredRow(i)) return false;
+      seekFirst = false;
+    }
     const auto result = bitmap.readNextRow(row.get(), row.get() + packed);
     if (result != BmpReaderError::Ok) {
       if (shortage) *shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
@@ -191,30 +198,32 @@ bool ViewerImagePresentation::readPlacedBitmap(Bitmap& bitmap, const PlacedSleep
   return complete;
 }
 
-bool ViewerImagePresentation::readCoverRows(Bitmap& bitmap, int left, int top, int first, int end) {
+bool ViewerImagePresentation::readCoverRows(Bitmap& bitmap, const PlacedSleepBitmap& place, int first, int end) {
   if (first == end) return true;
   if (!allocateRows(first, end) || bitmap.getRowBytes() <= 0 || bitmap.getRowBytes() > CHUNK) return false;
-  const int coverWidth = bitmap.getWidth(), coverHeight = bitmap.getHeight();
-  for (int y = first; y < end; ++y) {
-    if (y < top || y >= top + coverHeight || coverWidth != width) memset(row(y), 0xff, stride);
+  const int coverHeight = bitmap.getHeight();
+  if (place.width != width || bitmap.getWidth() != width || place.height != coverHeight) {
+    for (int y = first; y < end; ++y) memset(row(y), 0xff, stride);
+    return place.read(
+        bitmap, true, this,
+        [](void* ctx, int x, int y, uint8_t level) {
+          static_cast<ViewerImagePresentation*>(ctx)->setPackedPixel(x, y, level);
+        },
+        nullptr, first, end);
   }
-  first = std::max(first, top);
-  end = std::min(end, top + coverHeight);
+  for (int y = first; y < end; ++y) {
+    if (y < place.y || y >= place.y + coverHeight) memset(row(y), 0xff, stride);
+  }
+  first = std::max(first, place.y);
+  end = std::min(end, place.y + coverHeight);
   if (first >= end) return true;
-
-  const int fileRow = bitmap.isTopDown() ? first - top : coverHeight - (end - top);
+  const int fileRow = bitmap.isTopDown() ? first - place.y : coverHeight - (end - place.y);
   if (!bitmap.seekUnditheredRow(fileRow)) return false;
-  // A narrow cover needs a packed source row when its centered edge falls inside a destination byte.
-  const int packed = coverWidth == width ? 0 : (coverWidth + 3) / 4;
-  auto scratch = makeUniqueNoThrow<uint8_t[]>(bitmap.getRowBytes() + packed);
+  auto scratch = makeUniqueNoThrow<uint8_t[]>(bitmap.getRowBytes());
   if (!scratch) return false;
   for (int n = 0; n < end - first; ++n) {
     const int y = bitmap.isTopDown() ? first + n : end - 1 - n;
-    auto* source = packed ? scratch.get() : row(y);
-    if (bitmap.readNextRow(source, scratch.get() + packed) != BmpReaderError::Ok) return false;
-    if (packed) {
-      for (int x = 0; x < coverWidth; ++x) setPackedPixel(left + x, y, (source[x / 4] >> (6 - 2 * (x % 4))) & 3);
-    }
+    if (bitmap.readNextRow(row(y), scratch.get()) != BmpReaderError::Ok) return false;
   }
   return true;
 }

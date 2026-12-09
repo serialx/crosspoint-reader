@@ -13,7 +13,8 @@ struct PlacedSleepBitmap {
   using Pixel = void (*)(void*, int x, int y, uint8_t level);
 
   PlacedSleepBitmap(const Bitmap&, const GfxRenderer&, int left, int top, float cropX, float cropY);
-  bool read(Bitmap&, bool includeWhite, void*, Pixel, bool* shortage = nullptr) const;
+  bool read(Bitmap&, bool includeWhite, void*, Pixel, bool* shortage = nullptr, int firstRow = -1,
+            int endRow = -1) const;
   bool readOverlay(const char* path, const Bitmap& original, void*, Pixel) const;
   const int x, y, width, height;
 
@@ -32,7 +33,7 @@ class ViewerImagePresentation {
                           Packing packing = Packing::TwoBit);
   bool allocate(bool allowOutputInversion = false);
   bool allocateRows(int first, int end, bool allowOutputInversion = false);
-  bool readCoverRows(Bitmap& bitmap, int left, int top, int first, int end);
+  bool readCoverRows(Bitmap& bitmap, const PlacedSleepBitmap& place, int first, int end);
   bool readBitmap(Bitmap& bitmap);
   bool readPlacedBitmap(Bitmap&, const PlacedSleepBitmap&);
   void flattenCover(bool invert, int first, int end);

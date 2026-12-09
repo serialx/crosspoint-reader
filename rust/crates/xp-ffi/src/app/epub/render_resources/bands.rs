@@ -364,13 +364,18 @@ fn present<P: physical::Physical, C: Context>(
         call.frame.owner.frame.scratch.release();
         return Err(reason);
     }
+    let peer = call.replay.context.painted_peer(&sample);
     drop(sample);
     if matches!(body, Body::Placeholder(_)) {
         turn.execute(Command::Display(xp_ui::scene::Refresh::Fast));
     } else {
         render::render_resident(&*turn, call.frame.owner.frame.page().inverted);
     }
-    Ok(call.replay.physical.source(ptr::null_mut()))
+    let completed = call.replay.physical.source(ptr::null_mut());
+    if completed {
+        history::publish_peer(peer);
+    }
+    Ok(completed)
 }
 
 #[cold]
@@ -1064,6 +1069,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
     render::render_resident(&turn, geometry.inverted);
     let completed = call.replay.physical.source(ptr::null_mut());
     if completed {
+        history::publish_peer(context.painted_peer(sample));
         history::publish(xp_core::crc32(call.frame.arena), fingerprints);
     }
     Some(completed)

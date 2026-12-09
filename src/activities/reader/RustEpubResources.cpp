@@ -493,6 +493,7 @@ class ReaderPageRegistry {
     uint32_t* values = nullptr;
     uint32_t count = 0;
     uint32_t layout = 0;
+    uint8_t committedPeer[32]{};
   } images;
   OpenReaderPage* first = nullptr;
   FrozenPageOwner sleep;
@@ -510,6 +511,10 @@ class ReaderPageRegistry {
     sleep.reset(page);
   }
 };
+
+#if UINTPTR_MAX == UINT32_MAX
+static_assert(sizeof(ReaderPageRegistry) == 60);
+#endif
 
 extern "C" ReaderPageRegistry::Images* xp_native_reader_images() {
   auto* registry = ReaderPageRegistry::current();

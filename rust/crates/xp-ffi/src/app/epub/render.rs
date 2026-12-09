@@ -16,7 +16,8 @@ pub(super) struct BandStatus {
     pub(super) facts: xp_ui::reader::status::Facts,
     paint: Option<super::status_paint::prepared::Prepared>,
     operands: StatusOperands,
-    publication: (Option<i32>, bool, u8),
+    peer: core::cell::Cell<[u8; 32]>,
+    publication: super::view_values::StatusPublication,
     pub(super) highlights: super::render_resources::Highlights,
 }
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -31,6 +32,7 @@ impl BandStatus {
         owner: &EpubSession,
         access: &ResourceAccess<'_>,
         chapter_spine: Option<i32>,
+        title_source: super::view_values::StatusTitle<'_>,
     ) -> Option<alloc::boxed::Box<Self>> {
         let mut status = unsafe {
             crate::app::stable_owner::allocate(|p: *mut BandStatus| {
@@ -38,7 +40,8 @@ impl BandStatus {
                     facts: Default::default(),
                     highlights: Default::default(),
                     paint: None,
-                    publication: (None, false, 0),
+                    peer: core::cell::Cell::new([0; 32]),
+                    publication: Default::default(),
                     operands: StatusOperands {
                         value: None,
                         title: xp_ui::network::wifi_resources::SmallZ::new(),
@@ -50,16 +53,22 @@ impl BandStatus {
             facts,
             publication,
             operands,
+            peer,
             ..
         } = &mut *status;
         let mut copied = true;
+        let title_source = match title_source {
+            super::view_values::StatusTitle::Live => super::view_values::StatusTitle::Capture(peer),
+            saved => saved,
+        };
         let ready = owner.sample_status(
             access,
             true,
             chapter_spine,
-            |f, p, shown, note| {
+            title_source,
+            |f, p| {
                 *facts = *f;
-                *publication = (p, shown, note);
+                *publication = p;
             },
             &mut |_, v| {
                 let bytes = unsafe { v.title.bytes() }.unwrap_or_default();
@@ -108,6 +117,10 @@ impl RenderContext<'_, '_> {
     }
 }
 impl Context for RenderContext<'_, '_> {
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn painted_peer(&self, status: &Self::BandStatus) -> Option<[u8; 32]> {
+        (self.recovery.is_none() && self.receipt.get().is_some()).then(|| status.peer.get())
+    }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn release_optional_caches(&self) {
         let owner = self.access.owner;
@@ -160,7 +173,12 @@ impl Context for RenderContext<'_, '_> {
         if let Some(saved) = self.recovery {
             return self.access.owner.previous_status(self.access, *saved);
         }
-        BandStatus::sample(self.access.owner, self.access, None)
+        BandStatus::sample(
+            self.access.owner,
+            self.access,
+            None,
+            super::view_values::StatusTitle::Live,
+        )
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
@@ -195,8 +213,10 @@ impl Context for RenderContext<'_, '_> {
                 super::abi::StatusPhase::Commit,
             )
         };
-        let (progress, shown, note) = status.publication;
-        self.access.owner.publish_status(progress, shown, note);
+        let p = status.publication;
+        self.access
+            .owner
+            .publish_status(p.progress, p.shown, p.note);
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn paint_sample(
@@ -260,6 +280,7 @@ impl Context for RenderContext<'_, '_> {
             images,
             counters,
             sample: StatusReading {
+                auto_rate: status.publication.rate,
                 clock: status.facts.clock,
                 charging: status.facts.charging,
                 battery: status.facts.battery_percent,
@@ -272,6 +293,7 @@ impl Context for RenderContext<'_, '_> {
                 orientation,
                 self.text_aa(),
                 self.counter().cast_signed() <= 1,
+                status.publication.note,
             ),
             font: g.font,
             left,
@@ -558,7 +580,16 @@ impl EpubSession {
         let chapter_spine = Some(self.committed_location().0.spine);
         #[cfg(feature = "app-test")]
         let chapter_spine = None;
-        let mut sample = BandStatus::sample(self, access, chapter_spine)?;
+        #[cfg(all(target_os = "none", not(feature = "app-test")))]
+        let peer = unsafe { &*crate::page_render::images::resident::history::committed_peer()? };
+        #[cfg(any(not(target_os = "none"), feature = "app-test"))]
+        let peer = &[0; 32];
+        let title = super::view_values::StatusTitle::Committed {
+            rate: receipt.sample.auto_rate,
+            note: receipt.display.link_note(),
+            peer,
+        };
+        let mut sample = BandStatus::sample(self, access, chapter_spine, title)?;
         match (sample.operands.value.as_mut(), receipt.counters) {
             (Some(value), Some(saved)) => {
                 value.page = saved.page.into();

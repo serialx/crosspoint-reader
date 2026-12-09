@@ -646,20 +646,16 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
 pub(in crate::app::epub) struct StagedPlane {
     strips: alloc::vec::Vec<GrayStrip>,
     scratch: Allocation,
-    status: Option<Status>,
     generation: u32,
-    inverted: bool,
 }
 
 impl StagedPlane {
-    fn new(resources: &'static abi::Resources, inverted: bool) -> Option<Self> {
+    fn new(resources: &'static abi::Resources) -> Option<Self> {
         crate::assets::stream_cached_image_rows();
         Some(Self {
             strips: alloc::vec::Vec::new(),
             scratch: Allocation::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?,
-            status: None,
             generation: 0,
-            inverted,
         })
     }
 
@@ -741,19 +737,27 @@ impl StagedPlane {
         }
         true
     }
+}
 
+struct StagedUpload<'a> {
+    plane: &'a StagedPlane,
+    status: Cell<Option<&'a Status>>,
+    inverted: bool,
+}
+
+impl StagedUpload<'_> {
     unsafe extern "C" fn feed(ctx: *mut c_void, scratch: *mut u8, y: u16, rows: u16) -> u32 {
-        let plane = &*ctx.cast::<Self>();
-        if !Self::paint_rows(
-            &plane.strips,
-            plane.status.as_ref(),
+        let upload = &*ctx.cast::<Self>();
+        if !StagedPlane::paint_rows(
+            &upload.plane.strips,
+            upload.status.get(),
             scratch,
             y.into(),
             rows.into(),
         ) {
             return 1;
         }
-        if plane.inverted {
+        if upload.inverted {
             for byte in slice::from_raw_parts_mut(scratch, usize::from(rows) * STRIDE) {
                 *byte = !*byte;
             }
@@ -895,8 +899,8 @@ impl GrayStrip {
 }
 struct StagedTurn<'a, 'b, P, C> {
     call: &'a Call<'b, P, C>,
-    plane: StagedPlane,
-    gray: alloc::vec::Vec<GrayStrip>,
+    plane: &'a StagedPlane,
+    gray: &'a [GrayStrip],
 }
 
 impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
@@ -945,11 +949,10 @@ impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
 #[inline(never)]
 fn prepare_staged_pixels<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
-) -> Option<(StagedPlane, alloc::vec::Vec<GrayStrip>, C::BandStatus)> {
+    plane: &mut StagedPlane,
+) -> Option<alloc::vec::Vec<GrayStrip>> {
     let context = call.replay.context;
     let geometry = call.frame.owner.frame.page();
-    let sample = context.freeze_status()?;
-    let mut plane = StagedPlane::new(call.resources, geometry.inverted)?;
     let highlights = context.freeze_highlights()?;
     let dither = !context.has_images();
     let compose = |plane: &mut StagedPlane, mode, cache| unsafe {
@@ -966,31 +969,33 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
             &highlights,
         )
     };
-    plane.strips = compose(&mut plane, 0, !geometry.replay_without_cache)?;
+    plane.strips = compose(plane, 0, !geometry.replay_without_cache)?;
     let mut gray = alloc::vec::Vec::new();
     if !geometry.inverted && (context.text_aa() || context.has_images()) {
         gray.try_reserve_exact(2 * HEIGHT.div_ceil(ROWS)).ok()?;
         for pass in [1, 2] {
-            gray.extend(compose(&mut plane, pass, false)?);
+            gray.extend(compose(plane, pass, false)?);
         }
     }
-    Some((plane, gray, sample))
+    Some(gray)
 }
 
 #[inline(never)]
 pub(super) fn stage_plane<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
 ) -> Option<bool> {
-    let (plane, gray, sample) = prepare_staged_pixels(call)?;
-    submit_staged_pixels(call, plane, gray, sample)
+    let mut sample = call.replay.context.freeze_status()?;
+    let mut plane = StagedPlane::new(call.resources)?;
+    let gray = prepare_staged_pixels(call, &mut plane)?;
+    submit_staged_pixels(call, &plane, &gray, &mut sample)
 }
 
 #[inline(never)]
 fn submit_staged_pixels<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
-    plane: StagedPlane,
-    gray: alloc::vec::Vec<GrayStrip>,
-    mut sample: C::BandStatus,
+    plane: &StagedPlane,
+    gray: &[GrayStrip],
+    sample: &mut C::BandStatus,
 ) -> Option<bool> {
     let geometry = call.frame.owner.frame.page();
     let context = call.replay.context;
@@ -1011,7 +1016,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
         geometry.status_top.try_into().ok()?,
         usize::MAX,
     )?;
-    if !context.prepare_status(&mut sample, &mut status.target) {
+    if !context.prepare_status(sample, &mut status.target) {
         return None;
     }
     let (_, stride, first, end) = status.region();
@@ -1020,25 +1025,30 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
         abi::MEMORY_DEFAULT,
         (stride * (end - first)).max(1),
     )?);
-    let mut turn = StagedTurn { call, plane, gray };
+    let turn = StagedTurn { call, plane, gray };
+    let upload = StagedUpload {
+        plane,
+        status: Cell::new(None),
+        inverted: geometry.inverted,
+    };
     let mut source = DisplaySource {
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
-        ctx: ptr::from_mut(&mut turn.plane).cast(),
+        ctx: ptr::from_ref(&upload).cast_mut().cast(),
         scratch: turn.plane.scratch.as_ptr(),
         capacity: BYTES as u32,
         rows: ROWS as u16,
         width: WIDTH as u16,
-        paint: Some(StagedPlane::feed),
+        paint: Some(StagedUpload::feed),
     };
     if !call.replay.physical.source(&mut source) {
         return None;
     }
-    context.sample(&mut sample);
+    context.sample(sample);
     unsafe {
         let generation = turn.plane.generation;
-        status.freeze(context, &sample);
+        status.freeze(context, sample);
         context.remember_status(
-            &sample,
+            sample,
             status.orientation,
             font_identity,
             xp_core::crc32_extend(generation, &status.fingerprint().to_le_bytes()),
@@ -1050,7 +1060,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
             }),
         );
     }
-    turn.plane.status = Some(status);
+    upload.status.set(Some(&status));
     render::render_resident(&turn, geometry.inverted);
     let completed = call.replay.physical.source(ptr::null_mut());
     if completed {
@@ -1119,7 +1129,7 @@ impl FrozenPage {
         sample: &crate::app::epub::render::BandStatus,
         image: super::super::ImageReceipt,
     ) -> Option<alloc::boxed::Box<Self>> {
-        let mut plane = StagedPlane::new(resources, false)?;
+        let mut plane = StagedPlane::new(resources)?;
         plane.strips = plane.compose(
             resources,
             bytes,

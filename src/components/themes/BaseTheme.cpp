@@ -642,7 +642,8 @@ extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, i
   auto box = text ? BaseTheme::popupBounds(renderer, text) : Rect{bounds->x, bounds->y, bounds->w, bounds->h};
   const PopupRequest request{text, box, percent, refreshPopup};
   if (white) {
-    if (!RenderLock::heldByCaller() || !ListBandPresentation::showWhitePopup(renderer, request)) return false;
+    // A refused transient leaves the last complete screen visible until the list draws.
+    if (RenderLock::heldByCaller()) ListBandPresentation::showWhitePopup(renderer, request);
   } else {
     drawSourcePopup(renderer, request);
   }

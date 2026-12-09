@@ -2,7 +2,7 @@ use super::*;
 use constants::*;
 
 #[derive(Default)]
-struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>);
+struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool);
 extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
@@ -10,6 +10,7 @@ enum Wire {
     CommandData(u8, std::vec::Vec<u8>),
     Begin,
     Row(u16),
+    Bytes(std::vec::Vec<u8>),
     End,
 }
 impl QuietBus {
@@ -50,9 +51,13 @@ impl Bus for QuietBus {
     fn txn_write(&mut self, data: &[u8]) {
         if self.4.is_some() {
             assert_eq!(data.len(), 99);
-            let row = u16::from_le_bytes([data[0], data[1]]);
-            assert!(data[2..].iter().all(|v| *v == (row ^ 0xa5) as u8));
-            self.record(Wire::Row(row));
+            if self.5 {
+                self.record(Wire::Bytes(data.to_vec()));
+            } else {
+                let row = u16::from_le_bytes([data[0], data[1]]);
+                assert!(data[2..].iter().all(|v| *v == (row ^ 0xa5) as u8));
+                self.record(Wire::Row(row));
+            }
         }
         self.2 += 1;
         self.0 += 1;
@@ -359,4 +364,42 @@ fn resident_cleanup_preserves_both_complete_data_frames_and_closes_partial_write
             assert_eq!(bus.4.take().unwrap(), expected);
         }
     }
+}
+
+#[cfg(feature = "band-uc8279d")]
+#[test]
+fn uc8279d_bands_match_wire_through_direct_gray_and_sleep() {
+    use frame::{Frame, Source};
+    use ultrachip::x3::Uc8279X3;
+
+    struct Rows<'a>(&'a [u8]);
+    impl Source for Rows<'_> {
+        fn rows(&self) -> u16 {
+            80
+        }
+        fn paint(&mut self, y: u16, rows: u16) -> Result<&[u8], u32> {
+            assert!(rows <= 80);
+            Ok(&self.0[usize::from(y) * 99..usize::from(y + rows) * 99])
+        }
+    }
+    fn trace(frame: &mut Frame<'_>) -> std::vec::Vec<Wire> {
+        let mut bus = QuietBus(0, 0, 0, 0, Some(std::vec::Vec::new()), true);
+        let mut panel = Uc8279X3::new(792, 528);
+        panel.begin(&mut bus);
+        panel.display(&mut bus, frame, 0, false).unwrap();
+        panel.precondition(&mut bus, 9, 84, 13, 11);
+        panel.gray_begin(&mut bus, frame, 2, 1, false).unwrap();
+        panel.lsb(&mut bus, Some(frame)).unwrap();
+        panel.msb(&mut bus, Some(frame)).unwrap();
+        panel.gray(&mut bus, false, true);
+        panel.start(&mut bus, frame, 2, true).unwrap();
+        panel.finish(&mut bus, frame).unwrap();
+        panel.cleanup(&mut bus, Some(frame)).unwrap();
+        panel.sleep(&mut bus);
+        bus.4.unwrap()
+    }
+    let data: std::vec::Vec<_> = (0..52272u32).map(|i| (i * 37 ^ i >> 7) as u8).collect();
+    let expected = trace(&mut Frame::buffered(&data));
+    let mut rows = Rows(&data);
+    assert_eq!(trace(&mut Frame::streamed(&mut rows).unwrap()), expected);
 }

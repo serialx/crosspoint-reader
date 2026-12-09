@@ -313,6 +313,8 @@ struct ViewerReceipt {
   bool retryCover = false;
   bool coverLoading = false;
   uint8_t confirmedSelection = UINT8_MAX;
+  StrId pendingError = StrId::_COUNT;
+  uint8_t pendingErrorHints = 0;
 };
 
 namespace {
@@ -679,15 +681,33 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
   }
 }
 
+#if FREEINK_UC8253_RESIDENT_ONLY
+bool BmpViewerActivity::retryPendingDiagnostic() {
+  auto* receipt = displayedImage();
+  if (!receipt || receipt->pendingError == StrId::_COUNT) return false;
+  if (rustSceneRetryQueued()) showImageError(receipt->pendingError, receipt->pendingErrorHints);
+  return true;
+}
+#endif
+
 void BmpViewerActivity::showImageError(StrId error, uint8_t flags) {
   ViewData view{nullptr, I18N.get(error)};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ImageErrorReplay draw{};
   view.imageError = &draw;
 #endif
-  if (!paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, view, flags)) return;
+  if (!paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, view, flags)) {
+#if FREEINK_UC8253_RESIDENT_ONLY
+    if (auto* receipt = displayedImage()) {
+      receipt->pendingError = error;
+      receipt->pendingErrorHints = flags;
+    }
+#endif
+    return;
+  }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (auto* receipt = displayedImage(); receipt && draw.presented) {
+    receipt->pendingError = StrId::_COUNT;
     receipt->diagnostic = error;
     receipt->actions = {};
     committedHints = flags;

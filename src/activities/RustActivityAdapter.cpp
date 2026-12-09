@@ -28,10 +28,7 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
 #if FREEINK_UC8253_RESIDENT_ONLY
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    ModelLock lock(*this);
-    xp_ui_scene_gate_reject_until_input(&gate);
-    if (auto* publication = rustPublication()) publication->ready = false;
-    rustSceneFailed();
+    rejectRustScene();
     return false;
   }
 #endif
@@ -128,7 +125,12 @@ void RustActivityAdapter::publishRustScene(const XpUiScene& scene) {
 
 void RustActivityAdapter::rejectRustScene() {
   ModelLock lock(*this);
-  xp_ui_scene_gate_reject(&gate);
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.getController() == HalDisplay::Controller::UC8253)
+    xp_ui_scene_gate_reject_until_input(&gate);
+  else
+#endif
+    xp_ui_scene_gate_reject(&gate);
   if (auto* publication = rustPublication()) publication->ready = false;
   rustSceneFailed();
 }
@@ -137,6 +139,13 @@ bool RustActivityAdapter::rustSceneRejected() const {
   ModelLock lock(*const_cast<RustActivityAdapter*>(this));
   return gate.failed;
 }
+
+#if FREEINK_UC8253_RESIDENT_ONLY
+bool RustActivityAdapter::rustSceneRetryQueued() const {
+  ModelLock lock(*const_cast<RustActivityAdapter*>(this));
+  return gate.failed == XP_UI_SCENE_RETRY_QUEUED;
+}
+#endif
 
 bool RustActivityAdapter::consumeRejectedInput() {
   {

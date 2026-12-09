@@ -134,6 +134,11 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
     if ((frame.released & XP_UI_BACK) && frame.held_ms < 1000) return Action::LastPage;
     // Redraw consumes activation while retaining the parent's long-Back route.
     if (frame.released & XP_UI_BACK) return Action::None;
+#if FREEINK_UC8253_RESIDENT_ONLY
+    if (display.getController() == HalDisplay::Controller::UC8253 &&
+        (heldOver || (!frame.pressed && !(frame.touch_flags & XP_UI_TOUCH_PRESSED))))
+      return Action::None;
+#endif
     return Action::Redraw;
   }
   if (ready && frame.touch_flags) {
@@ -240,7 +245,13 @@ bool EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
           self.renderer.drawUiText(*command, clip, self.text(command->resource));
       }};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 && presentBands(scene, paint, nextHits)) return true;
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (presentBands(scene, paint, nextHits)) return true;
+#if FREEINK_UC8253_RESIDENT_ONLY
+    publish(false, nextHits);
+    return true;
+#endif
+  }
 #endif
   const bool painted = renderer.drawUiScene(scene, &paint);
   publish(painted, nextHits);

@@ -177,6 +177,7 @@ typedef struct {
   uint8_t failed;
   uint8_t suppressed_contact;
 } XpUiSceneGate;
+enum { XP_UI_SCENE_RETRY_QUEUED = 3 };
 void xp_ui_scene_gate_reject(XpUiSceneGate* gate);
 void xp_ui_scene_gate_reject_until_input(XpUiSceneGate* gate);
 // Returns ready (1) or stale/repaint (0); stale publication is not rejection.

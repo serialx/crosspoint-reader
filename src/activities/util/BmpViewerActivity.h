@@ -23,7 +23,11 @@ class BmpViewerActivity : public BootUiActivity {
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override {
-    if (rustSceneRejected()) paintImageView();
+    if (!rustSceneRejected()) return;
+#if FREEINK_UC8253_RESIDENT_ONLY
+    if (retryPendingDiagnostic()) return;
+#endif
+    paintImageView();
   }
   XpUiInterest rustInterest(uint32_t) const override;
   XpUiEffect updateRust(const XpUiInput&) override;
@@ -38,6 +42,9 @@ class BmpViewerActivity : public BootUiActivity {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   bool drawViewerImage(ViewerUnderlay&);
   bool finishViewerImage(int progress);
+#endif
+#if FREEINK_UC8253_RESIDENT_ONLY
+  bool retryPendingDiagnostic();
 #endif
   void showImageError(StrId error, uint8_t flags = 0);
   bool renderImage();

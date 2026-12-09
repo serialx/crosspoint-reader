@@ -48,3 +48,40 @@ impl<'a> Frame<'a> {
         self.source.as_deref_mut()
     }
 }
+
+/// Keep CS asserted across the seven bottom-to-top bands of a resident X3 plane.
+#[cfg(feature = "uc8253")]
+pub(crate) fn x3_resident_plane<B: crate::Bus>(
+    bus: &mut B,
+    command: u8,
+    source: &mut dyn Source,
+    mut send: impl FnMut(&mut B, &[u8]) -> Result<(), u32>,
+) -> Result<(), u32> {
+    // Reverse the bands as well as their rows, preserving the buffered CS frame.
+    let mut end = 528;
+    while end > 0 {
+        let y = (end - 1) / 80 * 80;
+        let data = match source.paint(y, end - y) {
+            Ok(data) if data.len() == usize::from(end - y) * 99 => data,
+            _ => {
+                if end != 528 {
+                    let _ = bus.reverse_band(&[]);
+                    bus.txn_end();
+                }
+                return Err(INVALID);
+            }
+        };
+        if end == 528 {
+            bus.cmd(command);
+            bus.txn_begin();
+        }
+        if let Err(error) = send(bus, data) {
+            bus.txn_end();
+            return Err(error);
+        }
+        end = y;
+    }
+    let result = bus.reverse_band(&[]);
+    bus.txn_end();
+    result
+}

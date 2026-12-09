@@ -1,6 +1,6 @@
 use super::tags::*;
 use super::{fill, flipped, wait_start, x3_luts::*};
-use crate::{constants::*, Bus};
+use crate::{constants::*, frame::Frame, Bus};
 
 // Tags 30..40 preserve the SDK's UC8279-X3 wait messages.
 const PON: u32 = TAG_UC8279_X3_PON;
@@ -74,9 +74,35 @@ impl Uc8279X3 {
             bus.data_span(&row[1..]);
         }
     }
-    fn plane(&self, bus: &mut impl Bus, cmd: u8, data: &[u8], invert: bool) {
-        flipped(bus, cmd, data, self.width / 8, invert);
+    fn plane(
+        &self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        frame: &mut Frame<'_>,
+        invert: bool,
+    ) -> Result<(), u32> {
+        #[cfg(feature = "band-uc8279d")]
+        if let Some(source) = frame.source() {
+            crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
+                if invert {
+                    let mut row = [0; 99];
+                    for input in band.rchunks_exact(99) {
+                        for (dst, src) in row.iter_mut().zip(input) {
+                            *dst = !*src;
+                        }
+                        bus.txn_write(&row);
+                    }
+                    Ok(())
+                } else {
+                    bus.reverse_band(band)
+                }
+            })?;
+            bus.cmd(0x11);
+            return Ok(());
+        }
+        flipped(bus, cmd, frame.bytes(), self.width / 8, invert);
         bus.cmd(0x11);
+        Ok(())
     }
     fn cdi(&self, bus: &mut impl Bus) {
         bus.cmd(0x50);
@@ -103,11 +129,24 @@ impl Uc8279X3 {
         self.set(STATE_OLD_VALID, false);
         self.initial_fulls = 2;
     }
-    pub fn display(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
-        self.start(bus, data, mode, off);
-        self.finish(bus, data);
+    pub fn display(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut Frame<'_>,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.start(bus, data, mode, off)?;
+        self.finish(bus, data)?;
+        Ok(())
     }
-    pub fn start(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
+    pub fn start(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut Frame<'_>,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
         let paint = self.has(STATE_DIRECT_ON_PANEL);
         self.set(STATE_DIRECT_ON_PANEL, false);
         self.set(STATE_DIRECT_PASS, false);
@@ -117,8 +156,8 @@ impl Uc8279X3 {
             || self.initial_fulls > 0;
         if paint {
             Self::window(bus);
-            self.plane(bus, 0x10, data, true);
-            self.plane(bus, 0x13, data, false);
+            self.plane(bus, 0x10, data, true)?;
+            self.plane(bus, 0x13, data, false)?;
             self.cdi(bus);
             Self::bank(bus, &BW_DU);
             self.power_on(bus, PON);
@@ -131,7 +170,7 @@ impl Uc8279X3 {
             fill(bus, 0x10, self.height, self.width / 8);
             bus.cmd(0x11);
         }
-        self.plane(bus, 0x13, data, false);
+        self.plane(bus, 0x13, data, false)?;
         self.cdi(bus);
         Self::bank(bus, if gc { &BW_GC } else { &BW_DU });
         self.set(STATE_PENDING_GC, gc);
@@ -140,6 +179,7 @@ impl Uc8279X3 {
         wait_start(bus);
         self.set(STATE_PENDING_OFF, off);
         self.set(STATE_PENDING, true);
+        Ok(())
     }
     fn power_on(&mut self, bus: &mut impl Bus, tag: u32) {
         if !self.has(STATE_SCREEN_ON) {
@@ -153,15 +193,15 @@ impl Uc8279X3 {
         Self::wait(bus, tag);
         self.set(STATE_SCREEN_ON, false);
     }
-    pub fn finish(&mut self, bus: &mut impl Bus, data: &[u8]) {
+    pub fn finish(&mut self, bus: &mut impl Bus, data: &mut Frame<'_>) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
-            return;
+            return Ok(());
         }
         self.set(STATE_PENDING, false);
         bus.refresh_wait(DRF);
         bus.cmd(0x50);
         bus.data8(0xd7);
-        self.plane(bus, 0x10, data, false);
+        self.plane(bus, 0x10, data, false)?;
         bus.cmd(0x92);
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_FIRST, false);
@@ -172,6 +212,7 @@ impl Uc8279X3 {
         if self.has(STATE_PENDING_OFF) {
             self.power_off(bus, POF);
         }
+        Ok(())
     }
     pub fn resync(&mut self) {
         self.set(STATE_DIRECT_PASS, false);
@@ -207,26 +248,28 @@ impl Uc8279X3 {
             self.power_off(bus, GRAY_POF);
         }
     }
-    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
         self.set(STATE_LSB_VALID, false);
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x10, data, false);
+        self.plane(bus, 0x10, data, false)?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, true);
+        Ok(())
     }
-    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if !self.has(STATE_LSB_VALID) {
-            return;
+            return Ok(());
         }
         Self::window(bus);
-        self.plane(bus, 0x13, data, false);
+        self.plane(bus, 0x13, data, false)?;
         bus.cmd(0x92);
+        Ok(())
     }
     pub fn strip(
         &mut self,
@@ -304,20 +347,21 @@ impl Uc8279X3 {
     pub fn gray_begin(
         &mut self,
         bus: &mut impl Bus,
-        data: &[u8],
+        data: &mut Frame<'_>,
         mode: u32,
         fallback: u32,
         off: bool,
-    ) {
+    ) -> Result<(), u32> {
         self.set(STATE_DIRECT_PASS, mode == 2);
         if self.has(STATE_DIRECT_PASS) {
             self.set(STATE_LSB_VALID, false);
             self.set(STATE_OLD_VALID, false);
             self.set(STATE_IN_GRAY, false);
             self.set(STATE_FORCE_FULL, true);
-            return;
+            return Ok(());
         }
-        self.gray_base(bus, data, fallback, off);
+        self.gray_base(bus, data, fallback, off)?;
+        Ok(())
     }
     fn pre_lut(bus: &mut impl Bus) {
         bus.cmd(0xe0);
@@ -326,7 +370,13 @@ impl Uc8279X3 {
         bus.data8(0x5a);
         Self::bank(bus, &XTF_PRE_BW_MID);
     }
-    pub fn gray_base(&mut self, bus: &mut impl Bus, data: &[u8], fallback: u32, off: bool) {
+    pub fn gray_base(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut Frame<'_>,
+        fallback: u32,
+        off: bool,
+    ) -> Result<(), u32> {
         if self.has(STATE_IN_GRAY) {
             self.revert(bus);
         }
@@ -335,23 +385,24 @@ impl Uc8279X3 {
             || self.has(STATE_FORCE_FULL)
             || self.initial_fulls > 0;
         if clean {
-            self.display(bus, data, fallback, false);
+            self.display(bus, data, fallback, false)?;
         }
         Self::window(bus);
         if !clean {
-            self.plane(bus, 0x13, data, false);
+            self.plane(bus, 0x13, data, false)?;
         }
         bus.cmd(0x50);
         bus.data8(0xd7);
         Self::pre_lut(bus);
         self.gray_refresh(bus, off);
         if !clean {
-            self.plane(bus, 0x10, data, false);
+            self.plane(bus, 0x10, data, false)?;
         }
         bus.cmd(0x92);
         if !clean {
             self.set(STATE_OLD_VALID, true);
         }
+        Ok(())
     }
     pub fn precondition(&mut self, bus: &mut impl Bus, x: u16, y: u16, w: u16, h: u16) {
         if w == 0
@@ -389,21 +440,22 @@ impl Uc8279X3 {
         self.gray_refresh(bus, false);
         bus.cmd(0x92);
     }
-    pub fn cleanup(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn cleanup(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
         self.set(STATE_DIRECT_PASS, false);
         let Some(data) = data else {
             self.set(STATE_LSB_VALID, false);
             self.set(STATE_OLD_VALID, false);
             self.set(STATE_FORCE_FULL, true);
-            return;
+            return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x13, data, false);
-        self.plane(bus, 0x10, data, false);
+        self.plane(bus, 0x13, data, false)?;
+        self.plane(bus, 0x10, data, false)?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_IN_GRAY, false);
+        Ok(())
     }
     pub fn revert(&mut self, bus: &mut impl Bus) {
         if !self.has(STATE_IN_GRAY) {

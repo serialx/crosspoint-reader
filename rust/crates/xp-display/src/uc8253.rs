@@ -214,33 +214,9 @@ impl Uc8253 {
             return Ok(());
         };
         if resident && self.width == 792 && self.height == 528 && source.rows() == 80 {
-            // Reverse the bands as well as their rows, preserving the buffered CS frame.
-            let mut end = self.height;
-            while end > 0 {
-                let y = (end - 1) / 80 * 80;
-                let data = match source.paint(y, end - y) {
-                    Ok(data) if data.len() == usize::from(end - y) * 99 => data,
-                    _ => {
-                        if end != self.height {
-                            let _ = bus.reverse_band(&[]);
-                            bus.txn_end();
-                        }
-                        return Err(INVALID);
-                    }
-                };
-                if end == self.height {
-                    bus.cmd(command);
-                    bus.txn_begin();
-                }
-                if let Err(error) = bus.reverse_band(data) {
-                    bus.txn_end();
-                    return Err(error);
-                }
-                end = y;
-            }
-            let result = bus.reverse_band(&[]);
-            bus.txn_end();
-            return result;
+            return crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
+                bus.reverse_band(data)
+            });
         }
         let stride = usize::from(self.width / 8);
         let mut y = 0;

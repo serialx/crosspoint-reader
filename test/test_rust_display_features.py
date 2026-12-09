@@ -24,6 +24,12 @@ class DisplayFeaturesTest(unittest.TestCase):
         self.assertEqual(self.features(["FREEINK_DEVICE_X3"]),
                          ["display-uc8253", "display-uc8279-x3"])
 
+    def test_shared_image_can_enable_both_band_drivers(self):
+        flags = [("XP_BAND_PATH_SSD1677", 1), ("XP_BAND_PATH_UC8279D", 1)]
+        features = self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4", extra=flags)
+        self.assertIn("ssd1677-resident", features)
+        self.assertIn("band-uc8279d", features)
+
     def test_sdk_policy_is_authoritative(self):
         # Simulate an SDK-only change; Cargo must select the newly enabled driver.
         with tempfile.TemporaryDirectory() as directory:
@@ -49,6 +55,12 @@ class DisplayFeaturesTest(unittest.TestCase):
     def test_strip_flag_is_independent(self):
         self.assertIn("reader-strips", self.select("FREEINK_DEVICE_X3", extra=["XP_STRIP_RENDER"]))
         self.assertNotIn("reader-strips", self.select("FREEINK_DEVICE_X3", extra=[("XP_STRIP_RENDER", 0)]))
+
+    def test_uc8279d_band_path_requires_an_enabled_x3_driver(self):
+        flag = "XP_BAND_PATH_UC8279D"
+        self.assertIn("band-uc8279d", self.select("FREEINK_DEVICE_X3", extra=[(flag, 1)]))
+        self.assertNotIn("band-uc8279d", self.select("FREEINK_DEVICE_X3", extra=[(flag, 0)]))
+        self.assertNotIn("band-uc8279d", self.select("FREEINK_DEVICE_X4", extra=[(flag, 1)]))
 
     def test_c3(self):
         self.assertEqual(self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4"), [

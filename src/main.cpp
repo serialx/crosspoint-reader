@@ -283,7 +283,7 @@ static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath()) {
     // SD shares the panel clock. Read both planes' complete source before selecting the panel.
     auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
     bool read = pixels != nullptr;

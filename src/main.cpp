@@ -582,9 +582,15 @@ uint8_t serviceConsole(uint8_t pending) {
         [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending),
         [] { return renderer.bufferedPresentation(); }));
 #endif
-  return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
-      display, logSerial, [](DetachedRows&) { return false; }, [] {}, static_cast<SerialScreenshotState>(pending),
-      []() -> const uint8_t* { return display.getFrameBuffer(); }));
+  // Buffered controllers expose the live pixels, including concurrent draws.
+  if (const auto* pixels = display.getFrameBuffer()) {
+    const auto size = display.getBufferSize();
+    writeScreenshotHeader(display, logSerial, size);
+    writeScreenshotTrailer(logSerial, writeScreenshotChunks(logSerial, pixels, size, 0));
+  } else {
+    logSerial.printf("SCREENSHOT_ERROR:source unavailable\n");
+  }
+  return 0;
 }
 
 const XpAppRuntime& appRuntime() {

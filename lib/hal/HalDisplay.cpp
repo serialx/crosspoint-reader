@@ -19,6 +19,10 @@ HalDisplay::~HalDisplay() {}
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
 
+bool HalDisplay::usesBandPath() const {
+  return getController() == Controller::UC8253 || BoardConfig::usesOptionalBandPath();
+}
+
 uint32_t HalDisplay::dispatch(void* ctx, XpHalDisplayOp op, uint32_t refresh, bool off, uint32_t gray) {
   auto& panel = static_cast<HalDisplay*>(ctx)->einkDisplay;
   const auto mode = static_cast<EInkDisplay::RefreshMode>(refresh);

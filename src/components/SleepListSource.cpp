@@ -197,8 +197,9 @@ static bool captureListOperands(GfxRenderer& renderer, const XpUiCommand* comman
         auto& list = *static_cast<SleepList*>(raw);
         list.pixels.reset();
         if (list.underlay) list.underlay.releasePixels();
-      }};
-  static constexpr DetachedRows::Operations once{ops.band, ops.release};
+      },
+      [](void* raw) { return static_cast<SleepList*>(raw)->pixels.redrawScratch(); }};
+  static constexpr DetachedRows::Operations once{ops.band, ops.release, nullptr, nullptr, ops.redrawScratch};
   const bool repeat = !list->underlay || list->underlay.canReleasePixels();
   out.adopt(list.release(), repeat ? ops : once);
   return true;

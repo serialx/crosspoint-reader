@@ -25,7 +25,7 @@ class HalDisplay {
   XpDisplaySource* source = nullptr;
   bool refuseInstall = false;
   void (*onInstall)() = nullptr;
-  bool setResidentTextSource(XpDisplaySource* pixels) {
+  bool setResidentTextSource(XpDisplaySource* pixels, bool = false) {
     if (pixels && refuseInstall) return false;
     source = pixels;
     if (pixels && onInstall) onInstall();

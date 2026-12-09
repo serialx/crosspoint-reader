@@ -332,7 +332,7 @@ bool ViewerImagePresentation::showSleep(const bool invert) {
   ResidentImageFrame frame(renderer, paint, this);
   // Non-Quick sleep has no frame-file writer after this update.
   if (gray) frame.setPass(1);
-  if (!frame.install(UINT8_MAX)) return false;
+  if (!frame.install()) return false;
   if (gray) {
     if (!renderer.displayGrayscaleBase(direct)) return false;
     renderer.copyGrayscaleLsbBuffers();
@@ -356,7 +356,7 @@ uint32_t ViewerImagePresentation::imageGeneration() const {
 
 bool ViewerImagePresentation::show() {
   ResidentImageFrame frame(renderer, paint, this);
-  if (!frame.install(0, display.isInverted())) {
+  if (!frame.install(display.isInverted())) {
     LOG_DBG("BMP", "Band refusal: source-install");
     return false;
   }

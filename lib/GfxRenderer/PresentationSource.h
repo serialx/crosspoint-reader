@@ -23,8 +23,7 @@ struct PresentationRows {
   void* owner;
   bool (*paint)(void*, uint8_t*, int, int);
   bool (*popup)(void*, const PopupRequest&) = nullptr;
-  // Only a source-backed pending refresh can borrow the bordered screenshot during its finish.
-  XpDisplaySource** screenshotBaseline = nullptr;
+  uint8_t* redrawScratch = nullptr;
   bool paintRows(uint8_t* dest, int first, int rows) const { return paint(owner, dest, first, rows); }
 };
 
@@ -93,8 +92,7 @@ struct PresentationSource {
   using Replay = bool (*)(void*, Use, void*, DetachedRows*, bool repeat);
   void* owner;
   Replay replay;
-  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached,
-                      XpDisplaySource** screenshotBaseline = nullptr) {
+  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached) {
     if (detached) {
       detached->swap(rows);
       return;
@@ -102,10 +100,10 @@ struct PresentationSource {
     PresentationRows source{&rows, [](void* p, uint8_t* out, int first, int count) {
                               const auto* data = static_cast<const DetachedRows*>(p)->band(first, count);
                               if (!data) return false;
-                              memcpy(out, data, count * DetachedRows::stride);
+                              if (out != data) memcpy(out, data, count * DetachedRows::stride);
                               return true;
                             }};
-    source.screenshotBaseline = screenshotBaseline;
+    source.redrawScratch = rows.redrawScratch();
     use(context, source);
   }
   bool captureDetachedRows(DetachedRows& out, bool repeat = false) const {

@@ -249,7 +249,8 @@ ResourceCallbacks callbacks{nullptr,
                               return 1;
                             },
                             [](void*, size_t* n) {
-                              *n = rejectMirror ? 0 : frame.size();
+                              assert(!rejectMirror);
+                              *n = frame.size();
                               return frame.data();
                             },
                             fact,
@@ -464,7 +465,7 @@ int main(int argc, char** argv) {
     if (fail == 3) assert(requests.at(2) > 12000 && requests.at(2) < 13000);
   }
   rejectMirror = true;
-  assert(run(true, 0, false).empty() && reasons == std::vector<std::string>(2, "mirror"));
+  assert(run(true, 0, false) == golden && reasons.empty());
   rejectMirror = false;
   rejectFirstBand = true;
   assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"first-band"});

@@ -363,7 +363,7 @@ impl PageDisplay {
 #[derive(Clone, Copy)]
 pub(super) struct ImageReceipt {
     pub(super) staged: bool,
-    pub(super) generation: u32,
+    pub(super) fingerprint: u32,
     pub(super) dither: bool,
     pub(super) mixed: bool,
 }

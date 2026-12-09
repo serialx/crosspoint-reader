@@ -8,6 +8,7 @@ table Modes XP_NETWORK_MODES_PHYSICAL XpNetworkModesPhysical rust/crates/xp-ffi/
 # Physical permission is an exact root/export pair and still requires a lock line.
 physical EPUB.input_raw_contact xp_hal_input_adc # ADC HAL sample.
 physical EPUB.local_calendar xp_hal_clock_read # Clock HAL calendar.
+owned EPUB.render_physical_operation xp_font_scanning font_runtime # The cleanup frame constructs a non-scanning page target through the shared glyph target provider.
 physical EPUB.render_physical_operation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason xp_display_execute_source # Panel/bus HAL continuation. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 physical App.refresh xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason xp_display_execute_source # Panel/bus HAL continuation. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 physical WiFi.clock_sync xp_hal_clock_sync # Clock HAL synchronization.
@@ -260,9 +261,10 @@ callback EPUB.key_platform # Writes native-only key/NVS service pointers into ca
 callback Runtime.power_context # Returns existing native power state plus physical services for one synchronous call; state mutation remains under the existing Rust HAL mutex.
 callback Runtime.tilt_context # Returns existing native tilt state and IMU services for one synchronous app-loop call; no callback or context is retained.
 import xp_native_page_jpeg # Physical JPEGDEC operations only; Rust owns decode sequence, dimensions policy, pipeline and close/drop/free order.
-callback xp_native_page_jpeg # rows borrows the stable Rust JPEG context; JPEGDEC retains it only between configure and close and its block callback synchronously calls xp_page_image_jpeg_row, the accepted physical stream up-call.
-physical xp_native_page_jpeg xp_page_image_jpeg_row # JPEGDEC block callback only; file callbacks stay native and pipeline/clock/yield orchestration stays Rust-owned.
+callback xp_native_page_jpeg # JPEGDEC borrows the output rows and optional read-only book member until close. Its reads and decoded block callbacks are synchronous.
+physical xp_native_page_jpeg xp_page_image_jpeg_row # The JPEGDEC block callback supplies decoded MCU rows to the Rust pipeline.
 import xp_native_page_jpeg_log # One-way synchronous diagnostic formatting from borrowed JPEG facts; no retained pointers or Rust calls.
+callback xp_native_page_jpeg_log # The diagnostic reads JPEG facts only. It does not dereference the optional readback or invoke its callbacks.
 # EPUB.document_io is a one-way HAL file/SDK MD5 primitive in caller storage; no sampling, string sink or Rust callback.
 
 callback EPUB.event_codec # Rust events::emit borrows native ArduinoJson/line storage and the sequence/nonce shared with pluginevents::emit; native-only callbacks, no Rust pointer accepted or retained.
@@ -288,8 +290,6 @@ physical Runtime.sleep_enter xp_display_execute_source # C2 2d962be9, RustPanelD
 physical xp_settings_shell_theme_reload xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
 owned EPUB.child_selection xp_dictionary_words_present DICTIONARY-WORDS # The reader word selector borrows one page and publishes its prepared scene.
 owned EPUB.child_definition_selection_child xp_dictionary_words_present DICTIONARY-WORDS # Nested definition lookup uses the same word selector.
-owned EPUB.child_selection xp_book_page_images DICTIONARY-WORDS # Check the selected page before warming any words.
-owned EPUB.child_definition_selection_child xp_book_page_images DICTIONARY-WORDS # Use the same preflight for borrowed definition pages.
 owned Legacy.create xp_xtc_resident_load XTC-PAGE # XtcReaderActivity borrows the XTC file owner to freeze one page before panel upload.
 owned Legacy.create xp_xtc_resident_paint XTC-PAGE # ResidentImageFrame borrows that page to rasterize one synchronous physical band.
 owned Legacy.create xp_xtc_resident_drop XTC-PAGE # XtcReaderActivity releases the page after detaching the panel source.
@@ -549,6 +549,16 @@ owned xp_native_popup_band xp_font_registry_provider font_runtime # Measure the 
 owned xp_native_popup_band xp_font_registry_query font_runtime # Read the metrics for the UI font.
 owned xp_native_popup_band xp_native_width font_runtime # Use the existing renderer's text width for the popup bounds.
 owned xp_native_home_band_replay xp_i18n_get i18n # The common popup compositor translates option-footer labels when replaying a native list dialog.
+import xp_native_reader_images # Access the current UC8253 reader descriptor under the render lock.
+import xp_native_borrow_reader_page # Look up a live reader operation under the page ownership lock.
+owned xp_native_borrow_reader_page xp_epub_retain_page RUNTIME-READER # Acquire an independent reference before preparing the next toolbar.
+owned xp_native_reader_source xp_epub_retain_page RUNTIME-READER # A consumer reuses the committed page of an overlapping operation.
+owned xp_native_simple_band_prepare xp_epub_retain_page RUNTIME-READER # The interval menu can share its reader underlay.
+owned Runtime.sleep_enter xp_epub_retain_page RUNTIME-SLEEP # Sleep borrows the page used by a pending toolbar before plugin delivery.
+owned Legacy.prepare_sleep xp_epub_release_page RUNTIME-SLEEP # Drop the entry reference after the sleep activity captures its background.
+owned Legacy.create xp_epub_release_page RUNTIME-SLEEP # A prepared sleep activity takes over the page from sleep entry.
+owned xp_native_toolbar_release xp_epub_release_page RUNTIME-READER # A completed synchronous toolbar releases its page.
+owned Runtime.sleep_enter xp_epub_release_page RUNTIME-SLEEP # Release the entry reference once the sleep consumer has its rows.
 import xp_native_reader_source # A completed UC8253 page publishes its live session under the render lock and forgets it on exit.
 callback xp_native_reader_source # Native consumers freeze the guarded page while its session is alive. Detached rows own the glyphs and status masks.
 owned xp_native_reader_source xp_epub_page_operands RUNTIME-READER # Transfer the cache location and status operands for a second sleep draw.
@@ -587,11 +597,9 @@ owned xp_native_toolbar_prepare xp_epub_page_actions RUNTIME-READER # Read the c
 owned xp_native_toolbar_prepare xp_epub_page_operands RUNTIME-READER # Transfer the cache location and status operands for a second sleep draw.
 owned xp_native_toolbar_prepare xp_epub_page_operands_release RUNTIME-READER # Release the transferred operands at the end of the sleep draw.
 owned xp_native_toolbar_prepare xp_epub_page_reopen RUNTIME-READER # Prepare a fresh page from the transferred operands after reader teardown.
+owned xp_native_toolbar_prepare xp_epub_retain_page RUNTIME-READER # Share the pending toolbar's immutable page with a detached consumer.
 owned xp_native_toolbar_prepare xp_epub_release_page RUNTIME-READER # Release the operations and source operands after replay.
-owned xp_native_toolbar_prepare xp_epub_toolbar_operands RUNTIME-READER # Save visible labels, layout and selection for a deferred baseline.
-owned xp_native_toolbar_prepare xp_epub_toolbar_operands_release RUNTIME-READER # Release the deferred toolbar operands at finish.
 owned xp_native_toolbar_prepare xp_epub_toolbar_popup RUNTIME-READER # Validate the reader-owned option dialog before copying its labels.
-owned xp_native_toolbar_prepare xp_epub_toolbar_reopen RUNTIME-READER # Rebuild the dismissed toolbar when the driver requests its baseline.
 owned xp_native_toolbar_prepare xp_epub_toolbar_spare RUNTIME-READER # Borrow the unused command tail for the committed toolbar description.
 owned xp_native_toolbar_prepare xp_epub_toolbar_text RUNTIME-READER # Resolve the visible label while its command builder is alive.
 owned xp_native_toolbar_prepare xp_hal_clock_format clock # Format the visible header clock.
@@ -825,7 +833,6 @@ physical xp_native_home_restore_cover_underlay xp_display_abort xp_display_capab
 import xp_native_reader_menu_handoff # Adopt the departing reader menu operands only while their completed source is current.
 owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_drop RUNTIME-READER # Release the title, progress and menu selection when the replacement completes.
 owned xp_native_reader_menu_handoff xp_app_reader_menu_navigation_rows RUNTIME-READER # Rebuild the menu with its recorded header for the next Indexing popup.
-import xp_native_end_buffered_visit # Clear eligibility for the departing activity's unowned framebuffer before its model is destroyed.
 import xp_native_wifi_forget # Clear the UC8253 Wi-Fi source before Rust reuses its hit storage or exits. No loan survives this call.
 owned xp_native_simple_band_prepare xp_wifi_capture_text ui # The Wi-Fi owner snapshots its presented SSID, address, result count and translated error.
 owned xp_native_simple_band_prepare xp_wifi_presented_commands ui # Borrow the Wi-Fi visit's existing scene under the render lock, including after command storage grows.

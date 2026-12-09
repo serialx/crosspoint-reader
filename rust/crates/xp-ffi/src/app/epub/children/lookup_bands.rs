@@ -41,14 +41,14 @@ struct MaskByte {
 struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
     body: Option<GrayPlan>,
+    shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
     header: Option<&'a mut definition_bands::Header>,
     popup: [Vec<MaskByte>; 7],
     body_clip: Option<[usize; 4]>,
     scratch: *mut u8,
-    mirrored: usize,
+    first_band: bool,
     wire_inverted: bool,
-    mirror: *mut u8,
 }
 
 // Release the strip binding before entering a buffered fallback.
@@ -125,6 +125,17 @@ impl Frame<'_> {
         x: i32,
         y: i32,
     ) -> Option<()> {
+        self.shared = crate::app::epub::render_resources::renderer::SharedBody::borrow(
+            bytes,
+            font,
+            x,
+            y,
+            gray::snapshot()?.glyphs.orientation,
+            self.header.is_some(),
+        );
+        if self.shared.is_some() {
+            return Some(());
+        }
         let mut plan = GrayPlan::new(resources)?;
         if xp_core::page::Page::open(bytes)
             .ok()?
@@ -133,7 +144,8 @@ impl Frame<'_> {
             .is_some()
         {
             let placements = Placement::read_page(bytes, x, y).ok()?;
-            self.images = ResidentImage::load_page(&placements, HEIGHT * STRIDE * 2).ok()?;
+            self.images =
+                ResidentImage::load_overlay(&placements, xp_core::crc32(bytes), false).ok()?;
             plan.freeze_image_page();
         } else {
             plan.freeze_bitmaps();
@@ -155,7 +167,13 @@ impl Frame<'_> {
         if let Some(header) = &self.header {
             header.paint(buf, first, rows);
         }
-        if let Some(body) = &mut self.body {
+        if let Some(shared) = &self.shared {
+            if !with_band(self.leaves, buf, first, rows, || {
+                gray::snapshot().is_some_and(|target| shared.paint(&target))
+            }) {
+                return false;
+            }
+        } else if let Some(body) = &mut self.body {
             if !with_band(self.leaves, buf, first, rows, || {
                 if self.images.is_empty() {
                     return body.replay();
@@ -199,15 +217,12 @@ impl Frame<'_> {
             || first >= HEIGHT
             || first % ROWS != 0
             || rows != ROWS.min(HEIGHT - first)
-            || (f.mirrored == 0 && first + rows != HEIGHT)
-            || (f.mirrored != 0 && !f.raster(buf, first, rows))
+            || (f.first_band && first + rows != HEIGHT)
+            || (!f.first_band && !f.raster(buf, first, rows))
         {
             crate::app::epub::render_resources::renderer::source_lost()
         }
-        if HEIGHT - first - rows == f.mirrored {
-            ptr::copy_nonoverlapping(buf, f.mirror.add(STRIDE * first), rows * STRIDE);
-            f.mirrored += rows;
-        }
+        f.first_band = false;
         if f.wire_inverted {
             for byte in slice::from_raw_parts_mut(buf, rows * STRIDE) {
                 *byte = !*byte;
@@ -287,24 +302,20 @@ pub(super) unsafe fn present(
     if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
-    let (mirror, size) = leaves.framebuffer();
-    if mirror.is_null() || size != HEIGHT * STRIDE {
-        return None;
-    }
     let Some(scratch) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES) else {
         return refused(leaves, b"Band refusal: scratch");
     };
     let mut frame = Frame {
         leaves,
         body: None,
+        shared: None,
         images: Vec::new(),
         header: None,
         body_clip: None,
         popup: Default::default(),
         scratch: scratch.as_ptr(),
-        mirrored: 0,
+        first_band: true,
         wire_inverted: leaves.query(Query::Inverted) != 0,
-        mirror,
     };
     let [x, y] = drawing.owner.margins;
     let page = (&*drawing.owner.page.get())
@@ -373,22 +384,18 @@ pub(super) unsafe fn footnote(
     if leaves.query(Query::IsBw) == 0 {
         return None;
     }
-    let (mirror, length) = leaves.framebuffer();
-    if mirror.is_null() || length != HEIGHT * STRIDE {
-        return None;
-    }
     let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
     let mut frame = Frame {
         leaves,
         body: None,
+        shared: None,
         images: Vec::new(),
         header: None,
         body_clip: None,
         popup: Default::default(),
         scratch: scratch.as_ptr(),
-        mirrored: 0,
+        first_band: true,
         wire_inverted: leaves.query(Query::Inverted) != 0,
-        mirror,
     };
     let _scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;

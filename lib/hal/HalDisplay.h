@@ -15,7 +15,9 @@ class HalDisplay {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   using DeferredBaseline = EInkDisplay::DeferredBaseline;
   bool deferResidentBaseline(DeferredBaseline*);
-  bool setResidentTextSource(XpDisplaySource* source);
+  DeferredBaseline* pendingResidentBaseline() const { return einkDisplay.pendingResidentBaseline(); }
+  bool hasResidentBaseline() const { return einkDisplay.hasResidentBaseline(); }
+  bool setResidentTextSource(XpDisplaySource* source, bool replacePendingBaseline = false);
   // Only the sleep transition parks a prepared fallback while another source draws.
   void swapIdleResidentSource(freeink::X3BandTransfer*& standby) { einkDisplay.swapIdleResidentSource(standby); }
   void abandonResidentText();

@@ -147,10 +147,15 @@ bool HalDisplay::setFrameSource(XpDisplaySource* source) { return einkDisplay.se
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 bool HalDisplay::deferResidentBaseline(DeferredBaseline* source) { return einkDisplay.deferResidentBaseline(source); }
-bool HalDisplay::setResidentTextSource(XpDisplaySource* source) {
+bool HalDisplay::setResidentTextSource(XpDisplaySource* source, bool replacePendingBaseline) {
   // Completing a prior refresh can read the framebuffer. Preserve its ordinary buffered paint order.
-  if (source && einkDisplay.isRefreshPending()) return false;
-  return einkDisplay.setResidentTextSource(source);
+  if (source && einkDisplay.isRefreshPending()
+#if FREEINK_UC8253_RESIDENT_ONLY
+      && getController() != Controller::UC8253
+#endif
+  )
+    return false;
+  return einkDisplay.setResidentTextSource(source, replacePendingBaseline);
 }
 void HalDisplay::abandonResidentText() { einkDisplay.abandonResidentText(); }
 extern "C" void freeink_x3_abandon_band() { display.abandonResidentText(); }

@@ -40,7 +40,7 @@ struct GfxRenderer {
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;
   std::array<uint8_t, 48000> pixels{};
   uint8_t* frameBuffer = pixels.data();
-  size_t frameBufferSize = pixels.size();
+  size_t getBufferSize() const { return pixels.size(); }
   std::vector<uint8_t*> bwBufferChunks = std::vector<uint8_t*>(6);
   struct Display {
     void cleanupGrayscaleBuffers(uint8_t*) { physical(); }

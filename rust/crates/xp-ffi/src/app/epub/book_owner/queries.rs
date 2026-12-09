@@ -517,8 +517,12 @@ pub(crate) unsafe fn image_stream(
     href: &[u8],
     sink: book::io::Sink,
     context: *mut c_void,
-) -> bool {
-    stream(raw, app_abi::Text::from_bytes(href), 8192, 0, sink, context) != 0
+    recovery: bool,
+) -> Result<bool, ()> {
+    if recovery {
+        return checked_image_stream(raw, href, 8192, false, sink, context);
+    }
+    Ok(stream(raw, app_abi::Text::from_bytes(href), 8192, 0, sink, context) != 0)
 }
 
 pub(crate) unsafe fn bind_images(raw: *mut c_void) {

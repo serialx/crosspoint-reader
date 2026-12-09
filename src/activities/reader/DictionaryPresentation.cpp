@@ -147,7 +147,7 @@ bool presentDictionaryOptions(const OptionPopup& options) {
           return true;
         },
         &rows);
-    if (frame.install(0, display.isInverted())) {
+    if (frame.install(display.isInverted())) {
       options.publishGeometry();
       renderer.displayBuffer();
       renderer.publishPresentation(page, replay);

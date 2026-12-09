@@ -136,6 +136,7 @@ struct Fixture {
     const auto logical = display.pixels;
     resetClock();
     display.pixels.fill(0x51);
+    const auto untouched = display.pixels;
     {
       ListBandPresentation frame(renderer, scene);
       assert(frame.prepare(source, freeze, true) && frame.install());
@@ -149,7 +150,7 @@ struct Fixture {
             assert(resident.scratch[i] == static_cast<uint8_t>(~logical[offset + i]));
           }
         }
-        assert(display.pixels == logical);
+        assert(display.pixels == untouched);
       }
     }
     ListBandPresentation stale(renderer, scene);

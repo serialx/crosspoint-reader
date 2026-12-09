@@ -168,7 +168,7 @@ bool replayWhite(void*, PresentationSource::Use use, void* context, DetachedRows
         return true;
       },
       nullptr);
-  if (!frame.install(0, display.isInverted())) {
+  if (!frame.install(display.isInverted())) {
     LOG_DBG("BMP", "Band refusal: source-install (exit)");
     return false;
   }

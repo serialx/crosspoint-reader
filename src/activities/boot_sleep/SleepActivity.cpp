@@ -27,6 +27,7 @@
 #include "SleepCoverCache.h"
 #include "SleepFrame.h"
 #include "SleepOverlayPixels.h"
+#include "activities/reader/ReaderSleepPage.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/util/ViewerImagePresentation.h"
 #include "components/UITheme.h"
@@ -617,7 +618,7 @@ struct SleepBackground {
     if (invert) {
       for (size_t i = 0; i < n; ++i) dest[i] = ~source[i];
     } else {
-      memcpy(dest, source, n);
+      if (dest != source) memcpy(dest, source, n);
     }
   }
 
@@ -636,7 +637,7 @@ struct SleepBackground {
                  }
                  return true;
                },
-               this, nullptr) &&
+               this, nullptr, page.redrawScratch()) &&
            frame->presentMessage(tr(STR_ENTERING_SLEEP));
   }
 };
@@ -695,21 +696,17 @@ XpUiSleepPlan SleepActivity::planForEntry() const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 namespace {
 // Activity teardown can submit a replacement after the old model has been frozen.
-constexpr PresentationSource frozenBeforeExit{
-    nullptr, [](void*, PresentationSource::Use, void*, DetachedRows*, bool) { return false; }};
+bool replaySleepUnderlay(void* owner, PresentationSource::Use use, void* context, DetachedRows*, bool) {
+  auto* rows = static_cast<DetachedRows*>(owner);
+  if (!rows || !use || !rows->prepare()) return false;
+  PresentationSource::deliver(*rows, use, context, nullptr);
+  return true;
+}
 
 bool captureSleepUnderlay(GfxRenderer& renderer, DetachedRows& rows, bool repeat) {
   rows.forSleep = true;
   if (const auto* source = renderer.displayedSource()) return source->captureDetachedRows(rows, repeat);
-  if (!renderer.bufferedPresentation()) return false;
-  // Sleep owns the display until reset. Its popup and moon do not overwrite the mirror.
-  static constexpr DetachedRows::Operations mirror{[](void* raw, int y, int) -> const uint8_t* {
-                                                     return static_cast<GfxRenderer*>(raw)->getFrameBuffer() +
-                                                            y * DetachedRows::stride;
-                                                   },
-                                                   [](void*) {}, nullptr, [](void*) {}};
-  rows.adopt(&renderer, mirror);
-  return true;
+  return false;
 }
 }  // namespace
 
@@ -719,8 +716,10 @@ void SleepActivity::prepareForSleep() {
   if (!entry) return;
   const auto plan = planForEntry();
   entry->previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
-  if (captureSleepUnderlay(renderer, entry->previous, plan.preserve_frame))
-    renderer.publishPresentation(&frozenBeforeExit);
+  if (captureSleepUnderlay(renderer, entry->previous, plan.preserve_frame)) {
+    renderer.publishPresentation(&entry->previous, replaySleepUnderlay);
+  }
+  endReaderSleepPage();
 }
 #endif
 
@@ -728,7 +727,9 @@ void SleepActivity::prepareForSleep() {
 [[gnu::noinline]] void SleepActivity::refreshSleepSource(const XpUiSleepPlan& plan, DetachedRows& previous) {
   RenderLock lock(RenderLock::Mode::Try);
   const auto* latest = lock.ownsLock() ? renderer.displayedSource() : nullptr;
-  if (latest == &frozenBeforeExit) return;
+  const bool frozen = latest && latest->owner == &previous && latest->replay == replaySleepUnderlay;
+  renderer.endSleepUnderlay(previous);
+  if (frozen) return;
   // An activity exit can replace the captured page, for example with the viewer's white screen.
   previous.reset();
   previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
@@ -810,7 +811,7 @@ void SleepActivity::renderSleepRoute(const uint8_t route, DetachedRows* backgrou
     case XP_UI_SLEEP_CUSTOM:
       return renderCustomSleepScreen();
     case XP_UI_SLEEP_COVER:
-      if (renderCoverSleepScreen()) return;
+      if (renderCoverSleepScreen(background)) return;
       return renderSleepRoute(drawing().plan.fallback, background);
     case XP_UI_SLEEP_OVERLAY:
       return renderTransparentCustomSleepScreen(background);
@@ -1193,12 +1194,13 @@ namespace {
 }  // namespace
 
 // An overlay can save state during drawing. Keep book decoding and bitmap drawing in separate stack frames.
-bool SleepActivity::renderCoverSleepScreen() {
-  std::string coverBmpPath;
-  return findBookCover(coverBmpPath, useOriginalCoverThresholds(renderer)) && renderBookCoverFile(coverBmpPath);
+bool SleepActivity::renderCoverSleepScreen(DetachedRows* background) {
+  BookCoverInput input{{}, background};
+  return findBookCover(input.path, useOriginalCoverThresholds(renderer)) && renderBookCoverFile(input);
 }
 
-[[gnu::noinline]] bool SleepActivity::renderBookCoverFile(const std::string& coverBmpPath) {
+[[gnu::noinline]] bool SleepActivity::renderBookCoverFile(const BookCoverInput& input) {
+  const auto& coverBmpPath = input.path;
   HalFile file;
   if (Storage.openFileForRead("SLP", coverBmpPath, file)) {
     Bitmap bitmap(file);
@@ -1208,6 +1210,8 @@ bool SleepActivity::renderCoverSleepScreen() {
       if (display.getController() == HalDisplay::Controller::UC8253) {
         if (!drawing().plan.overlay_cover)
           return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
+        // A valid opaque cover replaces the page even when its overlay is missing.
+        if (input.background) input.background->reset();
         SleepCover cover{bitmap, coverBmpPath,
                          bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER
                              ? &bitmap

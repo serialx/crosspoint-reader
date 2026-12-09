@@ -617,7 +617,8 @@ impl GrayPlan {
             return false;
         };
         let t = &target.glyphs;
-        if t.strip == 0
+        if t.buffer.is_null()
+            || t.strip == 0
             || t.absolute != 0
             || t.plane > 2
             || t.origin_y % 80 != 0
@@ -798,7 +799,7 @@ pub(crate) unsafe fn snapshot() -> Option<direct::Target> {
         return None;
     }
     let t = out.assume_init();
-    (t.glyphs.valid() && !t.glyphs.buffer.is_null() && !t.fonts.is_null()).then_some(t)
+    (t.glyphs.valid() && !t.fonts.is_null()).then_some(t)
 }
 
 // Speculative layout may read resident tables only. A dynamic lookup abandons

@@ -120,6 +120,7 @@ struct Pixels {
     header: Option<Box<definition_bands::Header>>,
     target: Target,
     glyphs: Option<gray::OwnedGlyphs>,
+    shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
     overlays: [Vec<MaskByte>; 7],
     scratch: Buffer,
@@ -174,7 +175,17 @@ impl Rows {
             )?;
         }
         let _lease = FontReadLease::acquire(target.fonts)?;
-        let glyphs = if let Some(bytes) = bytes {
+        let shared = bytes.and_then(|arena| {
+            crate::app::epub::render_resources::renderer::SharedBody::borrow(
+                arena,
+                recipe.font,
+                recipe.x,
+                recipe.y,
+                target.glyphs.orientation,
+                header.is_some(),
+            )
+        });
+        let glyphs = if let Some(bytes) = bytes.filter(|_| shared.is_none()) {
             if xp_core::page::Page::open(bytes)
                 .ok()?
                 .image_bounds()
@@ -182,7 +193,8 @@ impl Rows {
                 .is_some()
             {
                 let placements = Placement::read_page(bytes, recipe.x, recipe.y).ok()?;
-                images = ResidentImage::load_page(&placements, HEIGHT * STRIDE * 2).ok()?;
+                images =
+                    ResidentImage::load_overlay(&placements, xp_core::crc32(bytes), false).ok()?;
             }
             Some(gray::OwnedGlyphs::prepare(
                 resources,
@@ -206,6 +218,7 @@ impl Rows {
                 target,
                 header,
                 glyphs,
+                shared,
                 images,
                 overlays,
                 scratch,
@@ -271,7 +284,11 @@ unsafe extern "C" fn xp_dictionary_rows_band(
     if let Some(header) = &f.header {
         header.paint(target.buffer, first, count as usize);
     }
-    if let Some(glyphs) = &f.glyphs {
+    if let Some(shared) = &f.shared {
+        if !shared.paint(&f.target) {
+            return ptr::null();
+        }
+    } else if let Some(glyphs) = &f.glyphs {
         if f.images.is_empty() {
             glyphs.paint(target);
         } else if !glyphs.paint_images(&f.target, f.images.len(), |i| {

@@ -92,11 +92,18 @@ void xp_native_page_image_codec_log(const XpPageImageCodecLog*, uint32_t event, 
 // JPEGDEC facts and synchronous row loan. Rust owns close/pipeline-drop/free order.
 // Set rows before OPEN; DECODE argument is the scale denominator (2/4/8, otherwise 1).
 typedef struct {
+  void* context;
+  size_t (*read)(void*, uint32_t, uint8_t*, size_t);
+  bool (*write)(void*, uint32_t, const uint8_t*, size_t);
+  uint32_t size;
+} XpImageReadback;
+typedef struct {
   void* decoder;
   const uint8_t* path;
   void* rows;
   int32_t width, height, result, error;
   uint8_t progressive;
+  const XpImageReadback* readback;
 } XpPageJpeg;
 typedef enum {
   XP_PAGE_JPEG_ALLOCATE,

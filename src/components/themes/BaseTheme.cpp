@@ -612,14 +612,6 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
                      const PresentationSource* provided = nullptr) {
   if (display.getController() != HalDisplay::Controller::UC8253) return false;
   auto draw = [&] {
-    if (!provided && renderer.bufferedPresentation()) {
-      if (request.message)
-        BaseTheme::paintPopup(renderer, request.message, request.bounds);
-      else
-        BaseTheme::paintPopupProgress(renderer, request.bounds, request.progress);
-      request.refresh(renderer);
-      return true;
-    }
     auto* source = provided ? provided : renderer.presentationSource();
     const bool needsOwnedLabel = request.message && !esp_ptr_in_drom(request.message);
     if (!provided && (!source || needsOwnedLabel || OwnedPresentation::from(renderer.displayedSource())))

@@ -365,7 +365,6 @@ impl EpubSession {
             state.facts.section = None;
             #[cfg(feature = "display-uc8253")]
             {
-                state.turn_origin = None;
                 #[cfg(not(feature = "reader-strips"))]
                 {
                     state.retry_render = false;
@@ -382,3 +381,16 @@ impl EpubSession {
 pub(super) use test_support::legacy_book::LegacyBookServices;
 
 mod status_paint;
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none"
+))]
+pub(crate) unsafe fn reader_image_fingerprint(reader: *const c_void, layout: u32) -> Option<u32> {
+    let reader = reader.cast::<EpubSession>().as_ref()?;
+    let receipt = reader
+        .page_resources(&reader.borrowed_resources())
+        .receipt()?;
+    (receipt.source_crc == layout).then_some(receipt.images?.fingerprint)
+}

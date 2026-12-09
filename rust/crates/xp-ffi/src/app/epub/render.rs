@@ -415,7 +415,12 @@ impl EpubSession {
     ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
         let receipt = self.page_resources(access).receipt()?;
         let page = self.committed_page(access)?;
-        self.freeze_loaded_page(access, &page, receipt)
+        self.freeze_loaded_page(
+            access,
+            &page,
+            receipt,
+            self.page_resources(access).overlay_backing(),
+        )
     }
 
     #[cfg(all(
@@ -514,6 +519,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         page: &Page,
         receipt: super::render_resources::PageReceipt,
+        overlay: bool,
     ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
         let view = page.borrow();
         if view.has_images() != receipt.images.is_some() {
@@ -529,7 +535,7 @@ impl EpubSession {
             receipt.left.into(),
             true,
         )?;
-        renderer::FrozenPage::prepare(self.resources, view.arena(), receipt, &sample)
+        renderer::FrozenPage::prepare(self.resources, view.arena(), receipt, &sample, overlay)
     }
 
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -597,6 +603,21 @@ impl EpubSession {
             let _ = strip_enabled;
             context.resident_page()
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if strip_enabled {
+            let reader = core::ptr::from_ref(self).cast_mut().cast();
+            if !unsafe { xp_native_reader_source(reader, 3) } {
+                context.release_optional_caches();
+                if !unsafe { xp_native_reader_source(reader, 3) } {
+                    return false;
+                }
+            }
+        }
         let committed = renderer::run(
             self.page_resources(access),
             view.arena(),
@@ -609,6 +630,10 @@ impl EpubSession {
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         if committed {
             if let Some(receipt) = context.receipt.get() {
+                if receipt.images.is_none() {
+                    use crate::page_render::images::resident::history;
+                    history::publish(0, history::Fingerprints::Empty);
+                }
                 self.page_resources(access).remember(receipt);
                 #[cfg(all(target_os = "none", not(feature = "app-test")))]
                 unsafe {
@@ -821,7 +846,7 @@ mod replay {
             let bytes = page.borrow().arena();
             let r = saved.receipt;
             let _scan = r.scan(saved.leaves, saved.resources, bytes)?;
-            FrozenPage::prepare(saved.resources, bytes, r, &saved.status)
+            FrozenPage::prepare(saved.resources, bytes, r, &saved.status, false)
         };
         prepare().map_or(core::ptr::null_mut(), Box::into_raw)
     }
@@ -867,7 +892,7 @@ mod replay {
 
     #[no_mangle]
     unsafe extern "C" fn xp_epub_frozen_rows(
-        page: &mut FrozenPage,
+        page: &FrozenPage,
         dst: *mut u8,
         first: u16,
         rows: u16,
@@ -875,8 +900,40 @@ mod replay {
         page.paint(dst, first, rows)
     }
 
+    // The C3 target uses the compiler atomic runtime for read-modify-write operations.
+    fn add_references(page: &FrozenPage, count: u32) -> u32 {
+        #[cfg(target_has_atomic = "32")]
+        {
+            page.references
+                .fetch_add(count, core::sync::atomic::Ordering::AcqRel)
+        }
+        #[cfg(not(target_has_atomic = "32"))]
+        unsafe {
+            extern "C" {
+                fn __atomic_fetch_add_4(value: *mut u32, count: u32, order: i32) -> u32;
+            }
+            const ACQ_REL: i32 = 4;
+            __atomic_fetch_add_4(page.references.as_ptr(), count, ACQ_REL)
+        }
+    }
+
     #[no_mangle]
-    unsafe extern "C" fn xp_epub_release_page(page: *mut FrozenPage) {
-        drop(Box::from_raw(page));
+    unsafe extern "C" fn xp_epub_retain_page(page: &FrozenPage) {
+        add_references(page, 1);
+    }
+
+    #[no_mangle]
+    pub(in crate::app::epub) unsafe extern "C" fn xp_epub_release_page(page: *mut FrozenPage) {
+        if add_references(&*page, 1u32.wrapping_neg()) == 1 {
+            drop(Box::from_raw(page));
+        }
     }
 }
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none",
+    not(feature = "app-test")
+))]
+pub(super) use replay::xp_epub_release_page;

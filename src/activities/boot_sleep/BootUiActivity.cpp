@@ -170,7 +170,7 @@ namespace {
         return true;
       },
       &moon);
-  if (!frame.install(UINT8_MAX, display.isInverted())) return false;
+  if (!frame.install(display.isInverted())) return false;
   finishPaintedScene(scene, true);
   renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
   LOG_INF("SLP", "Quick Resume bands=%u", frame.bands());
@@ -208,7 +208,7 @@ namespace {
       }
       return target.text(command, clip, self.resourceText(command.resource));
     };
-    if (frame && frame->prepare(rustResources(), freeze) && frame->install(false)) {
+    if (frame && frame->prepare(rustResources(), freeze) && frame->install()) {
       if (standby) {
         standby->frame = std::move(frame);
         display.swapIdleResidentSource(standby->parked);

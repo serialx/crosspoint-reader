@@ -4,8 +4,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
-#include <memory>
 
 enum class SerialScreenshotState : uint8_t { Idle, WaitForDraw, RetrySource };
 
@@ -47,57 +45,38 @@ void writeScreenshotTrailer(Port& serial, bool sent) {
 
 // Only freeze the source under the render lock. Painting and USB can block.
 template <class Lock, class Display, class Port, class Freeze, class Ready>
-[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(Display& display, Port& serial, Freeze freeze,
-                                                              Ready ready,
-                                                              SerialScreenshotState state = SerialScreenshotState::Idle,
-                                                              const uint8_t* (*unpublished)() = nullptr) {
+[[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(
+    Display& display, Port& serial, Freeze freeze, Ready ready,
+    SerialScreenshotState state = SerialScreenshotState::Idle) {
   const auto size = display.getBufferSize();
-  std::unique_ptr<uint8_t[]> snapshot;
   DetachedRows rows;
   bool captured;
   {
     Lock lock(Lock::Mode::Try);
     if (!lock.ownsLock())
       return state == SerialScreenshotState::RetrySource ? state : SerialScreenshotState::WaitForDraw;
-    if (const auto* pixels = unpublished ? unpublished() : nullptr) {
-      snapshot.reset(new (std::nothrow) uint8_t[size]);
-      if (snapshot) memcpy(snapshot.get(), pixels, size);
-      captured = true;
-    } else {
-      captured = freeze(rows);
-    }
+    captured = freeze(rows);
   }
-  if (!captured) {
+  if (!captured || !rows) {
     serial.printf("SCREENSHOT_ERROR:source unavailable\n");
     return SerialScreenshotState::Idle;
   }
-  if (!rows && !snapshot) {
-    serial.printf("SCREENSHOT_ERROR:out of memory\n");
+  bool complete = rows.prepare();
+  if (complete) ready();
+  // Check every band before announcing the frame. The detached source owns its inputs through the last write.
+  for (int y = 0; complete && y < rows.height; y += rows.bandHeight)
+    complete = rows.band(y, std::min(rows.bandHeight, rows.height - y)) != nullptr;
+  if (!complete) {
+    if (state != SerialScreenshotState::RetrySource) return SerialScreenshotState::RetrySource;
+    serial.printf("SCREENSHOT_ERROR:source unavailable\n");
     return SerialScreenshotState::Idle;
-  }
-  if (rows) {
-    bool complete = rows.prepare();
-    if (complete) ready();
-    // Exercise every row range before START. A prepared detached presentation
-    // owns its inputs and redraws the same ranges without further preparation.
-    for (int y = 0; complete && y < rows.height; y += rows.bandHeight)
-      complete = rows.band(y, std::min(rows.bandHeight, rows.height - y)) != nullptr;
-    if (!complete) {
-      if (state != SerialScreenshotState::RetrySource) return SerialScreenshotState::RetrySource;
-      serial.printf("SCREENSHOT_ERROR:source unavailable\n");
-      return SerialScreenshotState::Idle;
-    }
   }
   writeScreenshotHeader(display, serial, size);
   bool sent = true;
-  if (rows) {
-    for (int y = 0; sent && y < rows.height; y += rows.bandHeight) {
-      const int count = std::min(rows.bandHeight, rows.height - y);
-      const uint8_t* band = rows.band(y, count);
-      sent = band && writeScreenshotChunks(serial, band, count * rows.stride, y * rows.stride);
-    }
-  } else {
-    sent = writeScreenshotChunks(serial, snapshot.get(), size, 0);
+  for (int y = 0; sent && y < rows.height; y += rows.bandHeight) {
+    const int count = std::min(rows.bandHeight, rows.height - y);
+    const uint8_t* band = rows.band(y, count);
+    sent = band && writeScreenshotChunks(serial, band, count * rows.stride, y * rows.stride);
   }
   writeScreenshotTrailer(serial, sent);
   return SerialScreenshotState::Idle;

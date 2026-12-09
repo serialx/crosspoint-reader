@@ -45,6 +45,7 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/SleepFrame.h"
+#include "activities/reader/ReaderSleepPage.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/ResidentImageFrame.h"
@@ -278,11 +279,6 @@ static void saveSleepFrameBuffer() {
   file.close();
 }
 
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-// Before the first replacement screen, a popup uses white over the consumed wake frame.
-static bool replayQuickWakeUnderlay(void*, PresentationSource::Use, void*, DetachedRows*, bool) { return false; }
-#endif
-
 static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
@@ -305,9 +301,9 @@ static bool loadSleepFrameBuffer() {
           return true;
         },
         pixels.get());
-    if (!frame.install(UINT8_MAX)) return false;
+    if (!frame.install()) return false;
     display.cleanupGrayscaleBuffers(pixels.get());
-    renderer.publishPresentation(nullptr, replayQuickWakeUnderlay);
+    renderer.publishPresentation(nullptr);
     return true;
   }
 #endif
@@ -433,6 +429,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   deepSleepInProgress = true;
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
+  beginReaderSleepPage();
   deliverSleepPluginEvents(bluetoothStopped);
 
   const bool isQuickResumeSleep =
@@ -446,6 +443,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   APP_STATE.saveToFile();
 
   activityManager.goToSleep(fromTimeout);
+  endReaderSleepPage();
 
   if (isQuickResumeSleep) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -579,8 +577,7 @@ uint8_t serviceConsole(uint8_t pending) {
           auto* source = renderer.displayedSource();
           return source && source->captureDetachedRows(rows);
         },
-        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending),
-        [] { return renderer.bufferedPresentation(); }));
+        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
 #endif
   // Buffered controllers expose the live pixels, including concurrent draws.
   if (const auto* pixels = display.getFrameBuffer()) {

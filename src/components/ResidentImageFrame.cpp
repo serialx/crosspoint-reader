@@ -19,46 +19,39 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
   band.originY = y;
   band.rows = rows;
   band.strip = 1;
-  band.buffer = scratch.get();
+  band.buffer = source.scratch;
   band.bufferLen = STRIDE * rows;
   return paint(context, band, pass);
 }
 
-bool ResidentImageFrame::install(const uint8_t passToMirror, const bool invert) {
-  return prepare(passToMirror, invert) && installPrepared();
-}
+bool ResidentImageFrame::install(const bool invert) { return prepare(invert) && installPrepared(); }
 
-XpDisplaySource* ResidentImageFrame::prepare(const uint8_t passToMirror, const bool invert) {
+XpDisplaySource* ResidentImageFrame::prepare(const bool invert, uint8_t* sharedStrip) {
   invertWire = invert;
-  mirrorPass = target.buffer ? passToMirror : UINT8_MAX;
   if (target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
       target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
     return nullptr;
-  scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
+  if (!sharedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
+  source = {sizeof(source), this, sharedStrip ? sharedStrip : scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
   constexpr auto last = (HEIGHT - 1) / ROWS * ROWS;
-  if (!scratch || !raster(last, HEIGHT - last)) return nullptr;
-  source = {sizeof(source), this, scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
+  if (!source.scratch || !raster(last, HEIGHT - last)) return nullptr;
   return &source;
 }
 
-bool ResidentImageFrame::installPrepared() {
-  installed = display.setResidentTextSource(&source);
+bool ResidentImageFrame::installPrepared(bool replacePendingBaseline) {
+  installed = display.setResidentTextSource(&source, replacePendingBaseline);
   return installed;
 }
 
 uint32_t ResidentImageFrame::feed(void* ctx, uint8_t* dest, uint16_t y, uint16_t rows) {
   auto& self = *static_cast<ResidentImageFrame*>(ctx);
-  if (dest != self.scratch.get() || !rows || rows > ROWS || y + rows > HEIGHT ||
+  if (dest != self.source.scratch || !rows || rows > ROWS || y + rows > HEIGHT ||
       (self.firstBand ? y + rows != HEIGHT || rows != HEIGHT % ROWS : !self.raster(y, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
   self.firstBand = false;
   ++self.calls;
-  if (self.pass == self.mirrorPass && HEIGHT - y - rows == self.mirrored) {
-    memcpy(self.target.buffer + STRIDE * y, dest, STRIDE * rows);
-    self.mirrored += rows;
-  }
   if (self.invertWire) {
     for (size_t i = 0; i < STRIDE * rows; ++i) dest[i] = ~dest[i];
   }

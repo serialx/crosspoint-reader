@@ -26,6 +26,12 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
 }
 
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    rejectRustScene();
+    return false;
+  }
+#endif
   const auto resources = rustResources();
   if (!renderer.drawUiScene(scene, &resources)) {
     LOG_ERR("RUI", "Invalid scene in %s", name.c_str());

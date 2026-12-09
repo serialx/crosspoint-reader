@@ -752,7 +752,7 @@ for name, row in spec["routes"].items():
     if old_load in steps and old_load not in by_name:
         i = steps.index(old_load)
         via = [typed_load]
-        if steps[i - 1] == "<xp_ffi::app::epub::EpubSession>::render":
+        if steps[i - 1] == "<xp_ffi::app::epub::EpubSession>::render" and render_load in by_name:
             via.insert(0, render_load)
         path = [steps[i - 1], *via, steps[i + 1]]
         proof.setdefault("typed page load", {})[name] = [call_edge(a, b) for a, b in zip(path, path[1:])]
@@ -965,7 +965,13 @@ for name, row in spec["routes"].items():
 # Extracted helpers retain the caller's stack frame while walking the same leaves.
 session = "<xp_ffi::app::epub::EpubSession>::"
 toolbar = "<xp_ffi::app::epub::children::owned::Toolbar>::"
+image_decode = "xp_ffi::page_render::images::decode::"
+bitmap_codecs = {"xp_png_render", "xp_gif_frame"}
 extracted = {
+    image_decode + "render": (
+        image_decode + "render_into", bitmap_codecs | {"xp_ffi::page_render::images::jpeg::render"}
+    ),
+    image_decode + "render_into": (image_decode + "render_bitmap", bitmap_codecs),
     toolbar + "render": (toolbar + "paint", {"xp_ui::list::view_rows", "<xp_ffi::app::epub::children::physical::Physical>::sample_theme"}),
     session + "loop_reader": (session + "loop_prewarm", {"xp_ffi::page_render::direct::paint_current"}),
     session + "draw_clipping_highlights": (session + "visit_highlights", {session + "find_clipping", session + "clipping_row", "<xp_ffi::app::epub::page_view::View>::word_font"}),
@@ -977,9 +983,13 @@ for name, row in spec["routes"].items():
             continue
         i = steps.index(caller) + 1
         if i < len(steps) and steps[i] in callees and not any(c["name"] == steps[i] for c in by_name[caller]["calls"]):
+            path = [caller, helper]
+            if helper == image_decode + "render_into" and steps[i] in bitmap_codecs:
+                path.append(image_decode + "render_bitmap")
+            path.append(steps[i])
             proof.setdefault("extracted reader functions", {}).setdefault(name, []).extend(
-                [instruction_edge(caller, helper), instruction_edge(helper, steps[i])])
-            steps.insert(i, helper)
+                instruction_edge(a, b) for a, b in zip(path, path[1:]))
+            steps[i:i] = path[1:-1]
 rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options)
 slot_drop = "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop"
 section_close = "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::close"

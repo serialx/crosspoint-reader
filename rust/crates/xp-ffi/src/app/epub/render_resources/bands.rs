@@ -11,13 +11,13 @@ use core::{
     ptr, slice,
 };
 
-use crate::page_render::images::resident::{LoadError, Placement, ResidentImage};
+use crate::page_render::images::resident::{history, LoadError, Placement, ResidentImage};
 
 const WIDTH: usize = 792;
 const HEIGHT: usize = 528;
 const STRIDE: usize = WIDTH / 8;
 const ROWS: usize = 80;
-pub(super) const MIRROR_BYTES: usize = STRIDE * HEIGHT;
+pub(super) const PLANE_BYTES: usize = STRIDE * HEIGHT;
 const BYTES: usize = ROWS * STRIDE;
 
 struct Status {
@@ -239,8 +239,7 @@ struct BandTurn<'a, 'b, P, C> {
     source: UnsafeCell<MaybeUninit<DisplaySource>>,
     status: RefCell<Option<Status>>,
     fonts: RefCell<Option<crate::font_runtime::PresentationFonts>>,
-    mirrored: Cell<usize>,
-    mirror: Cell<*mut u8>,
+    first_band: Cell<bool>,
 }
 
 #[inline(always)]
@@ -267,7 +266,7 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
     let geometry = call.frame.owner.frame.page();
     let placements = Placement::read_page(call.frame.arena, geometry.left, geometry.top)
         .map_err(Refusal::from)?;
-    let load = || ResidentImage::load_page(&placements, MIRROR_BYTES * 2);
+    let load = || ResidentImage::load_page(&placements, PLANE_BYTES * 2);
     // Off-screen images still participate in stock's cold placeholder refresh.
     let initial =
         if placements.iter().any(|p| !p.on_screen) && call.replay.context.images_need_decode() {
@@ -309,7 +308,16 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
             }
         }
     };
-    present(call, Body::Pixels(&images))
+    let fingerprints = if images.len() > 1 {
+        history::Fingerprints::collect(images.len(), |i| Ok(images[i].fingerprint()))?
+    } else {
+        history::Fingerprints::Empty
+    };
+    let completed = present(call, Body::Pixels(&images))?;
+    if completed {
+        history::publish(xp_core::crc32(call.frame.arena), fingerprints);
+    }
+    Ok(completed)
 }
 
 #[inline(never)]
@@ -342,8 +350,7 @@ fn present<P: physical::Physical, C: Context>(
                 source: UnsafeCell::new(MaybeUninit::uninit()),
                 status: RefCell::new(None),
                 fonts: RefCell::new(None),
-                mirrored: Cell::new(0),
-                mirror: Cell::new(ptr::null_mut()),
+                first_band: Cell::new(true),
             });
         })
     }
@@ -385,14 +392,9 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
     rows: u16,
 ) -> u32 {
     let turn = &*ctx.cast::<BandTurn<'_, '_, P, C>>();
-    let y0 = usize::from(y);
     let count = usize::from(rows);
-    if turn.mirrored.get() != 0 && !turn.raster(scratch, y, rows, true) {
+    if !turn.first_band.replace(false) && !turn.raster(scratch, y, rows, true) {
         source_lost();
-    }
-    if HEIGHT - y0 - count == turn.mirrored.get() {
-        ptr::copy_nonoverlapping(scratch, turn.mirror.get().add(y0 * STRIDE), count * STRIDE);
-        turn.mirrored.set(HEIGHT - y0);
     }
     if turn.call.frame.owner.frame.page().inverted {
         for byte in slice::from_raw_parts_mut(scratch, count * STRIDE) {
@@ -406,11 +408,6 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
     #[inline(never)]
     fn prepare(&self, sample: &mut C::BandStatus) -> Result<(), Refusal> {
         let call = self.call;
-        let (mirror, len) = call.replay.physical.framebuffer();
-        if len != MIRROR_BYTES || mirror.is_null() {
-            return Err(Refusal::Mirror);
-        }
-        self.mirror.set(mirror);
         if !call
             .frame
             .allocate(call.resources, PlaneBuffer::Scratch, BYTES)
@@ -441,7 +438,10 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                 let images = match self.body {
                     Body::Pixels(images) => Some(super::super::ImageReceipt {
                         staged: false,
-                        generation: ResidentImage::generation(images),
+                        fingerprint: match images {
+                            [only] => only.fingerprint(),
+                            _ => 0,
+                        },
                         dither: self.dither,
                         mixed: self.mixed,
                     }),
@@ -642,17 +642,31 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     }
 }
 
-// A page whose decoded images cannot stay resident can use one full plane per update.
-struct StagedPlane {
-    bytes: Allocation,
-    mirror: *mut u8,
+// SD shares the panel bus. Compose and pack one physical band at a time before upload.
+pub(in crate::app::epub) struct StagedPlane {
+    strips: alloc::vec::Vec<GrayStrip>,
+    scratch: Allocation,
+    status: Option<Status>,
+    generation: u32,
     inverted: bool,
 }
 
 impl StagedPlane {
+    fn new(resources: &'static abi::Resources, inverted: bool) -> Option<Self> {
+        crate::assets::stream_cached_image_rows();
+        Some(Self {
+            strips: alloc::vec::Vec::new(),
+            scratch: Allocation::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?,
+            status: None,
+            generation: 0,
+            inverted,
+        })
+    }
+
     #[inline(never)]
     unsafe fn compose(
-        &self,
+        &mut self,
+        resources: &'static abi::Resources,
         arena: &[u8],
         font: i32,
         x: i32,
@@ -662,42 +676,85 @@ impl StagedPlane {
         dither: bool,
         write_cache: bool,
         highlights: &super::super::Highlights,
-    ) -> bool {
-        let Some(mut paint) = crate::page_render::direct::ImagePaint::new() else {
-            return false;
-        };
-        let g = &mut paint.target.glyphs;
-        g.buffer = self.bytes.as_ptr();
-        g.buffer_len = MIRROR_BYTES as u32;
-        g.origin_y = 0;
-        g.rows = HEIGHT as i32;
-        g.strip = 0;
-        g.plane = mode;
-        g.absolute = 0;
-        g.buffer
-            .write_bytes(if mode == 0 { 255 } else { 0 }, MIRROR_BYTES);
-        if mode == 0 {
-            highlights.paint(g);
+    ) -> Option<alloc::vec::Vec<GrayStrip>> {
+        let mut paint = crate::page_render::direct::ImagePaint::new()?;
+        let mut strips = alloc::vec::Vec::new();
+        strips.try_reserve_exact(HEIGHT.div_ceil(ROWS)).ok()?;
+        let mut generation = 0;
+        for first in (0..HEIGHT).step_by(ROWS) {
+            let rows = ROWS.min(HEIGHT - first);
+            let bytes = slice::from_raw_parts_mut(self.scratch.as_ptr(), rows * STRIDE);
+            bytes.fill(if mode == 0 { 255 } else { 0 });
+            let g = &mut paint.target.glyphs;
+            g.buffer = bytes.as_mut_ptr();
+            g.buffer_len = bytes.len() as u32;
+            g.origin_y = first as i32;
+            g.rows = rows as i32;
+            g.strip = 1;
+            g.plane = mode;
+            g.absolute = 0;
+            if mode == 0 {
+                highlights.paint(g);
+            }
+            if !paint.compose(arena, font, x, y, images_only, dither, write_cache) {
+                return None;
+            }
+            if mode == 0 {
+                generation = xp_core::crc32_extend(generation, bytes);
+            }
+            strips.push(GrayStrip::save(resources, bytes)?);
         }
-        paint.compose(arena, font, x, y, images_only, dither, write_cache)
+        if mode == 0 {
+            self.generation = generation;
+        }
+        Some(strips)
     }
-    unsafe fn pixels(&self) -> &[u8] {
-        slice::from_raw_parts(self.bytes.as_ptr(), MIRROR_BYTES)
+
+    unsafe fn paint_rows(
+        strips: &[GrayStrip],
+        status: Option<&Status>,
+        dest: *mut u8,
+        y: usize,
+        rows: usize,
+    ) -> bool {
+        if dest.is_null() || y > HEIGHT || rows > HEIGHT - y {
+            return false;
+        }
+        let output = slice::from_raw_parts_mut(dest, rows * STRIDE);
+        let mut first = y;
+        while first < y + rows {
+            let index = first / ROWS;
+            let origin = index * ROWS;
+            let height = ROWS.min(HEIGHT - origin);
+            let count = (origin + height - first).min(y + rows - first);
+            let begin = (first - y) * STRIDE;
+            let target = &mut output[begin..begin + count * STRIDE];
+            if first == origin && count == height {
+                strips[index].restore(target);
+            } else {
+                strips[index].restore_range(target, first - origin, height);
+            }
+            first += count;
+        }
+        if let Some(status) = status {
+            status.overlay(output, y, rows);
+        }
+        true
     }
-    unsafe fn overlay(&self, status: &Status) {
-        status.overlay(
-            slice::from_raw_parts_mut(self.bytes.as_ptr(), MIRROR_BYTES),
-            0,
-            HEIGHT,
-        );
-    }
+
     unsafe extern "C" fn feed(ctx: *mut c_void, scratch: *mut u8, y: u16, rows: u16) -> u32 {
         let plane = &*ctx.cast::<Self>();
-        let offset = usize::from(y) * STRIDE;
-        let len = usize::from(rows) * STRIDE;
-        ptr::copy_nonoverlapping(plane.bytes.as_ptr().add(offset), scratch, len);
+        if !Self::paint_rows(
+            &plane.strips,
+            plane.status.as_ref(),
+            scratch,
+            y.into(),
+            rows.into(),
+        ) {
+            return 1;
+        }
         if plane.inverted {
-            for byte in slice::from_raw_parts_mut(scratch, len) {
+            for byte in slice::from_raw_parts_mut(scratch, usize::from(rows) * STRIDE) {
                 *byte = !*byte;
             }
         }
@@ -766,6 +823,48 @@ impl GrayStrip {
         })
     }
 
+    // A clipped consumer can start inside an XOR-coded band. Rebuild its preceding rows locally.
+    #[inline(never)]
+    fn restore_range(&self, out: &mut [u8], first: usize, height: usize) {
+        let input = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
+        let start = first * STRIDE;
+        if input.len() == height * STRIDE {
+            out.copy_from_slice(&input[start..start + out.len()]);
+            return;
+        }
+        let mut row = [0u8; STRIDE];
+        let mut pos = 0;
+        let mut stream = input.iter().copied();
+        while let Some(opcode) = stream.next() {
+            let repeated = opcode > 127;
+            let count = if repeated {
+                257 - usize::from(opcode)
+            } else {
+                usize::from(opcode) + 1
+            };
+            let value = if repeated { stream.next().unwrap() } else { 0 };
+            for _ in 0..count {
+                let mut byte = if repeated {
+                    value
+                } else {
+                    stream.next().unwrap()
+                };
+                if self.delta {
+                    let previous = &mut row[pos % STRIDE];
+                    byte ^= *previous;
+                    *previous = byte;
+                }
+                if pos >= start {
+                    out[pos - start] = byte;
+                }
+                pos += 1;
+                if pos == start + out.len() {
+                    return;
+                }
+            }
+        }
+    }
+
     fn restore(&self, out: &mut [u8]) {
         let bytes = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
         if out.len() == bytes.len() {
@@ -798,7 +897,6 @@ struct StagedTurn<'a, 'b, P, C> {
     call: &'a Call<'b, P, C>,
     plane: StagedPlane,
     gray: alloc::vec::Vec<GrayStrip>,
-    scratch: Allocation,
 }
 
 impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
@@ -830,7 +928,10 @@ impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
                 let index =
                     (usize::from(plane(mode)) - 1) * HEIGHT.div_ceil(ROWS) + usize::from(y) / ROWS;
                 let dest = unsafe {
-                    slice::from_raw_parts_mut(self.scratch.as_ptr(), usize::from(rows) * STRIDE)
+                    slice::from_raw_parts_mut(
+                        self.plane.scratch.as_ptr(),
+                        usize::from(rows) * STRIDE,
+                    )
                 };
                 self.gray[index].restore(dest);
                 op.buffer = dest.as_mut_ptr();
@@ -847,21 +948,13 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
 ) -> Option<(StagedPlane, alloc::vec::Vec<GrayStrip>, C::BandStatus)> {
     let context = call.replay.context;
     let geometry = call.frame.owner.frame.page();
-    let (mirror, length) = call.replay.physical.framebuffer();
-    if mirror.is_null() || length != MIRROR_BYTES {
-        return None;
-    }
     let sample = context.freeze_status()?;
-    let bytes = Allocation::allocate(call.resources, abi::MEMORY_DEFAULT, MIRROR_BYTES)?;
-    let plane = StagedPlane {
-        bytes,
-        mirror,
-        inverted: geometry.inverted,
-    };
+    let mut plane = StagedPlane::new(call.resources, geometry.inverted)?;
     let highlights = context.freeze_highlights()?;
     let dither = !context.has_images();
-    let compose = |mode, cache| unsafe {
+    let compose = |plane: &mut StagedPlane, mode, cache| unsafe {
         plane.compose(
+            call.resources,
             call.frame.arena,
             geometry.font,
             geometry.left,
@@ -873,22 +966,12 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
             &highlights,
         )
     };
+    plane.strips = compose(&mut plane, 0, !geometry.replay_without_cache)?;
     let mut gray = alloc::vec::Vec::new();
-    if !compose(0, !geometry.replay_without_cache) {
-        return None;
-    }
     if !geometry.inverted && (context.text_aa() || context.has_images()) {
         gray.try_reserve_exact(2 * HEIGHT.div_ceil(ROWS)).ok()?;
         for pass in [1, 2] {
-            if !compose(pass, false) {
-                return None;
-            }
-            for chunk in unsafe { plane.pixels() }.chunks(BYTES) {
-                gray.push(GrayStrip::save(call.resources, chunk)?);
-            }
-        }
-        if !compose(0, false) {
-            return None;
+            gray.extend(compose(&mut plane, pass, false)?);
         }
     }
     Some((plane, gray, sample))
@@ -911,6 +994,16 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
 ) -> Option<bool> {
     let geometry = call.frame.owner.frame.page();
     let context = call.replay.context;
+    let fingerprints = if context.has_images() {
+        let places = Placement::read_page(call.frame.arena, geometry.left, geometry.top).ok()?;
+        history::Fingerprints::collect(places.len(), |i| match places[i].cached_fingerprint() {
+            Err(LoadError::Unavailable) => Ok(0),
+            result => result,
+        })
+        .ok()?
+    } else {
+        history::Fingerprints::Empty
+    };
     let dither = !context.has_images();
     let font_identity = context.font_identity()?;
     let mut status = Status::new(
@@ -927,17 +1020,11 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
         abi::MEMORY_DEFAULT,
         (stride * (end - first)).max(1),
     )?);
-    let scratch = Allocation::allocate(call.resources, abi::MEMORY_DEFAULT, BYTES)?;
-    let mut turn = StagedTurn {
-        call,
-        plane,
-        gray,
-        scratch,
-    };
+    let mut turn = StagedTurn { call, plane, gray };
     let mut source = DisplaySource {
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
         ctx: ptr::from_mut(&mut turn.plane).cast(),
-        scratch: turn.scratch.as_ptr(),
+        scratch: turn.plane.scratch.as_ptr(),
         capacity: BYTES as u32,
         rows: ROWS as u16,
         width: WIDTH as u16,
@@ -948,30 +1035,46 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
     }
     context.sample(&mut sample);
     unsafe {
-        let generation = xp_core::crc32(turn.plane.pixels());
+        let generation = turn.plane.generation;
         status.freeze(context, &sample);
-        turn.plane.overlay(&status);
-        ptr::copy_nonoverlapping(turn.plane.bytes.as_ptr(), turn.plane.mirror, MIRROR_BYTES);
         context.remember_status(
             &sample,
             status.orientation,
             font_identity,
-            status.fingerprint(),
+            xp_core::crc32_extend(generation, &status.fingerprint().to_le_bytes()),
             Some(super::super::ImageReceipt {
                 staged: true,
-                generation,
+                fingerprint: fingerprints.single(),
                 dither,
                 mixed: context.elements() > 1,
             }),
         );
     }
+    turn.plane.status = Some(status);
     render::render_resident(&turn, geometry.inverted);
-    Some(call.replay.physical.source(ptr::null_mut()))
+    let completed = call.replay.physical.source(ptr::null_mut());
+    if completed {
+        history::publish(xp_core::crc32(call.frame.arena), fingerprints);
+    }
+    Some(completed)
 }
 
-pub(in crate::app::epub) enum FrozenPage {
+pub(in crate::app::epub) struct FrozenPage {
+    pub(in crate::app::epub) references: core::sync::atomic::AtomicU32,
+    layout: u32,
+    origin: [i16; 2],
+    font: i32,
+    orientation: u8,
+    shared_body: bool,
+    pixels: FrozenPixels,
+}
+
+enum FrozenPixels {
     Bands(FrozenBands),
-    Staged(Allocation),
+    Staged {
+        strips: alloc::vec::Vec<GrayStrip>,
+        status: Status,
+    },
 }
 
 pub(in crate::app::epub) struct FrozenBands {
@@ -990,6 +1093,7 @@ impl FrozenPage {
         bytes: &[u8],
         receipt: super::super::PageReceipt,
         sample: &crate::app::epub::render::BandStatus,
+        overlay: bool,
     ) -> Option<alloc::boxed::Box<Self>> {
         if let Some(image) = receipt.images.filter(|image| image.staged) {
             if !Self::current_orientation(receipt.display.orientation()) {
@@ -997,7 +1101,7 @@ impl FrozenPage {
             }
             return Self::prepare_staged(resources, bytes, &receipt, sample, image);
         }
-        Self::prepare_bands(resources, bytes, &receipt, sample)
+        Self::prepare_bands(resources, bytes, &receipt, sample, overlay)
     }
 
     #[inline(never)]
@@ -1015,12 +1119,9 @@ impl FrozenPage {
         sample: &crate::app::epub::render::BandStatus,
         image: super::super::ImageReceipt,
     ) -> Option<alloc::boxed::Box<Self>> {
-        let plane = StagedPlane {
-            bytes: Allocation::allocate(resources, abi::MEMORY_DEFAULT, MIRROR_BYTES)?,
-            mirror: ptr::null_mut(),
-            inverted: false,
-        };
-        if !plane.compose(
+        let mut plane = StagedPlane::new(resources, false)?;
+        plane.strips = plane.compose(
+            resources,
             bytes,
             receipt.font,
             receipt.left.into(),
@@ -1030,21 +1131,31 @@ impl FrozenPage {
             image.dither,
             false,
             &sample.highlights,
-        ) || xp_core::crc32(plane.pixels()) != image.generation
-        {
-            return None;
-        }
-        Self::overlay_staged(&plane, resources, receipt, sample)?;
-        crate::app::stable_owner::allocate(|out: *mut Self| out.write(Self::Staged(plane.bytes)))
+        )?;
+        let status = Self::staged_status(resources, receipt, sample, plane.generation)?;
+        crate::app::stable_owner::allocate(|out: *mut Self| {
+            out.write(Self {
+                references: 1.into(),
+                layout: receipt.source_crc,
+                origin: [receipt.left, receipt.top],
+                font: receipt.font,
+                orientation: receipt.display.orientation(),
+                shared_body: !image.dither && sample.highlights.0.is_empty(),
+                pixels: FrozenPixels::Staged {
+                    strips: plane.strips,
+                    status,
+                },
+            });
+        })
     }
 
     #[inline(never)]
-    unsafe fn overlay_staged(
-        plane: &StagedPlane,
+    unsafe fn staged_status(
         resources: &'static abi::Resources,
         receipt: &super::super::PageReceipt,
         sample: &crate::app::epub::render::BandStatus,
-    ) -> Option<()> {
+        generation: u32,
+    ) -> Option<Status> {
         let mut status = Status::new(resources, receipt.status_top.try_into().ok()?, usize::MAX)?;
         let (_, stride, first, end) = status.region();
         status.black = Some(Allocation::allocate(
@@ -1058,11 +1169,12 @@ impl FrozenPage {
                 painter.paint(&sample.facts, &target.glyphs);
             }
         });
-        if status.fingerprint() != receipt.status_crc {
+        if xp_core::crc32_extend(generation, &status.fingerprint().to_le_bytes())
+            != receipt.status_crc
+        {
             return None;
         }
-        plane.overlay(&status);
-        Some(())
+        Some(status)
     }
 
     #[inline(never)]
@@ -1071,6 +1183,7 @@ impl FrozenPage {
         bytes: &[u8],
         receipt: &super::super::PageReceipt,
         sample: &crate::app::epub::render::BandStatus,
+        overlay: bool,
     ) -> Option<alloc::boxed::Box<Self>> {
         let mut target = gray::snapshot()?;
         if target.glyphs.orientation != receipt.display.orientation()
@@ -1083,10 +1196,14 @@ impl FrozenPage {
         if let Some(saved) = receipt.images {
             let places =
                 Placement::read_page(bytes, receipt.left.into(), receipt.top.into()).ok()?;
-            images = ResidentImage::load_page(&places, MIRROR_BYTES * 2).ok()?;
-            if ResidentImage::generation(&images) != saved.generation {
-                return None;
-            }
+            images = ResidentImage::load_for_page(
+                &places,
+                receipt.source_crc,
+                saved.dither,
+                overlay,
+                Some(saved.fingerprint),
+            )
+            .ok()?;
         }
         let mut status = Status::new(resources, receipt.status_top.try_into().ok()?, usize::MAX)?;
         let painter = sample.painter(&mut status.target)?;
@@ -1134,63 +1251,59 @@ impl FrozenPage {
         target.glyphs.strip = 1;
         let highlights = sample.highlights.copy()?;
         crate::app::stable_owner::allocate(|out: *mut Self| {
-            out.write(Self::Bands(FrozenBands {
-                highlights,
-                body,
-                images,
-                dither: receipt.images.is_some_and(|image| image.dither),
-                status,
-                target,
-            }));
+            out.write(Self {
+                references: 1.into(),
+                layout: receipt.source_crc,
+                origin: [receipt.left, receipt.top],
+                font: receipt.font,
+                orientation: receipt.display.orientation(),
+                shared_body: !receipt.images.is_some_and(|image| image.dither),
+                pixels: FrozenPixels::Bands(FrozenBands {
+                    highlights,
+                    body,
+                    images,
+                    dither: receipt.images.is_some_and(|image| image.dither),
+                    status,
+                    target,
+                }),
+            });
         })
     }
 
     pub(in crate::app::epub) unsafe fn paint(
-        &mut self,
+        &self,
         buffer: *mut u8,
         first: u16,
         rows: u16,
     ) -> bool {
-        match self {
-            Self::Bands(bands) => bands.paint(buffer, first, rows),
-            Self::Staged(plane) => {
-                let offset = usize::from(first) * STRIDE;
-                let length = usize::from(rows) * STRIDE;
-                if buffer.is_null() || offset + length > plane.len() {
-                    return false;
-                }
-                ptr::copy_nonoverlapping(plane.as_ptr().add(offset), buffer, length);
-                true
+        match &self.pixels {
+            FrozenPixels::Bands(bands) => bands.paint(buffer, first, rows),
+            FrozenPixels::Staged { strips, status } => {
+                StagedPlane::paint_rows(strips, Some(status), buffer, first.into(), rows.into())
             }
         }
     }
 }
 impl FrozenBands {
-    unsafe fn paint(&mut self, buffer: *mut u8, first: u16, rows: u16) -> bool {
-        let t = &mut self.target.glyphs;
-        t.buffer = buffer;
-        t.buffer_len = u32::from(rows) * STRIDE as u32;
-        t.origin_y = first.into();
-        t.rows = rows.into();
+    unsafe fn paint(&self, buffer: *mut u8, first: u16, rows: u16) -> bool {
+        let target = crate::page_render::direct::Target {
+            glyphs: xp_core::glyph::GlyphTarget {
+                buffer,
+                buffer_len: u32::from(rows) * STRIDE as u32,
+                origin_y: first.into(),
+                rows: rows.into(),
+                ..self.target.glyphs
+            },
+            ..self.target
+        };
+        let t = &target.glyphs;
         if buffer.is_null() || !t.valid() {
             return false;
         }
         buffer.write_bytes(255, t.buffer_len as usize);
         self.highlights.paint(t);
-        match &self.body {
-            Some(body) if self.images.is_empty() => body.paint(t),
-            Some(body) => {
-                if !body.paint_images(&self.target, self.images.len(), |i| {
-                    self.images[i].paint(&self.target, self.dither)
-                }) {
-                    return false;
-                }
-            }
-            None => {
-                for image in &self.images {
-                    image.paint(&self.target, self.dither);
-                }
-            }
+        if !self.paint_body(&target) {
+            return false;
         }
         self.status.overlay(
             slice::from_raw_parts_mut(buffer, usize::from(rows) * STRIDE),
@@ -1198,6 +1311,87 @@ impl FrozenBands {
             rows.into(),
         );
         true
+    }
+
+    unsafe fn paint_body(&self, target: &crate::page_render::direct::Target) -> bool {
+        let t = &target.glyphs;
+        match &self.body {
+            Some(body) if self.images.is_empty() => body.paint(t),
+            Some(body) => {
+                if !body.paint_images(&target, self.images.len(), |i| {
+                    self.images[i].paint(&target, self.dither)
+                }) {
+                    return false;
+                }
+            }
+            None => {
+                for image in &self.images {
+                    image.paint(&target, self.dither);
+                }
+            }
+        }
+        true
+    }
+}
+
+pub(in crate::app::epub) struct SharedBody(core::ptr::NonNull<FrozenPage>);
+
+impl SharedBody {
+    pub(in crate::app::epub) unsafe fn borrow(
+        bytes: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+        orientation: u8,
+        header: bool,
+    ) -> Option<Self> {
+        #[cfg(any(not(target_os = "none"), feature = "app-test"))]
+        {
+            let _ = (bytes, font, x, y, orientation, header);
+            None
+        }
+        #[cfg(all(target_os = "none", not(feature = "app-test")))]
+        {
+            extern "C" {
+                fn xp_native_borrow_reader_page(owner: *const c_void) -> *mut c_void;
+            }
+            let owned = Self(core::ptr::NonNull::new(
+                xp_native_borrow_reader_page(ptr::null()).cast(),
+            )?);
+            let page = owned.0.as_ref();
+            (page.layout == xp_core::crc32(bytes)
+                && page.font == font
+                && page.shared_body
+                && page.orientation == orientation
+                && page.origin.map(i32::from) == [x, y]
+                && !(header && matches!(page.pixels, FrozenPixels::Staged { .. })))
+            .then_some(owned)
+        }
+    }
+
+    pub(in crate::app::epub) unsafe fn paint(
+        &self,
+        target: &crate::page_render::direct::Target,
+    ) -> bool {
+        match &self.0.as_ref().pixels {
+            FrozenPixels::Bands(bands) => bands.paint_body(target),
+            FrozenPixels::Staged { strips, .. } => StagedPlane::paint_rows(
+                strips,
+                None,
+                target.glyphs.buffer,
+                target.glyphs.origin_y as usize,
+                target.glyphs.rows as usize,
+            ),
+        }
+    }
+}
+
+impl Drop for SharedBody {
+    fn drop(&mut self) {
+        #[cfg(all(target_os = "none", not(feature = "app-test")))]
+        unsafe {
+            crate::app::epub::render::xp_epub_release_page(self.0.as_ptr())
+        };
     }
 }
 

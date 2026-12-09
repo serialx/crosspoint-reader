@@ -96,23 +96,19 @@ pub unsafe extern "C" fn xp_dictionary_words_present(
         if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
             return None;
         }
-        let (mirror, length) = leaves.framebuffer();
-        if mirror.is_null() || length != HEIGHT * STRIDE {
-            return None;
-        }
         let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
         let clip = physical_clip(page.clip, gray::snapshot()?.glyphs.orientation)?;
         let mut frame = Frame {
             leaves,
             body: None,
+            shared: None,
             images: Vec::new(),
             header: None,
             body_clip: Some(clip),
             popup: Default::default(),
             scratch: scratch.as_ptr(),
-            mirrored: 0,
+            first_band: true,
             wire_inverted: leaves.query(Query::Inverted) != 0,
-            mirror,
         };
         let bytes = slice::from_raw_parts(page.bytes, page.len);
         let _scan = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;

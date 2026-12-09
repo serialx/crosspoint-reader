@@ -305,36 +305,41 @@ impl Engine<'_> {
                     self.command(Command::Cleanup);
                 }
             } else {
-                #[cfg(feature = "ssd1677-resident")]
-                let whole = active && overlap && self.renderer.has_whole_gray_source();
-                #[cfg(not(feature = "ssd1677-resident"))]
-                let whole = false;
-                for plane in [Plane::Lsb, Plane::Msb] {
-                    let lsb = matches!(plane, Plane::Lsb);
-                    if whole {
-                        self.mode(plane);
-                        self.command(if lsb {
-                            Command::CopyLsb
-                        } else {
-                            Command::CopyMsb
-                        });
-                    } else {
-                        self.plane(Buffer::Scratch, lsb, width, height, absolute, text);
-                    }
-                    if lsb {
-                        self.mark();
-                    }
-                }
+                self.plane(Buffer::Scratch, true, width, height, absolute, text);
                 self.mark();
-                self.mode(Plane::Bw);
-                self.command(Command::GrayDisplay);
-                self.mark();
-                self.command(Command::Cleanup);
-                self.mark();
-                self.mark();
-                self.log(Log::TimingTiled);
+                self.plane(Buffer::Scratch, false, width, height, absolute, text);
+                self.finish_tiled();
             }
         }
+    }
+    // Admission froze both gray planes before starting this text page.
+    #[cfg(feature = "ssd1677-resident")]
+    #[inline(never)]
+    fn whole_gray(&mut self) {
+        let scratch = self.command(Command::BorrowScratch) != 0;
+        self.command(Command::Wait);
+        if !scratch {
+            self.log(Log::ScratchOom);
+            self.command(Command::Cleanup);
+            return;
+        }
+        self.mode(Plane::Lsb);
+        self.command(Command::CopyLsb);
+        self.mark();
+        self.mode(Plane::Msb);
+        self.command(Command::CopyMsb);
+        self.finish_tiled();
+    }
+    #[inline(always)]
+    fn finish_tiled(&mut self) {
+        self.mark();
+        self.mode(Plane::Bw);
+        self.command(Command::GrayDisplay);
+        self.mark();
+        self.command(Command::Cleanup);
+        self.mark();
+        self.mark();
+        self.log(Log::TimingTiled);
     }
     #[inline(always)]
     fn run<const RESIDENT: bool>(mut self, strip_enabled: bool, inverted: bool) {
@@ -431,6 +436,11 @@ impl Engine<'_> {
         }
         self.mark();
         if tiled {
+            #[cfg(feature = "ssd1677-resident")]
+            if RESIDENT && overlap && self.renderer.has_whole_gray_source() {
+                self.whole_gray();
+                return;
+            }
             self.tiled(active, overlap, combined, absolute, text);
         } else if any_gray && !inverted {
             if self.command(Command::StoreBw) == 0 {

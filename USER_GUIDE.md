@@ -788,7 +788,8 @@ python3 scripts/debugging_monitor.py COM7                # Windows
 
 Type `SCREENSHOT` in the monitor to send `CMD:SCREENSHOT` over serial. The monitor saves the frame after it receives
 `SCREENSHOT_END` and verifies the byte count. Logs and another draw can continue during transfer.
-The X3 UC8253 replays published screens in bands. Buffered screens use a temporary snapshot.
+The X3 UC8253 replays published screens in bands and takes a temporary snapshot for an unpublished screen.
+Other controllers stream the live framebuffer. A draw during capture can appear partway through the image.
 
 Each frame starts with `SCREENSHOT_BEGIN:<byte count>:<width>:<height>`. Each `S:<offset>:<data>` line
 carries an eight-digit hexadecimal byte offset and up to 112 bytes of lowercase hexadecimal pixel data.

@@ -34,6 +34,17 @@ template <class Port>
   return true;
 }
 
+template <class Display, class Port>
+void writeScreenshotHeader(Display& display, Port& serial, size_t size) {
+  serial.printf("\nSCREENSHOT_BEGIN:%u:%u:%u\n", static_cast<unsigned>(size),
+                static_cast<unsigned>(display.getDisplayWidth()), static_cast<unsigned>(display.getDisplayHeight()));
+}
+
+template <class Port>
+void writeScreenshotTrailer(Port& serial, bool sent) {
+  serial.printf(sent ? "\nSCREENSHOT_END\n" : "\nSCREENSHOT_ERROR:transfer interrupted\n");
+}
+
 // Only freeze the source under the render lock. Painting and USB can block.
 template <class Lock, class Display, class Port, class Freeze, class Ready>
 [[gnu::noinline]] SerialScreenshotState writeSerialScreenshot(Display& display, Port& serial, Freeze freeze,
@@ -77,8 +88,7 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
       return SerialScreenshotState::Idle;
     }
   }
-  serial.printf("\nSCREENSHOT_BEGIN:%u:%u:%u\n", static_cast<unsigned>(size),
-                static_cast<unsigned>(display.getDisplayWidth()), static_cast<unsigned>(display.getDisplayHeight()));
+  writeScreenshotHeader(display, serial, size);
   bool sent = true;
   if (rows) {
     for (int y = 0; sent && y < rows.height; y += rows.bandHeight) {
@@ -89,7 +99,7 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
   } else {
     sent = writeScreenshotChunks(serial, snapshot.get(), size, 0);
   }
-  serial.printf(sent ? "\nSCREENSHOT_END\n" : "\nSCREENSHOT_ERROR:transfer interrupted\n");
+  writeScreenshotTrailer(serial, sent);
   return SerialScreenshotState::Idle;
 }
 

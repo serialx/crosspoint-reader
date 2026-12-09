@@ -31,7 +31,7 @@ OWNERS = {
 }
 
 
-def policy(path, result=None):
+def policy(path, result=None, *, features=()):
     if result is None:
         result = defaultdict(dict)
     for number, line in enumerate(path.read_text().splitlines(), 1):
@@ -64,6 +64,12 @@ def policy(path, result=None):
             raise ValueError(f"{path}:{number}: unknown owner")
         if not reason.strip():
             raise ValueError(f"{path}:{number}: missing reason")
+        if kind == "import" and rest:
+            if len(rest) != 1 or rest[0] != "ssd1677-resident":
+                raise ValueError(f"{path}:{number}: unknown conditional import feature")
+            if rest[0] not in features:
+                continue
+            rest = []
         result[kind][key] = rest
     return result
 
@@ -619,10 +625,12 @@ def main():
         action="store_true",
         help="check the X3 comparison build with its additional policy and port rows",
     )
+    parser.add_argument("--ssd1677-resident", action="store_true",
+                        help="check imports for the flagged X4 SSD1677 band path")
     args = parser.parse_args()
     started = time.monotonic()
     try:
-        config = policy(args.policy)
+        config = policy(args.policy, features=("ssd1677-resident",) if args.ssd1677_resident else ())
         if args.fbf_compare:
             policy(HERE / "rust_ports/fbf-compare.policy", config)
         files = object_files(args.build_dir)

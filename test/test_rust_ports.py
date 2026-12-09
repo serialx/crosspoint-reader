@@ -291,6 +291,20 @@ class PortTests(unittest.TestCase):
             self.assertTrue(all(isinstance(part, str) for part in command), command)
             self.assertEqual("--report" in command, mode == "report")
 
+    def test_ssd1677_import_follows_the_linked_feature(self):
+        contract = ROOT / "scripts/rust_ports/policy.txt"
+        root = "xp_native_x4_resident_bands"
+        self.assertNotIn(root, ports.policy(contract)["import"])
+        self.assertIn(root, ports.policy(contract, features=("ssd1677-resident",))["import"])
+        for enabled in (False, True):
+            env = HookEnvironment()
+            env.variables["XP_SSD1677_RESIDENT"] = enabled
+            runpy.run_path(str(ROOT / "scripts/check_rust_ports_build.py"),
+                           init_globals={"env": env, "Import": lambda name: None})
+            with mock.patch("subprocess.call", return_value=0) as call:
+                env.actions[0]([], [], env)
+            self.assertEqual("--ssd1677-resident" in call.call_args.args[0], enabled)
+
     def test_diagnostic_hook_checks_the_additional_contracts(self):
         env = HookEnvironment(profile="fbf3_compare", compare=True)
         runpy.run_path(

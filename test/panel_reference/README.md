@@ -137,3 +137,17 @@ With an EPUB toolbar refresh pending, the physical screenshot chord must save th
 ```sh
 python3 test/panel_reference/toolbar_feedback.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
 ```
+
+Run the large SD-font Auto Turn capture from the repository root with a Python
+environment containing FreeType-py and fontTools. Use a buffered stock image and
+a candidate with the same build banner. The test generates its public Noto Sans
+font and EPUB, opens the picker through the physical buttons, requests the real
+USB frame and compares all bytes and panel transfers.
+
+```sh
+python3 test/panel_reference/auto_turn_picker.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
+```
+
+The Cover + Transparent regression runs the same picker under both cover modes with a shorter and a narrower EPUB cover, each with alpha BMP, regular BMP and PNG overlays. Run `picker_sleep_cover.py` with the same four arguments and a fresh output directory.
+
+The Auto Turn status regression in `picker_status_rates.py` uses the same arguments. It checks the outgoing menu at all four rates, waits for a timed turn, cancels it, and verifies that the next page waits for physical input. It also checks selecting Off.

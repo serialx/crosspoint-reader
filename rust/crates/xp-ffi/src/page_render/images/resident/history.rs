@@ -43,11 +43,30 @@ struct ReaderImages {
     values: *mut u32,
     count: u32,
     layout: u32,
+    committed_peer: [u8; 32],
 }
 
 #[cfg(target_os = "none")]
 extern "C" {
     fn xp_native_reader_images() -> *mut ReaderImages;
+}
+
+// The caller holds the render lock and has already admitted this reader's registry.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn committed_peer() -> Option<*mut [u8; 32]> {
+    let registry = xp_native_reader_images().as_mut()?;
+    Some(&raw mut registry.committed_peer)
+}
+
+pub(crate) fn publish_peer(_peer: Option<[u8; 32]>) {
+    #[cfg(target_os = "none")]
+    if let Some(value) = _peer {
+        unsafe {
+            if let Some(slot) = committed_peer() {
+                slot.write(value);
+            }
+        }
+    }
 }
 
 // The reader owns the array on a multiple-image page. The scalar lives in ImageReceipt.

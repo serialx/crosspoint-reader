@@ -8,6 +8,26 @@ use core::{ffi::c_void, mem::MaybeUninit};
 use xp_core::i18n::ids;
 use xp_ui::reader::status::Facts;
 
+#[derive(Clone, Copy)]
+pub(super) enum StatusTitle<'a> {
+    Live,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Capture(&'a core::cell::Cell<[u8; 32]>),
+    Committed {
+        rate: u8,
+        note: u8,
+        peer: &'a [u8; 32],
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct StatusPublication {
+    pub(super) progress: Option<i32>,
+    pub(super) shown: bool,
+    pub(super) note: u8,
+    pub(super) rate: u8,
+}
+
 const TEXT_NAMES: [u16; 5] = [
     ids::STR_FONT,
     ids::STR_FONT_SIZE,
@@ -256,24 +276,37 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         facts: &Facts,
         status: &abi::XpEpubStatus,
+        title_source: StatusTitle<'_>,
         draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) {
         let mut flags = MaybeUninit::uninit();
         let mut peer = MaybeUninit::<abi::XpEpubPeer>::uninit();
-        unsafe {
-            self.leaves
-                .radio_status(flags.as_mut_ptr(), peer.as_mut_ptr())
+        let bytes = match title_source {
+            StatusTitle::Committed { peer, .. } => &peer[..],
+            _ => {
+                unsafe {
+                    self.leaves
+                        .radio_status(flags.as_mut_ptr(), peer.as_mut_ptr())
+                };
+                let live = unsafe { peer.assume_init_ref() };
+                if live.name[0] != 0 {
+                    &live.name[..]
+                } else {
+                    &live.addr[..]
+                }
+            }
         };
-        let peer = unsafe { peer.assume_init() };
-        let source = if peer.name[0] != 0 {
-            &peer.name[..]
-        } else {
-            &peer.addr[..]
-        };
-        let source = &source[..source
+        let source = &bytes[..bytes
             .iter()
             .position(|&byte| byte == 0)
-            .unwrap_or(source.len())];
+            .unwrap_or(bytes.len())];
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if let StatusTitle::Capture(slot) = title_source {
+            let mut saved = [0; 32];
+            let len = source.len().min(saved.len() - 1);
+            saved[..len].copy_from_slice(&source[..len]);
+            slot.set(saved);
+        }
         let format = self.value_label(ids::STR_BT_CONNECTED_TO);
         let format = unsafe { format.bytes() }.unwrap_or(&[]);
         let mut title = [0; 64];
@@ -360,7 +393,8 @@ impl EpubSession {
             access,
             false,
             None,
-            |_, progress, shown, note| self.publish_status(progress, shown, note),
+            StatusTitle::Live,
+            |_, p| self.publish_status(p.progress, p.shown, p.note),
             draw,
         );
     }
@@ -370,7 +404,8 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         prepare: bool,
         chapter_spine: Option<i32>,
-        publish: impl FnOnce(&Facts, Option<i32>, bool, u8),
+        title_source: StatusTitle<'_>,
+        publish: impl FnOnce(&Facts, StatusPublication),
         draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) -> bool {
         let section = self.section(access);
@@ -396,14 +431,28 @@ impl EpubSession {
         let mut facts = MaybeUninit::uninit();
         self.status_facts(&mut facts, prepare);
         let facts = unsafe { facts.assume_init_ref() };
-        let raw_note = self.radio_status().note;
+        let raw_note = match title_source {
+            StatusTitle::Committed { note, .. } => note,
+            _ => self.radio_status().note,
+        };
         let shown = facts.title_mode != 2;
         let note = if shown { raw_note } else { 0 };
+        let (automatic, rate) = match title_source {
+            StatusTitle::Committed { rate, .. } => (rate != 0, Some(u32::from(rate))),
+            _ => self.model(|s| (s.auto_turn, 60_000u32.checked_div(s.turn_duration_ms))),
+        };
         publish(
             facts,
-            progress.map(|value| (value + 0.5) as i32),
-            shown,
-            raw_note,
+            StatusPublication {
+                progress: progress.map(|value| (value + 0.5) as i32),
+                shown,
+                note: raw_note,
+                rate: if automatic {
+                    rate.unwrap_or(0) as u8
+                } else {
+                    0
+                },
+            },
         );
         let mut status = abi::XpEpubStatus {
             title: app_abi::Text::from_bytes(&[]),
@@ -415,7 +464,7 @@ impl EpubSession {
             building: 0,
         };
         match note {
-            3 => self.paint_connected_status(access, facts, &status, draw),
+            3 => self.paint_connected_status(access, facts, &status, title_source, draw),
             4 => self.paint_status_title(
                 access,
                 facts,
@@ -431,13 +480,9 @@ impl EpubSession {
                 draw,
             ),
             0 => {
-                let (automatic, duration) =
-                    self.model(|state| (state.auto_turn, state.turn_duration_ms));
                 if automatic {
-                    if duration == 0 {
-                        return true;
-                    }
-                    let rate = RowText::number(60_000 / duration, &[]);
+                    let Some(rate) = rate else { return true };
+                    let rate = RowText::number(rate, &[]);
                     let label = self.value_label(ids::STR_AUTO_TURN_ENABLED);
                     // Translated prefixes are unbounded. This one fallible temporary
                     // replaces the former concatenated std::string and dies after paint.

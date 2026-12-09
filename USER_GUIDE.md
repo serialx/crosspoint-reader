@@ -786,14 +786,15 @@ python3 scripts/debugging_monitor.py COM7                # Windows
 - Interactive command prompt — type a command and press Enter to send it to the device
 - Screenshot capture — saves the current display to `screenshot.bmp` when triggered by the device
 
-Type `SCREENSHOT` in the monitor to send `CMD:SCREENSHOT` over serial. A successful reply starts with
-`SCREENSHOT_START:<byte count>` and a line feed, followed by that many raw display bytes and `SCREENSHOT_END` with a line feed.
-On the X3 with the UC8253 panel, the serial command captures one complete frame in a temporary 52,272-byte payload,
-sends it in one write, and frees it. If a draw is in progress, capture waits for the render lock. A live screen that
-has not published a redraw source can still be captured from its buffered frame.
+Type `SCREENSHOT` in the monitor to send `CMD:SCREENSHOT` over serial. The monitor saves the frame after it receives
+`SCREENSHOT_END` and verifies the byte count. Logs and another draw can continue during transfer.
+The X3 UC8253 replays published screens in bands. Buffered screens use a temporary snapshot.
 
-If the screen cannot be captured, the reply is `SCREENSHOT_ERROR:source unavailable` followed by LF. If the payload
-cannot be allocated, the reply is `SCREENSHOT_ERROR:out of memory` followed by LF. Each error is the entire reply.
+Each frame starts with `SCREENSHOT_BEGIN:<byte count>:<width>:<height>`. Each `S:<offset>:<data>` line
+carries an eight-digit hexadecimal byte offset and up to 112 bytes of lowercase hexadecimal pixel data.
+The firmware sends each record in one write with a leading and trailing line feed. A receiver skips other
+log lines and checks that chunk offsets are consecutive. A `SCREENSHOT_ERROR:<reason>` line discards the
+current capture. A second command waits in the serial input queue until the current command returns.
 SD screenshots stream BMP rows.
 
 **Options:**

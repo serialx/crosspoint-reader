@@ -37,6 +37,8 @@ struct Display {
   std::array<uint8_t, 792 * 528 / 8> pixels{};
   bool available = true;
   mutable unsigned reads = 0;
+  unsigned getDisplayWidth() const { return 792; }
+  unsigned getDisplayHeight() const { return 528; }
   auto getBufferSize() const { return pixels.size(); }
   const uint8_t* getFrameBuffer() const {
     ++reads;
@@ -51,18 +53,23 @@ struct Serial {
   std::condition_variable changed;
   bool writing = false, replaced = false;
   void printf(const char* literal) { markers += literal; }
-  void printf(const char* fmt, unsigned size) {
+  void printf(const char* fmt, unsigned size, unsigned w, unsigned h) {
     char line[64];
-    snprintf(line, sizeof(line), fmt, size);
+    snprintf(line, sizeof(line), fmt, size, w, h);
     markers += line;
   }
-  void write(const uint8_t* data, size_t size) {
+  size_t write(const uint8_t* data, size_t size) {
     std::unique_lock lock(mutex);
     ++writes;
     writing = true;
     changed.notify_all();
     changed.wait(lock, [&] { return replaced; });
-    payload.insert(payload.end(), data, data + size);
+    assert(size <= 256 && size > 13 && data[0] == '\n' && data[size - 1] == '\n');
+    const std::string line(reinterpret_cast<const char*>(data), size);
+    assert(line.substr(0, 3) == "\nS:" && line[11] == ':');
+    assert(std::stoul(line.substr(3, 8), nullptr, 16) == payload.size());
+    for (size_t i = 12; i < size - 1; i += 2) payload.push_back(std::stoul(line.substr(i, 2), nullptr, 16));
+    return size;
   }
 };
 }  // namespace
@@ -124,7 +131,7 @@ int main() {
   });
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
   nextDraw.join();
-  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  assert(serial.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
   assert(serial.payload == std::vector<uint8_t>(52272, 0x36));
 
   serial.payload.clear();
@@ -132,9 +139,9 @@ int main() {
   const auto readCount = display.reads;
   const auto priorWrites = serial.writes;
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
-  assert(display.reads == readCount && serial.writes == priorWrites + 1);
+  assert(display.reads == readCount && serial.writes > priorWrites + 1);
   assert(serial.payload == std::vector<uint8_t>(52272, 0x93));
-  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  assert(serial.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
 
   // A later draw can own the mutex while a card-backed snapshot discovers that its source changed.
   struct Changing {
@@ -181,14 +188,15 @@ int main() {
   drawDuringPrepare.join();
   assert(writeSerialScreenshot<Lock>(display, serial, freeze, [] {}, retry) == State::Idle);
   assert(serial.payload == std::vector<uint8_t>(52272, 0x65));
-  assert(serial.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  assert(serial.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
 
   display.available = false;
   denySnapshot = true;
   serial.markers.clear();
   serial.payload.clear();
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
-  assert(!denySnapshot && serial.payload.empty() && serial.markers == "SCREENSHOT_ERROR:out of memory\n");
+  assert(denySnapshot && serial.payload == std::vector<uint8_t>(52272, 0x65));
+  denySnapshot = false;
 
   serial.markers.clear();
   serial.payload.clear();
@@ -210,12 +218,13 @@ int main() {
   });
   assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
   replaceBuffered.join();
-  assert(buffered.writes == 1 && buffered.payload == std::vector<uint8_t>(52272, 0xa7));
-  assert(buffered.markers == "SCREENSHOT_START:52272\nSCREENSHOT_END\n");
+  assert(buffered.writes > 1 && buffered.payload == std::vector<uint8_t>(52272, 0xa7));
+  assert(buffered.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
+  const auto bufferedWrites = buffered.writes;
   buffered.markers.clear();
   buffered.payload.clear();
   denySnapshot = true;
   assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
-  assert(!denySnapshot && buffered.writes == 1 && buffered.payload.empty());
+  assert(!denySnapshot && buffered.writes == bufferedWrites && buffered.payload.empty());
   assert(buffered.markers == "SCREENSHOT_ERROR:out of memory\n");
 }

@@ -582,11 +582,9 @@ uint8_t serviceConsole(uint8_t pending) {
         [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending),
         [] { return renderer.bufferedPresentation(); }));
 #endif
-  const uint32_t size = display.getBufferSize();
-  logSerial.printf("SCREENSHOT_START:%d\n", size);
-  logSerial.write(display.getFrameBuffer(), size);
-  logSerial.printf("SCREENSHOT_END\n");
-  return 0;
+  return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
+      display, logSerial, [](DetachedRows&) { return false; }, [] {}, static_cast<SerialScreenshotState>(pending),
+      []() -> const uint8_t* { return display.getFrameBuffer(); }));
 }
 
 const XpAppRuntime& appRuntime() {

@@ -873,13 +873,22 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
   return true;
 }
 
-bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip) {
-  if (captureFlashMessage(mask, message, bounds)) return true;
+bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip) {
+  if (popup.kind == Popup::Kind::Message && captureFlashMessage(mask, popup.message, bounds)) return true;
+  auto draw = [&] {
+    if (popup.kind == Popup::Kind::ReaderDialog) {
+      popup.options->paintFrozenDialog(renderer, popup.value);
+    } else if (popup.kind == Popup::Kind::SavedReaderDialog) {
+      popup.saved->paint(renderer, popup.value, false);
+    } else {
+      BaseTheme::paintPopup(renderer, popup.message, bounds);
+    }
+  };
   if (!strip) return false;
   PreparedScreenText text(renderer);
   text.beginPreparation();
   renderer.beginStripTarget(strip, 0, bandRows);
-  BaseTheme::paintPopup(renderer, message, bounds);
+  draw();
   renderer.endStripTarget();
   if (!text.finishPass()) return false;
 
@@ -894,7 +903,7 @@ bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const
       if (!text.beginBand()) return false;
       memset(pixels, background, rows * stride);
       renderer.beginStripTarget(pixels, y, rows);
-      BaseTheme::paintPopup(renderer, message, bounds);
+      draw();
       renderer.endStripTarget();
       return text.finishPass();
     };
@@ -941,25 +950,22 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint
   auto& mask = popupMasks[index];
   std::destroy_at(&mask);
   std::construct_at(&mask);
-  if (popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) {
-    const bool ready = captureMessage(mask, popup.message, capture.box, sharedStrip ? sharedStrip : scratch.get());
-    if (!ready) LOG_ERR("FBF", "Cannot freeze plain popup rows");
+  if ((popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) || popup.kind == Popup::Kind::ReaderDialog ||
+      popup.kind == Popup::Kind::SavedReaderDialog) {
+    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip());
+    if (!ready) LOG_ERR("FBF", "Cannot freeze popup rows");
     return xp_font_screen_end(fonts) && ready;
   }
   const bool ready = stamp(
       Ink::Both,
       [](void* ctx, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
         const auto& c = *static_cast<Capture*>(ctx);
-        if (c.popup.kind == Popup::Kind::SavedOptions || c.popup.kind == Popup::Kind::SavedReaderDialog) {
-          c.popup.saved->paint(c.renderer, c.popup.value, c.popup.kind == Popup::Kind::SavedOptions);
+        if (c.popup.kind == Popup::Kind::SavedOptions) {
+          c.popup.saved->paint(c.renderer, c.popup.value);
           return;
         }
         if (c.popup.kind == Popup::Kind::Options) {
           c.popup.options->paintFrozen(c.renderer, c.popup.value);
-          return;
-        }
-        if (c.popup.kind == Popup::Kind::ReaderDialog) {
-          c.popup.options->paintFrozenDialog(c.renderer, c.popup.value);
           return;
         }
         if (c.popup.kind == Popup::Kind::Progress) {

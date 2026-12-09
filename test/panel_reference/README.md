@@ -137,3 +137,13 @@ With an EPUB toolbar refresh pending, the physical screenshot chord must save th
 ```sh
 python3 test/panel_reference/toolbar_feedback.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
 ```
+
+Run the large SD-font Auto Turn capture from the repository root with a Python
+environment containing FreeType-py and fontTools. Use a buffered stock image and
+a candidate with the same build banner. The test generates its public Noto Sans
+font and EPUB, opens the picker through the physical buttons, requests the real
+USB frame and compares all bytes and panel transfers.
+
+```sh
+python3 test/panel_reference/auto_turn_picker.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
+```

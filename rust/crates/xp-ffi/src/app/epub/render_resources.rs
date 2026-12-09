@@ -270,11 +270,15 @@ impl Slot {
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 #[derive(Clone, Copy)]
 pub(super) struct StatusReading {
+    pub(super) auto_rate: u8,
     pub(super) clock: [u8; 9],
     pub(super) battery: u16,
     pub(super) charging: u8,
     pub(super) clock_valid: u8,
 }
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+const _: () = assert!(core::mem::size_of::<StatusReading>() == 14);
 
 #[cfg(all(
     feature = "display-uc8253",
@@ -344,15 +348,20 @@ pub(super) struct PageDisplay(u8);
 
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 impl PageDisplay {
-    pub(super) fn new(orientation: u8, text_aa: bool, clean_base: bool) -> Self {
-        debug_assert!(orientation < 4);
-        Self(orientation | (u8::from(text_aa) << 2) | (u8::from(clean_base) << 3))
+    pub(super) fn new(orientation: u8, text_aa: bool, clean_base: bool, link_note: u8) -> Self {
+        debug_assert!(orientation < 4 && link_note <= 4);
+        Self(
+            orientation | (u8::from(text_aa) << 2) | (u8::from(clean_base) << 3) | (link_note << 4),
+        )
     }
     pub(super) fn orientation(self) -> u8 {
         self.0 & 3
     }
     pub(super) fn text_aa(self) -> bool {
         self.0 & 4 != 0
+    }
+    pub(super) fn link_note(self) -> u8 {
+        self.0 >> 4
     }
     pub(super) fn clean_base(self) -> bool {
         self.0 & 8 != 0

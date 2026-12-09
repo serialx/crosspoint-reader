@@ -27,7 +27,7 @@ RUST_MUTANTS = (
      b'self.value_label(ids::STR_BT_FAILED)', False),
     ('point-size-unit', b'b" pt"', b'b" px"', False),
     ('real-action-label', b'    ids::STR_SELECT_CHAPTER,', b'    ids::STR_FOOTNOTES,', True),
-    ('peer-name-fallback', b'if peer.name[0] != 0', b'if peer.name[0] == 0', True),
+    ('peer-name-fallback', b'if live.name[0] != 0', b'if live.name[0] == 0', True),
     ('connected-title-limit', b'bytes.len().min(title.len() - 1 - length)',
      b'bytes.len().min(title.len() - length)', True),
 )

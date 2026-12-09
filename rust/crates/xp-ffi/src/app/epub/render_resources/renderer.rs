@@ -65,6 +65,10 @@ pub(crate) trait Context {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     type BandStatus;
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn painted_peer(&self, _: &Self::BandStatus) -> Option<[u8; 32]> {
+        None
+    }
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn freeze_highlights(&self) -> Option<super::Highlights> {
         Some(Default::default())
     }

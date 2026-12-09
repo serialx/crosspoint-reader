@@ -375,18 +375,20 @@ struct PngOverlay {
 [[gnu::noinline]] std::unique_ptr<ViewerImagePresentation> prepareCover(GfxRenderer& renderer, const SleepCover& cover,
                                                                         bool gray, const PngOverlay* png = nullptr) {
   const int width = renderer.getScreenWidth(), height = renderer.getScreenHeight();
-  if (cover.bitmap.getWidth() != width || cover.bitmap.getHeight() != height) return nullptr;
+  const int coverWidth = cover.bitmap.getWidth(), coverHeight = cover.bitmap.getHeight();
+  const auto placement = calculateBitmapPlacement(coverWidth, coverHeight, renderer);
+  const PlacedSleepBitmap place(cover.bitmap, renderer, placement.x, placement.y, placement.cropX, placement.cropY);
   auto frame = makeUniqueNoThrow<ViewerImagePresentation>(renderer, 0, 0, width, height, gray);
   if (!frame) return nullptr;
   HalFile file;
   if (!Storage.openFileForRead("SLP", cover.path, file)) return nullptr;
   Bitmap bitmap(file);
-  if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getWidth() != width || bitmap.getHeight() != height ||
-      bitmap.getBpp() != cover.bitmap.getBpp())
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getWidth() != coverWidth ||
+      bitmap.getHeight() != coverHeight || bitmap.getBpp() != cover.bitmap.getBpp())
     return nullptr;
   const auto filter = SETTINGS.sleepScreenCoverFilter;
   auto read = [&](int first, int end) {
-    if (!frame->readCoverRows(bitmap, first, end)) return false;
+    if (!frame->readCoverRows(bitmap, place, first, end)) return false;
     if (filter != CrossPointSettings::NO_FILTER)
       frame->flattenCover(filter == CrossPointSettings::INVERTED_BLACK_AND_WHITE, first, end);
     return true;

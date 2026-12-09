@@ -1206,23 +1206,21 @@ bool SleepActivity::renderCoverSleepScreen(DetachedRows* background) {
     Bitmap bitmap(file);
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
+      SleepCover cover{bitmap, coverBmpPath};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (display.usesBandPath()) {
         if (!drawing().plan.overlay_cover)
           return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
         // A valid opaque cover replaces the page even when its overlay is missing.
         if (input.background) input.background->reset();
-        SleepCover cover{bitmap, coverBmpPath,
-                         bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER
-                             ? &bitmap
-                             : nullptr};
+        if (bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER)
+          cover.gray = &bitmap;
         drawing().cover = &cover;
         renderTransparentCustomSleepScreen();
         drawing().cover = nullptr;
         return true;
       }
 #endif
-      SleepCover cover{bitmap, coverBmpPath};
       if (drawing().plan.overlay_cover) drawing().cover = &cover;
       renderBitmapSleepScreen(bitmap);
       drawing().cover = nullptr;

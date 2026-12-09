@@ -400,12 +400,17 @@ def registered_call(caller, native, callee):
         for j in range(i + 1, i + 13)
         if "<WebServer::on(Uri const&, http_method, std::function<void ()>)>" in lines[j]
     ]
-    (address,) = [
-        re.search(r"# ([0-9a-f]+) <_flash_rodata_start", line)[1]
-        for line in lines[i - 9 : i]
-        if " <_flash_rodata_start" in line
-    ]
-    addr = int(address, 16)
+    uri_load = lines[i - 9 : i]
+    annotated = [m[1] for line in uri_load if (m := re.search(r"# ([0-9a-f]+) <_flash_rodata_start", line))]
+    if annotated:
+        (address,) = annotated
+        addr = int(address, 16)
+    else:
+        # With a zero low immediate, objdump prints mv without a rodata annotation.
+        (high,) = [m[1] for line in uri_load if (m := re.search(r"\blui\s+a1,0x([0-9a-f]+)", line))]
+        assert any(line.endswith("mv\ta1,a1") for line in uri_load)
+        addr = int(high, 16) << 12
+        address = f"{addr:x}"
     raw = subprocess.check_output(
         [
             tool,
@@ -795,9 +800,13 @@ for name, row in spec["routes"].items():
     if toc_query in steps and toc_read in by_name:
         i = steps.index(toc_query)
         if steps[i+1:i+2] in ([text_read], ["<xp_ffi::app::epub::book_owner::cache::Cursor>::row"]):
-            if not any(c["name"] == steps[i+1] for c in by_name[toc_query]["calls"]):
+            target = steps[i+1]
+            if target == text_read and target not in by_name:
+                # Cursor::text can fold into BookCache::toc while Cursor::string stays out of line.
+                target = "<xp_ffi::app::epub::book_owner::cache::Cursor>::string"
+            if not any(c["name"] == target for c in by_name[toc_query]["calls"]):
                 proof["folded_render"].setdefault(name, []).extend(
-                    [call_edge(toc_query, toc_read), call_edge(toc_read, steps[i+1])]
+                    [call_edge(toc_query, toc_read), call_edge(toc_read, target)]
                 )
                 steps.insert(i+1, toc_read)
     runner = "xp_ffi::app::epub::render_resources::renderer::run::<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>"

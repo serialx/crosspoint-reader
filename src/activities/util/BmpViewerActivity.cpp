@@ -253,73 +253,10 @@ struct ViewerUnderlay {
     }
     return page;
   }
-  const char* confirmationText(uint32_t handle) const {
-    switch (handle) {
-      case 1:
-        return tr(STR_SET_SLEEP_COVER_CONFIRM);
-      case 2:
-        return path.c_str() + (path.find_last_of('/') + 1);
-      case 3:
-        return tr(STR_CANCEL);
-      case 4:
-        return tr(STR_CONFIRM);
-      default:
-        return nullptr;
-    }
-  }
-
   std::unique_ptr<ListBandPresentation> confirmation() {
-    struct Arena {
-      XpUiCommand commands[10];
-      XpUiInteraction hits[3];
-    };
-    auto arena = makeUniqueNoThrow<Arena>();
-    if (!arena) return {};
-    XpUiUtilityState selected{};
-    selected.kind = XP_UI_UTILITY_CONFIRMATION;
-    selected.selected = selection;
-    XpUiUtilityLayout layout{};
-    sampleReaderUtilityLayout(renderer, activity.mappedInput, layout);
-    const auto metrics = activity.rustMetrics();
-    const XpUiUtilityTexts labels{
-        this, [](void* p, uint32_t h) { return static_cast<ViewerUnderlay*>(p)->confirmationText(h); },
-        [](void* p, uint32_t h, int32_t font, int16_t width, uint8_t style, uint8_t lines) -> int16_t {
-          auto& self = *static_cast<ViewerUnderlay*>(p);
-          const char* label = self.confirmationText(h);
-          if (!label) return -1;
-          freeink::ui::GfxRendererTarget target(self.renderer);
-          target.setFont(0, font);
-          freeink::ui::TextStyle format;
-          format.bold = style;
-          format.maxLines = lines;
-          return freeink::ui::measureWrappedText(target, label, format, width).height;
-        }};
-    const XpUiBuffer buffer{arena->commands, arena->hits, 10, 3};
-    XpUiUtilityFeedback feedback{};
-    XpUiScene scene{};
-    if (!xp_ui_utility_view(&selected, &layout, &metrics, &labels, &buffer, &feedback, &scene)) return {};
-    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-    XpUiPaint bindings{};
-    bindings.context = this;
-    bindings.resource_valid = [](void* p, uint32_t h, uint32_t g) -> uint8_t {
-      return g == 1 && (h == 1001 || static_cast<ViewerUnderlay*>(p)->confirmationText(h));
-    };
-    auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
-      auto& self = *static_cast<ViewerUnderlay*>(p);
-      if (c.resource != 1001) return frame.text(c, clip, self.confirmationText(c.resource));
-      return frame.stamp(
-          ListBandPresentation::Ink::Both,
-          [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
-            auto& self = *static_cast<ViewerUnderlay*>(p);
-            const char* hints[] = {tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN)};
-            XpAppText labels[4]{};
-            for (unsigned i = 0; i < 4; ++i) labels[i] = {reinterpret_cast<const uint8_t*>(hints[i]), strlen(hints[i])};
-            drawReaderUtilityFooter(self.renderer, self.activity.mappedInput, clip, labels);
-          },
-          p, c, clip, true);
-    };
-    if (!frame || !frame->ownScene() || !frame->prepare(bindings, freeze, true)) return {};
-    return frame;
+    return prepareConfirmationFrame(renderer, activity.mappedInput, activity.rustMetrics(),
+                                    tr(STR_SET_SLEEP_COVER_CONFIRM), path.c_str() + (path.find_last_of('/') + 1),
+                                    selection);
   }
 
   static bool replay(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
@@ -366,7 +303,10 @@ struct ViewerUnderlay {
 
 struct ViewerReceipt {
   ReaderActionLabels actions{};
-  uint32_t generation = 0;
+  union {
+    uint32_t generation = 0;
+    StrId diagnostic;
+  };
   int selected = -1;
   int retry = -1;
   bool retryCurrent = false;
@@ -426,12 +366,31 @@ bool BmpViewerActivity::replayImage(void* raw, PresentationSource::Use use, void
                                     bool repeat) {
   auto& self = *static_cast<BmpViewerActivity*>(raw);
   if (!self.committedImage) return false;
-  auto remember = [](void* raw, const ReaderActionLabels& labels) {
-    static_cast<BmpViewerActivity*>(raw)->displayedImage()->actions = labels;
-    return true;
-  };
   return ReaderActionPresentation::replay(self.renderer, {raw, replayImage}, replayBareImage,
-                                          self.displayedImage()->actions, remember, use, context, detached, repeat);
+                                          self.displayedImage()->actions, rememberActions, use, context, detached,
+                                          repeat);
+}
+
+bool BmpViewerActivity::rememberActions(void* raw, const ReaderActionLabels& labels) {
+  static_cast<BmpViewerActivity*>(raw)->displayedImage()->actions = labels;
+  return true;
+}
+
+bool BmpViewerActivity::replayDiagnostic(void* raw, PresentationSource::Use use, void* context, DetachedRows* detached,
+                                         bool repeat) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  return ReaderActionPresentation::replay(self.renderer, {raw, replayDiagnostic}, replayBareDiagnostic,
+                                          self.displayedImage()->actions, rememberActions, use, context, detached,
+                                          repeat);
+}
+
+bool BmpViewerActivity::replayBareDiagnostic(void* raw, PresentationSource::Use use, void* context,
+                                             DetachedRows* detached, bool) {
+  auto& self = *static_cast<BmpViewerActivity*>(raw);
+  ImageErrorReplay replay{use, context, detached};
+  ViewData view{nullptr, I18N.get(self.displayedImage()->diagnostic)};
+  view.imageError = &replay;
+  return self.paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_NONE, view, self.committedHints);
 }
 
 bool BmpViewerActivity::replayCover(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached,
@@ -620,16 +579,13 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
   if (FsHelpers::hasPngExtension(filePath) || FsHelpers::hasJpgExtension(filePath)) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (displayedImage()) {
-      if (!finishViewerImage(20))
-        paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                      XP_UI_BOOT_ONLY_FIRST_HINT);
+      if (!finishViewerImage(20)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_ONLY_FIRST_HINT);
       return;
     }
 #endif
     renderer.clearScreen();
     if (!renderImage()) {
-      paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                    XP_UI_BOOT_ONLY_FIRST_HINT);
+      showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_ONLY_FIRST_HINT);
     }
     return;
   }
@@ -656,16 +612,13 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (displayedImage()) {
-        if (!finishViewerImage(50))
-          paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                        XP_UI_BOOT_NO_HINTS);
+        if (!finishViewerImage(50)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
         return;
       }
 #endif
       renderer.clearScreen();
       if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
-        paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)},
-                      XP_UI_BOOT_NO_HINTS);
+        showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
         return;
       }
 
@@ -716,14 +669,31 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
 
     } else {
       // Handle file parsing error
-      paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_INVALID_BMP_FILE)});
+      showImageError(StrId::STR_INVALID_BMP_FILE);
     }
 
     file.close();
   } else {
     // Handle file open error
-    paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, ViewData{nullptr, tr(STR_FILE_OPEN_FAILED)});
+    showImageError(StrId::STR_FILE_OPEN_FAILED);
   }
+}
+
+void BmpViewerActivity::showImageError(StrId error, uint8_t flags) {
+  ViewData view{nullptr, I18N.get(error)};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ImageErrorReplay draw{};
+  view.imageError = &draw;
+#endif
+  if (!paintBootView(XP_UI_BOOT_IMAGE_ERROR, XP_UI_HALF, view, flags)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (auto* receipt = displayedImage(); receipt && draw.presented) {
+    receipt->diagnostic = error;
+    receipt->actions = {};
+    committedHints = flags;
+    renderer.publishPresentation(this, replayDiagnostic);
+  }
+#endif
 }
 
 void BmpViewerActivity::onExit() {

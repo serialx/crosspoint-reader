@@ -22,6 +22,7 @@ struct HeaderProps;
 struct Rect;
 }  // namespace freeink::ui
 struct HeaderSample;
+struct StatusPreviewSample;
 class SavedOptionDialog;
 class ListBandPresentation {
  public:
@@ -46,6 +47,7 @@ class ListBandPresentation {
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
              Release release = nullptr, bool retained = false);
 #ifndef XP_HOME_BAND_TEST
+  bool sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
   struct Popup {
     enum class Kind : uint8_t { Empty, Message, Progress, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
@@ -67,7 +69,7 @@ class ListBandPresentation {
     mutable uint32_t popupCrc = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
-  bool prepareRaster(Raster paint, void* owner, Release release);
+  bool prepareRaster(Raster paint, void* owner, Release release, bool ownScratch = true);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
@@ -77,10 +79,10 @@ class ListBandPresentation {
     publishPopup = publish;
   }
   bool reproducesOriginal();
-  void publishRecord();
+  PresentationSource* publishRecord();
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
-  bool prepareMessages(const Popup* messages, unsigned length);
+  bool prepareMessages(const Popup* messages, unsigned length, bool immediate = false, uint8_t* sharedStrip = nullptr);
   const uint8_t* preparedBand(int first, int rows) {
     return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
   }
@@ -104,7 +106,7 @@ class ListBandPresentation {
   };
   void status(std::unique_ptr<StatusLayer> layer);
 #ifndef XP_HOME_BAND_TEST
-  bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding);
+  bool statusPreview(const XpUiCommand&, XpUiRect, int captionPadding, StatusPreviewSample* capture = nullptr);
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
@@ -162,7 +164,11 @@ class ListBandPresentation {
   bool publishPopup = true;
   std::unique_ptr<Leaf[]> popupMasks;
   unsigned popupCount = 0;
-  bool capturePopup(const Popup& popup, unsigned index);
+  const Popup* immediateMessages = nullptr;
+  void paintImmediateMessages(const XpGlyphTarget& band);
+  bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
+  bool captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip);
+  bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);

@@ -32,6 +32,7 @@ code = r'''
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <string>
 struct Base:RustActivityAdapter {
  using RustActivityAdapter::RustActivityAdapter;
  using RustActivityAdapter::rustSceneCurrent;
@@ -61,7 +62,7 @@ struct WifiSelectionActivity:Base {
 };
 struct CalibreConnectActivity:Base {
  using Base::Base;XpUiCalibreState model{},renderingState{};
- std::optional<int>paintingUploadLabel;
+ std::string paintingUploadLabel;
  void render(RenderLock&&)override;
  // CALIBRE_CURRENT
 };

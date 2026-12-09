@@ -1,6 +1,8 @@
 //! Wi-Fi visit ownership; radio stays physical, native results retain ZC1 compatibility.
 extern crate alloc;
 mod effects;
+mod origin;
+pub use origin::SavedView;
 mod view;
 use super::{
     wifi::{self, Phase},
@@ -16,6 +18,7 @@ use crate::{
 };
 use alloc::boxed::Box;
 use core::{alloc::Layout, cell::UnsafeCell, ffi::c_void, mem::ManuallyDrop, ptr};
+pub use view::PresentedText;
 
 /// # Safety
 /// Model and Resource locks serialize their fields. App serializes rendering and
@@ -51,6 +54,10 @@ pub unsafe trait Host {
         refresh: Refresh,
     ) -> Option<Self::Painted<'a>>;
     fn refresh(&self, refresh: Refresh);
+    fn keeps_visible_rows(_: &Self::Painted<'_>) -> bool {
+        false
+    }
+    fn forget_presented(&self, _: *mut c_void) {}
 }
 struct ModelGuard<'a, H: Host>(&'a H);
 impl<H: Host> Drop for ModelGuard<'_, H> {
@@ -243,6 +250,8 @@ impl<H: Host> Wifi<H> {
         self.run(0, 0, None);
     }
     pub fn exit(&self) {
+        self.host
+            .forget_presented(unsafe { ptr::addr_of_mut!((*self.frame()).hits).cast() });
         self.host.exit();
         {
             let mut call = core::pin::pin!(effects::Call::new(self, 0, None));
@@ -525,6 +534,12 @@ impl<H: Host> Wifi<H> {
             if budget.commands == 0 {
                 return Ok((0, Refresh::None, list));
             }
+            self.host
+                .forget_presented(ptr::addr_of_mut!((*f).hits).cast());
+            if !list && (*f).retire_rows && (*f).painting_rows {
+                (*f).rows = Buffer::new();
+                (*f).painting_rows = false;
+            }
             if list {
                 (*f).retire_rows = false;
             }
@@ -595,7 +610,7 @@ impl<H: Host> Wifi<H> {
             self.diagnostic(Diagnostic::InvalidScene, Bytes::EMPTY, 0);
             self.reject();
         }
-        if list {
+        if list && !source.as_ref().is_some_and(H::keeps_visible_rows) {
             let _finish = self.resource();
             unsafe {
                 (*frame).painting_rows = false;

@@ -699,6 +699,7 @@ constexpr PresentationSource frozenBeforeExit{
     nullptr, [](void*, PresentationSource::Use, void*, DetachedRows*, bool) { return false; }};
 
 bool captureSleepUnderlay(GfxRenderer& renderer, DetachedRows& rows, bool repeat) {
+  rows.forSleep = true;
   if (const auto* source = renderer.displayedSource()) return source->captureDetachedRows(rows, repeat);
   if (!renderer.bufferedPresentation()) return false;
   // Sleep owns the display until reset. Its popup and moon do not overwrite the mirror.

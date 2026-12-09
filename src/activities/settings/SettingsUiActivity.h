@@ -6,6 +6,9 @@
 #include <memory>
 
 #include "activities/RustActivityAdapter.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "components/StatusPreviewSample.h"
+#endif
 
 struct SettingsUiRow {
   const char* label = nullptr;
@@ -31,6 +34,9 @@ class SettingsUiActivity : public RustActivityAdapter {
   void render(RenderLock&& lock) override;
 
  protected:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void renderStatusPreview();
+#endif
   bool initializeUi();
   bool hasUiStorage() const { return commands != nullptr; }
   virtual int listCount() const = 0;
@@ -63,8 +69,26 @@ class SettingsUiActivity : public RustActivityAdapter {
   XpUiSettingsKind kind;
   XpUiListState state{};
   XpUiListState next{};
-  XpUiSettingsHits publishedHits{}, nextHits{};
-  XpUiSettingsLayout layout{};
+  XpUiSettingsHits publishedHits{};
+  struct Build {
+    XpUiSettingsHits hits;
+    XpUiSettingsLayout layout;
+  };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Preview {
+    ListBandPresentation::Receipt receipt;
+    StatusPreviewSample sample;
+  };
+  static_assert(sizeof(Preview) <= sizeof(Build));
+  union {
+    Build building{};
+    Preview preview;
+  };
+  static bool replayPreview(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool freezePreviewRow(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#else
+  Build building{};
+#endif
   Publication publication;
   std::unique_ptr<XpUiCommand[]> commands;
   uint16_t commandCapacity = 0;

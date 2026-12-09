@@ -288,6 +288,22 @@ impl View<'_, '_> {
         self.footer(if state.phase == font::GROUPS { 3 } else { 4 })
     }
 }
+pub fn keeps_frame(state: &State) -> bool {
+    match (state.kind, state.phase) {
+        (OTA, ota::PROGRESS) => {
+            let bucket = if state.total == 0 {
+                0
+            } else {
+                (state.processed as f32 / state.total as f32 * 50.0) as i32 as u32
+            };
+            bucket == state.last_percent / 2
+        }
+        (SD, sd::PROGRESS) => state.percent() == state.last_percent,
+        (CACHE, cache::WARNING) => state.popup_active == 0,
+        _ => false,
+    }
+}
+
 pub fn view(
     arena: &mut Arena<'_>,
     state: &State,
@@ -348,18 +364,10 @@ pub fn view(
     let line = v.line()?;
     let top = (screen.h - line) / 2;
     feedback.last_percent = state.last_percent;
-    let progress = state.percent();
-    if state.kind == OTA
-        && state.phase == ota::PROGRESS
-        && (if state.total == 0 {
-            0
-        } else {
-            (state.processed as f32 / state.total as f32 * 50.0) as i32 as u32
-        }) == state.last_percent / 2
-        || state.kind == SD && state.phase == sd::PROGRESS && progress == state.last_percent
-    {
+    if keeps_frame(state) {
         return Ok(Refresh::None);
     }
+    let progress = state.percent();
     match (state.kind, state.phase) {
         (OTA, ota::CHECKING) => v.text(CHECKING, None, top, 0)?,
         (OTA, ota::CONFIRM) => {
@@ -445,12 +453,8 @@ pub fn view(
             v.footer(5)?;
         }
         (CACHE, cache::WARNING) => {
-            if state.popup_active != 0 {
-                v.footer(2)?;
-                v.popup(state, feedback)?;
-            } else {
-                return Ok(Refresh::None);
-            }
+            v.footer(2)?;
+            v.popup(state, feedback)?;
         }
         (CACHE, cache::CLEARING) => v.text(CLEARING, None, screen.h / 2, 0)?,
         (CACHE, cache::COMPLETE) => {

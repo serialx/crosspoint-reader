@@ -554,7 +554,7 @@ struct ClipSelectionActivity::WordScenes {
 };
 
 [[gnu::noinline]] bool ClipSelectionActivity::paintSelectionBands(const XpUiScene& scene) {
-  if (display.isInverted() || scene.refresh != XP_UI_FAST || !scene.command_count) return false;
+  if (scene.refresh != XP_UI_FAST || !scene.command_count) return false;
   const bool incremental = scene.commands[0].kind != XP_UI_CLEAR;
   if (incremental && !painted.absolute_backdrop) return false;
   const auto& page = pageAt(rendered.page);
@@ -591,7 +591,7 @@ struct ClipSelectionActivity::WordScenes {
                                        repeat, firstPage);
   };
   const DictionarySample sample{};
-  xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample);
+  xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample, false);
   return true;
 }
 #endif

@@ -150,11 +150,52 @@ unsafe impl Host for NativeHost {
         target_os = "none",
         not(feature = "simple-band-compare")
     ))]
-    fn begin_dialog(&self, layout: *mut Layout) -> *const c_void {
-        extern "C" {
-            fn xp_native_dialog_begin(layout: *mut Layout) -> *const c_void;
+    fn paint_message<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        storage: *mut [Command; 2],
+    ) -> Option<Self::Painted<'a>> {
+        unsafe {
+            super::scene::present_with_owner(
+                self.app.resources,
+                super::scene::SimpleScreen::Message,
+                core::ptr::null(),
+                scene,
+                &dialog_paint(resources),
+                scene.refresh,
+                storage.cast(),
+            )
         }
-        unsafe { xp_native_dialog_begin(layout) }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn forget_message(&self, storage: *mut [Command; 2]) {
+        super::scene::forget_command_source((storage.cast(), 2));
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn begin_dialog(&self, layout: *mut Layout, retiring_selection: Option<u8>) -> *const c_void {
+        extern "C" {
+            fn xp_native_dialog_begin(
+                layout: *mut Layout,
+                object: *mut c_void,
+                selection: u8,
+            ) -> *const c_void;
+        }
+        unsafe {
+            xp_native_dialog_begin(
+                layout,
+                self.object.as_ptr(),
+                retiring_selection.unwrap_or(u8::MAX),
+            )
+        }
     }
     #[cfg(all(
         feature = "display-uc8253",

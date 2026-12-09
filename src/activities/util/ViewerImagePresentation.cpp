@@ -179,9 +179,10 @@ bool PlacedSleepBitmap::readOverlay(const char* path, const Bitmap& original, vo
 
 bool ViewerImagePresentation::readPlacedBitmap(Bitmap& bitmap, const PlacedSleepBitmap& place) {
   for (int i = 0; i < height; ++i) memset(row(i), packing == Packing::ScaledGray ? 0 : 0xff, stride);
-  // BW accumulates ink at coincident samples. Absolute gray overwrites both bits.
+  // Later white samples overwrite gray ink. The inverted viewer accumulates monochrome ink.
+  const bool includeWhite = gray && !display.isInverted();
   complete = place.read(
-      bitmap, packing == Packing::ScaledGray, this,
+      bitmap, includeWhite, this,
       [](void* ctx, int x, int y, uint8_t level) {
         auto& self = *static_cast<ViewerImagePresentation*>(ctx);
         self.setPackedPixel(x - self.x, y - self.y, level);

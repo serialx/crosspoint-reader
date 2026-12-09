@@ -8,14 +8,24 @@
 
 // The activity resolves visible labels and flash icons while its model is still alive.
 struct SleepListLeaf {
-  enum class Kind { Text, Header, Footer, Icon, Bytes, Custom };
+  enum class Kind { Text, Header, Footer, Icon, Bytes, Qr, Custom };
   Kind kind = Kind::Text;
   const char* labels[4]{};
   union {
     freeink::ui::BitmapRef icon{};
     XpHomeSleepArt home;
     uint32_t iconId;
-    size_t byteCount;
+    struct {
+      size_t size;
+      uint32_t visibleTextOffset;
+    } bytes;
+    struct {
+      size_t size;
+      uint8_t modules;
+    } qr;
+    struct {
+      uint32_t received, total;
+    } progress;
   };
   SleepListLeaf() {}
   bool back = false;
@@ -28,6 +38,8 @@ using DescribeSleepLeaf = bool (*)(void*, const XpUiCommand&, SleepListLeaf&);
 // The dialog's parent stays on the navigation stack under the render lock.
 bool captureSuspendedList(GfxRenderer&, const XpUiCommand*, const ListBandPresentation::Receipt&, DescribeSleepLeaf,
                           DetachedRows&);
+bool captureNetworkSleepList(GfxRenderer&, const XpUiScene&, const ListBandPresentation::Receipt&, void*,
+                             DescribeSleepLeaf, DetachedRows&);
 bool captureSleepList(GfxRenderer&, const XpUiCommand*, unsigned capacity, const ListBandPresentation::Receipt&, void*,
                       DescribeSleepLeaf, DetachedRows&, DetachedRows* underlay = nullptr,
                       const OptionPopup* dialog = nullptr, int selection = 0);

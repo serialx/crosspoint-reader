@@ -25,6 +25,7 @@ enum {
   XP_SIMPLE_QR,
   XP_SIMPLE_PERCENT,
   XP_SIMPLE_READER_LIST,
+  XP_SIMPLE_MESSAGE,
 };
 
 typedef struct {

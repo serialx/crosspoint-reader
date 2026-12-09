@@ -34,7 +34,12 @@ class PopupPresentation final : public OwnedPresentation {
     DetachedRows parentRows;
     std::unique_ptr<Frame> frame;
 
-    explicit Snapshot(PopupPresentation& overlay) : overlay(overlay) { overlay.retain(); }
+    const bool reuseParentStrip;
+    const bool immediate;
+    Snapshot(PopupPresentation& overlay, bool reuse, bool immediate)
+        : overlay(overlay), reuseParentStrip(reuse), immediate(immediate) {
+      overlay.retain();
+    }
     ~Snapshot() { overlay.release(); }
 
     static bool prepare(void* raw) {
@@ -46,35 +51,46 @@ class PopupPresentation final : public OwnedPresentation {
       if (!frame) return false;
       const auto orientation = overlay.renderer.getOrientation();
       overlay.renderer.setOrientation(overlay.orientation);
+      auto* shared = self.reuseParentStrip ? self.parentRows.redrawScratch() : nullptr;
       const bool ok = frame->prepareRaster(
                           [](void* raw, const XpGlyphTarget& band) {
                             auto& page = static_cast<Snapshot*>(raw)->parentRows;
                             if (page) {
                               const auto* src = page.band(band.originY, band.rows);
                               if (!src) return false;
-                              memcpy(band.buffer, src, band.bufferLen);
+                              if (band.buffer != src) memcpy(band.buffer, src, band.bufferLen);
                             } else {
                               memset(band.buffer, 0xff, band.bufferLen);
                             }
                             return true;
                           },
-                          &self, nullptr) &&
-                      frame->prepareMessages(overlay.messages.get(), overlay.count);
+                          &self, nullptr, !shared) &&
+                      frame->prepareMessages(overlay.messages.get(), overlay.count, self.immediate, shared);
       overlay.renderer.setOrientation(orientation);
       if (ok) self.frame = std::move(frame);
       return ok;
     }
     static const uint8_t* band(void* raw, int first, int rows) {
-      return static_cast<Snapshot*>(raw)->frame->preparedBand(first, rows);
+      auto& self = *static_cast<Snapshot*>(raw);
+      if (self.reuseParentStrip) {
+        if (auto* strip = self.parentRows.redrawScratch())
+          return self.frame->paintRows(strip, first, rows) ? strip : nullptr;
+      }
+      return self.frame->preparedBand(first, rows);
     }
   };
 
-  std::unique_ptr<Snapshot> capture(bool repeat, bool allowChanged, bool useWhite) {
-    auto snap = makeUniqueNoThrow<Snapshot>(*this);
+  std::unique_ptr<Snapshot> capture(bool repeat, bool allowChanged, bool useWhite, bool forSleep = false,
+                                    bool immediate = false) {
+    const bool plain = std::all_of(messages.get(), messages.get() + count, [](const Popup& p) {
+      return p.kind == Popup::Kind::Message && p.value == INT16_MIN;
+    });
+    auto snap = makeUniqueNoThrow<Snapshot>(*this, forSleep && plain, immediate);
     if (!snap) return {};
     snap->parentRows.allowChangedSource = allowChanged;
+    snap->parentRows.forSleep = forSleep;
     if (!whiteUnderlay && root() && !root()->captureDetachedRows(snap->parentRows, repeat)) {
-      if (!useWhite || OwnedPresentation::from(root())) return {};
+      if (!useWhite) return {};
       replaceUnderlay(nullptr);
       snap->parentRows.reset();
     }
@@ -83,7 +99,7 @@ class PopupPresentation final : public OwnedPresentation {
   }
 
   bool rows(Use use, void* context, DetachedRows* out, bool repeat) override {
-    auto snap = capture(repeat, out && out->allowChangedSource, false);
+    auto snap = capture(repeat, out && out->allowChangedSource, false, out && out->forSleep);
     if (!snap) return false;
     static constexpr DetachedRows::Operations once{Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }};
     static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare, [](void* p) {
@@ -174,10 +190,11 @@ class PopupPresentation final : public OwnedPresentation {
     auto* old = current(renderer);
     whiteUnderlay = old && (old->clearBeforeNextPopup || old->whiteUnderlay);
     if (!setMessages(old && !old->clearBeforeNextPopup ? old : nullptr, request)) return false;
-    auto snap = capture(false, false, true);
-    if (!snap && OwnedPresentation::from(root())) {
+    const bool outgoing = OwnedPresentation::from(root()) != nullptr;
+    auto snap = capture(false, false, !outgoing, false, true);
+    if (!snap && outgoing) {
       if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
-      snap = capture(false, false, false);
+      snap = capture(false, false, true, false, true);
     }
     constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
     if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install())

@@ -1963,6 +1963,7 @@ bool xp_assets_qr_bitmap(const uint8_t*, size_t, uint8_t*, size_t, uint8_t*, voi
                          bool (*)(void*, const uint8_t*, size_t, uint8_t, uint8_t*));
 void xp_assets_qr_draw(const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*,
                        void (*)(void*, int32_t, int32_t, int32_t));
+void xp_assets_qr_band(const XpGlyphTarget*, const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t);
 // Image calls share the existing page-render owner and must be serialized with reset.
 void xp_assets_image_reset(bool release);
 bool xp_assets_image_failed(const uint8_t*, size_t);

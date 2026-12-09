@@ -543,19 +543,21 @@ struct ToolbarPresentation {
   void* reader;
   const XpUiCommand* commands;
   const OptionPopup* dialog;
-  int selection;
+  XpDisplaySource* screenshotBaseline;
+  int16_t selection;
   struct Label {
     uint32_t handle;
     const char* text;
   };
-  unsigned labelCount;
+  uint16_t labelCount : 15;
+  uint16_t deferred : 1;
 
   static void record(ListBandPresentation& frame, void* owner, const XpUiScene& scene, const XpUiPaint& paint,
                      const OptionPopup* dialog) {
     size_t bytes = 0;
     const void* labels = nullptr;
     uint8_t* spare = xp_epub_toolbar_spare(paint.context, &bytes, &labels);
-    if (bytes < sizeof(ToolbarPresentation)) return;
+    if (bytes < sizeof(ToolbarPresentation) || scene.command_count > INT16_MAX) return;
     static_assert(alignof(ToolbarPresentation) <= alignof(XpUiCommand));
     auto* item = new (spare) ToolbarPresentation{};
     auto* end = spare + bytes;
@@ -625,7 +627,7 @@ struct ToolbarPresentation {
         !captureSleepList(renderer, self.commands, self.receipt.commands, self.receipt, p, describe, scene, &page,
                           self.dialog, self.selection))
       return false;
-    PresentationSource::deliver(scene, use, context, detached);
+    PresentationSource::deliver(scene, use, context, detached, self.deferred ? &self.screenshotBaseline : nullptr);
     return true;
   }
 };
@@ -686,6 +688,10 @@ struct ToolbarBaseline : HalDisplay::DeferredBaseline {
   using DeferredBaseline = HalDisplay::DeferredBaseline;
   ToolbarBaseline() : DeferredBaseline{prepare, [](DeferredBaseline* p) { delete static_cast<ToolbarBaseline*>(p); }} {}
   static XpDisplaySource* prepare(DeferredBaseline* p) {
+    const auto* current = renderer.displayedSource();
+    if (current && current->replay == ToolbarPresentation::replay) {
+      if (auto* bordered = static_cast<ToolbarPresentation*>(current->owner)->screenshotBaseline) return bordered;
+    }
     auto& saved = *static_cast<ToolbarBaseline*>(p);
     saved.preparedPage.reset(xp_epub_page_reopen(saved.page.get()));
     if (!saved.preparedPage) return nullptr;
@@ -736,8 +742,11 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
 
 extern "C" void xp_native_toolbar_release(void* frame) {
   std::unique_ptr<ToolbarUpdate> finished(static_cast<ToolbarUpdate*>(frame));
-  finished->publishRecord();
-  if (finished->baseline && finished->deferBaseline(finished->baseline.get())) finished->baseline.release();
+  auto* published = finished->publishRecord();
+  if (finished->baseline && finished->deferBaseline(finished->baseline.get())) {
+    finished->baseline.release();
+    if (published) static_cast<ToolbarPresentation*>(published->owner)->deferred = true;
+  }
   LOG_INF("FBF", "Reader toolbar bands=%u", finished->bands());
 }
 #endif
@@ -1090,7 +1099,10 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
         return epubPage::selection(*target, *mapped, pages, count, *args);
       },
 
-      .child_wifi = []() -> void* { return makeLegacyActivity<WifiSelectionActivity>(*target, *mapped).release(); },
+      .child_wifi = []() -> void* {
+        return makeLegacyActivity<WifiSelectionActivity>(*target, *mapped, WifiSelectionActivity::PopupAfter::Connect)
+            .release();
+      },
       .child_sync = [](XpAppText path, const XpEpubPosition* current, const XpEpubSavedProgress* saved,
                        XpAppText chapter, uint8_t eventsOnly) -> void* {
         return makeLegacyActivity<KOReaderSyncActivity>(*target, *mapped, owned(path), position(*current),

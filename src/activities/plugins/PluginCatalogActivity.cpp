@@ -1776,10 +1776,9 @@ void PluginCatalogActivity::showItemDetails(const int itemIndex) {
   });
 }
 
-void PluginCatalogActivity::drawFooter() {
+MappedInputManager::Labels PluginCatalogActivity::footerLabels() {
   if (paintState.popup) {
-    CatalogUiActivity::drawFooter();
-    return;
+    return CatalogUiActivity::footerLabels();
   }
   MappedInputManager::Labels labels;
   switch (static_cast<State>(paintState.mode)) {
@@ -1820,7 +1819,7 @@ void PluginCatalogActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return labels;
 }
 
 std::string PluginCatalogActivity::browsingHeaderLabel() const {

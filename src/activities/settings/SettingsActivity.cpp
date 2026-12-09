@@ -326,6 +326,9 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
           return;
         }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        activity->setRestartHandoff();
+#endif
         startActivityForResult(std::move(activity), [](const ActivityResult&) {
           SETTINGS.saveToFile();
           // Every other WiFi consumer hands the radio to a session it owns;

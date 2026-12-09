@@ -168,6 +168,7 @@ impl ChildTarget {
             Self::Qr(owner) => unsafe { &mut *owner.as_ref().frame.get() }.commands.clear(),
             Self::Footnote(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                owner.forget_source();
                 owner.model.with(|model| model.ready = false);
                 unsafe { (*owner.frame.get()).snapshot.take() };
             }

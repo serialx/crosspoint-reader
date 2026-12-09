@@ -1,6 +1,32 @@
 use super::{state::*, Feedback};
 use crate::model::{Input, BACK, CONFIRM};
 #[test]
+fn skipped_update_preserves_last_presentation() {
+    let mut state = State::new(OTA, 0);
+    state.phase = ota::PROGRESS;
+    state.last_percent = 48;
+    state.total = 100;
+    for (processed, keep) in [(48, true), (49, true), (50, false)] {
+        state.processed = processed;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+
+    state.kind = SD;
+    state.phase = sd::PROGRESS;
+    for (processed, keep) in [(48, true), (49, false)] {
+        state.processed = processed;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+
+    state.kind = CACHE;
+    state.phase = cache::WARNING;
+    for (active, keep) in [(0, true), (1, false)] {
+        state.popup_active = active;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+}
+
+#[test]
 fn progress_covers_partition_and_fonts() {
     for total in [6_553_600, u32::MAX] {
         let mut s = State::new(0, 0);

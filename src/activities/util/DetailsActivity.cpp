@@ -2,6 +2,7 @@
 
 #include <Epub/converters/ImageDecoderFactory.h>
 #include <FontCacheManager.h>
+#include <HalStorage.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -65,13 +66,17 @@ void DetailsActivity::loop() {
   UtilityActivity::loop();
 }
 void DetailsActivity::render(RenderLock&&) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   XpUiScene scene{};
   if (!buildRustScene(scene)) {
     rejectRustScene();
     LOG_ERR("RUI", "Cannot build details scene");
     return;
   }
-  descriptionRect = buildingFeedback.description;
+  descriptionRect.w = buildingFeedback.description.w;
+  descriptionRect.h = buildingFeedback.description.h;
   const bool pending = needsLayout();
   {
     ModelLock lock(*this);
@@ -128,11 +133,144 @@ struct DetailsCover {
 };
 }  // namespace
 
+struct DetailsActivity::CoverLoan {
+  DetachedRows rows;
+  DetailsActivity* activity = nullptr;
+  std::string pathToRemove;
+
+  ~CoverLoan() {
+    if (activity) activity->coverLoan = nullptr;
+    if (!pathToRemove.empty() && Storage.exists(pathToRemove.c_str())) Storage.remove(pathToRemove.c_str());
+  }
+
+  static const DetachedRows::Operations ops;
+};
+
+const DetachedRows::Operations DetailsActivity::CoverLoan::ops{
+    [](void* p, int y, int count) { return static_cast<CoverLoan*>(p)->rows.band(y, count); },
+    [](void* p) { delete static_cast<CoverLoan*>(p); },
+    [](void* p) { return static_cast<CoverLoan*>(p)->rows.prepare(); },
+    [](void* p) { static_cast<CoverLoan*>(p)->rows.releasePixels(); }};
+
+void DetailsActivity::onExit() {
+  forgetListPresentation();
+  if (coverLoan) {
+    // Sleep now owns the existing file. The parent's ordinary cleanup sees an empty path.
+    coverLoan->pathToRemove.swap(*temporaryCover);
+    coverLoan->activity = nullptr;
+    coverLoan = nullptr;
+  }
+  UtilityActivity::onExit();
+}
+
+bool DetailsActivity::describe(void* raw, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& self = *static_cast<DetailsActivity*>(raw);
+  switch (c.resource) {
+    case Header:
+      leaf.kind = SleepListLeaf::Kind::Header;
+      leaf.labels[0] = self.spec.header.c_str();
+      leaf.back = true;
+      return true;
+    case Footer: {
+      const auto hints = self.mappedInput.mapLabels(tr(STR_BACK), self.spec.actionLabel.c_str(), "",
+                                                    self.spec.description.empty() ? "" : tr(STR_DETAILS));
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      leaf.labels[0] = hints.btn1;
+      leaf.labels[1] = hints.btn2;
+      leaf.labels[2] = hints.btn3;
+      leaf.labels[3] = hints.btn4;
+      return true;
+    }
+    case Cover:
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.labels[0] = self.spec.coverPath.c_str();
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        if (!*leaf.labels[0]) {
+          return frame.stamp(
+              ListBandPresentation::Ink::Both,
+              [](void* raw, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+                GUI.drawCoverPlaceholder(*static_cast<GfxRenderer*>(raw),
+                                         Rect{c->rect.x, c->rect.y, c->rect.w, c->rect.h});
+              },
+              &renderer, c, clip);
+        }
+        DetailsCover cover;
+        return cover.prepare(renderer, leaf.labels[0], c.rect) &&
+               frame.stamp(ListBandPresentation::Ink::Black, DetailsCover::paint, &cover, c, clip);
+      };
+      return true;
+    case Html: {
+      if (self.pages.empty()) return false;
+      const auto body = self.pages[0]->sourceBytes();
+      leaf.kind = SleepListLeaf::Kind::Bytes;
+      leaf.labels[0] = reinterpret_cast<const char*>(body.data());
+      leaf.bytes.size = body.size();
+      leaf.bytes.visibleTextOffset = self.pages[0]->visibleTextOffset;
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        Page page(Page::Borrowed{}, reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.bytes.size,
+                  leaf.bytes.visibleTextOffset);
+        struct Body {
+          GfxRenderer& renderer;
+          Page& page;
+          bool ok = true;
+        } body{renderer, page};
+        return frame.stamp(
+                   ListBandPresentation::Ink::Both,
+                   [](void* raw, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
+                     auto& body = *static_cast<Body*>(raw);
+                     body.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+                     body.ok &= body.page.render(body.renderer, c->font, c->rect.x, c->rect.y);
+                   },
+                   &body, c, clip) &&
+               body.ok;
+      };
+      return true;
+    }
+    default:
+      leaf.labels[0] = self.utilityText(c.resource);
+      return leaf.labels[0] != nullptr;
+  }
+}
+
+bool DetailsActivity::replay(void* owner, PresentationSource::Use use, void* context, DetachedRows* rows, bool repeat) {
+  auto& self = *static_cast<DetailsActivity*>(owner);
+  const auto& receipt = self.detailReceipt;
+  if (self.renderer.presentationSource() != &receipt.source || !self.arena) return false;
+  auto* commands = reinterpret_cast<XpUiCommand*>(self.arena.get());
+  if (repeat && rows) {
+    if (!self.temporaryCover)
+      return captureSleepList(self.renderer, commands, self.commandCapacity, receipt, owner, describe, *rows);
+    if (self.coverLoan) return false;
+    auto loan = makeUniqueNoThrow<CoverLoan>();
+    if (!loan || !captureSleepList(self.renderer, commands, self.commandCapacity, receipt, owner, describe, loan->rows))
+      return false;
+    loan->activity = &self;
+    self.coverLoan = loan.get();
+    rows->adopt(loan.release(), CoverLoan::ops);
+    return true;
+  }
+  return self.replayList(
+      {commands, nullptr, self.commandCapacity, 0}, receipt,
+      [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+        auto& self = *static_cast<DetailsActivity*>(p);
+        SleepListLeaf leaf;
+        return describe(p, c, leaf) && freezeListLeaf(self.renderer, frame, c, clip, leaf);
+      },
+      use, context, rows);
+}
+
 [[gnu::noinline]] bool DetailsActivity::tryDetailsBands(const XpUiScene& scene) {
   // The source detaches before the scope releases its font generation.
   std::optional<FontCacheManager::PrewarmScope> scope;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->collect(rustResources())) return false;
+  if (!frame) return false;
+  ListBandPresentation::Receipt receipt{};
+  receipt.source = {this, replay};
+  receipt.commands = scene.command_count;
+  frame->record(receipt);
+  if (!frame->collect(rustResources(), true)) return false;
   struct Capture {
     DetailsActivity& owner;
     std::unique_ptr<DetailsCover> cover;
@@ -145,6 +283,9 @@ struct DetailsCover {
   }
   if (const auto* c = frame->collectedResource(Html); c && !pages.empty()) {
     capture.font = SETTINGS.getReaderFontId();
+    auto* commands = reinterpret_cast<XpUiCommand*>(arena.get());
+    for (unsigned i = 0; i < scene.command_count; ++i)
+      if (commands[i].resource == Html) commands[i].font = capture.font;
     if (!pages[0]->canScanScreenText(renderer, capture.font)) return false;
     auto* cache = renderer.getFontCacheManager();
     if (!cache) return false;
@@ -192,6 +333,9 @@ struct DetailsCover {
   if (!frame->freezeResources(freeze, &capture)) return false;
   if (!frame->install()) return false;
   finishPaintedScene(scene, true);
+  new (&detailReceipt) ListBandPresentation::Receipt(receipt);
+  frame->record(detailReceipt);
+  frame->publishRecord();
   LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
   return true;
 }

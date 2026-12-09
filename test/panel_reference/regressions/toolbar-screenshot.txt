@@ -1,0 +1,21 @@
+timeout:100
+ready
+press:confirm
+press:confirm
+wait-log:Page render
+wait-quiet:1
+press:confirm
+wait-quiet:1
+wait-quiet:1
+shot:before
+hmp:qom-set /machine/x3-keys power true
+hmp:qom-set /machine/x3-keys down true
+wait:0.7
+hmp:qom-set /machine/x3-keys down false
+hmp:qom-set /machine/x3-keys power false
+wait:2
+wait-quiet:1
+wait-log:Screenshot saved to
+wait:12
+wait-quiet:2
+shot:after

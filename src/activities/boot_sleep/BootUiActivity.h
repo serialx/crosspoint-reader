@@ -33,6 +33,12 @@ class BootUiActivity : public RustActivityAdapter {
       if (parked) display.swapIdleResidentSource(parked);
     }
   };
+  struct ImageErrorReplay {
+    PresentationSource::Use use;
+    void* context;
+    DetachedRows* detached;
+    bool presented = false;
+  };
   struct CrashPaint {
     ListBandPresentation::Receipt& receipt;
     PresentationSource::Replay replay;
@@ -53,6 +59,7 @@ class BootUiActivity : public RustActivityAdapter {
       SleepStandby* standby;
       CrashPaint* crash;
     };
+    ImageErrorReplay* imageError = nullptr;
 #endif
   };
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags = 0);
@@ -70,7 +77,7 @@ class BootUiActivity : public RustActivityAdapter {
                          const XpUiBuffer& buffer, bool crashBands = false);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   bool paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags);
-  bool paintImageErrorBands(const XpUiScene& scene);
+  bool paintImageErrorBands(const XpUiScene& scene, ImageErrorReplay* replay);
   bool presentMoonScene(const XpUiScene& scene, DetachedRows& underlay);
   bool presentSleepScene(const XpUiScene& scene, bool invert, SleepStandby* standby);
 #endif

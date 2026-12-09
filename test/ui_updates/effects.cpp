@@ -122,7 +122,11 @@ struct Activity {
   }
 };
 struct WifiSelectionActivity : Activity {
+  enum class PopupAfter { Cancel };
   WifiSelectionActivity(GfxRenderer& r, MappedInputManager& i) : Activity("WifiSelection", r, i) {}
+  WifiSelectionActivity(GfxRenderer& r, MappedInputManager& i, PopupAfter when) : WifiSelectionActivity(r, i) {
+    assert(when == PopupAfter::Cancel);
+  }
 };
 struct FileBrowserActivity : Activity {
   enum class Mode { PickFirmware };

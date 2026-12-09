@@ -223,7 +223,7 @@ namespace {
   return false;
 }
 
-[[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene) {
+[[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene, ImageErrorReplay* replay) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
     auto& self = *static_cast<BootUiActivity*>(ctx);
@@ -233,7 +233,8 @@ namespace {
     }
     return target.stamp(ink, self.rustResources().resource, ctx, c, clip, true);
   };
-  if (!frame || !frame->prepare(rustResources(), capture)) return false;
+  if (!frame || (replay && !frame->ownScene()) || !frame->prepare(rustResources(), capture, true)) return false;
+  if (replay) return ListBandPresentation::deliver(std::move(frame), replay->use, replay->context, replay->detached);
   if (!frame->install()) {
     LOG_DBG("BMP", "Band refusal: source-install (image error)");
     return false;
@@ -273,6 +274,13 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
                                          : -1);
       }};
   bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_NONE && data.imageError) {
+    const bool ready = result && paintImageErrorBands(scene, data.imageError);
+    activeView = nullptr;
+    return ready;
+  }
+#endif
   if (result) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
     if (view == XP_UI_BOOT_SPLASH && display.getController() == HalDisplay::Controller::UC8253) {
@@ -352,9 +360,11 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
     {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF &&
-          display.getController() == HalDisplay::Controller::UC8253)
-        result = paintImageErrorBands(scene) || paintRustScene(scene, !deferPublication);
-      else
+          display.getController() == HalDisplay::Controller::UC8253) {
+        const bool presented = paintImageErrorBands(scene, nullptr);
+        if (data.imageError) data.imageError->presented = presented;
+        result = presented || paintRustScene(scene, !deferPublication);
+      } else
 #endif
         result = paintRustScene(scene, !deferPublication);
     }

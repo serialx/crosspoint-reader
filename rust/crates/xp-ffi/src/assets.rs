@@ -194,6 +194,36 @@ pub unsafe extern "C" fn xp_assets_qr_draw(
     );
 }
 
+/// Paint the stock module rectangles into the detached sleep band.
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_assets_qr_band(
+    target: *const xp_core::glyph::GlyphTarget,
+    modules: *const u8,
+    len: usize,
+    size: u8,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    let Some(target) = (unsafe { target.as_ref() }) else {
+        return;
+    };
+    if !target.valid() || target.buffer.is_null() || modules.is_null() || len > isize::MAX as usize
+    {
+        return;
+    }
+    let buffer = unsafe { slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize) };
+    let mut surface = unsafe { xp_core::glyph::Surface::from_validated(target, buffer) };
+    assets::qr_rectangles(
+        unsafe { slice::from_raw_parts(modules, len) },
+        i32::from(size),
+        [x, y, width, height],
+        &mut |left, top, side| surface.fill(left, top, side, side, true),
+    );
+}
+
 use core::cell::UnsafeCell;
 use xp_core::assets::image::{self, Services as ImageServices};
 struct ImageState(UnsafeCell<image::State>);

@@ -115,11 +115,12 @@ struct Publication {
                                             remember, use, context, detached, repeat);
   }
 };
-static_assert(sizeof(Publication) <= 3 * sizeof(XpUiCommand));
+static_assert(sizeof(Publication) <= 2 * sizeof(XpUiCommand));
 static_assert(alignof(Publication) <= alignof(XpUiCommand));
 Publication* current() {
   const auto* source = renderer.presentationSource();
-  return source && source->replay == Publication::replay ? static_cast<Publication*>(source->owner) : nullptr;
+  if (!source || (source->replay != Publication::capturePage && source->replay != Publication::replay)) return nullptr;
+  return static_cast<Publication*>(source->owner);
 }
 }  // namespace
 
@@ -129,7 +130,8 @@ void forgetDictionaryOptions(const OptionPopup& options) {
 
 bool presentDictionaryOptions(const OptionPopup& options) {
   auto* page = current();
-  if (!page) return false;
+  if (!page || renderer.displayedSource() != renderer.presentationSource()) return false;
+  const auto replay = renderer.displayedSource()->replay;
   const auto* prior = page->options;
   const int previous = page->selection;
   page->options = &options;
@@ -148,7 +150,7 @@ bool presentDictionaryOptions(const OptionPopup& options) {
     if (frame.install(0, display.isInverted())) {
       options.publishGeometry();
       renderer.displayBuffer();
-      renderer.publishPresentation(page, Publication::replay);
+      renderer.publishPresentation(page, replay);
       return true;
     }
   }
@@ -159,8 +161,9 @@ bool presentDictionaryOptions(const OptionPopup& options) {
 
 // The completed child's command slots are idle until its next render under the lock.
 extern "C" void xp_native_dictionary_publish(void* storage, const void* owner, CaptureDictionary capture,
-                                             const DictionarySample* sample) {
-  auto* publication = new (storage) Publication{owner, capture, *sample, {}};
-  renderer.publishPresentation(publication, Publication::replay);
+                                             const DictionarySample* sample, bool inlineActions) {
+  auto* publication = new (storage) Publication{owner, capture, sample ? *sample : DictionarySample{}, {}};
+  // The transient lookup notice uses inline actions. Other pages share the common popup owner.
+  renderer.publishPresentation(publication, inlineActions ? Publication::replay : Publication::capturePage);
 }
 #endif

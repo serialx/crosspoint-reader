@@ -1,5 +1,7 @@
 #pragma once
 
+#include <xp_display.h>
+
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +23,8 @@ struct PresentationRows {
   void* owner;
   bool (*paint)(void*, uint8_t*, int, int);
   bool (*popup)(void*, const PopupRequest&) = nullptr;
+  // Only a source-backed pending refresh can borrow the bordered screenshot during its finish.
+  XpDisplaySource** screenshotBaseline = nullptr;
   bool paintRows(uint8_t* dest, int first, int rows) const { return paint(owner, dest, first, rows); }
 };
 
@@ -31,6 +35,8 @@ struct DetachedRows {
     void (*release)(void*);
     bool (*prepare)(void*) = nullptr;
     void (*releasePixels)(void*) = nullptr;
+    // Exclusive writable strip. The next band() call must rebuild every byte.
+    uint8_t* (*redrawScratch)(void*) = nullptr;
   };
   static constexpr int stride = 99, height = 528, bandHeight = 80;
   DetachedRows() = default;
@@ -53,11 +59,16 @@ struct DetachedRows {
   explicit operator bool() const { return operations != nullptr; }
   // Capture input for Quick Resume, whose saved image follows the current file.
   bool allowChangedSource = false;
+  // Operation input. A sleep loan may own compact redraw operands until power-down.
+  bool forSleep = false;
   bool prepare() {
     if (!operations) return false;
     if (!operations->prepare || operations->prepare(owner)) return true;
     reset();
     return false;
+  }
+  uint8_t* redrawScratch() const {
+    return operations && operations->redrawScratch ? operations->redrawScratch(owner) : nullptr;
   }
   bool canReleasePixels() const { return operations && operations->releasePixels; }
   bool releasePixels() {
@@ -82,7 +93,8 @@ struct PresentationSource {
   using Replay = bool (*)(void*, Use, void*, DetachedRows*, bool repeat);
   void* owner;
   Replay replay;
-  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached) {
+  static void deliver(DetachedRows& rows, Use use, void* context, DetachedRows* detached,
+                      XpDisplaySource** screenshotBaseline = nullptr) {
     if (detached) {
       detached->swap(rows);
       return;
@@ -93,6 +105,7 @@ struct PresentationSource {
                               memcpy(out, data, count * DetachedRows::stride);
                               return true;
                             }};
+    source.screenshotBaseline = screenshotBaseline;
     use(context, source);
   }
   bool captureDetachedRows(DetachedRows& out, bool repeat = false) const {

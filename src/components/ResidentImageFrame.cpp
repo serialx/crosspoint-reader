@@ -25,15 +25,23 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
 }
 
 bool ResidentImageFrame::install(const uint8_t passToMirror, const bool invert) {
+  return prepare(passToMirror, invert) && installPrepared();
+}
+
+XpDisplaySource* ResidentImageFrame::prepare(const uint8_t passToMirror, const bool invert) {
   invertWire = invert;
   mirrorPass = target.buffer ? passToMirror : UINT8_MAX;
   if (target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
       target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
-    return false;
+    return nullptr;
   scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
   constexpr auto last = (HEIGHT - 1) / ROWS * ROWS;
-  if (!scratch || !raster(last, HEIGHT - last)) return false;
+  if (!scratch || !raster(last, HEIGHT - last)) return nullptr;
   source = {sizeof(source), this, scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
+  return &source;
+}
+
+bool ResidentImageFrame::installPrepared() {
   installed = display.setResidentTextSource(&source);
   return installed;
 }

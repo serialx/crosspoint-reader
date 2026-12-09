@@ -53,7 +53,15 @@ class UtilityActivity : public RustActivityAdapter {
     BluetoothOffIcon
   };
   XpUiUtilityState state{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  union {
+    XpUiUtilityState renderingState{};
+    ListBandPresentation::Receipt detailReceipt;
+  };
+  static_assert(sizeof(detailReceipt) <= sizeof(renderingState));
+#else
   XpUiUtilityState renderingState{};
+#endif
   XpUiUtilityFeedback feedback{}, buildingFeedback{};
   Publication publication{};
   std::unique_ptr<uint8_t[]> arena;

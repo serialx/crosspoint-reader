@@ -385,11 +385,13 @@ mod tests {
             source: &[u8],
             sink: xp_core::book::io::Sink,
             file: *mut c_void,
-        ) -> bool {
+            recovery: bool,
+        ) -> Result<bool, ()> {
+            assert!(!recovery);
             assert!(owner.is_null());
             assert_eq!(source, b"source");
             let payload = b"extracted image bytes";
-            sink(file, payload.as_ptr(), payload.len()) != 0
+            Ok(sink(file, payload.as_ptr(), payload.len()) != 0)
         }
         for fault in [0, 10, 1000] {
             FAULT.with(|value| value.set(fault));

@@ -84,8 +84,12 @@ mod dispatch {
 }
 '''.replace('METHODS', '\n'.join(method(name) for name in ('status_facts', 'paint_status_title', 'render_status_bar')))
 render = (a.root / 'rust/crates/xp-ffi/src/app/epub/render.rs').read_text()
+start = src.index('pub(super) struct StatusPublication {')
+publication = src[start:src.index('\n}', start) + 2]
+code += 'mod publication { #[derive(Clone, Copy)] ' + publication + ' }\n'
 code += r'''
-struct BandStatus { facts: Facts, publication: (Option<i32>, bool, u8) }
+use publication::StatusPublication;
+struct BandStatus { facts: Facts, publication: StatusPublication }
 struct Owner { leaves: Leaves, published: RefCell<Vec<(Option<i32>, bool, u8)>> }
 impl Owner {
     fn publish_status(&self, p: Option<i32>, shown: bool, note: u8) {
@@ -114,7 +118,10 @@ mod committed {
         READS.with(|n| n.set(0));
         let owner = Owner { leaves: Leaves { status_facts: sensor }, published: RefCell::new(Vec::new()) };
         let mut reader = Reader { access: Access { owner: &owner }, recovery: None };
-        let frozen = || BandStatus { facts: Facts { marker: 79 }, publication: (Some(17), true, 3) };
+        let frozen = || BandStatus {
+            facts: Facts { marker: 79 },
+            publication: StatusPublication { progress: Some(17), shown: true, note: 3, rate: 6 },
+        };
         let _abandoned = frozen();
         assert!(owner.published.borrow().is_empty());
         assert_eq!(READS.with(Cell::get), 0);

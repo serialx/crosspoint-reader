@@ -102,7 +102,7 @@ impl Decoration {
         match self {
             Self::Result(r) => r.paint(resources),
             Self::Notice(n) => n.paint(resources),
-            Self::Words(w) => w.paint(resources),
+            Self::Words(w) => w.footer(resources),
             Self::Footnote(marker) => marker.paint(resources),
         }
     }
@@ -120,7 +120,9 @@ struct Pixels {
     header: Option<Box<definition_bands::Header>>,
     target: Target,
     glyphs: Option<gray::OwnedGlyphs>,
+    shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
+    selection: Option<Box<selection_redraw::Glyphs>>,
     overlays: [Vec<MaskByte>; 7],
     scratch: Buffer,
 }
@@ -162,6 +164,14 @@ impl Rows {
             }
             _ => None,
         };
+        let selection = if let Decoration::Words(words) = &recipe.decoration {
+            let glyphs = words.prepare(target.fonts)?;
+            Some(allocate(|out: *mut selection_redraw::Glyphs| {
+                out.write(glyphs)
+            })?)
+        } else {
+            None
+        };
         let mut images = Vec::new();
         let mut overlays = Default::default();
         if !matches!(&recipe.decoration, Decoration::Notice(n) if n.message.len == 0) {
@@ -174,7 +184,17 @@ impl Rows {
             )?;
         }
         let _lease = FontReadLease::acquire(target.fonts)?;
-        let glyphs = if let Some(bytes) = bytes {
+        let shared = bytes.and_then(|arena| {
+            crate::app::epub::render_resources::renderer::SharedBody::borrow(
+                arena,
+                recipe.font,
+                recipe.x,
+                recipe.y,
+                target.glyphs.orientation,
+                header.is_some(),
+            )
+        });
+        let glyphs = if let Some(bytes) = bytes.filter(|_| shared.is_none()) {
             if xp_core::page::Page::open(bytes)
                 .ok()?
                 .image_bounds()
@@ -182,7 +202,8 @@ impl Rows {
                 .is_some()
             {
                 let placements = Placement::read_page(bytes, recipe.x, recipe.y).ok()?;
-                images = ResidentImage::load_page(&placements, HEIGHT * STRIDE * 2).ok()?;
+                images =
+                    ResidentImage::load_overlay(&placements, xp_core::crc32(bytes), false).ok()?;
             }
             Some(gray::OwnedGlyphs::prepare(
                 resources,
@@ -206,7 +227,9 @@ impl Rows {
                 target,
                 header,
                 glyphs,
+                shared,
                 images,
+                selection,
                 overlays,
                 scratch,
             })
@@ -271,7 +294,11 @@ unsafe extern "C" fn xp_dictionary_rows_band(
     if let Some(header) = &f.header {
         header.paint(target.buffer, first, count as usize);
     }
-    if let Some(glyphs) = &f.glyphs {
+    if let Some(shared) = &f.shared {
+        if !shared.paint(&f.target) {
+            return ptr::null();
+        }
+    } else if let Some(glyphs) = &f.glyphs {
         if f.images.is_empty() {
             glyphs.paint(target);
         } else if !glyphs.paint_images(&f.target, f.images.len(), |i| {
@@ -280,8 +307,17 @@ unsafe extern "C" fn xp_dictionary_rows_band(
             return ptr::null();
         }
     }
+    clip_body(
+        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE),
+        owner.recipe.clip,
+        first,
+    );
+    if let (Decoration::Words(words), Some(glyphs)) = (&owner.recipe.decoration, &f.selection) {
+        if words.paint_words(glyphs, &mut f.target.glyphs).is_err() {
+            return ptr::null();
+        }
+    }
     let bytes = slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE);
-    clip_body(bytes, owner.recipe.clip, first);
     Frame::overlay(bytes, &f.overlays[first / ROWS]);
     bytes.as_ptr()
 }

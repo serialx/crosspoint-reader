@@ -55,11 +55,11 @@ void CrossPointWebServerActivity::onEnter() {
   run(XP_UI_NETWORK_ENTER);
 }
 void CrossPointWebServerActivity::onExit() {
+  Activity::onExit();
+  run(XP_UI_NETWORK_EXIT);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   forgetListPresentation();
 #endif
-  Activity::onExit();
-  run(XP_UI_NETWORK_EXIT);
 }
 void CrossPointWebServerActivity::loop() {
   consumeRejectedInput();

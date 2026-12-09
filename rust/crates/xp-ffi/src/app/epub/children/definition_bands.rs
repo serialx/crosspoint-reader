@@ -393,10 +393,6 @@ unsafe fn present_page(
     let work = drawing.owner.frame.get();
     let state = (*work).state;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
-    let (mirror, length) = leaves.framebuffer();
-    if mirror.is_null() || length != STRIDE * HEIGHT {
-        return None;
-    }
     let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
     let target = gray::snapshot()?;
     let digits = Alphabet::prepare(&target, page.style.font)?;
@@ -406,14 +402,14 @@ unsafe fn present_page(
     let mut frame = Frame {
         leaves,
         body: None,
+        shared: None,
         images: Vec::new(),
         body_clip: None,
         header: Some(&mut header),
         popup: Default::default(),
         scratch: scratch.as_ptr(),
-        mirrored: 0,
+        first_band: true,
         wire_inverted: leaves.query(Query::Inverted) != 0,
-        mirror,
     };
     let mut notice = &[][..];
     if state.message_visible != 0 {

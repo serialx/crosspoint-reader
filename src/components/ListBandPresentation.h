@@ -69,7 +69,7 @@ class ListBandPresentation {
     mutable uint32_t popupCrc = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
-  bool prepareRaster(Raster paint, void* owner, Release release, bool ownScratch = true);
+  bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
@@ -83,14 +83,12 @@ class ListBandPresentation {
   const HeaderSample* savedHeader() const { return original ? &original->status : nullptr; }
   bool prepareOption(const Popup& popup);
   bool prepareMessages(const Popup* messages, unsigned length, bool immediate = false, uint8_t* sharedStrip = nullptr);
-  const uint8_t* preparedBand(int first, int rows) {
-    return paintRows(scratch.get(), first, rows) ? scratch.get() : nullptr;
-  }
-  XpDisplaySource* baselineRows();
+  const uint8_t* preparedBand(int first, int rows) { return paintRows(strip(), first, rows) ? strip() : nullptr; }
   bool deferBaseline(HalDisplay::DeferredBaseline*);
   bool prepareReaderDialog(const OptionPopup& popup);
   bool prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection);
   void useDetachedUnderlay(const DetachedRows& page);
+  uint8_t* redrawRasterStrip() const { return strip(); }
   bool presentMessage(const char* message);
 #endif
   class StatusLayer {
@@ -116,7 +114,7 @@ class ListBandPresentation {
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   void borrow(Paint paint, void* owner, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
-  bool install(bool mirror = true);
+  bool install(bool replacePendingBaseline = false);
   bool chooseHeaderVariant(unsigned index, int left, int right);
   unsigned bands() const { return calls; }
 
@@ -137,9 +135,11 @@ class ListBandPresentation {
   std::unique_ptr<Pending[]> commands;
   std::unique_ptr<Leaf[]> leaves;
   std::unique_ptr<uint8_t[]> scratch;
+  uint8_t* borrowedStrip = nullptr;
+  uint8_t* strip() const { return borrowedStrip ? borrowedStrip : scratch.get(); }
   std::unique_ptr<uint8_t[]> second;
   unsigned count = 0, cursor = 0, calls = 0;
-  unsigned mirrored = 0;
+  unsigned completedRows = 0;
   std::unique_ptr<StatusLayer> statusLayers;
   Leaf* variant = nullptr;
   bool captureLiveHeader(freeink::ui::HeaderProps&, freeink::ui::Rect, Paint, void*, const XpUiCommand&, XpUiRect,
@@ -153,7 +153,7 @@ class ListBandPresentation {
   XpUiPaint services();
   void paintLeaf(const Leaf&, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
   const bool invert;
-  bool wireInverted = false, mirror = true;
+  bool wireInverted = false;
 #ifndef XP_HOME_BAND_TEST
   const DetachedRows* detachedUnderlay = nullptr;
   Raster raster = nullptr;
@@ -167,7 +167,7 @@ class ListBandPresentation {
   const Popup* immediateMessages = nullptr;
   void paintImmediateMessages(const XpGlyphTarget& band);
   bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
-  bool captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip);
+  bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip);
   bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);

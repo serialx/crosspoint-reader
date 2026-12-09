@@ -193,13 +193,22 @@ impl DefinitionSession {
         &self,
         services: &abi::Resources,
         leaves: &XpEpubLeaves,
-    ) -> bool {
-        use super::super::render_resources::physical::Physical;
-        if leaves.query(super::super::render_resources::physical::Query::IsUc8253) == 0 {
-            return false;
+    ) -> Option<bool> {
+        use super::super::render_resources::physical::{Physical, Query};
+        if leaves.query(Query::IsUc8253) == 0 {
+            return None;
         }
         let mut drawing = self.drawing(services, leaves);
-        super::lookup_bands::definition_bands::present(&mut drawing).is_some()
+        let painted = super::lookup_bands::definition_bands::present(&mut drawing).is_some();
+        if !painted {
+            self.model.with(|model| {
+                model.ready = false;
+                model.gate.reject_until_input();
+                model.discard_pending = true;
+                model.state.last_repeat = 0;
+            });
+        }
+        Some(painted)
     }
 
     unsafe fn draw(&self, services: &abi::Resources, leaves: &XpEpubLeaves) -> Result<(), Error> {

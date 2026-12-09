@@ -4,6 +4,10 @@ use super::*;
 use alloc::vec::Vec;
 use xp_core::assets::image::{cache_path, State};
 use xp_core::image::frame::Writer;
+#[path = "resident/history.rs"]
+pub(crate) mod history;
+#[path = "resident/recovery.rs"]
+mod recovery;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Placement<'a> {
@@ -17,6 +21,61 @@ pub(crate) struct Placement<'a> {
 }
 
 impl<'a> Placement<'a> {
+    pub(crate) fn cached_fingerprint(&self) -> Result<u32, LoadError> {
+        let mut receipt = MonoReceipt {
+            dither: false,
+            hash: 2166136261,
+        };
+        if !self.on_screen {
+            receipt.dimensions(0, 0, 0);
+            return Ok(receipt.hash);
+        }
+        self.with_cache(|io, w, h| {
+            let stride = w.div_ceil(4);
+            let mut row = [0; 198];
+            let row = row.get_mut(..stride).ok_or(LoadError::Unavailable)?;
+            receipt.dimensions(w, h as i32, stride);
+            for _ in 0..h {
+                if io.read(row) != stride {
+                    return Err(LoadError::Unavailable);
+                }
+                receipt.include(row);
+            }
+            Ok(receipt.hash)
+        })
+    }
+
+    fn with_cache<T>(
+        &self,
+        use_cache: impl FnOnce(&mut Physical<'_>, usize, usize) -> Result<T, LoadError>,
+    ) -> Result<T, LoadError> {
+        let name = cache_path(self.path).ok_or(LoadError::Allocation)?;
+        let mut file = core::pin::pin!(File {
+            storage: FileStorage {
+                words: [MaybeUninit::uninit(); if size_of::<usize>() == 4 { 3 } else { 8 }]
+            },
+            pinned: PhantomPinned,
+        });
+        let mut io = Physical {
+            target: None,
+            image: probe_image(&name),
+            file: file.as_mut(),
+            cache: name.as_ptr(),
+            initialized: false,
+            shortage: false,
+            retry_shortage: true,
+            dither_images: false,
+            write_cache: false,
+        };
+        io.scalar(FileOp::Init, 0);
+        io.initialized = true;
+        if !io.open_cache(&name) {
+            return Err(LoadError::Unavailable);
+        }
+        let (w, h) =
+            State::header(&mut io, self.width, self.height).ok_or(LoadError::Unavailable)?;
+        use_cache(&mut io, w, h)
+    }
     #[inline(never)]
     pub(crate) fn read_page(arena: &'a [u8], left: i32, top: i32) -> Result<Vec<Self>, LoadError> {
         let page = xp_core::page::Page::open(arena).map_err(|_| LoadError::Unavailable)?;
@@ -145,6 +204,7 @@ pub(crate) enum LoadError {
 
 pub(crate) struct ResidentImage {
     chunks: Vec<Vec<u8>>,
+    monochrome: bool,
     x: i32,
     y: i32,
     width: usize,
@@ -154,10 +214,77 @@ pub(crate) struct ResidentImage {
 }
 
 impl ResidentImage {
+    pub(crate) fn load_overlay(
+        placements: &[Placement<'_>],
+        layout: u32,
+        dither: bool,
+    ) -> Result<Vec<Self>, LoadError> {
+        Self::load_for_page(placements, layout, dither, true, None)
+    }
+
+    pub(crate) fn load_for_page(
+        placements: &[Placement<'_>],
+        layout: u32,
+        dither: bool,
+        overlay: bool,
+        single: Option<u32>,
+    ) -> Result<Vec<Self>, LoadError> {
+        let mut images = Vec::new();
+        images
+            .try_reserve_exact(placements.len())
+            .map_err(|_| LoadError::Allocation)?;
+        for (index, placement) in placements.iter().enumerate() {
+            let expected = history::expected(layout, index, placements.len(), single);
+            if expected.is_none() && !overlay {
+                return Err(LoadError::Unavailable);
+            }
+            let mut receipt = MonoReceipt {
+                dither,
+                hash: 2166136261,
+            };
+            let image = match Self::load(placement, usize::MAX, Some(&mut receipt))
+                .and_then(|image| {
+                    if expected.is_none_or(|value| value == receipt.hash) {
+                        Ok(image)
+                    } else {
+                        Err(LoadError::Unavailable)
+                    }
+                })
+                .or_else(|error| match error {
+                    LoadError::Unavailable => recovery::recover(placement, dither, expected),
+                    other => Err(other),
+                }) {
+                Ok(image) => image,
+                Err(LoadError::Allocation) => return Err(LoadError::Allocation),
+                Err(LoadError::Unavailable) if !overlay => return Err(LoadError::Unavailable),
+                Err(LoadError::Unavailable) => Self {
+                    chunks: Vec::new(),
+                    monochrome: true,
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width as usize,
+                    stride: 0,
+                    rows_per_chunk: 0,
+                    bottom: placement.y + placement.height,
+                },
+            };
+            images.push(image);
+        }
+        Ok(images)
+    }
+
     #[inline(never)]
     pub(crate) fn load_page(
         placements: &[Placement<'_>],
         max_bytes: usize,
+    ) -> Result<Vec<Self>, LoadError> {
+        Self::load_images(placements, max_bytes, None)
+    }
+
+    fn load_images(
+        placements: &[Placement<'_>],
+        max_bytes: usize,
+        mut mono: Option<&mut MonoReceipt>,
     ) -> Result<Vec<Self>, LoadError> {
         let mut images = Vec::new();
         images
@@ -165,33 +292,39 @@ impl ResidentImage {
             .map_err(|_| LoadError::Allocation)?;
         let mut remaining = max_bytes;
         for p in placements {
-            let image = ResidentImage::load(p, remaining)?;
+            let image = Self::load(p, remaining, mono.as_deref_mut())?;
             remaining -= image.payload_bytes();
             images.push(image);
         }
         Ok(images)
     }
 
-    pub(crate) fn generation(images: &[Self]) -> u32 {
+    pub(crate) fn fingerprint(&self) -> u32 {
         let mut hash = 2166136261u32;
-        for image in images {
-            for value in [image.width as u32, image.bottom as u32, image.stride as u32] {
-                hash = (hash ^ value).wrapping_mul(16_777_619);
-            }
-            for chunk in &image.chunks {
-                for byte in chunk {
-                    hash = (hash ^ u32::from(*byte)).wrapping_mul(16_777_619);
-                }
+        for value in [
+            self.width as u32,
+            (self.bottom - self.y) as u32,
+            self.stride as u32,
+        ] {
+            hash = (hash ^ value).wrapping_mul(16_777_619);
+        }
+        for chunk in &self.chunks {
+            for byte in chunk {
+                hash = (hash ^ u32::from(*byte)).wrapping_mul(16_777_619);
             }
         }
         hash
     }
 
     fn payload_bytes(&self) -> usize {
-        self.stride * (self.bottom - self.y) as usize
+        self.width.div_ceil(4) * (self.bottom - self.y) as usize
     }
 
-    fn load(placement: &Placement<'_>, remaining: usize) -> Result<Self, LoadError> {
+    fn load(
+        placement: &Placement<'_>,
+        remaining: usize,
+        mut mono: Option<&mut MonoReceipt>,
+    ) -> Result<Self, LoadError> {
         let Placement {
             path,
             x,
@@ -202,7 +335,11 @@ impl ResidentImage {
         } = *placement;
         if !placement.on_screen {
             // The asset renderer skips an image extending beyond the logical screen.
+            if let Some(receipt) = &mut mono {
+                receipt.dimensions(0, 0, 0);
+            }
             return Ok(Self {
+                monochrome: mono.is_some(),
                 chunks: Vec::new(),
                 x,
                 y,
@@ -242,34 +379,54 @@ impl ResidentImage {
         }
         // Keep rows whole, and fit the observed 14,324-byte largest JPEG free block.
         let rows_per_chunk = 8192 / stride;
+        let output_stride = if mono.is_some() {
+            w.div_ceil(8)
+        } else {
+            stride
+        };
+        if let Some(receipt) = &mut mono {
+            receipt.dimensions(w, h as i32, stride);
+        }
         let mut chunks = Vec::new();
         chunks
             .try_reserve_exact(h.div_ceil(rows_per_chunk))
             .map_err(|_| LoadError::Allocation)?;
         for row in (0..h).step_by(rows_per_chunk) {
-            let len = (h - row).min(rows_per_chunk) * stride;
+            let len = (h - row).min(rows_per_chunk) * output_stride;
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(len)
                 .map_err(|_| LoadError::Allocation)?;
             bytes.resize(len, 0);
-            if io.read(&mut bytes) != len {
+            if let Some(receipt) = &mut mono {
+                receipt.read_rows(&mut io, &mut bytes, x, y + row as i32, w)?;
+            } else if io.read(&mut bytes) != len {
                 return Err(LoadError::Unavailable);
             }
             chunks.push(bytes);
         }
         Ok(Self {
             chunks,
+            monochrome: mono.is_some(),
             x,
             y,
             width: w,
-            stride,
+            stride: output_stride,
             rows_per_chunk,
             bottom: y + h as i32,
         })
     }
 
     pub(crate) unsafe fn paint(&self, target: &Target, dither: bool) {
+        if self.width != 0 && self.chunks.is_empty() {
+            return super::placeholder(
+                target,
+                self.x,
+                self.y,
+                self.width as i32,
+                self.bottom - self.y,
+            );
+        }
         let g = &target.glyphs;
         if dither && g.plane != 0 {
             return;
@@ -293,7 +450,18 @@ impl ResidentImage {
         for (i, chunk) in self.chunks.iter().enumerate() {
             let y = self.y + (i * self.rows_per_chunk) as i32;
             for (dy, row) in chunk.chunks_exact(self.stride).enumerate() {
-                writer.packed_row(self.x, y + dy as i32, self.width as i32, row);
+                let y = y + dy as i32;
+                if self.monochrome {
+                    writer.begin_row(y);
+                    let (start, end) = writer.columns(self.x, self.width as i32);
+                    for col in start.max(0)..end {
+                        if row[col as usize / 8] & (0x80 >> (col & 7)) != 0 {
+                            writer.pixel(self.x + col, 0, false);
+                        }
+                    }
+                } else {
+                    writer.packed_row(self.x, y, self.width as i32, row);
+                }
             }
         }
         super::preserve_polarity(
@@ -303,5 +471,63 @@ impl ResidentImage {
             self.width as i32,
             self.bottom - self.y,
         );
+    }
+}
+
+#[inline]
+fn monochrome_ink(level: u8, x: i32, y: i32, dither: bool) -> bool {
+    if !dither {
+        return level < 3;
+    }
+    let threshold = [0, 2, 3, 1][((y & 1) * 2 + (x & 1)) as usize];
+    level == 0 || (level == 1 && threshold < 3) || (level == 2 && threshold == 0)
+}
+
+struct MonoReceipt {
+    dither: bool,
+    hash: u32,
+}
+
+impl MonoReceipt {
+    fn include(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.hash = (self.hash ^ u32::from(byte)).wrapping_mul(16_777_619);
+        }
+    }
+    fn dimensions(&mut self, width: usize, bottom: i32, stride: usize) {
+        for value in [width as u32, bottom as u32, stride as u32] {
+            self.hash = (self.hash ^ value).wrapping_mul(16_777_619);
+        }
+    }
+
+    // Validate the original two-bit cache while preparing the immutable monochrome image.
+    #[inline(never)]
+    fn read_rows(
+        &mut self,
+        io: &mut Physical<'_>,
+        dest: &mut [u8],
+        x: i32,
+        first: i32,
+        width: usize,
+    ) -> Result<(), LoadError> {
+        let mut row = [0; 198];
+        let source = &mut row[..width.div_ceil(4)];
+        for (index, output) in dest.chunks_exact_mut(width.div_ceil(8)).enumerate() {
+            if io.read(source) != source.len() {
+                return Err(LoadError::Unavailable);
+            }
+            self.pack(source, output, x, first + index as i32, width);
+        }
+        Ok(())
+    }
+
+    fn pack(&mut self, source: &[u8], output: &mut [u8], x: i32, y: i32, width: usize) {
+        self.include(source);
+        for col in 0..width {
+            let level = (source[col / 4] >> (6 - (col & 3) * 2)) & 3;
+            if monochrome_ink(level, x + col as i32, y, self.dither) {
+                output[col / 8] |= 0x80 >> (col & 7);
+            }
+        }
     }
 }

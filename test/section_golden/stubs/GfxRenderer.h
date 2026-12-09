@@ -20,6 +20,7 @@
 class GfxRenderer : public ChapterTestRenderer {
  public:
   bool hasFrameBuffer() const { return loanDepth == 0; }
+  bool canDrawReaderUi() const { return hasFrameBuffer(); }
   void releaseFrameBufferForBuild() {
     assert(loanDepth == 0);
     ++loanDepth;

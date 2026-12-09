@@ -68,7 +68,7 @@ impl physical::Physical for Callbacks {
     fn source(&self, source: *mut crate::display_source::DisplaySource) -> bool {
         unsafe { (self.source)(self.context, source.cast()) != 0 }
     }
-    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
+    #[cfg(feature = "reader-strips")]
     fn framebuffer(&self) -> (*mut u8, usize) {
         let mut length = 0;
         let bytes = unsafe { (self.framebuffer)(self.context, &mut length) };

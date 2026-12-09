@@ -212,8 +212,17 @@ impl EpubSession {
         if unsafe { (self.leaves.popup_active)(popup.as_ptr()) } == 0 {
             return false;
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null(), 1) } != 0
+        {
+            return true;
+        }
         self.render_operation(access, Command::Clear(255));
-        unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null()) };
+        unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null(), 0) };
         true
     }
 }

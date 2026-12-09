@@ -79,7 +79,7 @@ struct ReaderActionPresentation::Active {
     if (!frame->paintRows(frame->scratch.get(), firstBand, DetachedRows::height - firstBand) || !frame->install())
       return false;
     request.refresh(renderer);
-    if (frame->complete && frame->mirrored == DetachedRows::height && esp_ptr_in_drom(label.message) &&
+    if (frame->complete && frame->completedRows == DetachedRows::height && esp_ptr_in_drom(label.message) &&
         remember(root.owner, next))
       renderer.publishPresentation(root.owner, root.replay);
     LOG_INF("FBF", "Reader action popup bands=%u", frame->bands());

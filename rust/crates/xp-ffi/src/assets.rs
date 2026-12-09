@@ -241,6 +241,11 @@ pub(crate) unsafe fn render_image(
 ) -> u32 {
     (&mut *IMAGE_STATE.0.get()).render(path, config, services)
 }
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(crate) fn stream_cached_image_rows() {
+    // The reader holds the render lock before using the page-lifetime image cache.
+    unsafe { (&mut *IMAGE_STATE.0.get()).stream_cached_rows() };
+}
 #[cfg(feature = "app-test")]
 struct ImageObserver(UnsafeCell<Option<unsafe extern "C" fn(bool)>>);
 #[cfg(feature = "app-test")]

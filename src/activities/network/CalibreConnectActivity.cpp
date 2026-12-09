@@ -29,12 +29,12 @@ void CalibreConnectActivity::onEnter() {
   run(XP_UI_NETWORK_ENTER);
 }
 void CalibreConnectActivity::onExit() {
+  Activity::onExit();
+  run(XP_UI_NETWORK_EXIT);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   forgetListPresentation();
   extendedTransferLabels.reset();
 #endif
-  Activity::onExit();
-  run(XP_UI_NETWORK_EXIT);
 }
 void CalibreConnectActivity::onWifiSelectionComplete(bool connected) { run(XP_UI_NETWORK_CHILD_RESULT, connected); }
 void CalibreConnectActivity::loop() {

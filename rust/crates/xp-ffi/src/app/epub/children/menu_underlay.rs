@@ -140,7 +140,7 @@ impl Completed {
     }
 }
 
-struct Navigation {
+struct MenuNavigation {
     completed: Completed,
     title: Text,
     progress: Text,
@@ -148,8 +148,20 @@ struct Navigation {
     physical: &'static Physical,
 }
 
+pub(super) struct ChapterNavigation {
+    pub(super) parent: *const EpubSession,
+    pub(super) selected: i32,
+    pub(super) top: i32,
+    pub(super) active: i32,
+}
+
+enum Navigation {
+    Menu(MenuNavigation),
+    Chapters(ChapterNavigation),
+}
+
 extern "C" {
-    fn xp_native_reader_menu_handoff(slot: *const c_void, navigation: *mut c_void) -> bool;
+    fn xp_native_reader_list_handoff(slot: *const c_void, navigation: *mut c_void) -> bool;
 }
 
 pub(super) fn handoff(parent: &EpubSession, owner: &Menu) {
@@ -165,37 +177,58 @@ pub(super) fn handoff(parent: &EpubSession, owner: &Menu) {
     ) else {
         return;
     };
-    let Some(nav) = (unsafe {
-        allocate(|out: *mut Navigation| {
-            out.write(Navigation {
-                completed,
-                title,
-                progress,
-                services: parent.resources,
-                physical: &parent.leaves.child_drawing,
-            })
-        })
-    }) else {
+    let nav = Navigation::Menu(MenuNavigation {
+        completed,
+        title,
+        progress,
+        services: parent.resources,
+        physical: &parent.leaves.child_drawing,
+    });
+    let slot = unsafe { &raw const (*owner.frame.get()).list.theme };
+    install(slot.cast(), nav);
+}
+
+pub(super) fn handoff_chapters(parent: &EpubSession, owner: &super::owned::Chapters) {
+    if !parent.preserve_page_on_shortage() || !owner.model.with(|model| model.ready) {
+        return;
+    }
+    let frame = unsafe { &(*owner.frame.get()).list };
+    let list = &frame.next.list;
+    install(
+        core::ptr::from_ref(&frame.theme).cast(),
+        Navigation::Chapters(ChapterNavigation {
+            parent,
+            selected: list.selected,
+            top: list.top,
+            active: list.active,
+        }),
+    );
+}
+
+fn install(slot: *const c_void, value: Navigation) {
+    let Some(nav) = (unsafe { allocate(|out: *mut Navigation| out.write(value)) }) else {
         return;
     };
-    let slot = unsafe { &raw const (*owner.frame.get()).list.theme };
     let raw = alloc::boxed::Box::into_raw(nav);
-    if !unsafe { xp_native_reader_menu_handoff(slot.cast(), raw.cast()) } {
+    if !unsafe { xp_native_reader_list_handoff(slot.cast(), raw.cast()) } {
         unsafe { drop(alloc::boxed::Box::from_raw(raw)) };
     }
 }
 
 #[no_mangle]
-unsafe extern "C" fn xp_app_reader_menu_navigation_drop(raw: *mut Navigation) {
+unsafe extern "C" fn xp_app_reader_list_navigation_drop(raw: *mut Navigation) {
     unsafe { drop(alloc::boxed::Box::from_raw(raw)) };
 }
 
 #[no_mangle]
-unsafe extern "C" fn xp_app_reader_menu_navigation_rows(
+unsafe extern "C" fn xp_app_reader_list_navigation_rows(
     nav: *const Navigation,
     delivery: *mut c_void,
 ) -> bool {
-    let nav = unsafe { &*nav };
+    let nav = match unsafe { &*nav } {
+        Navigation::Menu(nav) => nav,
+        Navigation::Chapters(nav) => return unsafe { nav.rows(delivery) }.unwrap_or(false),
+    };
     let mut rows = nav.completed.rows(nav.services, &nav.title, &nav.progress);
     let Some((frame, count)) = nav
         .completed
@@ -206,6 +239,28 @@ unsafe extern "C" fn xp_app_reader_menu_navigation_rows(
     if count != nav.completed.command_count {
         return false;
     }
+    deliver_navigation(
+        &frame,
+        count,
+        &mut rows,
+        nav.services,
+        nav.physical,
+        list::Screen::Menu,
+        &nav.completed.header,
+        delivery,
+    )
+}
+
+pub(super) fn deliver_navigation(
+    frame: &ListFrame,
+    count: u16,
+    rows: &mut dyn super::list::Rows,
+    services: &'static abi::Resources,
+    physical: &'static Physical,
+    kind: list::Screen,
+    header: *const HeaderSample,
+    delivery: *mut c_void,
+) -> bool {
     let scene = Scene {
         commands: &frame.commands.as_slice()[..usize::from(count)],
         text: &[],
@@ -225,9 +280,9 @@ unsafe extern "C" fn xp_app_reader_menu_navigation_rows(
         reserved: 0,
     };
     let mut drawing = Drawing {
-        rows: &mut rows,
-        services: nav.services,
-        physical: nav.physical,
+        rows,
+        services: services,
+        physical: physical,
     };
     let paint = Paint {
         context: ptr::from_mut(&mut drawing).cast(),
@@ -238,9 +293,9 @@ unsafe extern "C" fn xp_app_reader_menu_navigation_rows(
     };
     let args = BandResources {
         text: Drawing::label,
-        frozen: &nav.completed.header,
+        frozen: header,
         observed: ptr::null_mut(),
-        kind: list::Screen::Menu,
+        kind,
         flags: 0,
         storage: ptr::null_mut(),
         labels: super::list::ReplayLabels {

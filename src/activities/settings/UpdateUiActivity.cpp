@@ -116,8 +116,13 @@ void UpdateUiActivity::render(RenderLock&&) {
       } else
 #endif
       {
-        const auto paint = rustResources();
-        painted = renderer.drawUiScene(scene, &paint);
+#if FREEINK_UC8253_RESIDENT_ONLY
+        if (display.getController() != HalDisplay::Controller::UC8253)
+#endif
+        {
+          const auto paint = rustResources();
+          painted = renderer.drawUiScene(scene, &paint);
+        }
       }
       if (!painted) LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
     } else {

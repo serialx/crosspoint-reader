@@ -6,13 +6,13 @@ struct HalDisplay {
     unsigned finishes = 0;
     unsigned accepts = 0;
     bool isRefreshPending() const { return pending; }
-    bool setResidentTextSource(XpDisplaySource* source) {
+    bool setResidentTextSource(XpDisplaySource* source, bool = false) {
       if (pending) { ++finishes; pending = false; }
       if (source) ++accepts;
       return true;
     }
   } einkDisplay;
-  bool setResidentTextSource(XpDisplaySource*);
+  bool setResidentTextSource(XpDisplaySource*, bool = false);
 };
 // PRODUCTION_METHOD
 int main() {

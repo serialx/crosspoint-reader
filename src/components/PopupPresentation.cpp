@@ -64,7 +64,7 @@ class PopupPresentation final : public OwnedPresentation {
                             }
                             return true;
                           },
-                          &self, nullptr, !shared) &&
+                          &self, nullptr, shared) &&
                       frame->prepareMessages(overlay.messages.get(), overlay.count, self.immediate, shared);
       overlay.renderer.setOrientation(orientation);
       if (ok) self.frame = std::move(frame);
@@ -72,10 +72,6 @@ class PopupPresentation final : public OwnedPresentation {
     }
     static const uint8_t* band(void* raw, int first, int rows) {
       auto& self = *static_cast<Snapshot*>(raw);
-      if (self.reuseParentStrip) {
-        if (auto* strip = self.parentRows.redrawScratch())
-          return self.frame->paintRows(strip, first, rows) ? strip : nullptr;
-      }
       return self.frame->preparedBand(first, rows);
     }
   };
@@ -85,7 +81,7 @@ class PopupPresentation final : public OwnedPresentation {
     const bool plain = std::all_of(messages.get(), messages.get() + count, [](const Popup& p) {
       return p.kind == Popup::Kind::Message && p.value == INT16_MIN;
     });
-    auto snap = makeUniqueNoThrow<Snapshot>(*this, forSleep && plain, immediate);
+    auto snap = makeUniqueNoThrow<Snapshot>(*this, (forSleep || immediate) && plain, immediate);
     if (!snap) return {};
     snap->parentRows.allowChangedSource = allowChanged;
     snap->parentRows.forSleep = forSleep;
@@ -101,12 +97,16 @@ class PopupPresentation final : public OwnedPresentation {
   bool rows(Use use, void* context, DetachedRows* out, bool repeat) override {
     auto snap = capture(repeat, out && out->allowChangedSource, false, out && out->forSleep);
     if (!snap) return false;
-    static constexpr DetachedRows::Operations once{Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }};
-    static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare, [](void* p) {
+    static constexpr DetachedRows::Operations once{
+        Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }, nullptr, nullptr,
+        [](void* p) { return static_cast<Snapshot*>(p)->frame->redrawRasterStrip(); }};
+    static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare,
+                                                    [](void* p) {
                                                       auto& s = *static_cast<Snapshot*>(p);
                                                       s.frame.reset();
                                                       s.parentRows.releasePixels();
-                                                    }};
+                                                    },
+                                                    once.redrawScratch};
     const bool reusable = repeat && (!snap->parentRows || snap->parentRows.canReleasePixels());
     DetachedRows frozen;
     frozen.adopt(snap.release(), reusable ? twice : once);
@@ -197,7 +197,7 @@ class PopupPresentation final : public OwnedPresentation {
       snap = capture(false, false, true, false, true);
     }
     constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
-    if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install())
+    if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install(true))
       return false;
     request.refresh(renderer);
     renderer.publishPresentation(this);
@@ -215,8 +215,6 @@ bool presentTransientPopup(GfxRenderer& renderer, const PopupRequest& request) {
 }
 
 extern GfxRenderer renderer;
-
-extern "C" void xp_native_end_buffered_visit() { renderer.finishBufferedVisit(); }
 
 extern "C" void xp_native_book_index_complete() {
   if (display.getController() != HalDisplay::Controller::UC8253) return;
@@ -247,7 +245,7 @@ bool restorePopupUnderlay(GfxRenderer& renderer, const PresentationSource* origi
               return static_cast<PresentationRows*>(p)->paintRows(band.buffer, band.originY, band.rows);
             },
             &rows);
-        if (!frame.install(0, display.isInverted())) return;
+        if (!frame.install(display.isInverted())) return;
         renderer.displayBuffer();
         renderer.publishPresentation(recovery.origin);
         recovery.restored = true;

@@ -122,16 +122,23 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 }
 
 void GfxRenderer::begin() {
-  frameBuffer = display.getFrameBuffer();
-  if (!frameBuffer) {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  const bool buffered = display.getController() != HalDisplay::Controller::UC8253;
+#else
+  constexpr bool buffered = true;
+#endif
+  if (buffered) frameBuffer = display.getFrameBuffer();
+  if (buffered && !frameBuffer) {
     LOG_ERR("GFX", "!! No framebuffer");
     assert(false);
   }
   panelWidth = display.getDisplayWidth();
   panelHeight = display.getDisplayHeight();
   panelWidthBytes = display.getDisplayWidthBytes();
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
   frameBufferSize = display.getBufferSize();
-  bwBufferChunks.assign((frameBufferSize + BW_BUFFER_CHUNK_SIZE - 1) / BW_BUFFER_CHUNK_SIZE, nullptr);
+#endif
+  if (buffered) bwBufferChunks.assign((getBufferSize() + BW_BUFFER_CHUNK_SIZE - 1) / BW_BUFFER_CHUNK_SIZE, nullptr);
 
   // Evictable-cache sinks for the SDK memory manager: layout's OOM choke
   // points (WordStore/TextBlock) call ensureFree() to flush these and retry
@@ -157,6 +164,14 @@ void GfxRenderer::begin() {
 }
 
 void GfxRenderer::releaseFrameBufferForBuild() {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.getController() == HalDisplay::Controller::UC8253) {
+    // Suppress mid-build draws and keep the stock redraw boundary without lending memory.
+    buildOwnsDisplay = true;
+    ++frameBufferLoans;
+    return;
+  }
+#endif
   // Lend the framebuffer's bytes IN PLACE: the allocation is never freed, so
   // it cannot move and repeated loans cannot fragment the heap (the previous
   // free+realloc model measurably decayed the max contiguous block over a
@@ -173,6 +188,12 @@ void GfxRenderer::releaseFrameBufferForBuild() {
 }
 
 bool GfxRenderer::restoreFrameBufferAfterBuild() {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (buildOwnsDisplay) {
+    buildOwnsDisplay = false;
+    return true;
+  }
+#endif
   buildscratch::reclaim();
   display.returnFrameBufferStorage();  // cannot fail: the allocation was never freed
   frameBuffer = display.getFrameBuffer();
@@ -182,7 +203,7 @@ bool GfxRenderer::restoreFrameBufferAfterBuild() {
 GfxRenderer::FrameBufferLoan::FrameBufferLoan(GfxRenderer& renderer) : renderer_(renderer) {
   // Nesting guard: if the framebuffer is already lent out (an outer loan),
   // stay inert so this end() cannot return storage the outer loan still owns.
-  if (!renderer_.hasFrameBuffer()) return;
+  if (!renderer_.canDrawReaderUi()) return;
   renderer_.releaseFrameBufferForBuild();
   active_ = true;
 }
@@ -1390,7 +1411,7 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   publishPresentation(nullptr);
 #endif
-  display.clearScreen(color);
+  if (frameBuffer) display.clearScreen(color);
 }
 
 void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const {
@@ -1427,7 +1448,7 @@ bool GfxRenderer::glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
 }
 
 void GfxRenderer::invertScreen() const {
-  for (uint32_t i = 0; i < frameBufferSize; i++) {
+  for (uint32_t i = 0, size = getBufferSize(); i < size; i++) {
     frameBuffer[i] = ~frameBuffer[i];
   }
 }
@@ -1446,9 +1467,6 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
   display.displayBuffer(refreshMode, fadingFix);
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  markBufferedPresentation();
-#endif
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
@@ -1463,9 +1481,6 @@ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const 
   } else {
     display.displayBufferAsync(refreshMode);
   }
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  markBufferedPresentation();
-#endif
 }
 
 void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
@@ -1876,7 +1891,13 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
 
 uint8_t* GfxRenderer::getFrameBuffer() const { return frameBuffer; }
 
-size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
+size_t GfxRenderer::getBufferSize() const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  return display.getBufferSize();
+#else
+  return frameBufferSize;
+#endif
+}
 
 // unused
 // void GfxRenderer::grayscaleRevert() const { display.grayscaleRevert(); }
@@ -1979,7 +2000,7 @@ bool GfxRenderer::storeBwBuffer() {
     }
 
     const size_t offset = i * BW_BUFFER_CHUNK_SIZE;
-    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
+    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, getBufferSize() - offset);
     bwBufferChunks[i] = static_cast<uint8_t*>(malloc(chunkSize));
 
     if (!bwBufferChunks[i]) {
@@ -2018,7 +2039,7 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
 
   for (size_t i = 0; i < bwBufferChunks.size(); i++) {
     const size_t offset = i * BW_BUFFER_CHUNK_SIZE;
-    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
+    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, getBufferSize() - offset);
     memcpy(frameBuffer + offset, bwBufferChunks[i], chunkSize);
   }
 
@@ -2035,9 +2056,10 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
  * Use this when BW buffer was re-rendered instead of stored/restored.
  */
 void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
-  if (frameBuffer) {
-    display.cleanupGrayscaleBuffers(frameBuffer);
-  }
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.getController() == HalDisplay::Controller::UC8253) return display.cleanupGrayscaleBuffers(nullptr);
+#endif
+  if (frameBuffer) display.cleanupGrayscaleBuffers(frameBuffer);
 }
 
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {

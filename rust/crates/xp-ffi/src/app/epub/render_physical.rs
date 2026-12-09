@@ -47,7 +47,7 @@ impl physical::Physical for XpEpubLeaves {
     fn source(&self, source: *mut crate::display_source::DisplaySource) -> bool {
         unsafe { (self.display_source)(source) != 0 }
     }
-    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
+    #[cfg(feature = "reader-strips")]
     fn framebuffer(&self) -> (*mut u8, usize) {
         let mut size = 0;
         let bytes = unsafe { (self.framebuffer_view)(&mut size) };

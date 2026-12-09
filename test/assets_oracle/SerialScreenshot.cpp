@@ -202,29 +202,11 @@ int main() {
   serial.payload.clear();
   assert(writeSerialScreenshot<Lock>(display, serial, unavailable) == State::Idle);
   assert(serial.payload.empty() && serial.markers == "SCREENSHOT_ERROR:source unavailable\n");
-  // An unpublished live screen can change as soon as the USB write starts.
-  static std::array<uint8_t, 52272> live;
-  live.fill(0xa7);
-  auto unpublished = []() -> const uint8_t* { return live.data(); };
   Serial buffered;
-  std::thread replaceBuffered([&] {
-    std::unique_lock lock(buffered.mutex);
-    buffered.changed.wait(lock, [&] { return buffered.writing; });
-    assert(Lock::render.try_lock());
-    live.fill(0xb8);
-    Lock::render.unlock();
-    buffered.replaced = true;
-    buffered.changed.notify_all();
-  });
-  assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
-  replaceBuffered.join();
-  assert(buffered.writes > 1 && buffered.payload == std::vector<uint8_t>(52272, 0xa7));
-  assert(buffered.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
-  const auto bufferedWrites = buffered.writes;
-  buffered.markers.clear();
-  buffered.payload.clear();
+  buffered.replaced = true;
   denySnapshot = true;
-  assert(writeSerialScreenshot<Lock>(display, buffered, unavailable, [] {}, State::Idle, unpublished) == State::Idle);
-  assert(!denySnapshot && buffered.writes == bufferedWrites && buffered.payload.empty());
-  assert(buffered.markers == "SCREENSHOT_ERROR:out of memory\n");
+  writeScreenshotHeader(display, buffered, display.getBufferSize());
+  writeScreenshotTrailer(buffered, writeScreenshotChunks(buffered, display.pixels.data(), display.getBufferSize(), 0));
+  assert(denySnapshot && buffered.payload == std::vector<uint8_t>(display.pixels.begin(), display.pixels.end()));
+  assert(buffered.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
 }

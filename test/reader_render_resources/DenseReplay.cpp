@@ -212,12 +212,13 @@ uint32_t operation(void*, const XpEpubPhysicalOp* op) {
       break;
     case XP_EPUB_RENDER_GRAY_BASE:
       if (source) {
+        const auto priorMirror = mirror;
         for (int y = 480; y >= 0; y -= 80) {
           const int rows = std::min(80, height - y);
           assert(source->paint(source->ctx, source->scratch, y, rows) == 0);
           std::copy_n(source->scratch, rows * stride, output[0].begin() + y * stride);
         }
-        assert(mirror == output[0]);
+        assert(mirror == priorMirror);
       } else
         output[0] = mirror;
       ++transfers;

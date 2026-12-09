@@ -45,6 +45,8 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 #include <PresentationSource.h>
 #endif
 
+class ReaderPageRegistry;
+
 class GfxRenderer {
   friend class PreparedUiLabel;
   friend uint8_t xp_native_sd_font_load(void*, int32_t);
@@ -75,12 +77,10 @@ class GfxRenderer {
   bool fadingFix = false;
   mutable bool promotedRefreshPending_ = false;
   mutable bool _stripActive = false;
-  // A completed upload with no producer may still serve its stock mirror until FBF-20.
-  static constexpr PresentationSource bufferedOnly{nullptr, nullptr};
+#if FREEINK_UC8253_RESIDENT_ONLY
+  bool buildOwnsDisplay = false;
+#endif
   mutable const PresentationSource* lastSource = nullptr;
-  void markBufferedPresentation() const {
-    if (!lastSource && display.getController() == HalDisplay::Controller::UC8253) lastSource = &bufferedOnly;
-  }
   mutable OwnedPresentation* navigationOrigin_ = nullptr;
 #else
   RenderMode renderMode;
@@ -93,7 +93,12 @@ class GfxRenderer {
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
   uint16_t panelHeight = HalDisplay::DISPLAY_HEIGHT;
   uint16_t panelWidthBytes = HalDisplay::DISPLAY_WIDTH_BYTES;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  friend class ReaderPageRegistry;
+  ReaderPageRegistry* readerPageRegistry = nullptr;
+#else
   uint32_t frameBufferSize = HalDisplay::BUFFER_SIZE;
+#endif
   std::vector<uint8_t*> bwBufferChunks;
   FontRegistry fontMap;
 #ifdef XP_APP_TEST
@@ -235,11 +240,7 @@ class GfxRenderer {
     if (auto* overlay = OwnedPresentation::from(lastSource)) return overlay->root();
     return displayedSource();
   }
-  const PresentationSource* displayedSource() const { return lastSource == &bufferedOnly ? nullptr : lastSource; }
-  const uint8_t* bufferedPresentation() const { return lastSource == &bufferedOnly ? frameBuffer : nullptr; }
-  void finishBufferedVisit() const {
-    if (lastSource == &bufferedOnly) lastSource = nullptr;
-  }
+  const PresentationSource* displayedSource() const { return lastSource; }
   // A working-canvas clear can precede a failed first reader page.
   const PresentationSource* navigationOrigin() const { return navigationOrigin_; }
   void publishPresentation(const PresentationSource* source) const {
@@ -256,6 +257,10 @@ class GfxRenderer {
   void publishPresentation(void* owner, PresentationSource::Replay replay) const {
     directSource = {owner, replay};
     publishPresentation(&directSource);
+  }
+  // The sleep transition lends its detached rows only through activity teardown.
+  void endSleepUnderlay(const DetachedRows& rows) const {
+    if (directSource.owner == &rows) directSource.owner = nullptr;
   }
   void forgetDirectPresentation(const void* owner) const {
     if (directSource.owner == owner) forgetPresentation(&directSource);
@@ -643,6 +648,12 @@ class GfxRenderer {
   void releaseFrameBufferForBuild();
   bool restoreFrameBufferAfterBuild();
   bool hasFrameBuffer() const { return frameBuffer != nullptr; }
+  bool canDrawReaderUi() const {
+#if FREEINK_UC8253_RESIDENT_ONLY
+    if (display.getController() == HalDisplay::Controller::UC8253) return !buildOwnsDisplay;
+#endif
+    return hasFrameBuffer();
+  }
   // Bumped by every loan. A loan returns the buffer white, so a caller that ran code which may lend
   // (e.g. a background chapter-build step) compares this to know the page it drew is gone.
   uint32_t frameBufferLoanCount() const { return frameBufferLoans; }

@@ -174,6 +174,15 @@ impl Footnote {
         self.model.with(|model| {
             model.ready = result.is_ok();
             if result.is_err() {
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                if unsafe { (*self.frame.get()).snapshot_index } == SOURCE_BACKED {
+                    model.gate.reject_until_input();
+                    return;
+                }
                 model.gate.reject();
             } else {
                 model.gate.publish(true);
@@ -234,8 +243,8 @@ impl Footnote {
                 super::lookup_bands::publish_footnote(self);
                 return Ok(());
             }
-            (*self.frame.get()).snapshot_index = -1;
-            self.enter(services);
+            (*self.frame.get()).snapshot_index = SOURCE_BACKED;
+            return Err(Error::Capacity);
         }
         let frame = unsafe { &mut *self.frame.get() };
         if frame.snapshot_index >= 0

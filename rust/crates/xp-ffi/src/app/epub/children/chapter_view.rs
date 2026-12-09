@@ -217,6 +217,76 @@ impl Chapters {
     }
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl super::menu_underlay::ChapterNavigation {
+    #[inline(never)]
+    pub(super) unsafe fn rows(&self, delivery: *mut c_void) -> Option<bool> {
+        use crate::app::{app, Target};
+        let Target::Epub(reader) = app()?.navigation.current()? else {
+            return None;
+        };
+        if !core::ptr::eq(reader.as_ptr(), self.parent) {
+            return None;
+        }
+        // The parent is current and the caller holds the render lock through delivery.
+        let parent = unsafe { reader.as_ref() };
+        let access = unsafe { parent.borrowed_resources() };
+        let mut book = super::chapter_book::GuardedBook(&access);
+        let total = book.count()?;
+        let mut frame = unsafe {
+            super::owned::allocate(|out: *mut super::owned::ChapterFrame| {
+                super::owned::ListFrame::initialize(core::ptr::addr_of_mut!((*out).list), 32);
+                Window::initialize(core::ptr::addr_of_mut!((*out).window));
+            })
+        }?;
+        let physical = &parent.leaves.child_drawing;
+        unsafe {
+            physical
+                .sample_theme(parent.resources, &mut frame.list.theme, ThemeMode::List)
+                .ok()?
+        };
+        let mut snapshot = xp_ui::reader_chrome::ListModel::new(self.selected);
+        snapshot.list.top = self.top;
+        snapshot.list.active = self.active;
+        snapshot.list.follow = 0;
+        let mut rows = ChapterRows {
+            services: parent.resources,
+            #[cfg(feature = "app-test")]
+            physical,
+            book: &mut book,
+            window: &mut frame.window,
+            total,
+            present: true,
+            font: frame.list.theme.body_font,
+        };
+        let scene = unsafe {
+            frame.list.build_scene(
+                snapshot,
+                list::Screen::Chapters,
+                parent.resources,
+                &mut rows,
+                total.try_into().ok()?,
+                ROWS as u16,
+            )
+        }
+        .ok()?;
+        Some(super::menu_underlay::deliver_navigation(
+            &frame.list,
+            scene.command_count,
+            &mut rows,
+            parent.resources,
+            physical,
+            list::Screen::Chapters,
+            core::ptr::null(),
+            delivery,
+        ))
+    }
+}
+
 #[cfg(not(feature = "app-test"))]
 unsafe fn prewarm(services: &abi::Resources, font: i32, window: &Window) {
     let owner = services

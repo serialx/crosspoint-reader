@@ -91,6 +91,12 @@ void CatalogUiActivity::loop() {
   RustActivityAdapter::loop();
 }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+void CatalogUiActivity::stageCatalogHits(const XpUiCatalogHits& hits) {
+  ModelLock lock(*this);
+  publication.ready = false;
+  publishedHits = hits;
+}
+
 bool CatalogUiActivity::captureCatalogLabels(const XpUiScene& scene, const char** labels) {
   new (&presented) Presented{};
   presented.baseCommands = scene.command_count;
@@ -249,7 +255,6 @@ bool CatalogUiActivity::describe(void* p, const XpUiCommand& c, SleepListLeaf& l
 struct CatalogUiActivity::PopupScene {
   XpUiCatalogLayout layout{};
   XpUiCatalogHits hits{};
-  Presented background{};
   XpUiListState next{};
   std::unique_ptr<XpUiCommand[]> commands;
   XpUiScene scene{};
@@ -323,11 +328,8 @@ bool CatalogUiActivity::renderCatalogPopup() {
         !frame->install())
       return false;
     next = popup->next;
-    // Input publication uses the modal hits while the background keeps its original storage.
-    popup->background = presented;
-    new (&nextHits) XpUiCatalogHits(popup->hits);
+    stageCatalogHits(popup->hits);
     publishRustScene(popup->scene);
-    new (&presented) Presented(popup->background);
   }
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   presented.popup = selection;
@@ -447,11 +449,25 @@ void CatalogUiActivity::render(RenderLock&&) {
       };
       if (bands && (!bands->prepare(paint, freeze, true) || !bands->install())) bands.reset();
     }
-    if (bands && saveError) {
-      // The stock footer refreshes under the resource lock before publishing the form.
-      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-      LOG_INF("FBF", "OPDS save-error popup bands=%u", bands->bands());
+    if (bands) {
+      // The label receipt reuses nextHits. Input opens only after capture succeeds.
+      stageCatalogHits(nextHits);
+      labels = makeUniqueNoThrow<const char*[]>(scene.command_count);
+      if (!labels || !captureCatalogLabels(scene, labels.get())) {
+        rejectRustScene();
+        return;
+      }
+      if (saveError) {
+        renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+        LOG_INF("FBF", "OPDS save-error popup bands=%u", bands->bands());
+      }
     }
+#if FREEINK_UC8253_RESIDENT_ONLY
+    else if (display.getController() == HalDisplay::Controller::UC8253) {
+      rejectRustScene();
+      return;
+    }
+#endif
     if (!bands)
 #endif
       if (!renderer.drawUiScene(scene, &paint)) {
@@ -460,26 +476,18 @@ void CatalogUiActivity::render(RenderLock&&) {
         return;
       }
     publishRustScene(scene);
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (bands) {
-      labels = makeUniqueNoThrow<const char*[]>(scene.command_count);
-      if (labels && !captureCatalogLabels(scene, labels.get())) labels.reset();
-    }
-#endif
   }
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (bands) {
-    if (labels) {
-      for (unsigned i = 0; i < scene.command_count; ++i) {
-        if (commands[i].kind == XP_UI_TEXT_HANDLE && labels[i]) {
-          commands[i].resource = reinterpret_cast<uint32_t>(labels[i]);
-        }
+    for (unsigned i = 0; i < scene.command_count; ++i) {
+      if (commands[i].kind == XP_UI_TEXT_HANDLE && labels[i]) {
+        commands[i].resource = reinterpret_cast<uint32_t>(labels[i]);
       }
-      presented.receipt = receipt;
-      bands->record(presented.receipt);
-      bands->publishRecord();
     }
+    presented.receipt = receipt;
+    bands->record(presented.receipt);
+    bands->publishRecord();
     LOG_INF("FBF", "%s bands=%u", name.c_str(), bands->bands());
   }
 #endif
@@ -691,6 +699,9 @@ XpUiCatalogResources CatalogUiActivity::catalogResources() {
 }
 void CatalogUiActivity::rustPublished() {
   xp_ui_catalog_publish(&ui, &next, paintState.list.pending_scroll);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253) return;
+#endif
   publishedHits = nextHits;
 }
 XpUiPaint CatalogUiActivity::rustResources() {

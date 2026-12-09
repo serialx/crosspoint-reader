@@ -35,7 +35,12 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 
 /// CRC-32/ISO-HDLC (IEEE), matching miniz mz_crc32(0, bytes, len).
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
+    crc32_extend(0, bytes)
+}
+
+/// Continue the CRC of an earlier byte range.
+pub fn crc32_extend(previous: u32, bytes: &[u8]) -> u32 {
+    let mut crc = !previous;
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {

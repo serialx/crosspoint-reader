@@ -409,16 +409,36 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             r"addi\s+(\w+),\1,-?\d+ # \w+ <" + stream + r">\n[^\n]*\n[^\n]*sw\s+\1,(\d+)\((\w+)\)",
             blocks[install],
         )
-        assert binding, install
         def base(block, register):
             return re.search(r"addi\s+" + register + "," + register + r",-?\d+ # (\w+) <", block)[1]
-        slot = binding[2]
-        store = base(blocks[install][:binding.start()], binding[3])
+
+        if binding:
+            slot = binding[2]
+            store = base(blocks[install][:binding.start()], binding[3])
+            setup = binding[0]
+        else:
+            binder = "xp_ffi::app::epub::book_owner::queries::bind_images"
+            setter = "xp_ffi::page_render::images::set_extractor"
+            bind = blocks[binder]
+            start = re.search(r"addi\s+a1,a1,-?\d+ # \w+ <" + stream + r">", bind)
+            assert start and f"<{setter}>" in bind[start.end():].split("li\ta1,0")[0]
+            # The setter saves the callback in a callee-saved register while clearing old page IDs.
+            body = blocks[setter]
+            saved = re.search(r"mv\s+(s\d+),a1", body)
+            assert saved
+            write = re.search(r"sw\s+" + saved[1] + r",(\d+)\((\w+)\)", body[saved.end():])
+            assert write
+            alias = re.search(r"mv\s+" + write[2] + r",(s\d+)", body[saved.end():][:write.start()])
+            assert alias
+            store = base(body, alias[1])
+            slot = write[1]
+            dispatch = instruction_edge(binder, setter)["instructions"][0]
+            setup = " / ".join((start[0], dispatch, saved[0], alias[0], write[0]))
         load = re.search(r"lw\s+(\w+)," + slot + r"\((\w+)\)", blocks[extract])
         assert load and base(blocks[extract][:load.start()], load[2]) == store
         call = re.search(r"jalr\s+" + load[1] + r"\n", blocks[extract][load.end():])
         assert call
-        proof["book image stream"] = [binding[0], store, load[0], call[0]]
+        proof["book image stream"] = [setup, store, load[0], call[0]]
         att["edges"].append(dict(caller=extract, callee=stream, kind="book image stream callback",
                                  source="rust/crates/xp-ffi/src/app/epub/book_owner/queries.rs",
                                  mechanism=" / ".join(proof["book image stream"])))

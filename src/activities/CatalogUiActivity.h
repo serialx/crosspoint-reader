@@ -78,6 +78,7 @@ class CatalogUiActivity : public RustActivityAdapter {
   struct PopupScene;
   bool buildPopupScene(PopupScene&, const XpUiCatalogState&);
   bool renderCatalogPopup();
+  void stageCatalogHits(const XpUiCatalogHits&);
   bool captureCatalogLabels(const XpUiScene&, const char** labels);
   static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
   static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);

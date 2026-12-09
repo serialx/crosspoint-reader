@@ -214,6 +214,11 @@ impl State {
         self.slot_width = 0;
         self.slot_height = 0;
     }
+    /// Band composition needs only the file read window while it owns the output strips.
+    pub fn stream_cached_rows(&mut self) {
+        self.release_slot();
+        self.slot_attempted = true;
+    }
     pub fn release(&mut self) {
         self.release_slot();
         self.work = Buffer::new();

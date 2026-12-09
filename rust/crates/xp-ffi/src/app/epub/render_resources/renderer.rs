@@ -14,14 +14,13 @@ mod bands;
 ))]
 pub(in crate::app::epub) use bands::source_lost;
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-pub(in crate::app::epub) use bands::FrozenPage;
+pub(in crate::app::epub) use bands::{FrozenPage, SharedBody};
 
 #[cfg(feature = "display-uc8253")]
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
     Images,
     ImageAllocation,
-    Mirror,
     Scratch,
     StatusTarget,
     StatusPaint,
@@ -46,7 +45,6 @@ impl Refusal {
             match self {
                 Self::ImageAllocation => b"Band refusal: image-allocation",
                 Self::Images => b"Band refusal: images",
-                Self::Mirror => b"Band refusal: mirror",
                 Self::Scratch => b"Band refusal: scratch-allocation",
                 Self::StatusTarget => b"Band refusal: status-target",
                 Self::StatusPaint => b"Band refusal: status-paint",
@@ -66,6 +64,10 @@ impl Refusal {
 pub(crate) trait Context {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     type BandStatus;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn painted_peer(&self, _: &Self::BandStatus) -> Option<[u8; 32]> {
+        None
+    }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn freeze_highlights(&self) -> Option<super::Highlights> {
         Some(Default::default())

@@ -612,14 +612,6 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
                      const PresentationSource* provided = nullptr) {
   if (display.getController() != HalDisplay::Controller::UC8253) return false;
   auto draw = [&] {
-    if (!provided && renderer.bufferedPresentation()) {
-      if (request.message)
-        BaseTheme::paintPopup(renderer, request.message, request.bounds);
-      else
-        BaseTheme::paintPopupProgress(renderer, request.bounds, request.progress);
-      request.refresh(renderer);
-      return true;
-    }
     auto* source = provided ? provided : renderer.presentationSource();
     const bool needsOwnedLabel = request.message && !esp_ptr_in_drom(request.message);
     if (!provided && (!source || needsOwnedLabel || OwnedPresentation::from(renderer.displayedSource())))
@@ -650,7 +642,8 @@ extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, i
   auto box = text ? BaseTheme::popupBounds(renderer, text) : Rect{bounds->x, bounds->y, bounds->w, bounds->h};
   const PopupRequest request{text, box, percent, refreshPopup};
   if (white) {
-    if (!RenderLock::heldByCaller() || !ListBandPresentation::showWhitePopup(renderer, request)) return false;
+    // A refused transient leaves the last complete screen visible until the list draws.
+    if (RenderLock::heldByCaller()) ListBandPresentation::showWhitePopup(renderer, request);
   } else {
     drawSourcePopup(renderer, request);
   }

@@ -341,8 +341,8 @@ struct DetachedXtc {
     if (!self) return false;
     renderer.pageTarget(self->target, false);
     auto& t = self->target.glyphs;
-    if (!t.buffer || t.width != 792 || t.height != DetachedRows::height || t.stride != DetachedRows::stride ||
-        t.strip || t.plane != GfxRenderer::BW || t.scanning)
+    if (t.width != 792 || t.height != DetachedRows::height || t.stride != DetachedRows::stride || t.strip ||
+        t.plane != GfxRenderer::BW || t.scanning)
       return false;
     t.buffer = nullptr;
     t.strip = 1;
@@ -486,7 +486,7 @@ bool XtcReaderActivity::replayBarePage(void* raw, PresentationSource::Use use, v
         return true;
       },
       &paint);
-  if (!frame.install(0, display.isInverted())) {
+  if (!frame.install(display.isInverted())) {
     LOG_DBG("XTR", "Band refusal: source-install");
     return PageRenderResult::Memory;
   }

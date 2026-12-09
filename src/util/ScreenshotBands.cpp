@@ -92,14 +92,7 @@ void capture(void* context, PresentationRows& source) {
                     renderer.getScreenWidth() - left - right - 3,
                     renderer.getScreenHeight() - top - bottom - 3};
   ResidentImageFrame frame(renderer, Feedback::paint, &feedback);
-  auto* bordered = frame.prepare(UINT8_MAX, display.isInverted());
-  if (!bordered) return;
-  if (source.screenshotBaseline) {
-    *source.screenshotBaseline = bordered;
-    renderer.waitRefreshComplete();
-    *source.screenshotBaseline = nullptr;
-  }
-  if (!frame.installPrepared()) return;
+  if (!frame.prepare(display.isInverted()) || !frame.installPrepared(true)) return;
   renderer.displayBuffer();
   delay(1000);
   feedback.border = false;

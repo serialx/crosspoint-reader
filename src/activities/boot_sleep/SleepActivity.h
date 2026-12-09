@@ -49,8 +49,12 @@ class SleepActivity final : public BootUiActivity {
   enum class BmpSource { Cache, Original };
   BmpProbe renderBmpFile(HalFile& file, const char* path, BmpSource source, bool originalThresholds = false);
   bool renderCustomSleepBmp(const std::string& path);
-  bool renderCoverSleepScreen();
-  bool renderBookCoverFile(const std::string& path);
+  bool renderCoverSleepScreen(DetachedRows* background);
+  struct BookCoverInput {
+    std::string path;
+    DetachedRows* background;
+  };
+  bool renderBookCoverFile(const BookCoverInput& input);
   void renderBitmapSleepScreen(const Bitmap& bitmap, bool preserveBackground = false);
   bool renderSleepOverlayFile(HalFile& file, const char* pathForLog, DetachedRows* background);
   bool renderRegularSleepOverlay(HalFile& file, const char* pathForLog, DetachedRows* background);

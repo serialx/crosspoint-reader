@@ -171,6 +171,10 @@ class OptionPopup {
 
   bool processRender(GfxRenderer& renderer, const MappedInputManager& input) const {
     if (!active.load()) return false;
+#if FREEINK_UC8253_RESIDENT_ONLY
+    // A refused source leaves the previous presentation on the panel.
+    if (display.getController() == HalDisplay::Controller::UC8253) return true;
+#endif
     const auto popupLabels = input.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
     GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4);
     render(renderer);
@@ -181,6 +185,10 @@ class OptionPopup {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   bool processListRender(GfxRenderer& renderer, const MappedInputManager& input, const void* list) const;
   void paintFrozen(GfxRenderer& renderer, int selection) const;
+  bool wrapRows(DetachedRows& rows, int selection, bool repeat) const;
+#if FREEINK_UC8253_RESIDENT_ONLY
+  void presentOnWhite(GfxRenderer& renderer);
+#endif
   int currentSelection() const { return selectedIndex.load(); }
   void paintFrozenDialog(GfxRenderer& renderer, int selection) const { paintDialog<true>(renderer, selection); }
   void publishGeometry() const {
@@ -349,6 +357,10 @@ class OptionPopup {
   // uiReady gates routing until the current popup data has been published.
   mutable freeink::ui::InteractionBuffer<INTERACTION_CAPACITY> interactions;
   mutable std::atomic<bool> uiReady{false};
+#if FREEINK_UC8253_RESIDENT_ONLY
+  int8_t paintedSelection = 0;
+  uint8_t paintedOrientation = 0;
+#endif
 };
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3

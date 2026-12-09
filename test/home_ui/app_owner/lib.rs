@@ -69,7 +69,13 @@ mod page_render {
     pub use crate::page_plan_storage::Plan;
     pub mod images {
         use core::ffi::c_void;
-        type Stream = unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void) -> bool;
+        type Stream = unsafe fn(
+            *mut c_void,
+            &[u8],
+            xp_core::book::io::Sink,
+            *mut c_void,
+            bool,
+        ) -> Result<bool, ()>;
         pub(crate) unsafe fn supported(_: &[u8]) -> bool {
             panic!("owner fixture must not probe images");
         }

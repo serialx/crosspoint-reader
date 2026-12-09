@@ -240,7 +240,10 @@ pub(crate) unsafe fn paint(
     write_cache: bool,
     retry_shortage: bool,
 ) -> u32 {
-    if !target.glyphs.valid() || target.glyphs.buffer.is_null() || target.fonts.is_null() {
+    if !target.glyphs.valid()
+        || (target.glyphs.scanning == 0 && target.glyphs.buffer.is_null())
+        || target.fonts.is_null()
+    {
         return 1;
     }
     let provider = fonts::xp_font_registry_provider(target.fonts.cast());

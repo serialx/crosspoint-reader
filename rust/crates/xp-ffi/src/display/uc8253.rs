@@ -103,10 +103,7 @@ pub(super) unsafe fn execute_source(
     request: &DisplayRequest,
     source: &mut DisplaySource,
 ) -> Result<u32, u32> {
-    // A resident cleanup seeds both controller planes from the installed row source.
-    let resident_cleanup =
-        request.operation == OP_GRAY_CLEANUP && request.flags & FLAG_RESIDENT_SOURCE != 0;
-    if (request.data.is_null() && !resident_cleanup)
+    if (request.data.is_null() && request.flags & FLAG_RESIDENT_SOURCE == 0)
         || request.data_len as usize > isize::MAX as usize
     {
         return Err(INVALID);

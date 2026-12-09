@@ -45,7 +45,7 @@ typedef struct {
 } XpUiSelectionLayout;
 typedef struct {
   int32_t selected, range_start, page, offset_x, offset_y;
-  uint8_t valid, absolute_backdrop, reserved[2];
+  uint8_t valid, reserved[3];
 } XpUiSelectionPainted;
 // Native classifiers preserve tap/long-press ownership. Buttons use XpUiInput.
 typedef struct {
@@ -133,13 +133,13 @@ typedef struct {
 } XpDictionaryBandPage;
 typedef struct {
   void* context;
-  uint8_t incremental;
-  bool (*paint)(void*, uint8_t phase);
+  const XpUiSelectionState* state;
+  const XpUiSelectionLayout* layout;
+  const XpUiSelectionWord* words;
+  size_t count;
   void (*commit)(void*);
 } XpDictionaryWordScenes;
-// Reports when the original scene can be reproduced, including a refused source installation.
-bool xp_dictionary_words_present(const XpDictionaryBandPage*, const XpDictionaryWordScenes*,
-                                 uint8_t* absolute_backdrop);
+bool xp_dictionary_words_present(const XpDictionaryBandPage*, const XpDictionaryWordScenes*);
 
 #ifdef __cplusplus
 }
@@ -214,7 +214,7 @@ static_assert(offsetof(XpUiSelectionPainted, page) == 8);
 static_assert(offsetof(XpUiSelectionPainted, offset_x) == 12);
 static_assert(offsetof(XpUiSelectionPainted, offset_y) == 16);
 static_assert(offsetof(XpUiSelectionPainted, valid) == 20);
-static_assert(offsetof(XpUiSelectionPainted, absolute_backdrop) == 21);
+static_assert(offsetof(XpUiSelectionPainted, reserved) == 21);
 static_assert(sizeof(XpUiSelectionInput) == 44);
 static_assert(alignof(XpUiSelectionInput) == 4);
 static_assert(offsetof(XpUiSelectionInput, input) == 0);

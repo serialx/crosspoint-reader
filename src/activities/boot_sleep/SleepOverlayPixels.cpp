@@ -79,7 +79,7 @@ bool SleepOverlayPixels::show(bool gray) {
     return false;
   ResidentImageFrame frame(renderer, paint, this);
   if (gray) frame.setPass(1);
-  if (!frame.install(UINT8_MAX)) {
+  if (!frame.install()) {
     return false;
   }
   if (gray) {

@@ -341,6 +341,23 @@ extern "C" uint32_t xp_native_page_jpeg(XpPageJpeg* state, XpPageJpegOp operatio
       state->decoder = new (std::nothrow) JPEGDEC();
       return state->decoder != nullptr;
     case XP_PAGE_JPEG_OPEN:
+      if (state->readback && state->readback->read) {
+        const auto read = [](JPEGFILE* file, uint8_t* dest, int32_t count) -> int32_t {
+          auto* source = static_cast<const XpImageReadback*>(file->fHandle);
+          if (file->iPos < 0 || count <= 0) return 0;
+          const auto n = source->read(source->context, file->iPos, dest, count);
+          file->iPos += static_cast<int32_t>(n);
+          return static_cast<int32_t>(n);
+        };
+        const auto seek = [](JPEGFILE* file, int32_t offset) -> int32_t {
+          if (offset < 0 || offset > file->iSize) return -1;
+          return file->iPos = offset;
+        };
+        state->result = jpeg->open(const_cast<XpImageReadback*>(state->readback), state->readback->size, nullptr, read,
+                                   seek, readerJpegDraw);
+        state->error = jpeg->getLastError();
+        return state->result == 1;
+      }
       state->result = jpeg->open(reinterpret_cast<const char*>(state->path), jpegOpen, jpegClose, jpegRead, jpegSeek,
                                  state->rows ? readerJpegDraw : nullptr);
       state->error = jpeg->getLastError();

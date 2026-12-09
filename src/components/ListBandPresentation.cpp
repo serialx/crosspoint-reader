@@ -556,7 +556,8 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
       Frozen::band, [](void* p) { delete static_cast<Frozen*>(p); }, nullptr, nullptr,
       [](void* p) -> uint8_t* {
         auto& f = *static_cast<Frozen*>(p);
-        return f.scene.command_count && f.scene.commands[0].kind == XP_UI_CLEAR ? f.scratch.get() : nullptr;
+        return f.underlay || (f.scene.command_count && f.scene.commands[0].kind == XP_UI_CLEAR) ? f.scratch.get()
+                                                                                                : nullptr;
       }};
   out.adopt(frozen.release(), ops);
   return true;
@@ -742,18 +743,17 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   auto& self = *static_cast<ListBandPresentation*>(ctx);
   const bool firstBand = self.calls == 0;
   // Replay the validated first band when it contains a committed status layer.
-  if (dest != self.scratch.get() || !rows || rows > bandRows || first + rows > height ||
+  if (dest != self.strip() || !rows || rows > bandRows || first + rows > height ||
       (firstBand && (first != 480 || rows != 48)) ||
       ((!firstBand || self.statusLayers) && !self.paintRows(dest, first, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
-  if (height - first - rows == self.mirrored) {
+  if (height - first - rows == self.completedRows) {
 #ifndef XP_HOME_BAND_TEST
     if (self.recording) self.recording->pixelCrc = esp_rom_crc32_le(self.recording->pixelCrc, dest, rows * stride);
 #endif
-    if (self.mirror) memcpy(self.target.buffer + first * stride, dest, rows * stride);
-    self.mirrored += rows;
+    self.completedRows += rows;
   }
   if (self.wireInverted) {
     for (int i = 0; i < rows * stride; ++i) dest[i] = ~dest[i];
@@ -775,7 +775,7 @@ bool ListBandPresentation::prepareOverlay(Raster underlay, void* page, XpUiPaint
   return freezeResources(stampResource, &bindings);
 }
 
-bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release release, bool ownScratch) {
+bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip) {
   raster = paint;
   rasterOwner = owner;
   releaseRaster = release;
@@ -787,8 +787,9 @@ bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release rele
     return false;
   wireInverted = display.isInverted();
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
-  if (ownScratch) scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
-  return complete = !ownScratch || scratch != nullptr;
+  borrowedStrip = sharedStrip;
+  if (!borrowedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
+  return complete = strip() != nullptr;
 }
 
 bool ListBandPresentation::prepareWhite() {
@@ -872,13 +873,22 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
   return true;
 }
 
-bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const Rect& bounds, uint8_t* strip) {
-  if (captureFlashMessage(mask, message, bounds)) return true;
+bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip) {
+  if (popup.kind == Popup::Kind::Message && captureFlashMessage(mask, popup.message, bounds)) return true;
+  auto draw = [&] {
+    if (popup.kind == Popup::Kind::ReaderDialog) {
+      popup.options->paintFrozenDialog(renderer, popup.value);
+    } else if (popup.kind == Popup::Kind::SavedReaderDialog) {
+      popup.saved->paint(renderer, popup.value, false);
+    } else {
+      BaseTheme::paintPopup(renderer, popup.message, bounds);
+    }
+  };
   if (!strip) return false;
   PreparedScreenText text(renderer);
   text.beginPreparation();
   renderer.beginStripTarget(strip, 0, bandRows);
-  BaseTheme::paintPopup(renderer, message, bounds);
+  draw();
   renderer.endStripTarget();
   if (!text.finishPass()) return false;
 
@@ -893,7 +903,7 @@ bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const
       if (!text.beginBand()) return false;
       memset(pixels, background, rows * stride);
       renderer.beginStripTarget(pixels, y, rows);
-      BaseTheme::paintPopup(renderer, message, bounds);
+      draw();
       renderer.endStripTarget();
       return text.finishPass();
     };
@@ -940,25 +950,22 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint
   auto& mask = popupMasks[index];
   std::destroy_at(&mask);
   std::construct_at(&mask);
-  if (popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) {
-    const bool ready = captureMessage(mask, popup.message, capture.box, sharedStrip ? sharedStrip : scratch.get());
-    if (!ready) LOG_ERR("FBF", "Cannot freeze plain popup rows");
+  if ((popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) || popup.kind == Popup::Kind::ReaderDialog ||
+      popup.kind == Popup::Kind::SavedReaderDialog) {
+    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip());
+    if (!ready) LOG_ERR("FBF", "Cannot freeze popup rows");
     return xp_font_screen_end(fonts) && ready;
   }
   const bool ready = stamp(
       Ink::Both,
       [](void* ctx, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
         const auto& c = *static_cast<Capture*>(ctx);
-        if (c.popup.kind == Popup::Kind::SavedOptions || c.popup.kind == Popup::Kind::SavedReaderDialog) {
-          c.popup.saved->paint(c.renderer, c.popup.value, c.popup.kind == Popup::Kind::SavedOptions);
+        if (c.popup.kind == Popup::Kind::SavedOptions) {
+          c.popup.saved->paint(c.renderer, c.popup.value);
           return;
         }
         if (c.popup.kind == Popup::Kind::Options) {
           c.popup.options->paintFrozen(c.renderer, c.popup.value);
-          return;
-        }
-        if (c.popup.kind == Popup::Kind::ReaderDialog) {
-          c.popup.options->paintFrozenDialog(c.renderer, c.popup.value);
           return;
         }
         if (c.popup.kind == Popup::Kind::Progress) {
@@ -1032,15 +1039,6 @@ bool ListBandPresentation::prepareSavedReaderDialog(const SavedOptionDialog& pop
   return prepareOption(dialog);
 }
 
-XpDisplaySource* ListBandPresentation::baselineRows() {
-  if (!complete || display.isInverted() != wireInverted ||
-      fontTableGeneration.load(std::memory_order_acquire) != fontGeneration || !paintRows(scratch.get(), 480, 48))
-    return nullptr;
-  mirror = false;
-  source = {sizeof(source), this, scratch.get(), bandBytes, bandRows, width, feed};
-  return &source;
-}
-
 bool ListBandPresentation::deferBaseline(HalDisplay::DeferredBaseline* baseline) {
   if (!installed || !display.deferResidentBaseline(baseline)) return false;
   installed = false;
@@ -1061,10 +1059,10 @@ bool ListBandPresentation::presentMessage(const char* message) {
   Popup popup{};
   popup.kind = Popup::Kind::Message;
   popup.message = message;
-  if (!prepareMessages(&popup, 1, true)) return false;
+  if (!prepareMessages(&popup, 1, true, strip())) return false;
   constexpr int first = (height - 1) / bandRows * bandRows;
   // Sleep artwork replaces this popup or composites over the frame that preceded it.
-  const bool ready = paintRows(scratch.get(), first, height - first) && install(false);
+  const bool ready = preparedBand(first, height - first) && install();
   if (ready) {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     LOG_INF("FBF", "Sleep entry popup bands=%u", calls);
@@ -1114,7 +1112,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   if (!install()) return false;
   if (request.options) request.options->publishGeometry();
   request.refresh(renderer);
-  if (mirrored == height && complete && (request.options || esp_ptr_in_drom(next.message))) {
+  if (completedRows == height && complete && (request.options || esp_ptr_in_drom(next.message))) {
     original->popups[index] = next;
     original->popupCrc = commit.pixelCrc;
     if (publishPopup) renderer.publishPresentation(&original->source);
@@ -1124,7 +1122,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
 }
 
 PresentationSource* ListBandPresentation::publishRecord() {
-  if (!recording || mirrored != height || !complete) return nullptr;
+  if (!recording || completedRows != height || !complete) return nullptr;
   renderer.publishPresentation(&recording->source);
   return &recording->source;
 }
@@ -1142,13 +1140,12 @@ bool ListBandPresentation::checkPixels(uint32_t expected) {
 }
 #endif
 
-bool ListBandPresentation::install(const bool writeMirror) {
-  mirror = writeMirror && target.buffer;
+bool ListBandPresentation::install(bool replacePendingBaseline) {
   if (!complete || display.isInverted() != wireInverted ||
       fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
     return false;
-  source = {sizeof(source), this, scratch.get(), bandBytes, bandRows, width, feed};
-  installed = display.setResidentTextSource(&source);
+  source = {sizeof(source), this, strip(), bandBytes, bandRows, width, feed};
+  installed = display.setResidentTextSource(&source, replacePendingBaseline);
   if (!installed) return false;
   if (fontTableGeneration.load(std::memory_order_acquire) != fontGeneration) {
     display.setResidentTextSource(nullptr);

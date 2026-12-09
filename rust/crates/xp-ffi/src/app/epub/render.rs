@@ -16,7 +16,8 @@ pub(super) struct BandStatus {
     pub(super) facts: xp_ui::reader::status::Facts,
     paint: Option<super::status_paint::prepared::Prepared>,
     operands: StatusOperands,
-    publication: (Option<i32>, bool, u8),
+    peer: core::cell::Cell<[u8; 32]>,
+    publication: super::view_values::StatusPublication,
     pub(super) highlights: super::render_resources::Highlights,
 }
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -27,14 +28,20 @@ struct StatusOperands {
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 impl BandStatus {
     #[inline(never)]
-    fn sample(owner: &EpubSession, access: &ResourceAccess<'_>) -> Option<alloc::boxed::Box<Self>> {
+    fn sample(
+        owner: &EpubSession,
+        access: &ResourceAccess<'_>,
+        chapter_spine: Option<i32>,
+        title_source: super::view_values::StatusTitle<'_>,
+    ) -> Option<alloc::boxed::Box<Self>> {
         let mut status = unsafe {
             crate::app::stable_owner::allocate(|p: *mut BandStatus| {
                 p.write(BandStatus {
                     facts: Default::default(),
                     highlights: Default::default(),
                     paint: None,
-                    publication: (None, false, 0),
+                    peer: core::cell::Cell::new([0; 32]),
+                    publication: Default::default(),
                     operands: StatusOperands {
                         value: None,
                         title: xp_ui::network::wifi_resources::SmallZ::new(),
@@ -46,15 +53,22 @@ impl BandStatus {
             facts,
             publication,
             operands,
+            peer,
             ..
         } = &mut *status;
         let mut copied = true;
+        let title_source = match title_source {
+            super::view_values::StatusTitle::Live => super::view_values::StatusTitle::Capture(peer),
+            saved => saved,
+        };
         let ready = owner.sample_status(
             access,
             true,
-            |f, p, shown, note| {
+            chapter_spine,
+            title_source,
+            |f, p| {
                 *facts = *f;
-                *publication = (p, shown, note);
+                *publication = p;
             },
             &mut |_, v| {
                 let bytes = unsafe { v.title.bytes() }.unwrap_or_default();
@@ -103,6 +117,10 @@ impl RenderContext<'_, '_> {
     }
 }
 impl Context for RenderContext<'_, '_> {
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    fn painted_peer(&self, status: &Self::BandStatus) -> Option<[u8; 32]> {
+        (self.recovery.is_none() && self.receipt.get().is_some()).then(|| status.peer.get())
+    }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn release_optional_caches(&self) {
         let owner = self.access.owner;
@@ -155,7 +173,12 @@ impl Context for RenderContext<'_, '_> {
         if let Some(saved) = self.recovery {
             return self.access.owner.previous_status(self.access, *saved);
         }
-        BandStatus::sample(self.access.owner, self.access)
+        BandStatus::sample(
+            self.access.owner,
+            self.access,
+            None,
+            super::view_values::StatusTitle::Live,
+        )
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
@@ -190,8 +213,10 @@ impl Context for RenderContext<'_, '_> {
                 super::abi::StatusPhase::Commit,
             )
         };
-        let (progress, shown, note) = status.publication;
-        self.access.owner.publish_status(progress, shown, note);
+        let p = status.publication;
+        self.access
+            .owner
+            .publish_status(p.progress, p.shown, p.note);
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     fn paint_sample(
@@ -255,6 +280,7 @@ impl Context for RenderContext<'_, '_> {
             images,
             counters,
             sample: StatusReading {
+                auto_rate: status.publication.rate,
                 clock: status.facts.clock,
                 charging: status.facts.charging,
                 battery: status.facts.battery_percent,
@@ -267,6 +293,7 @@ impl Context for RenderContext<'_, '_> {
                 orientation,
                 self.text_aa(),
                 self.counter().cast_signed() <= 1,
+                status.publication.note,
             ),
             font: g.font,
             left,
@@ -412,10 +439,16 @@ impl EpubSession {
     pub(super) unsafe fn freeze_page(
         &self,
         access: &ResourceAccess<'_>,
+        lost_partial: &mut bool,
     ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
         let receipt = self.page_resources(access).receipt()?;
-        let page = self.committed_page(access)?;
-        self.freeze_loaded_page(access, &page, receipt)
+        let page = self.committed_page(access, lost_partial)?;
+        self.freeze_loaded_page(
+            access,
+            &page,
+            receipt,
+            self.page_resources(access).overlay_backing(),
+        )
     }
 
     #[cfg(all(
@@ -434,7 +467,11 @@ impl EpubSession {
     }
 
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-    unsafe fn committed_page(&self, access: &ResourceAccess<'_>) -> Option<Page> {
+    unsafe fn committed_page(
+        &self,
+        access: &ResourceAccess<'_>,
+        _lost_partial: &mut bool,
+    ) -> Option<Page> {
         #[cfg(not(feature = "app-test"))]
         let (pos, range) = self.committed_location();
         #[cfg(not(feature = "app-test"))]
@@ -450,7 +487,7 @@ impl EpubSession {
                 self.resources,
                 self.leaves,
             )?
-            .committed_page(pos.page.try_into().ok()?, range)?
+            .committed_page(pos.page.try_into().ok()?, range, _lost_partial)?
         };
         #[cfg(feature = "app-test")]
         let page = self.load_page(self.section(access)?, self.model(|s| s.current.page))?;
@@ -469,7 +506,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         saved: super::render_resources::PageReceipt,
     ) -> bool {
-        let Some(page) = self.committed_page(access) else {
+        let Some(page) = self.committed_page(access, &mut false) else {
             return false;
         };
         let view = page.borrow();
@@ -514,6 +551,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         page: &Page,
         receipt: super::render_resources::PageReceipt,
+        overlay: bool,
     ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
         let view = page.borrow();
         if view.has_images() != receipt.images.is_some() {
@@ -529,7 +567,7 @@ impl EpubSession {
             receipt.left.into(),
             true,
         )?;
-        renderer::FrozenPage::prepare(self.resources, view.arena(), receipt, &sample)
+        renderer::FrozenPage::prepare(self.resources, view.arena(), receipt, &sample, overlay)
     }
 
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -538,7 +576,20 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         receipt: super::render_resources::PageReceipt,
     ) -> Option<alloc::boxed::Box<BandStatus>> {
-        let mut sample = BandStatus::sample(self, access)?;
+        #[cfg(not(feature = "app-test"))]
+        let chapter_spine = Some(self.committed_location().0.spine);
+        #[cfg(feature = "app-test")]
+        let chapter_spine = None;
+        #[cfg(all(target_os = "none", not(feature = "app-test")))]
+        let peer = unsafe { &*crate::page_render::images::resident::history::committed_peer()? };
+        #[cfg(any(not(target_os = "none"), feature = "app-test"))]
+        let peer = &[0; 32];
+        let title = super::view_values::StatusTitle::Committed {
+            rate: receipt.sample.auto_rate,
+            note: receipt.display.link_note(),
+            peer,
+        };
+        let mut sample = BandStatus::sample(self, access, chapter_spine, title)?;
         match (sample.operands.value.as_mut(), receipt.counters) {
             (Some(value), Some(saved)) => {
                 value.page = saved.page.into();
@@ -597,6 +648,21 @@ impl EpubSession {
             let _ = strip_enabled;
             context.resident_page()
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if strip_enabled {
+            let reader = core::ptr::from_ref(self).cast_mut().cast();
+            if !unsafe { xp_native_reader_source(reader, 3) } {
+                context.release_optional_caches();
+                if !unsafe { xp_native_reader_source(reader, 3) } {
+                    return false;
+                }
+            }
+        }
         let committed = renderer::run(
             self.page_resources(access),
             view.arena(),
@@ -609,6 +675,10 @@ impl EpubSession {
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         if committed {
             if let Some(receipt) = context.receipt.get() {
+                if receipt.images.is_none() {
+                    use crate::page_render::images::resident::history;
+                    history::publish(0, history::Fingerprints::Empty);
+                }
                 self.page_resources(access).remember(receipt);
                 #[cfg(all(target_os = "none", not(feature = "app-test")))]
                 unsafe {
@@ -788,7 +858,7 @@ mod replay {
                 CachedSection::open(owner.book(&access)?, spine, owner.resources, owner.leaves)?;
             let mut status = owner.previous_status(&access, receipt)?;
             if owner.has_clippings() {
-                let page = owner.committed_page(&access)?;
+                let page = owner.committed_page(&access, &mut false)?;
                 status.highlights = owner.prepare_highlights(
                     &access,
                     page.borrow(),
@@ -817,11 +887,13 @@ mod replay {
     #[no_mangle]
     unsafe extern "C" fn xp_epub_page_reopen(saved: &SavedPage) -> *mut FrozenPage {
         let prepare = || {
-            let page = saved.section.committed_page(saved.index, saved.range)?;
+            let page = saved
+                .section
+                .committed_page(saved.index, saved.range, &mut false)?;
             let bytes = page.borrow().arena();
             let r = saved.receipt;
             let _scan = r.scan(saved.leaves, saved.resources, bytes)?;
-            FrozenPage::prepare(saved.resources, bytes, r, &saved.status)
+            FrozenPage::prepare(saved.resources, bytes, r, &saved.status, false)
         };
         prepare().map_or(core::ptr::null_mut(), Box::into_raw)
     }
@@ -858,16 +930,19 @@ mod replay {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn xp_epub_freeze_page(owner: &EpubSession) -> *mut FrozenPage {
+    unsafe extern "C" fn xp_epub_freeze_page(
+        owner: &EpubSession,
+        lost_partial: &mut bool,
+    ) -> *mut FrozenPage {
         let access = owner.borrowed_resources();
         owner
-            .freeze_page(&access)
+            .freeze_page(&access, lost_partial)
             .map_or(core::ptr::null_mut(), Box::into_raw)
     }
 
     #[no_mangle]
     unsafe extern "C" fn xp_epub_frozen_rows(
-        page: &mut FrozenPage,
+        page: &FrozenPage,
         dst: *mut u8,
         first: u16,
         rows: u16,
@@ -875,8 +950,40 @@ mod replay {
         page.paint(dst, first, rows)
     }
 
+    // The C3 target uses the compiler atomic runtime for read-modify-write operations.
+    fn add_references(page: &FrozenPage, count: u32) -> u32 {
+        #[cfg(target_has_atomic = "32")]
+        {
+            page.references
+                .fetch_add(count, core::sync::atomic::Ordering::AcqRel)
+        }
+        #[cfg(not(target_has_atomic = "32"))]
+        unsafe {
+            extern "C" {
+                fn __atomic_fetch_add_4(value: *mut u32, count: u32, order: i32) -> u32;
+            }
+            const ACQ_REL: i32 = 4;
+            __atomic_fetch_add_4(page.references.as_ptr(), count, ACQ_REL)
+        }
+    }
+
     #[no_mangle]
-    unsafe extern "C" fn xp_epub_release_page(page: *mut FrozenPage) {
-        drop(Box::from_raw(page));
+    unsafe extern "C" fn xp_epub_retain_page(page: &FrozenPage) {
+        add_references(page, 1);
+    }
+
+    #[no_mangle]
+    pub(in crate::app::epub) unsafe extern "C" fn xp_epub_release_page(page: *mut FrozenPage) {
+        if add_references(&*page, 1u32.wrapping_neg()) == 1 {
+            drop(Box::from_raw(page));
+        }
     }
 }
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none",
+    not(feature = "app-test")
+))]
+pub(super) use replay::xp_epub_release_page;

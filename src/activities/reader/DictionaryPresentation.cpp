@@ -16,67 +16,6 @@ void xp_dictionary_rows_release_pixels(DictionaryRows*);
 }
 
 namespace {
-struct DialogRows {
-  DetachedRows page;
-  std::unique_ptr<ListBandPresentation> frame;
-  std::unique_ptr<SavedOptionDialog> saved;
-  int selection;
-  GfxRenderer::Orientation orientation;
-
-  bool prepare(const OptionPopup* live) {
-    if (frame) return true;
-    if (!page.prepare()) return false;
-    auto mask = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
-    if (!mask) return false;
-    ListBandPresentation::Popup option{};
-    option.value = selection;
-    if (live) {
-      option.kind = ListBandPresentation::Popup::Kind::Options;
-      option.options = live;
-    } else {
-      option.kind = ListBandPresentation::Popup::Kind::SavedOptions;
-      option.saved = saved.get();
-    }
-    auto paint = [](void* p, const XpGlyphTarget& target) {
-      const auto* band = static_cast<DetachedRows*>(p)->band(target.originY, target.rows);
-      if (!band) return false;
-      memcpy(target.buffer, band, target.bufferLen);
-      return true;
-    };
-    const auto previous = renderer.getOrientation();
-    renderer.setOrientation(orientation);
-    const bool ready = mask->prepareRaster(paint, &page, nullptr) && mask->prepareOption(option);
-    renderer.setOrientation(previous);
-    if (ready) frame = std::move(mask);
-    return ready;
-  }
-
-  static bool wrap(DetachedRows& page, const OptionPopup& options, int selection, bool repeat) {
-    auto dialog = makeUniqueNoThrow<DialogRows>();
-    if (!dialog) return false;
-    dialog->selection = selection;
-    dialog->orientation = renderer.getOrientation();
-    dialog->page.swap(page);
-    if (repeat) {
-      dialog->saved = SavedOptionDialog::capture(options);
-      if (!dialog->saved) return false;
-    }
-    if (!dialog->prepare(&options)) return false;
-    static constexpr DetachedRows::Operations once{
-        [](void* p, int y, int n) { return static_cast<DialogRows*>(p)->frame->preparedBand(y, n); },
-        [](void* p) { delete static_cast<DialogRows*>(p); }};
-    static constexpr DetachedRows::Operations twice{
-        once.band, once.release, [](void* p) { return static_cast<DialogRows*>(p)->prepare(nullptr); },
-        [](void* p) {
-          auto& self = *static_cast<DialogRows*>(p);
-          self.frame.reset();
-          self.page.releasePixels();
-        }};
-    page.adopt(dialog.release(), repeat ? twice : once);
-    return true;
-  }
-};
-
 struct Publication {
   const void* owner;
   CaptureDictionary capture;
@@ -101,7 +40,7 @@ struct Publication {
     captured.adopt(page, repeat ? twice : once);
     // The model and its packed page are still locked until the first preparation returns.
     if (!xp_dictionary_rows_prepare(page, &firstPage)) return false;
-    if (self.options && !DialogRows::wrap(captured, *self.options, self.selection, repeat)) return false;
+    if (self.options && !self.options->wrapRows(captured, self.selection, repeat)) return false;
     PresentationSource::deliver(captured, use, context, detached);
     return true;
   }
@@ -147,7 +86,7 @@ bool presentDictionaryOptions(const OptionPopup& options) {
           return true;
         },
         &rows);
-    if (frame.install(0, display.isInverted())) {
+    if (frame.install(display.isInverted())) {
       options.publishGeometry();
       renderer.displayBuffer();
       renderer.publishPresentation(page, replay);

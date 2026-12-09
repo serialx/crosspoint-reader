@@ -10,6 +10,7 @@ use core::{ffi::c_void, ptr};
 use xp_ui::ffi::{Paint, SceneView};
 
 extern "C" {
+    fn xp_native_borrow_reader_page(owner: *const c_void) -> *mut c_void;
     fn xp_native_toolbar_prepare(
         owner: *const c_void,
         page: *mut c_void,
@@ -50,7 +51,7 @@ impl EpubSession {
             .ok_or(LoadError::Source)?;
         let page =
             ReaderSection::load_page_result(section, self.model(|state| state.current.page))?;
-        self.freeze_loaded_page(access, &page, receipt)
+        self.freeze_loaded_page(access, &page, receipt, true)
             .ok_or(LoadError::Memory)
     }
 
@@ -90,10 +91,15 @@ impl EpubSession {
             (self.leaves.render_restore_bw)(0);
             return Ok(true);
         }
-        let _page = self.toolbar_page(access).or_else(|_| {
-            self.leaves.font_release(self.resources.font_owner);
-            self.toolbar_page(access)
-        })?;
+        let existing = xp_native_borrow_reader_page(ptr::from_ref(self).cast());
+        if existing.is_null() {
+            let _page = self.toolbar_page(access).or_else(|_| {
+                self.leaves.font_release(self.resources.font_owner);
+                self.toolbar_page(access)
+            })?;
+        } else {
+            super::render::xp_epub_release_page(existing.cast());
+        }
         self.page_resources(access).mark_restored_percent();
         Ok(true)
     }
@@ -123,21 +129,26 @@ impl EpubSession {
             if attempt != 0 {
                 self.leaves.font_release(self.resources.font_owner);
             }
-            let mut page = match self.toolbar_page(access) {
-                Ok(page) => page,
-                Err(LoadError::Source) if attempt != 0 => {
-                    history.set_overlay_backing(false);
-                    self.model(|state| state.page_stored = false);
-                    self.request_update();
-                    return true;
+            let existing = xp_native_borrow_reader_page(ptr::from_ref(self).cast());
+            let page = if existing.is_null() {
+                match self.toolbar_page(access) {
+                    Ok(page) => super::Box::into_raw(page),
+                    Err(LoadError::Source) if attempt != 0 => {
+                        history.set_overlay_backing(false);
+                        self.model(|state| state.page_stored = false);
+                        self.request_update();
+                        return true;
+                    }
+                    Err(_) => continue,
                 }
-                Err(_) => continue,
+            } else {
+                existing.cast()
             };
             let mut frame = ptr::null_mut();
             self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(
                     ptr::from_ref(self).cast(),
-                    ptr::from_mut(&mut *page).cast(),
+                    page.cast(),
                     view,
                     paint,
                     popup.map_or(ptr::null_mut(), |p| p.as_ptr()),
@@ -147,12 +158,14 @@ impl EpubSession {
                 !frame.is_null()
             });
             if !frame.is_null() {
+                // A prepared toolbar owns the page through the deferred baseline upload.
                 self.push_overlay_refresh(access);
                 xp_native_toolbar_release(frame);
                 history.set_overlay_backing(true);
                 self.model(|state| state.page_stored = true);
                 return true;
             }
+            super::render::xp_epub_release_page(page);
         }
         self.model(|state| state.toolbar_retry = Pending::Menu);
         true

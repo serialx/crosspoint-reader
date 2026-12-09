@@ -14,7 +14,7 @@ use xp_core::{
 };
 
 pub(crate) type Stream =
-    unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void) -> bool;
+    unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void, bool) -> Result<bool, ()>;
 struct Extractor(UnsafeCell<(*mut c_void, Option<Stream>)>);
 // SAFETY: entry binds before publishing state.ready through the model lock;
 // render returns before image access until ready. Later access holds the render lock.
@@ -44,11 +44,12 @@ pub unsafe extern "C" fn xp_epub_test_image_stream(owner: *mut c_void, stream: O
         source: &[u8],
         sink: xp_core::book::io::Sink,
         context: *mut c_void,
-    ) -> bool {
-        unsafe {
+        _recovery: bool,
+    ) -> Result<bool, ()> {
+        Ok(unsafe {
             (*TEST_SOURCE.0.get()).unwrap()(owner, source.as_ptr(), source.len(), sink, context)
                 != 0
-        }
+        })
     }
     *TEST_SOURCE.0.get() = stream;
     set_extractor(owner, stream.map(|_| forward as Stream));
@@ -172,7 +173,14 @@ impl Physical<'_> {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(source.len())];
-        let ok = stream(owner, source, xp_native_page_image_write, file.cast());
+        let ok = stream(
+            owner,
+            source,
+            xp_native_page_image_write,
+            file.cast(),
+            false,
+        )
+        .unwrap_or(false);
         self.scalar(FileOp::Flush, 0);
         self.scalar(FileOp::Close, 0);
         if !ok {
@@ -501,7 +509,7 @@ pub(super) unsafe fn paint(
         intersects: t.intersects_strip(x, y, x + width - 1, y + height - 1),
     };
     match crate::assets::render_image(path, config, &mut physical) {
-        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") => {
+        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") || retry_shortage => {
             preserve_polarity(target, x, y, width, height)
         }
         2 => placeholder(target, x, y, width, height),

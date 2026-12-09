@@ -11,10 +11,11 @@ class ResidentImageFrame {
 
   ResidentImageFrame(GfxRenderer& renderer, Paint paint, void* context);
   ~ResidentImageFrame();
-  bool install(uint8_t mirrorPass = 0, bool invertWire = false);
-  XpDisplaySource* prepare(uint8_t mirrorPass, bool invertWire);
-  bool installPrepared();
-  const uint8_t* logicalBand(uint16_t first, uint16_t rows) { return raster(first, rows) ? scratch.get() : nullptr; }
+  bool install(bool invertWire = false);
+  XpDisplaySource* prepare(bool invertWire, uint8_t* sharedStrip = nullptr);
+  bool installPrepared(bool replacePendingBaseline = false);
+  const uint8_t* logicalBand(uint16_t first, uint16_t rows) { return raster(first, rows) ? source.scratch : nullptr; }
+  static bool replayWhite(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   unsigned bands() const { return calls; }
   void repaintFirstBand() { firstBand = false; }
   void setPass(uint8_t next) { pass = next; }
@@ -27,8 +28,7 @@ class ResidentImageFrame {
   std::unique_ptr<uint8_t[]> scratch;
   XpDisplaySource source{};
   uint8_t pass = 0;
-  unsigned mirrored = 0, calls = 0;
-  uint8_t mirrorPass = 0;
+  unsigned calls = 0;
   bool firstBand = true;
   bool installed = false, invertWire = false;
 

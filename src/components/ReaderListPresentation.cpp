@@ -136,32 +136,34 @@ bool replay(void* p, PresentationSource::Use use, void* context, DetachedRows* d
   Bindings bindings{record};
   return deliver(request, scene, bindings);
 }
-extern "C" void xp_app_reader_menu_navigation_drop(void*);
-extern "C" bool xp_app_reader_menu_navigation_rows(const void*, void*);
+extern "C" void xp_app_reader_list_navigation_drop(void*);
+extern "C" bool xp_app_reader_list_navigation_rows(const void*, void*);
 
-class ReaderMenuNavigation final : public NavigationList {
+class ReaderListNavigation final : public NavigationList {
  public:
-  ReaderMenuNavigation(const Receipt& receipt, void* menu) : NavigationList(::renderer, receipt), menu(menu) {}
-  ~ReaderMenuNavigation() override { xp_app_reader_menu_navigation_drop(menu); }
+  ReaderListNavigation(const ReaderRecord& record, void* navigation)
+      : NavigationList(::renderer, record.receipt), navigation(navigation), kind(record.kind) {}
+  ~ReaderListNavigation() override { xp_app_reader_list_navigation_drop(navigation); }
 
  private:
-  void* menu;
+  void* navigation;
+  uint8_t kind;
   bool rebuild(DetachedRows& rows) override {
     ReaderRecord record{};
     record.receipt = receipt;
-    record.kind = XP_UI_READER_MENU;
+    record.kind = kind;
     Delivery request{record, nullptr, nullptr, &rows, false};
-    return xp_app_reader_menu_navigation_rows(menu, &request);
+    return xp_app_reader_list_navigation_rows(navigation, &request);
   }
 };
 }  // namespace
 
-extern "C" bool xp_native_reader_menu_handoff(const void* slot, void* navigation) {
+extern "C" bool xp_native_reader_list_handoff(const void* slot, void* navigation) {
   const auto* source = renderer.presentationSource();
   if (!source || source != slot || source->owner != slot) return false;
-  auto* menu = new (std::nothrow) ReaderMenuNavigation(static_cast<const ReaderRecord*>(slot)->receipt, navigation);
-  if (!menu) return false;
-  NavigationList::handoff(renderer, menu);
+  auto* next = new (std::nothrow) ReaderListNavigation(*static_cast<const ReaderRecord*>(slot), navigation);
+  if (!next) return false;
+  NavigationList::handoff(renderer, next);
   return true;
 }
 

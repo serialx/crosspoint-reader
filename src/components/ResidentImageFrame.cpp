@@ -3,6 +3,40 @@
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 #include <cstring>
 
+namespace {
+struct WhitePage {
+  std::unique_ptr<uint8_t[]> band;
+  static bool prepare(void* raw) {
+    auto& page = *static_cast<WhitePage*>(raw);
+    if (page.band) return true;
+    constexpr size_t bytes = DetachedRows::stride * DetachedRows::bandHeight;
+    page.band = makeUniqueNoThrow<uint8_t[]>(bytes);
+    if (page.band) memset(page.band.get(), 255, bytes);
+    return page.band != nullptr;
+  }
+};
+
+}  // namespace
+
+bool ResidentImageFrame::replayWhite(void*, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
+  if (detached) {
+    auto page = makeUniqueNoThrow<WhitePage>();
+    if (!page) return false;
+    static constexpr DetachedRows::Operations ops{
+        [](void* raw, int, int) -> const uint8_t* { return static_cast<WhitePage*>(raw)->band.get(); },
+        [](void* raw) { delete static_cast<WhitePage*>(raw); }, WhitePage::prepare,
+        [](void* raw) { static_cast<WhitePage*>(raw)->band.reset(); }};
+    detached->adopt(page.release(), ops);
+    return true;
+  }
+  PresentationRows rows{nullptr, [](void*, uint8_t* dst, int, int count) {
+                          memset(dst, 255, DetachedRows::stride * count);
+                          return true;
+                        }};
+  use(context, rows);
+  return true;
+}
+
 ResidentImageFrame::ResidentImageFrame(GfxRenderer& renderer, Paint paint, void* context)
     : paint(paint), context(context) {
   XpPageTarget page{};
@@ -19,46 +53,39 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
   band.originY = y;
   band.rows = rows;
   band.strip = 1;
-  band.buffer = scratch.get();
+  band.buffer = source.scratch;
   band.bufferLen = STRIDE * rows;
   return paint(context, band, pass);
 }
 
-bool ResidentImageFrame::install(const uint8_t passToMirror, const bool invert) {
-  return prepare(passToMirror, invert) && installPrepared();
-}
+bool ResidentImageFrame::install(const bool invert) { return prepare(invert) && installPrepared(); }
 
-XpDisplaySource* ResidentImageFrame::prepare(const uint8_t passToMirror, const bool invert) {
+XpDisplaySource* ResidentImageFrame::prepare(const bool invert, uint8_t* sharedStrip) {
   invertWire = invert;
-  mirrorPass = target.buffer ? passToMirror : UINT8_MAX;
   if (target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
       target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
     return nullptr;
-  scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
+  if (!sharedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
+  source = {sizeof(source), this, sharedStrip ? sharedStrip : scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
   constexpr auto last = (HEIGHT - 1) / ROWS * ROWS;
-  if (!scratch || !raster(last, HEIGHT - last)) return nullptr;
-  source = {sizeof(source), this, scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
+  if (!source.scratch || !raster(last, HEIGHT - last)) return nullptr;
   return &source;
 }
 
-bool ResidentImageFrame::installPrepared() {
-  installed = display.setResidentTextSource(&source);
+bool ResidentImageFrame::installPrepared(bool replacePendingBaseline) {
+  installed = display.setResidentTextSource(&source, replacePendingBaseline);
   return installed;
 }
 
 uint32_t ResidentImageFrame::feed(void* ctx, uint8_t* dest, uint16_t y, uint16_t rows) {
   auto& self = *static_cast<ResidentImageFrame*>(ctx);
-  if (dest != self.scratch.get() || !rows || rows > ROWS || y + rows > HEIGHT ||
+  if (dest != self.source.scratch || !rows || rows > ROWS || y + rows > HEIGHT ||
       (self.firstBand ? y + rows != HEIGHT || rows != HEIGHT % ROWS : !self.raster(y, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
   self.firstBand = false;
   ++self.calls;
-  if (self.pass == self.mirrorPass && HEIGHT - y - rows == self.mirrored) {
-    memcpy(self.target.buffer + STRIDE * y, dest, STRIDE * rows);
-    self.mirrored += rows;
-  }
   if (self.invertWire) {
     for (size_t i = 0; i < STRIDE * rows; ++i) dest[i] = ~dest[i];
   }

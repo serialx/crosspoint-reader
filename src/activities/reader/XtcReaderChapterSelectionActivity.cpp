@@ -107,7 +107,7 @@ XpUiPaint XtcReaderChapterSelectionActivity::rustResources() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 void XtcReaderChapterSelectionActivity::render(RenderLock&& lock) {
   // Publish a rejected scene's retry at the same point as the buffered renderer.
-  if (display.getController() != HalDisplay::Controller::UC8253 || rustSceneRejected()) {
+  if (!display.usesBandPath() || rustSceneRejected()) {
     RustActivityAdapter::render(std::move(lock));
     return;
   }

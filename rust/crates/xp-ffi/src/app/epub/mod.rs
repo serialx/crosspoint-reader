@@ -181,7 +181,7 @@ impl EpubSession {
         ))]
         let recovery = {
             use render_resources::physical::{Physical, Query};
-            if leaves.query(Query::IsUc8253) != 0 {
+            if leaves.query(Query::UsesBandPath) != 0 {
                 Some(unsafe {
                     super::stable_owner::allocate(|p: *mut UnsafeCell<state::PageRecovery>| {
                         p.write(Default::default())

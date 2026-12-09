@@ -299,7 +299,7 @@ pub(super) unsafe fn present(
     visible: bool,
 ) -> Option<()> {
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
+    if leaves.query(Query::UsesBandPath) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let Some(scratch) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES) else {

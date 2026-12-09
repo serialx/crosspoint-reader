@@ -128,7 +128,7 @@ impl Footnote {
     ))]
     pub(super) unsafe fn enter_from_page(&self, leaves: &XpEpubLeaves) -> bool {
         use crate::app::epub::render_resources::physical::{Physical, Query};
-        if leaves.query(Query::IsUc8253) == 0 {
+        if leaves.query(Query::UsesBandPath) == 0 {
             return false;
         }
         (*self.frame.get()).snapshot_index = SOURCE_BACKED;

@@ -151,7 +151,7 @@ bool HalDisplay::setResidentTextSource(XpDisplaySource* source, bool replacePend
   // Completing a prior refresh can read the framebuffer. Preserve its ordinary buffered paint order.
   if (source && einkDisplay.isRefreshPending()
 #if FREEINK_UC8253_RESIDENT_ONLY
-      && getController() != Controller::UC8253
+      && !usesBandPath()
 #endif
   )
     return false;

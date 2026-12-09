@@ -98,8 +98,8 @@ uint32_t physicalRenderQuery(GfxRenderer& renderer, uint8_t query) {
       return renderer.getRenderMode() == GfxRenderer::BW;
     case XP_EPUB_RENDER_ASYNC_REFRESH:
       return renderer.supportsAsyncRefresh();
-    case XP_EPUB_RENDER_IS_UC8253:
-      return display.getController() == HalDisplay::Controller::UC8253;
+    case XP_EPUB_RENDER_USES_BAND_PATH:
+      return display.usesBandPath();
     case XP_EPUB_RENDER_IS_X3:
       return gpio.deviceIsX3();
     case XP_EPUB_RENDER_IS_UC8279:
@@ -115,9 +115,8 @@ uint32_t physicalRenderQuery(GfxRenderer& renderer, uint8_t query) {
              (caps.asyncBase ? 4u : 0u);
     }
     case XP_EPUB_RENDER_STRIP_BOARD:
-      return display.getController() == HalDisplay::Controller::UC8253 ||
-             (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 &&
-              display.getController() == HalDisplay::Controller::SSD1677);
+      return display.usesBandPath() || (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4 &&
+                                        display.getController() == HalDisplay::Controller::SSD1677);
     case XP_EPUB_RENDER_WIDTH_BYTES:
       return renderer.getDisplayWidthBytes();
     case XP_EPUB_RENDER_HEIGHT:
@@ -194,8 +193,7 @@ uint32_t physicalRenderOperation(GfxRenderer& renderer, const XpEpubPhysicalOp& 
       break;
     case XP_EPUB_RENDER_CLEANUP:
 #if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_APP_TEST)
-      if (display.getController() == HalDisplay::Controller::UC8253 && !display.isInverted() &&
-          !display.hasResidentBaseline()) {
+      if (display.usesBandPath() && !display.isInverted() && !display.hasResidentBaseline()) {
         // A screenshot or popup may already have settled the toolbar's asynchronous refresh.
         const auto* source = renderer.displayedSource();
         if (source)
@@ -857,7 +855,7 @@ bool borrowPendingToolbar(const PresentationSource& source, PresentationSource::
 extern "C" XpFrozenEpubPage* xp_native_borrow_reader_page(const void* owner) { return OpenReaderPage::borrow(owner); }
 
 void beginReaderSleepPage() {
-  if (display.getController() != HalDisplay::Controller::UC8253) return;
+  if (!display.usesBandPath()) return;
   RenderLock lock;
   auto* registry = ReaderPageRegistry::current();
   if (!registry) return;
@@ -868,7 +866,7 @@ void beginReaderSleepPage() {
 }
 
 void endReaderSleepPage() {
-  if (display.getController() != HalDisplay::Controller::UC8253) return;
+  if (!display.usesBandPath()) return;
   auto release = [] {
     if (auto* registry = ReaderPageRegistry::current()) {
       registry->sleeping = false;
@@ -1306,7 +1304,7 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
         auto& popup = *static_cast<OptionPopup*>(handle);
         if (whiteBands) {
 #if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_APP_TEST)
-          if (display.getController() == HalDisplay::Controller::UC8253) {
+          if (display.usesBandPath()) {
             popup.presentOnWhite(*target);
             return true;
           }

@@ -389,7 +389,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
     ResourceLock lock(*this);
     std::string().swap(paintingUploadLabel);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (display.usesBandPath()) {
       forgetListPresentation();
       extendedTransferLabels.reset();
       ::new (&commands) Commands;

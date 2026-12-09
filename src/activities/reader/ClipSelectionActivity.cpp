@@ -425,8 +425,7 @@ void ClipSelectionActivity::applySelection(const XpUiSelectionUpdate& effect) {
 
 void ClipSelectionActivity::render(RenderLock&&) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (actionPopup.isActive() && display.getController() == HalDisplay::Controller::UC8253 &&
-      presentDictionaryOptions(actionPopup)) {
+  if (actionPopup.isActive() && display.usesBandPath() && presentDictionaryOptions(actionPopup)) {
     painted.valid = 0;
     return;
   }
@@ -442,7 +441,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
   layout = sampleLayout();
   unsigned capacity = std::size(commands);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (!layout.touch && display.getController() == HalDisplay::Controller::UC8253) capacity -= 3;
+  if (!layout.touch && display.usesBandPath()) capacity -= 3;
 #endif
   const XpUiBuffer buffer{commands, nullptr, static_cast<uint16_t>(capacity), 0};
   XpUiScene scene{};
@@ -455,7 +454,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
     return;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-  if (display.getController() == HalDisplay::Controller::UC8253 && paintSelectionBands(scene)) {
+  if (display.usesBandPath() && paintSelectionBands(scene)) {
     framePrewarm.reset();
     painted = nextPainted;
     return;

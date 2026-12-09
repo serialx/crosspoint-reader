@@ -8,6 +8,7 @@ class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
+  bool usesBandPath() const { return getController() == Controller::UC8253 || BoardConfig::usesOptionalBandPath(); }
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   bool setFrameSource(XpDisplaySource* source);
 #endif

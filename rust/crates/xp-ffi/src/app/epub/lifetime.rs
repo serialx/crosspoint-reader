@@ -118,7 +118,7 @@ impl EpubSession {
         ))]
         if indexing {
             use super::render_resources::physical::{Physical, Query};
-            if self.leaves.query(Query::IsUc8253) != 0 {
+            if self.leaves.query(Query::UsesBandPath) != 0 {
                 self.model(|state| state.failure = LoadFailure::IndexMemory);
             }
         }

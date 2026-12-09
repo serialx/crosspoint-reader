@@ -178,7 +178,7 @@ void TextSettingsActivity::loop() {
 void TextSettingsActivity::render(RenderLock&& lock) {
   if (optionPopup_.processOver(renderer, mappedInput, this)) return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     renderTextBands();
     return;
   }

@@ -314,7 +314,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     drawing: &mut DefinitionDrawing<'_>,
 ) -> Option<()> {
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
+    if leaves.query(Query::UsesBandPath) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let resources = crate::app::app()?.resources;

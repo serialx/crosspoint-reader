@@ -12,7 +12,7 @@
 void BootActivity::onEnter() {
   Activity::onEnter();
 #if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     paintSplash();
     return;
   }

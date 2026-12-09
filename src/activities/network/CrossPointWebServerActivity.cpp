@@ -371,7 +371,7 @@ struct CrossPointWebServerActivity::Labels {
   bool hotspot;
   const char* ssid;
   const char* ip;
-  std::unique_ptr<uint8_t[]>* sleepModules = nullptr;
+  std::unique_ptr<uint8_t[]>* qrModules = nullptr;
 };
 
 namespace {
@@ -487,15 +487,15 @@ bool CrossPointWebServerActivity::describe(void* raw, const XpUiCommand& c, Slee
     default:
       return false;
   }
-  if (labels.sleepModules && (c.resource == XP_UI_WEB_WIFI_QR || c.resource == XP_UI_WEB_URL_QR)) {
+  if (labels.qrModules && (c.resource == XP_UI_WEB_WIFI_QR || c.resource == XP_UI_WEB_URL_QR)) {
     std::unique_ptr<char[]> joined;
     const char* text = joinWebLabel(leaf, joined);
     leaf.kind = SleepListLeaf::Kind::Qr;
     leaf.qr = {};
-    if (!text || !QrUtils::makeModules(reinterpret_cast<const uint8_t*>(text), strlen(text), *labels.sleepModules,
+    if (!text || !QrUtils::makeModules(reinterpret_cast<const uint8_t*>(text), strlen(text), *labels.qrModules,
                                        leaf.qr.size, leaf.qr.modules))
       return false;
-    leaf.labels[0] = reinterpret_cast<const char*>(labels.sleepModules->get());
+    leaf.labels[0] = reinterpret_cast<const char*>(labels.qrModules->get());
     leaf.labels[1] = leaf.labels[2] = nullptr;
   }
   return true;
@@ -521,7 +521,7 @@ bool CrossPointWebServerActivity::replay(void* raw, PresentationSource::Use use,
     return false;
   Labels labels{self.renderer, self.mappedInput, bool(shown.state.is_ap), shown.ssid, shown.ip};
   std::unique_ptr<uint8_t[]> modules;
-  if (rows && rows->forSleep) labels.sleepModules = &modules;
+  if (rows) labels.qrModules = &modules;
   if (rows && (repeat || rows->forSleep))
     return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);

@@ -2,11 +2,11 @@
 +++ b/scripts/monitor_session.py
 @@ -14,6 +14,7 @@
  from pathlib import Path
- 
+
  from monitor_screenshot import framebuffer_to_pbm
 +from screenshot_chunks import ScreenshotChunks
- 
- 
+
+
  class SessionError(Exception):
 @@ -75,11 +76,12 @@
          self.connection = None
@@ -61,7 +61,7 @@
                      raise OSError(
 @@ -406,6 +426,7 @@
                      self._fail_screenshot(fields["reason"])
- 
+
      def _fail_screenshot(self, error):
 +        self.chunks = ScreenshotChunks()
          self._publish("screenshot_error", command_id=self.capture_id, error=error)

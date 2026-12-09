@@ -25,11 +25,7 @@ use xp_ui::{
     scene::{Arena, Refresh},
 };
 
-const WIDTH: usize = 792;
-const HEIGHT: usize = 528;
-const STRIDE: usize = WIDTH / 8;
 const ROWS: usize = 80;
-const BYTES: usize = STRIDE * ROWS;
 
 #[repr(C)]
 struct MaskByte {
@@ -97,8 +93,9 @@ impl Drop for Labels {
 }
 
 fn clip_body(bytes: &mut [u8], clip: Option<[usize; 4]>, first: usize) {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     if let Some([left, top, right, bottom]) = clip {
-        for (i, row) in bytes.chunks_exact_mut(STRIDE).enumerate() {
+        for (i, row) in bytes.chunks_exact_mut(panel_geometry.stride).enumerate() {
             if !(top..bottom).contains(&(first + i)) || left >= right {
                 row.fill(255);
             } else {
@@ -162,7 +159,8 @@ impl Frame<'_> {
     }
 
     unsafe fn raster_body(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
-        let n = rows * STRIDE;
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+        let n = rows * panel_geometry.stride;
         buf.write_bytes(255, n);
         if let Some(header) = &self.header {
             header.paint(buf, first, rows);
@@ -200,31 +198,33 @@ impl Frame<'_> {
     }
 
     unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if !self.raster_body(buf, first, rows) {
             return false;
         }
         Self::overlay(
-            slice::from_raw_parts_mut(buf, rows * STRIDE),
+            slice::from_raw_parts_mut(buf, rows * panel_geometry.stride),
             &self.popup[first / ROWS],
         );
         true
     }
 
     unsafe extern "C" fn feed(raw: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let f = &mut *raw.cast::<Self>();
         let (first, rows) = (first as usize, rows as usize);
         if buf != f.scratch
-            || first >= HEIGHT
+            || first >= panel_geometry.height
             || first % ROWS != 0
-            || rows != ROWS.min(HEIGHT - first)
-            || (f.first_band && first + rows != HEIGHT)
+            || rows != ROWS.min(panel_geometry.height - first)
+            || (f.first_band && first != panel_geometry.first())
             || (!f.first_band && !f.raster(buf, first, rows))
         {
             crate::app::epub::render_resources::renderer::source_lost()
         }
         f.first_band = false;
         if f.wire_inverted {
-            for byte in slice::from_raw_parts_mut(buf, rows * STRIDE) {
+            for byte in slice::from_raw_parts_mut(buf, rows * panel_geometry.stride) {
                 *byte = !*byte;
             }
         }
@@ -248,14 +248,21 @@ unsafe fn freeze_overlay(
     scratch: &Buffer,
     resources: &'static abi::Resources,
 ) -> Option<()> {
-    let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+    let light = Buffer::allocate(resources, abi::MEMORY_DEFAULT, panel_geometry.stride * ROWS)?;
     let labels = Labels::prepare()?;
-    scratch.as_ptr().write_bytes(255, BYTES);
+    scratch
+        .as_ptr()
+        .write_bytes(255, panel_geometry.stride * ROWS);
     with_band(leaves, scratch.as_ptr(), 0, ROWS, &mut paint).ok()?;
-    for (band, mask) in masks.iter_mut().enumerate() {
+    for (band, mask) in masks
+        .iter_mut()
+        .take(panel_geometry.height.div_ceil(ROWS))
+        .enumerate()
+    {
         let first = band * ROWS;
-        let rows = (HEIGHT - first).min(ROWS);
-        let count = rows * STRIDE;
+        let rows = (panel_geometry.height - first).min(ROWS);
+        let count = rows * panel_geometry.stride;
         let (hi, lo) = (light.as_ptr(), scratch.as_ptr());
         for (ptr, bg) in [(hi, 255u8), (lo, 0u8)] {
             labels.next()?;
@@ -298,11 +305,14 @@ pub(super) unsafe fn present(
     resources: &'static abi::Resources,
     visible: bool,
 ) -> Option<()> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
+    if leaves.query(Query::UsesBandPath) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
-    let Some(scratch) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES) else {
+    let Some(scratch) =
+        Buffer::allocate(resources, abi::MEMORY_DEFAULT, panel_geometry.stride * ROWS)
+    else {
         return refused(leaves, b"Band refusal: scratch");
     };
     let mut frame = Frame {
@@ -381,10 +391,11 @@ pub(super) unsafe fn footnote(
     mut highlight: impl FnMut() -> Result<xp_ui::scene::Rect, xp_ui::scene::Error>,
     hints: impl Fn(),
 ) -> Option<()> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     if leaves.query(Query::IsBw) == 0 {
         return None;
     }
-    let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+    let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, panel_geometry.stride * ROWS)?;
     let mut frame = Frame {
         leaves,
         body: None,
@@ -428,18 +439,26 @@ pub(super) unsafe fn footnote(
     pixels.finish()?;
     let _pin = lease.into_presentation();
     if would_store {
-        for (band, ink) in highlight_ink.iter().enumerate() {
+        for (band, ink) in highlight_ink
+            .iter()
+            .take(panel_geometry.height.div_ceil(ROWS))
+            .enumerate()
+        {
             let first = band * ROWS;
             let outside = |m: &&MaskByte| {
-                let row = first + usize::from(m.offset) / STRIDE;
-                let col = usize::from(m.offset) % STRIDE;
+                let row = first + usize::from(m.offset) / panel_geometry.stride;
+                let col = usize::from(m.offset) % panel_geometry.stride;
                 !(top..bottom).contains(&row) || !(first_byte..end_byte).contains(&col)
             };
             let mut spill = ink.iter().filter(outside).peekable();
             if spill.peek().is_none() {
                 continue;
             }
-            if !frame.raster_body(scratch.as_ptr(), first, ROWS.min(HEIGHT - first)) {
+            if !frame.raster_body(
+                scratch.as_ptr(),
+                first,
+                ROWS.min(panel_geometry.height - first),
+            ) {
                 return None;
             }
             if spill.any(|m| {
@@ -472,17 +491,18 @@ unsafe fn transfer(
     install_refusal: &'static [u8],
     commit: impl FnOnce(),
 ) -> Option<()> {
-    let last = (HEIGHT - 1) / ROWS * ROWS;
-    if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+    let last = panel_geometry.first();
+    if !frame.raster(scratch.as_ptr(), last, panel_geometry.first_rows()) {
         return refused(frame.leaves, b"Band refusal: lookup band");
     }
     let mut source = DisplaySource {
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
         ctx: ptr::from_mut(frame).cast(),
         scratch: scratch.as_ptr(),
-        capacity: BYTES as u32,
+        capacity: (panel_geometry.stride * ROWS) as u32,
         rows: ROWS as u16,
-        width: WIDTH as u16,
+        width: panel_geometry.width as u16,
         paint: Some(Frame::feed),
     };
     if !frame.leaves.source(&mut source) {
@@ -490,7 +510,7 @@ unsafe fn transfer(
     }
     if let Some(header) = &mut frame.header {
         header.sample(frame.leaves, scratch);
-        if !frame.raster(scratch.as_ptr(), last, HEIGHT - last) {
+        if !frame.raster(scratch.as_ptr(), last, panel_geometry.first_rows()) {
             crate::app::epub::render_resources::renderer::source_lost();
         }
     }

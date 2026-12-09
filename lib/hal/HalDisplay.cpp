@@ -10,6 +10,9 @@ static_assert(static_cast<uint32_t>(HalGPIO::WakeupReason::PowerButton) == 0 &&
 
 // Global HalDisplay instance
 HalDisplay display;
+#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4
+extern "C" bool xp_native_x4_resident_bands() { return BoardConfig::usesOptionalBandPath(); }
+#endif
 
 #define SD_SPI_MISO 7
 
@@ -18,6 +21,10 @@ HalDisplay::HalDisplay() : einkDisplay(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_R
 HalDisplay::~HalDisplay() {}
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
+
+bool HalDisplay::usesBandPath() const {
+  return getController() == Controller::UC8253 || BoardConfig::usesOptionalBandPath();
+}
 
 uint32_t HalDisplay::dispatch(void* ctx, XpHalDisplayOp op, uint32_t refresh, bool off, uint32_t gray) {
   auto& panel = static_cast<HalDisplay*>(ctx)->einkDisplay;
@@ -151,7 +158,7 @@ bool HalDisplay::setResidentTextSource(XpDisplaySource* source, bool replacePend
   // Completing a prior refresh can read the framebuffer. Preserve its ordinary buffered paint order.
   if (source && einkDisplay.isRefreshPending()
 #if FREEINK_UC8253_RESIDENT_ONLY
-      && getController() != Controller::UC8253
+      && !usesBandPath()
 #endif
   )
     return false;

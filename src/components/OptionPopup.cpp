@@ -82,8 +82,8 @@ void OptionPopup::presentOnWhite(GfxRenderer& target) {
   DialogRows dialog;
   dialog.selection = selection;
   dialog.orientation = target.getOrientation();
-  constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
-  if (!dialog.prepare(this) || !dialog.frame->preparedBand(first, DetachedRows::height - first) ||
+  const int first = residentpanel::first();
+  if (!dialog.prepare(this) || !dialog.frame->preparedBand(first, residentpanel::firstRows()) ||
       !dialog.frame->install())
     return;
   publishGeometry();

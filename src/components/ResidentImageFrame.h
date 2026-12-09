@@ -18,10 +18,15 @@ class ResidentImageFrame {
   static bool replayWhite(void*, PresentationSource::Use, void*, DetachedRows*, bool);
   unsigned bands() const { return calls; }
   void repaintFirstBand() { firstBand = false; }
-  void setPass(uint8_t next) { pass = next; }
+  void setPass(uint8_t next) {
+#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4
+    if (installed && pass != next && residentpanel::forward()) firstBand = false;
+#endif
+    pass = next;
+  }
 
  private:
-  static constexpr unsigned WIDTH = 792, HEIGHT = 528, STRIDE = WIDTH / 8, ROWS = 80;
+  static constexpr unsigned ROWS = 80;
   Paint paint;
   void* context;
   XpGlyphTarget target{};

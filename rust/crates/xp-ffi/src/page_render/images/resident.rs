@@ -82,9 +82,15 @@ impl<'a> Placement<'a> {
         let target =
             unsafe { crate::page_render::gray::snapshot() }.ok_or(LoadError::Unavailable)?;
         let (w, h) = if target.glyphs.orientation & 1 == 0 {
-            (528, 792)
+            (
+                i32::from(target.glyphs.height),
+                i32::from(target.glyphs.width),
+            )
         } else {
-            (792, 528)
+            (
+                i32::from(target.glyphs.width),
+                i32::from(target.glyphs.height),
+            )
         };
         let mut placements = Vec::new();
         for index in 0..page.element_count() {

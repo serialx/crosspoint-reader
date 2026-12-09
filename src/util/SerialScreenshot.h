@@ -64,8 +64,8 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
   bool complete = rows.prepare();
   if (complete) ready();
   // Check every band before announcing the frame. The detached source owns its inputs through the last write.
-  for (int y = 0; complete && y < rows.height; y += rows.bandHeight)
-    complete = rows.band(y, std::min(rows.bandHeight, rows.height - y)) != nullptr;
+  for (int y = 0; complete && y < residentpanel::height(); y += rows.bandHeight)
+    complete = rows.band(y, std::min(rows.bandHeight, residentpanel::height() - y)) != nullptr;
   if (!complete) {
     if (state != SerialScreenshotState::RetrySource) return SerialScreenshotState::RetrySource;
     serial.printf("SCREENSHOT_ERROR:source unavailable\n");
@@ -73,10 +73,10 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
   }
   writeScreenshotHeader(display, serial, size);
   bool sent = true;
-  for (int y = 0; sent && y < rows.height; y += rows.bandHeight) {
-    const int count = std::min(rows.bandHeight, rows.height - y);
+  for (int y = 0; sent && y < residentpanel::height(); y += rows.bandHeight) {
+    const int count = std::min(rows.bandHeight, residentpanel::height() - y);
     const uint8_t* band = rows.band(y, count);
-    sent = band && writeScreenshotChunks(serial, band, count * rows.stride, y * rows.stride);
+    sent = band && writeScreenshotChunks(serial, band, count * residentpanel::stride(), y * residentpanel::stride());
   }
   writeScreenshotTrailer(serial, sent);
   return SerialScreenshotState::Idle;

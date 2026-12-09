@@ -196,8 +196,8 @@ class PopupPresentation final : public OwnedPresentation {
       if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
       snap = capture(false, false, true, false, true);
     }
-    constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
-    if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install(true))
+    const int first = residentpanel::first();
+    if (!snap || !snap->frame->preparedBand(first, residentpanel::firstRows()) || !snap->frame->install(true))
       return false;
     request.refresh(renderer);
     renderer.publishPresentation(this);
@@ -217,7 +217,7 @@ bool presentTransientPopup(GfxRenderer& renderer, const PopupRequest& request) {
 extern GfxRenderer renderer;
 
 extern "C" void xp_native_book_index_complete() {
-  if (display.getController() != HalDisplay::Controller::UC8253) return;
+  if (!display.usesBandPath()) return;
   const auto clear = [] {
     if (auto* popup = PopupPresentation::current(renderer)) popup->clearWorkingCanvas();
   };
@@ -256,7 +256,7 @@ bool restorePopupUnderlay(GfxRenderer& renderer, const PresentationSource* origi
 }
 
 extern "C" bool xp_native_restore_navigation() {
-  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  if (!display.usesBandPath()) return false;
   const auto restore = [] {
     const auto* origin = renderer.navigationOrigin();
     if (!origin) {

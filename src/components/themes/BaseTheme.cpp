@@ -610,7 +610,7 @@ void refreshPopup(const GfxRenderer& renderer) { renderer.displayBuffer(HalDispl
 
 bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
                      const PresentationSource* provided = nullptr) {
-  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  if (!display.usesBandPath()) return false;
   auto draw = [&] {
     auto* source = provided ? provided : renderer.presentationSource();
     const bool needsOwnedLabel = request.message && !esp_ptr_in_drom(request.message);
@@ -637,7 +637,7 @@ bool drawSourcePopup(const GfxRenderer& renderer, const PopupRequest& request,
 
 extern GfxRenderer renderer;
 extern "C" bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white) {
-  if (display.getController() != HalDisplay::Controller::UC8253) return false;
+  if (!display.usesBandPath()) return false;
   const char* text = reinterpret_cast<const char*>(message);
   auto box = text ? BaseTheme::popupBounds(renderer, text) : Rect{bounds->x, bounds->y, bounds->w, bounds->h};
   const PopupRequest request{text, box, percent, refreshPopup};
@@ -661,7 +661,7 @@ bool BaseTheme::drawPopupFrom(const GfxRenderer& renderer, const PresentationSou
 Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) const {
   const auto bounds = popupBounds(renderer, message);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     drawSourcePopup(renderer, {message, bounds, 0, refreshPopup});
     return bounds;
   }
@@ -673,7 +673,7 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) cons
 
 void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     drawSourcePopup(renderer, {nullptr, layout, progress, refreshPopup});
     return;
   }

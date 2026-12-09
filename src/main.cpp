@@ -287,9 +287,9 @@ static bool loadSleepFrameBuffer() {
     // SD shares the panel clock. Read both planes' complete source before selecting the panel.
     auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
     bool read = pixels != nullptr;
-    for (int y = 0; read && y < DetachedRows::height; y += DetachedRows::bandHeight) {
-      const int count = std::min(DetachedRows::bandHeight, DetachedRows::height - y) * DetachedRows::stride;
-      read = file.read(pixels.get() + y * DetachedRows::stride, count) == count;
+    for (int y = 0; read && y < residentpanel::height(); y += DetachedRows::bandHeight) {
+      const int count = std::min(DetachedRows::bandHeight, residentpanel::height() - y) * residentpanel::stride();
+      read = file.read(pixels.get() + y * residentpanel::stride(), count) == count;
     }
     file.close();
     Storage.remove(SLEEP_FRAME_FILE);
@@ -305,6 +305,21 @@ static bool loadSleepFrameBuffer() {
     display.cleanupGrayscaleBuffers(pixels.get());
     renderer.publishPresentation(nullptr);
     return true;
+  }
+#endif
+#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
+  if (BoardConfig::usesOptionalBandPath()) {
+    // The C3 X4 retains the glass on wake and never seeds the SSD1677 RAM here.
+    uint8_t chunk[128];
+    size_t left = display.getBufferSize();
+    while (left) {
+      const auto count = std::min(left, sizeof(chunk));
+      if (file.read(chunk, count) != count) break;
+      left -= count;
+    }
+    file.close();
+    Storage.remove(SLEEP_FRAME_FILE);
+    return left == 0;
   }
 #endif
   const size_t bufferSize = display.getBufferSize();
@@ -447,7 +462,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   if (isQuickResumeSleep) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() != HalDisplay::Controller::UC8253)
+    if (!display.usesBandPath())
 #endif
       saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
@@ -570,7 +585,7 @@ uint8_t serviceConsole(uint8_t pending) {
     if (command != "SCREENSHOT") return 0;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
         display, logSerial,
         [](DetachedRows& rows) {
@@ -644,7 +659,7 @@ const XpAppRuntime& appRuntime() {
         return {renderer.getScreenWidth(), renderer.getScreenHeight(), renderer.getOrientation(),
                 static_cast<uint8_t>(renderer.hasFrameBuffer()),
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-                static_cast<uint8_t>(display.getController() == HalDisplay::Controller::UC8253)
+                static_cast<uint8_t>(display.usesBandPath())
 #else
                 0
 #endif
@@ -1004,7 +1019,7 @@ void setup() {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-          if (display.getController() != HalDisplay::Controller::UC8253)
+          if (!display.usesBandPath())
 #endif
             renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;

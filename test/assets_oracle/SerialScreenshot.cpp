@@ -103,7 +103,7 @@ int main() {
   draw.join();
   struct ColorRows {
     uint8_t color;
-    std::array<uint8_t, DetachedRows::stride * DetachedRows::bandHeight> scratch;
+    std::array<uint8_t, residentpanel::maxStride * DetachedRows::bandHeight> scratch;
   };
   auto freeze = [&](DetachedRows& rows) {
     static constexpr DetachedRows::Operations ops{[](void* p, int, int) -> const uint8_t* {

@@ -167,7 +167,7 @@ impl Inflater {
         #[cfg(feature = "display-uc8253")]
         let prefer_owned = {
             use super::super::render_resources::physical::{Physical, Query};
-            leaves.query(Query::IsUc8253) != 0
+            leaves.query(Query::UsesBandPath) != 0
         };
         #[cfg(all(feature = "app-test", not(feature = "display-uc8253")))]
         let prefer_owned = false;

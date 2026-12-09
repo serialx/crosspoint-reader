@@ -14,8 +14,8 @@
 #include "components/ResidentImageFrame.h"
 
 namespace {
-constexpr int width = 792, height = 528, stride = width / 8;
-constexpr int bandRows = 80, fileRows = 64, fileStride = ((height + 31) / 32) * 4;
+
+constexpr int bandRows = 80, fileRows = 64;
 
 struct Capture {
   GfxRenderer& renderer;
@@ -25,6 +25,8 @@ struct Capture {
 };
 
 BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
+  const int width = residentpanel::width(), height = residentpanel::height(), stride = residentpanel::stride();
+  const int fileStride = ((height + 31) / 32) * 4;
   auto strip = makeUniqueNoThrow<uint8_t[]>(bandRows * stride);
   auto rotated = makeUniqueNoThrow<uint8_t[]>(fileRows * fileStride);
   if (!strip || !rotated) return BandScreenshot::Refused;

@@ -2,6 +2,8 @@ use session_section::Section as ReaderSection;
 extern crate alloc;
 
 pub(super) mod abi;
+#[cfg(feature = "display-uc8253")]
+mod band_geometry;
 mod base;
 mod book;
 pub(super) mod book_owner;
@@ -181,7 +183,7 @@ impl EpubSession {
         ))]
         let recovery = {
             use render_resources::physical::{Physical, Query};
-            if leaves.query(Query::IsUc8253) != 0 {
+            if leaves.query(Query::UsesBandPath) != 0 {
                 Some(unsafe {
                     super::stable_owner::allocate(|p: *mut UnsafeCell<state::PageRecovery>| {
                         p.write(Default::default())

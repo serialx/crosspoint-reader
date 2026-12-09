@@ -320,7 +320,7 @@ void LibraryListActivity::onExit() {
 LibraryListActivity::Rebuild LibraryListActivity::rebuildIndex() {
   const auto* label = tr(STR_LIBRARY_REBUILDING);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  const bool bands = display.getController() == HalDisplay::Controller::UC8253;
+  const bool bands = display.usesBandPath();
   if (bands) {
     const auto box = BaseTheme::popupBounds(renderer, label);
     presentTransientPopup(renderer, {label, box, 0, [](const GfxRenderer& r) { r.displayBuffer(); }});
@@ -826,14 +826,14 @@ const char* LibraryListActivity::headerTitle() const {
 void LibraryListActivity::render(RenderLock&& lock) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (rebuildInput != RebuildInput::Idle) return;
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (optionPopup.processListRender(renderer, mappedInput, this)) return;
   } else
 #endif
       if (optionPopup.processRender(renderer, mappedInput))
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     renderBandList(freezeResource, &frame.receipt, withPresentationRows);
     return;
   }

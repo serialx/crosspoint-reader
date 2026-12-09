@@ -20,11 +20,10 @@ extern HalDisplay display;
 #include <utility>
 
 namespace {
-constexpr int width = 792, height = 528, stride = width / 8, bandRows = 80;
-constexpr int bandBytes = stride * bandRows;
-constexpr std::array<uint8_t, stride> blackRow{};
+constexpr int bandRows = residentpanel::bandRows;
+constexpr std::array<uint8_t, residentpanel::maxStride> blackRow{};
 constexpr auto whiteRow = [] {
-  std::array<uint8_t, stride> row{};
+  std::array<uint8_t, residentpanel::maxStride> row{};
   row.fill(255);
   return row;
 }();
@@ -205,10 +204,10 @@ MessageOp messageOp(uint8_t onWhite, uint8_t onBlack) {
 
 unsigned packMessageRow(const uint8_t* white, const uint8_t* black, uint8_t* output) {
   unsigned used = 0;
-  for (int x = 0; x < stride;) {
+  for (int x = 0; x < residentpanel::stride();) {
     const auto op = messageOp(white[x], black[x]);
     int end = x + 1;
-    while (end < stride && end - x < 64 && messageOp(white[end], black[end]) == op) ++end;
+    while (end < residentpanel::stride() && end - x < 64 && messageOp(white[end], black[end]) == op) ++end;
     if (output) output[used] = (static_cast<unsigned>(op) << 6) | (end - x - 1);
     ++used;
     if (op == MessageOp::Mixed) {
@@ -366,7 +365,7 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     renderer.beginStripTarget(scratch.get(), 0, bandRows);
     auto preparation = target;
     preparation.buffer = scratch.get();
-    preparation.bufferLen = bandBytes;
+    preparation.bufferLen = residentpanel::bandBytes();
     preparation.rows = bandRows;
     preparation.strip = 1;
     paint(owner, &preparation, &command, clip);
@@ -380,19 +379,19 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     }
   }
   if (ink == Ink::Both && !second) {
-    second = makeUniqueNoThrow<uint8_t[]>(bandBytes);
+    second = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
     if (!second) return false;
   }
   const auto previous = renderer.getClipRect();
-  for (int y = 0; y < height; y += bandRows) {
-    const int rows = std::min(bandRows, height - y);
+  for (int y = 0; y < residentpanel::height(); y += bandRows) {
+    const int rows = std::min(bandRows, residentpanel::height() - y);
     auto paintOn = [&](uint8_t* background, uint8_t initial) {
       if (text && !text->beginBand()) return false;
-      memset(background, initial, rows * stride);
+      memset(background, initial, rows * residentpanel::stride());
       renderer.beginStripTarget(background, y, rows);
       auto layer = target;
       layer.buffer = background;
-      layer.bufferLen = rows * stride;
+      layer.bufferLen = rows * residentpanel::stride();
       layer.originY = y;
       layer.rows = rows;
       layer.strip = 1;
@@ -403,18 +402,20 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     };
     if (!paintOn(scratch.get(), ink == Ink::White ? 0 : 255)) return false;
     if (ink == Ink::Both && !paintOn(second.get(), 0)) return false;
-    int left = stride, right = 0, top = rows, bottom = 0;
+    int left = residentpanel::stride(), right = 0, top = rows, bottom = 0;
     const auto& blank = ink == Ink::White ? blackRow : whiteRow;
     for (int row = 0; row < rows; ++row) {
-      const auto* a = scratch.get() + row * stride;
-      const auto* b = ink == Ink::Both ? second.get() + row * stride : nullptr;
-      if (!memcmp(a, blank.data(), stride) && (ink != Ink::Both || !memcmp(b, blackRow.data(), stride))) continue;
+      const auto* a = scratch.get() + row * residentpanel::stride();
+      const auto* b = ink == Ink::Both ? second.get() + row * residentpanel::stride() : nullptr;
+      if (!memcmp(a, blank.data(), residentpanel::stride()) &&
+          (ink != Ink::Both || !memcmp(b, blackRow.data(), residentpanel::stride())))
+        continue;
       top = std::min(top, row);
       bottom = row + 1;
       int x = 0;
       while (x < left && a[x] == blank[x] && (ink != Ink::Both || b[x] == 0)) ++x;
       left = x;
-      x = stride;
+      x = residentpanel::stride();
       while (x > right && a[x - 1] == blank[x - 1] && (ink != Ink::Both || b[x - 1] == 0)) --x;
       right = x;
     }
@@ -432,8 +433,8 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     leaf.first = patch;
     for (int row = top; row < bottom; ++row) {
       uint8_t* dest = patch->data() + (row - top) * bytes;
-      memcpy(dest, scratch.get() + row * stride + left, bytes);
-      if (ink == Ink::Both) memcpy(dest + span, second.get() + row * stride + left, bytes);
+      memcpy(dest, scratch.get() + row * residentpanel::stride() + left, bytes);
+      if (ink == Ink::Both) memcpy(dest + span, second.get() + row * residentpanel::stride() + left, bytes);
     }
   }
   return true;
@@ -491,7 +492,7 @@ struct ListBandPresentation::Frozen {
   bool paint(int first, int rows) {
     auto t = target;
     t.buffer = scratch.get();
-    t.bufferLen = rows * stride;
+    t.bufferLen = rows * residentpanel::stride();
     t.originY = first;
     t.rows = rows;
     t.strip = 1;
@@ -549,8 +550,8 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
   frozen->target.buffer = nullptr;
   frozen->scratch = std::move(scratch);
   frozen->invert = invert;
-  for (int y = 0; y < height; y += bandRows) {
-    if (!frozen->paint(y, std::min(bandRows, height - y))) return false;
+  for (int y = 0; y < residentpanel::height(); y += bandRows) {
+    if (!frozen->paint(y, std::min(bandRows, residentpanel::height() - y))) return false;
   }
   static constexpr DetachedRows::Operations ops{
       Frozen::band, [](void* p) { delete static_cast<Frozen*>(p); }, nullptr, nullptr,
@@ -591,8 +592,7 @@ bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture, bool allo
 
 bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion) {
   wireInverted = display.isInverted();
-  if (!scene.commands || display.getController() != HalDisplay::Controller::UC8253 ||
-      (wireInverted && !allowOutputInversion) || scene.command_count == 0)
+  if (!scene.commands || !display.usesBandPath() || (wireInverted && !allowOutputInversion) || scene.command_count == 0)
     return false;
 #ifndef XP_HOME_BAND_TEST
   if (!raster && scene.commands[0].kind != XP_UI_CLEAR) return false;
@@ -602,8 +602,8 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   XpPageTarget page{};
   renderer.pageTarget(page);
   target = page.glyphs;
-  if (target.width != width || target.height != height || target.stride != stride || target.strip || target.scanning ||
-      target.plane != GfxRenderer::BW)
+  if (target.width != residentpanel::width() || target.height != residentpanel::height() ||
+      target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != GfxRenderer::BW)
     return false;
   for (unsigned i = 0; i < scene.command_count; ++i) {
     switch (scene.commands[i].kind) {
@@ -620,7 +620,7 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   }
   commands = makeUniqueNoThrow<Pending[]>(count);
   leaves = makeUniqueNoThrow<Leaf[]>(count);
-  scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
+  scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
   if (!commands || !leaves || !scratch) return false;
   resources = bindings;
   pending = commands.get();
@@ -628,7 +628,7 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   // Geometry during collection goes to a disposable strip. Resource stamps borrow their own targets.
   auto collecting = target;
   collecting.buffer = scratch.get();
-  collecting.bufferLen = bandBytes;
+  collecting.bufferLen = residentpanel::bandBytes();
   collecting.rows = bandRows;
   collecting.strip = 1;
   const XpUiPaint callbacks{this, nullptr, nullptr, valid, resource};
@@ -695,14 +695,16 @@ bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* mi
     scene.text = nullptr;
     scene.text_len = 0;
   }
-  return complete = paintRows(scratch.get(), 480, 48);
+  return complete = paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows());
 }
 
 bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
-  if (!complete || !dest || first < 0 || rows <= 0 || rows > height || first > height - rows) return false;
+  if (!complete || !dest || first < 0 || rows <= 0 || rows > residentpanel::height() ||
+      first > residentpanel::height() - rows)
+    return false;
   auto t = target;
   t.buffer = dest;
-  t.bufferLen = stride * rows;
+  t.bufferLen = residentpanel::stride() * rows;
   t.originY = first;
   t.rows = rows;
   t.strip = 1;
@@ -734,7 +736,7 @@ bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
   }
 #endif
   if (invert) {
-    for (int i = 0; i < stride * rows; ++i) dest[i] = ~dest[i];
+    for (int i = 0; i < residentpanel::stride() * rows; ++i) dest[i] = ~dest[i];
   }
   return painted && complete && cursor == count;
 }
@@ -743,20 +745,21 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   auto& self = *static_cast<ListBandPresentation*>(ctx);
   const bool firstBand = self.calls == 0;
   // Replay the validated first band when it contains a committed status layer.
-  if (dest != self.strip() || !rows || rows > bandRows || first + rows > height ||
-      (firstBand && (first != 480 || rows != 48)) ||
+  if (dest != self.strip() || !rows || rows > bandRows || first + rows > residentpanel::height() ||
+      (firstBand && (first != residentpanel::first() || rows != residentpanel::firstRows())) ||
       ((!firstBand || self.statusLayers) && !self.paintRows(dest, first, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
-  if (height - first - rows == self.completedRows) {
+  if ((residentpanel::forward() ? first : residentpanel::height() - first - rows) == self.completedRows) {
 #ifndef XP_HOME_BAND_TEST
-    if (self.recording) self.recording->pixelCrc = esp_rom_crc32_le(self.recording->pixelCrc, dest, rows * stride);
+    if (self.recording)
+      self.recording->pixelCrc = esp_rom_crc32_le(self.recording->pixelCrc, dest, rows * residentpanel::stride());
 #endif
     self.completedRows += rows;
   }
   if (self.wireInverted) {
-    for (int i = 0; i < rows * stride; ++i) dest[i] = ~dest[i];
+    for (int i = 0; i < rows * residentpanel::stride(); ++i) dest[i] = ~dest[i];
   }
   ++self.calls;
   return 0;
@@ -782,13 +785,13 @@ bool ListBandPresentation::prepareRaster(Raster paint, void* owner, Release rele
   XpPageTarget page{};
   renderer.pageTarget(page, false);
   target = page.glyphs;
-  if (target.width != width || target.height != height || target.stride != stride || target.strip || target.scanning ||
-      target.plane != GfxRenderer::BW)
+  if (target.width != residentpanel::width() || target.height != residentpanel::height() ||
+      target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != GfxRenderer::BW)
     return false;
   wireInverted = display.isInverted();
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
   borrowedStrip = sharedStrip;
-  if (!borrowedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(bandBytes);
+  if (!borrowedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
   return complete = strip() != nullptr;
 }
 
@@ -884,15 +887,15 @@ bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const
   if (!text.finishPass()) return false;
 
   // Both probes fit in the existing strip. Each immutable block describes at most eight rows.
-  static_assert(2 * stride + (stride + 1) / 2 + 2 <= UINT8_MAX);
+  static_assert(2 * residentpanel::maxStride + (residentpanel::maxStride + 1) / 2 + 2 <= UINT8_MAX);
   constexpr int chunk = 8;
   auto* white = strip;
-  auto* black = white + stride * chunk;
-  for (int y = 0; y < height; y += chunk) {
-    const int rows = std::min(chunk, height - y);
+  auto* black = white + residentpanel::stride() * chunk;
+  for (int y = 0; y < residentpanel::height(); y += chunk) {
+    const int rows = std::min(chunk, residentpanel::height() - y);
     const auto paint = [&](uint8_t* pixels, uint8_t background) {
       if (!text.beginBand()) return false;
-      memset(pixels, background, rows * stride);
+      memset(pixels, background, rows * residentpanel::stride());
       renderer.beginStripTarget(pixels, y, rows);
       BaseTheme::paintPopup(renderer, message, bounds);
       renderer.endStripTarget();
@@ -903,9 +906,9 @@ bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const
     unsigned bytes = 0;
     bool touched = false;
     for (int row = 0; row < rows; ++row) {
-      const auto* a = white + row * stride;
-      const auto* b = black + row * stride;
-      if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
+      const auto* a = white + row * residentpanel::stride();
+      const auto* b = black + row * residentpanel::stride();
+      if (memcmp(a, whiteRow.data(), residentpanel::stride()) || memcmp(b, blackRow.data(), residentpanel::stride())) {
         sizes[row] = packMessageRow(a, b, nullptr);
         touched = true;
       }
@@ -920,7 +923,8 @@ bool ListBandPresentation::captureMessage(Mask& mask, const char* message, const
     auto* out = patch->data();
     for (int row = 0; row < rows; ++row) {
       *out++ = static_cast<uint8_t>(sizes[row]);
-      if (sizes[row]) out += packMessageRow(white + row * stride, black + row * stride, out);
+      if (sizes[row])
+        out += packMessageRow(white + row * residentpanel::stride(), black + row * residentpanel::stride(), out);
     }
   }
   return true;
@@ -1046,7 +1050,7 @@ bool ListBandPresentation::prepareReaderDialog(const OptionPopup& popup) {
   dialog.value = popup.currentSelection();
   if (!capturePopup(dialog, 0)) return false;
   popupCount = 1;
-  return paintRows(scratch.get(), 480, 48);
+  return paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows());
 }
 
 bool ListBandPresentation::presentMessage(const char* message) {
@@ -1054,9 +1058,9 @@ bool ListBandPresentation::presentMessage(const char* message) {
   popup.kind = Popup::Kind::Message;
   popup.message = message;
   if (!prepareMessages(&popup, 1, true, strip())) return false;
-  constexpr int first = (height - 1) / bandRows * bandRows;
+  const int first = residentpanel::first();
   // Sleep artwork replaces this popup or composites over the frame that preceded it.
-  const bool ready = preparedBand(first, height - first) && install();
+  const bool ready = preparedBand(first, residentpanel::firstRows()) && install();
   if (ready) {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     LOG_INF("FBF", "Sleep entry popup bands=%u", calls);
@@ -1100,13 +1104,13 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   if (index >= 2) return false;
   if (!capturePopup(next, index)) return false;
   popupCount = index + 1;
-  if (!paintRows(scratch.get(), 480, 48)) return false;
+  if (!paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows())) return false;
   Receipt commit{};
   record(commit);
   if (!install()) return false;
   if (request.options) request.options->publishGeometry();
   request.refresh(renderer);
-  if (completedRows == height && complete && (request.options || esp_ptr_in_drom(next.message))) {
+  if (completedRows == residentpanel::height() && complete && (request.options || esp_ptr_in_drom(next.message))) {
     original->popups[index] = next;
     original->popupCrc = commit.pixelCrc;
     if (publishPopup) renderer.publishPresentation(&original->source);
@@ -1116,7 +1120,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
 }
 
 PresentationSource* ListBandPresentation::publishRecord() {
-  if (!recording || completedRows != height || !complete) return nullptr;
+  if (!recording || completedRows != residentpanel::height() || !complete) return nullptr;
   renderer.publishPresentation(&recording->source);
   return &recording->source;
 }
@@ -1125,10 +1129,11 @@ bool ListBandPresentation::reproducesOriginal() { return original && !statusLaye
 
 bool ListBandPresentation::checkPixels(uint32_t expected) {
   uint32_t crc = 0;
-  for (int y = (height - 1) / bandRows * bandRows; y >= 0; y -= bandRows) {
-    const int rows = std::min(bandRows, height - y);
+  for (int y = residentpanel::first(); y >= 0 && y < residentpanel::height();
+       y += residentpanel::forward() ? bandRows : -bandRows) {
+    const int rows = std::min(bandRows, residentpanel::height() - y);
     if (!paintRows(scratch.get(), y, rows)) return false;
-    crc = esp_rom_crc32_le(crc, scratch.get(), rows * stride);
+    crc = esp_rom_crc32_le(crc, scratch.get(), rows * residentpanel::stride());
   }
   return crc == expected;
 }
@@ -1138,7 +1143,13 @@ bool ListBandPresentation::install(bool replacePendingBaseline) {
   if (!complete || display.isInverted() != wireInverted ||
       fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
     return false;
-  source = {sizeof(source), this, strip(), bandBytes, bandRows, width, feed};
+  source = {sizeof(source),
+            this,
+            strip(),
+            static_cast<uint32_t>(residentpanel::bandBytes()),
+            bandRows,
+            static_cast<uint16_t>(residentpanel::width()),
+            feed};
   installed = display.setResidentTextSource(&source, replacePendingBaseline);
   if (!installed) return false;
   if (fontTableGeneration.load(std::memory_order_acquire) != fontGeneration) {

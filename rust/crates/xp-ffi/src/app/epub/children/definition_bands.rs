@@ -77,8 +77,17 @@ impl StripInk {
         digits: &Alphabet,
         orientation: u8,
     ) -> Option<Self> {
-        let height = if orientation & 1 == 0 { WIDTH } else { HEIGHT } as i32;
-        let width = if orientation & 1 == 0 { HEIGHT } else { WIDTH } as i16;
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+        let height = if orientation & 1 == 0 {
+            panel_geometry.width
+        } else {
+            panel_geometry.height
+        } as i32;
+        let width = if orientation & 1 == 0 {
+            panel_geometry.height
+        } else {
+            panel_geometry.width
+        } as i16;
         let overhang = (digits.tallest_ink().max(i32::from(style.glyph_height))
             - i32::from(style.strip))
         .max(0);
@@ -94,7 +103,7 @@ impl StripInk {
         let left = left / 8;
         let stride = right.div_ceil(8) - left;
         let bytes = stride * (end - top);
-        if bytes == 0 || bytes > BYTES {
+        if bytes == 0 || bytes > (panel_geometry.stride * ROWS) {
             return None;
         }
         Some(Self {
@@ -111,22 +120,24 @@ impl StripInk {
         first.max(self.top)..(first + rows).min(self.end)
     }
     unsafe fn copy(&self, buf: *const u8, first: usize, rows: usize, dst: *mut u8) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         for row in self.rows(first, rows) {
             ptr::copy_nonoverlapping(
-                buf.add((row - first) * STRIDE + self.left),
+                buf.add((row - first) * panel_geometry.stride + self.left),
                 dst.add((row - self.top) * self.stride),
                 self.stride,
             );
         }
     }
     unsafe fn paint(&self, buf: *mut u8, first: usize, rows: usize) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if !self.ready {
             return;
         }
         for row in self.rows(first, rows) {
             for x in 0..self.stride {
                 let i = (row - self.top) * self.stride + x;
-                let b = &mut *buf.add((row - first) * STRIDE + self.left + x);
+                let b = &mut *buf.add((row - first) * panel_geometry.stride + self.left + x);
                 *b = (*b & *self.light.as_ptr().add(i)) | (!*b & *self.dark.as_ptr().add(i));
             }
         }
@@ -170,16 +181,24 @@ impl Header {
 
     #[inline(never)]
     unsafe fn freeze_title(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) -> Option<()> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let labels = Labels::prepare()?;
-        scratch.as_ptr().write_bytes(255, BYTES);
+        scratch
+            .as_ptr()
+            .write_bytes(255, panel_geometry.stride * ROWS);
         with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
             xp_native_definition_band_title(self.native.as_ptr())
         });
-        for (band, ink) in self.title.iter_mut().enumerate() {
+        for (band, ink) in self
+            .title
+            .iter_mut()
+            .take(panel_geometry.height.div_ceil(ROWS))
+            .enumerate()
+        {
             labels.next()?;
             let first = band * ROWS;
-            let rows = ROWS.min(HEIGHT - first);
-            let len = rows * STRIDE;
+            let rows = ROWS.min(panel_geometry.height - first);
+            let len = rows * panel_geometry.stride;
             scratch.as_ptr().write_bytes(255, len);
             with_band(leaves, scratch.as_ptr(), first, rows, || {
                 xp_native_definition_band_title(self.native.as_ptr())
@@ -212,11 +231,12 @@ impl Header {
         self.raster_sample(leaves, scratch);
     }
     unsafe fn raster_sample(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let s = xp_ui::reader::status::progress_text(0, 0, f32::from(self.percent), false, true);
         let bytes = s.as_z();
         self.label[..bytes.len()].copy_from_slice(bytes);
-        for first in (0..HEIGHT).step_by(ROWS) {
-            let rows = ROWS.min(HEIGHT - first);
+        for first in (0..panel_geometry.height).step_by(ROWS) {
+            let rows = ROWS.min(panel_geometry.height - first);
             if self.strip.rows(first, rows).is_empty() {
                 continue;
             }
@@ -224,7 +244,9 @@ impl Header {
                 (255, self.strip.light.as_ptr()),
                 (0, self.strip.dark.as_ptr()),
             ] {
-                scratch.as_ptr().write_bytes(background, rows * STRIDE);
+                scratch
+                    .as_ptr()
+                    .write_bytes(background, rows * panel_geometry.stride);
                 with_band(leaves, scratch.as_ptr(), first, rows, || {
                     self.status(scratch.as_ptr(), rows)
                 });
@@ -240,6 +262,7 @@ impl Header {
         self.strip.paint(buf, first, rows);
     }
     unsafe fn status(&self, buf: *mut u8, rows: usize) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let s = &self.style;
         let y = i32::from(s.band.y);
         let left = i32::from(s.band.x + s.inset);
@@ -266,7 +289,7 @@ impl Header {
         );
         let target = gray::snapshot()
             .unwrap_or_else(|| crate::app::epub::render_resources::renderer::source_lost());
-        let bytes = slice::from_raw_parts_mut(buf, rows * STRIDE);
+        let bytes = slice::from_raw_parts_mut(buf, rows * panel_geometry.stride);
         let mut surface = Surface::from_validated(&target.glyphs, bytes);
         if width != 0 {
             let (top, h) = self.digits.ink(&self.label);
@@ -314,7 +337,7 @@ pub(in crate::app::epub::children) unsafe fn present(
     drawing: &mut DefinitionDrawing<'_>,
 ) -> Option<()> {
     let leaves = drawing.leaves;
-    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 {
+    if leaves.query(Query::UsesBandPath) == 0 || leaves.query(Query::IsBw) == 0 {
         return None;
     }
     let resources = crate::app::app()?.resources;
@@ -388,12 +411,13 @@ unsafe fn present_page(
     native: Native,
     page: &PageInput,
 ) -> Option<()> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let bytes = page.bytes.bytes()?;
     let leaves = drawing.leaves;
     let work = drawing.owner.frame.get();
     let state = (*work).state;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
-    let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+    let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, panel_geometry.stride * ROWS)?;
     let target = gray::snapshot()?;
     let digits = Alphabet::prepare(&target, page.style.font)?;
     let strip = StripInk::new(resources, &page.style, &digits, target.glyphs.orientation)?;

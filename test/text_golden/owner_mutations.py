@@ -9,7 +9,7 @@ def main():
     build = parser.parse_args().build.resolve()
     output = build / "text_golden"
     tests = [
-        ("always decline capture", "simple_owners.inc", "if (display.getController() != HalDisplay::Controller::UC8253) return nullptr;",
+        ("always decline capture", "simple_owners.inc", "if (!display.usesBandPath()) return nullptr;",
          "return nullptr;", "AppScreenOwners", "App comparison count", ["0"]),
         ("omit captured header from full and every strip", "presentation_methods.inc", "header->paint(renderer);",
          "(void)renderer;", "AppScreenOwners", "displayed frame bytes", ["0"]),

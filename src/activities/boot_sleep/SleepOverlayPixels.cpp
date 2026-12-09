@@ -17,7 +17,8 @@ SleepOverlayPixels::SleepOverlayPixels(GfxRenderer& r, DetachedRows& source, boo
       height(r.getScreenHeight()),
       stride((width + 3) / 4),
       maskStride((width + 7) / 8) {
-  ready = (width == 528 && height == 792) || (width == 792 && height == 528);
+  ready = (width == residentpanel::height() && height == residentpanel::width()) ||
+          (width == residentpanel::width() && height == residentpanel::height());
 }
 uint8_t* SleepOverlayPixels::block(int y) {
   if (!ready || y < 0 || y >= height) return nullptr;
@@ -74,8 +75,8 @@ bool SleepOverlayPixels::paint(void* context, const XpGlyphTarget& band, uint8_t
   return true;
 }
 bool SleepOverlayPixels::show(bool gray) {
-  const auto direct = HalDisplay::GrayscaleMode::Direct;
-  if (!ready || (gray && !renderer.grayscaleCapabilities(direct).supported()) || (background && !background.prepare()))
+  const auto mode = residentpanel::forward() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
+  if (!ready || (gray && !renderer.grayscaleCapabilities(mode).supported()) || (background && !background.prepare()))
     return false;
   ResidentImageFrame frame(renderer, paint, this);
   if (gray) frame.setPass(1);
@@ -83,7 +84,7 @@ bool SleepOverlayPixels::show(bool gray) {
     return false;
   }
   if (gray) {
-    if (!renderer.displayGrayscaleBase(direct)) {
+    if (!renderer.displayGrayscaleBase(mode)) {
       background.reset();
       return false;
     }

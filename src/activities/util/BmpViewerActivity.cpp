@@ -186,7 +186,9 @@ struct ViewerUnderlay {
   std::unique_ptr<ViewerImagePresentation> bitmap() {
     HalFile file;
     if (!Storage.openFileForRead("BMP", path, file)) return {};
-    Bitmap source(file, true);
+    Bitmap source(
+        file, true,
+        residentpanel::forward() && renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported());
     const auto result = source.parseHeaders();
     if (result != BmpReaderError::Ok) {
       shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
@@ -315,7 +317,7 @@ struct ViewerRows {
     auto& self = *static_cast<ViewerRows*>(raw);
     auto t = self.target;
     t.buffer = dest;
-    t.bufferLen = count * DetachedRows::stride;
+    t.bufferLen = count * residentpanel::stride();
     t.originY = first;
     t.rows = count;
     return ViewerImagePresentation::paintLogical(self.image.get(), t);
@@ -325,7 +327,7 @@ struct ViewerRows {
 
 std::unique_ptr<BmpViewerActivity> BmpViewerActivity::create(GfxRenderer& renderer, MappedInputManager& input,
                                                              std::string path) {
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (auto viewer = makeUniqueNoThrow<BandViewer>(renderer, input, std::move(path))) return viewer;
     if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
     return makeUniqueNoThrow<BandViewer>(renderer, input, std::move(path));
@@ -398,7 +400,7 @@ bool BmpViewerActivity::replayBareImage(void* raw, PresentationSource::Use use, 
   }
   auto saved = makeUniqueNoThrow<ViewerRows>(std::move(page));
   if (!saved) return false;
-  saved->scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::bandHeight * DetachedRows::stride);
+  saved->scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::bandHeight * residentpanel::stride());
   if (!saved->scratch) return false;
   static constexpr DetachedRows::Operations ops{
       [](void* p, int first, int count) -> const uint8_t* {
@@ -688,7 +690,7 @@ void BmpViewerActivity::showImageError(StrId error, uint8_t flags) {
 void BmpViewerActivity::onExit() {
   Activity::onExit();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (!showBlank(renderer)) {
       if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
       showBlank(renderer);
@@ -972,8 +974,7 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
       std::string dirPath = FsHelpers::extractFolderPath(filePath);
       if (dirPath.back() != '/') dirPath += "/";
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (committedImage && display.getController() == HalDisplay::Controller::UC8253)
-        return selectSibling(dirPath, effect.value);
+      if (committedImage && display.usesBandPath()) return selectSibling(dirPath, effect.value);
 #endif
       filePath = dirPath + siblingImages[effect.value];
       onEnter();

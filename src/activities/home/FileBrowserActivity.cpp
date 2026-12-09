@@ -538,14 +538,14 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 
 void FileBrowserActivity::render(RenderLock&& lock) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (optionPopup.processListRender(renderer, mappedInput, this)) return;
   } else
 #endif
       if (optionPopup.processRender(renderer, mappedInput))
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     renderBandList(freezeResource, &frame.receipt, withPresentationRows);
     return;
   }

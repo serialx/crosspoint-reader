@@ -45,7 +45,7 @@ fn retain_on_shortage(leaves: &super::abi::XpEpubLeaves) -> bool {
     ))]
     {
         use super::render_resources::physical::{Physical, Query};
-        leaves.query(Query::IsUc8253) != 0
+        leaves.query(Query::UsesBandPath) != 0
     }
     #[cfg(not(all(
         feature = "display-uc8253",

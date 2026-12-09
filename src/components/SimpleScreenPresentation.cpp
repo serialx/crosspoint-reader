@@ -162,7 +162,7 @@ struct RustScreenPresentation final : SimpleScreenPresentation {
 
 void* xp_native_simple_screen(XpSimpleScreen screen, const char* keyboardTitle, const XpUiScene* scene,
                               XpSimpleChrome* out) {
-  if (display.getController() != HalDisplay::Controller::UC8253) return nullptr;
+  if (!display.usesBandPath()) return nullptr;
   uint32_t headerId = UINT32_MAX;
   uint32_t footerId = UINT32_MAX;
   const char* title = nullptr;
@@ -625,7 +625,7 @@ struct KeyboardReplay {
       out->adopt(recipe.release(), ops);
     } else {
       PresentationRows rows{recipe.get(), [](void* p, uint8_t* dest, int first, int count) {
-                              memcpy(dest, band(p, first, count), count * DetachedRows::stride);
+                              memcpy(dest, band(p, first, count), count * residentpanel::stride());
                               return true;
                             }};
       use(context, rows);
@@ -680,7 +680,7 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
 void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, size_t length, const XpUiScene* scene,
                                     const XpUiPaint* resources, void* operands) {
   const auto* title = static_cast<const char*>(value);
-  if (display.getController() != HalDisplay::Controller::UC8253 || !scene->command_count ||
+  if (!display.usesBandPath() || !scene->command_count ||
       (scene->commands[0].kind != XP_UI_CLEAR &&
        ((screen != XP_SIMPLE_DIALOG && screen != XP_SIMPLE_PERCENT) || !operands)))
     return nullptr;

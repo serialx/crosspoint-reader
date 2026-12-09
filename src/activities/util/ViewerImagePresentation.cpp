@@ -45,11 +45,12 @@ bool ViewerImagePresentation::allocate(bool allowOutputInversion) {
 
 bool ViewerImagePresentation::allocateRows(const int begin, const int end, bool allowOutputInversion) {
   if (begin < 0 || end < begin || end > height) return false;
-  if (renderer.getWriteRows() != 528 || renderer.getWriteOriginY() != 0 ||
+  if (renderer.getWriteRows() != residentpanel::height() || renderer.getWriteOriginY() != 0 ||
       (!allowOutputInversion && display.isInverted()) || renderer.getRenderMode() != GfxRenderer::BW ||
-      renderer.grayPlanesAreAbsolute() || renderer.getDisplayWidth() != 792 || renderer.getDisplayHeight() != 528 ||
-      width <= 0 || height <= 0 || x < 0 || y < 0 || width > renderer.getScreenWidth() - x ||
-      height > renderer.getScreenHeight() - y || !rowsPerChunk || (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS ||
+      renderer.grayPlanesAreAbsolute() || renderer.getDisplayWidth() != residentpanel::width() ||
+      renderer.getDisplayHeight() != residentpanel::height() || width <= 0 || height <= 0 || x < 0 || y < 0 ||
+      width > renderer.getScreenWidth() - x || height > renderer.getScreenHeight() - y || !rowsPerChunk ||
+      (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS ||
       (gray && !display.isInverted() &&
        !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported()))
     return false;
@@ -254,7 +255,8 @@ bool ViewerImagePresentation::captureHints(BmpViewerActivity& activity, uint8_t 
 }
 
 bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity, uint8_t flags, bool monoOnly) {
-  constexpr int bandRows = 16, panelStride = 99;
+  constexpr int bandRows = 16;
+  const int panelStride = residentpanel::stride();
   auto scratch = makeUniqueNoThrow<uint8_t[]>(2 * bandRows * panelStride);
   if (!scratch) return false;
   XpPageTarget page{};
@@ -277,10 +279,10 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity, uint8_t f
     drawHints(0, bandRows);
     if (!labels.finishPass()) return false;
     auto& edge = hints[pass];
-    edge = makeUniqueNoThrow<uint8_t[]>(528 * EDGE);
+    edge = makeUniqueNoThrow<uint8_t[]>(residentpanel::height() * EDGE);
     if (!edge) return false;
-    for (int first = 0; first < 528; first += bandRows) {
-      const int count = std::min(bandRows, 528 - first);
+    for (int first = 0; first < residentpanel::height(); first += bandRows) {
+      const int count = std::min(bandRows, residentpanel::height() - first);
       band.originY = first;
       band.rows = count;
       band.bufferLen = count * panelStride;
@@ -326,15 +328,15 @@ bool ViewerImagePresentation::paint(void* raw, const XpGlyphTarget& target, uint
 }
 
 bool ViewerImagePresentation::showSleep(const bool invert) {
-  constexpr auto direct = HalDisplay::GrayscaleMode::Direct;
-  if (!complete || (gray && !renderer.grayscaleCapabilities(direct).supported())) return false;
+  const auto mode = residentpanel::forward() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
+  if (!complete || (gray && !renderer.grayscaleCapabilities(mode).supported())) return false;
   invertPixels = invert;
   ResidentImageFrame frame(renderer, paint, this);
   // Non-Quick sleep has no frame-file writer after this update.
   if (gray) frame.setPass(1);
   if (!frame.install()) return false;
   if (gray) {
-    if (!renderer.displayGrayscaleBase(direct)) return false;
+    if (!renderer.displayGrayscaleBase(mode)) return false;
     renderer.copyGrayscaleLsbBuffers();
     frame.setPass(2);
     renderer.copyGrayscaleMsbBuffers();

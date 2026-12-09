@@ -1,0 +1,25 @@
+timeout:180
+ready
+press:confirm
+wait-log:Entering activity: FileBrowser
+press:confirm
+wait-log:Page render
+wait:2
+wait-quiet:1
+heap:page
+press:confirm
+press:right
+press:right
+press:confirm
+press:down
+press:down
+press:down
+press:down
+heap:menu
+press:confirm
+wait-quiet:1
+heap:picker
+shot:picker
+press:power:1500
+wait-log:Entering deep sleep
+shot:sleep

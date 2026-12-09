@@ -25,7 +25,7 @@ def make_font(folder):
                     "--name", "NotoPicker", "--output-dir", folder], check=True)
 
 
-def make_book(folder):
+def make_book(folder, cover=None):
     template = folder / "template.epub"
     epub(template)
     book = folder / "Picker.epub"
@@ -39,7 +39,12 @@ def make_book(folder):
             if entry.filename == "one.xhtml":
                 text = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>' + paragraph * 180
                         + "</body></html>").encode()
+            if cover and entry.filename == "book.opf":
+                text = text.replace(b"</metadata>", b'<meta name="cover" content="cover"/></metadata>').replace(
+                    b"</manifest>", b'<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/></manifest>')
             dest.writestr(entry, text)
+        if cover:
+            dest.write(cover, "cover.png")
     return book
 
 
@@ -59,26 +64,34 @@ def received(raw, stock):
     return bytes(frames[0][2])
 
 
-def capture(firmware, folder, tools, font, book, stock):
+def run_picker(firmware, folder, tools, font, book, steps, *, settings=None, assets=(), qemu_args=(), serial=False):
     folder.mkdir()
     cfg = json.loads((ui / "screens.json").read_text())["settings"]
     cfg.update(fontSize=16, readerMenuStyle=1, sdFontFamilyName="NotoPicker", shortPwrBtn=1, uiTheme=1,
                sleepScreen=6)
-    assets = [(font, "/.fonts"), (book, "/")]
+    cfg.update(settings or {})
+    assets = [(font, "/.fonts"), (book, "/"), *assets]
     for name, value in (("settings", cfg), ("state", {"showBootScreen": True})):
         path = folder / (name + ".json")
         path.write_text(json.dumps(value))
         assets.append((path, "/.crosspoint"))
-    steps = Path(__file__).with_name("regressions") / "auto-turn-picker.txt"
     trace = folder / "wire.txt"
     cmd = [tools / "bin/eink-qemu", "run", firmware, "--machine", "x3", "--sleep", "off", "--rtc", RTC,
-           "--qemu", Path(__file__).with_name("serial_capture"), "--script", steps, "--out", folder / "emu",
-           "--qemu-arg=-plugin", f"--qemu-arg={tools}/plugins/wire.so,out={trace}"]
+           "--script", steps, "--out", folder / "emu",
+           "--qemu-arg=-plugin", f"--qemu-arg={tools}/plugins/wire.so,out={trace}", *qemu_args]
+    if serial:
+        cmd.extend(["--qemu", Path(__file__).with_name("serial_capture")])
     for src, dst in assets:
         cmd.extend(["--put", f"{src}={dst}"])
     subprocess.run(cmd, env={**os.environ, "PICKER_QEMU": str(tools / "qemu/bin/qemu-system-riscv32"),
                              "PICKER_CAPTURE": str(folder)}, check=True)
     validate_steps(records(folder / "emu/run.jsonl"), steps, folder / "emu")
+    return trace
+
+
+def capture(firmware, folder, tools, font, book, stock):
+    steps = Path(__file__).with_name("regressions") / "auto-turn-picker.txt"
+    trace = run_picker(firmware, folder, tools, font, book, steps, serial=True)
     raw = (folder / "cdc.bin").read_bytes()
     if b"Loaded SD card font family: NotoPicker" not in raw or not re.search(
             rb"Advance table style 0: \+\d+ from SD, total=2[0-9]{2}/", raw):

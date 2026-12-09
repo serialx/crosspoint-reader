@@ -191,16 +191,30 @@ bool ViewerImagePresentation::readPlacedBitmap(Bitmap& bitmap, const PlacedSleep
   return complete;
 }
 
-bool ViewerImagePresentation::readCoverRows(Bitmap& bitmap, const int first, const int end) {
+bool ViewerImagePresentation::readCoverRows(Bitmap& bitmap, int left, int top, int first, int end) {
   if (first == end) return true;
   if (!allocateRows(first, end) || bitmap.getRowBytes() <= 0 || bitmap.getRowBytes() > CHUNK) return false;
-  const int fileRow = bitmap.isTopDown() ? first : height - end;
+  const int coverWidth = bitmap.getWidth(), coverHeight = bitmap.getHeight();
+  for (int y = first; y < end; ++y) {
+    if (y < top || y >= top + coverHeight || coverWidth != width) memset(row(y), 0xff, stride);
+  }
+  first = std::max(first, top);
+  end = std::min(end, top + coverHeight);
+  if (first >= end) return true;
+
+  const int fileRow = bitmap.isTopDown() ? first - top : coverHeight - (end - top);
   if (!bitmap.seekUnditheredRow(fileRow)) return false;
-  auto scratch = makeUniqueNoThrow<uint8_t[]>(bitmap.getRowBytes());
+  // A narrow cover needs a packed source row when its centered edge falls inside a destination byte.
+  const int packed = coverWidth == width ? 0 : (coverWidth + 3) / 4;
+  auto scratch = makeUniqueNoThrow<uint8_t[]>(bitmap.getRowBytes() + packed);
   if (!scratch) return false;
   for (int n = 0; n < end - first; ++n) {
     const int y = bitmap.isTopDown() ? first + n : end - 1 - n;
-    if (bitmap.readNextRow(row(y), scratch.get()) != BmpReaderError::Ok) return false;
+    auto* source = packed ? scratch.get() : row(y);
+    if (bitmap.readNextRow(source, scratch.get() + packed) != BmpReaderError::Ok) return false;
+    if (packed) {
+      for (int x = 0; x < coverWidth; ++x) setPackedPixel(left + x, y, (source[x / 4] >> (6 - 2 * (x % 4))) & 3);
+    }
   }
   return true;
 }

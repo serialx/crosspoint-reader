@@ -147,3 +147,5 @@ USB frame and compares all bytes and panel transfers.
 ```sh
 python3 test/panel_reference/auto_turn_picker.py --stock "$STOCK" --candidate "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
 ```
+
+The Cover + Transparent regression runs the same picker under both cover modes with a shorter and a narrower EPUB cover, each with alpha BMP, regular BMP and PNG overlays. Run `picker_sleep_cover.py` with the same four arguments and a fresh output directory.

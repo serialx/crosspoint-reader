@@ -32,7 +32,7 @@ class ViewerImagePresentation {
                           Packing packing = Packing::TwoBit);
   bool allocate(bool allowOutputInversion = false);
   bool allocateRows(int first, int end, bool allowOutputInversion = false);
-  bool readCoverRows(Bitmap& bitmap, int first, int end);
+  bool readCoverRows(Bitmap& bitmap, int left, int top, int first, int end);
   bool readBitmap(Bitmap& bitmap);
   bool readPlacedBitmap(Bitmap&, const PlacedSleepBitmap&);
   void flattenCover(bool invert, int first, int end);

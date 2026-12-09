@@ -607,6 +607,9 @@ for original, checked, patch in (
         bookmark = expected["routes"][outline_route]["segments"]
         assert bookmark[-1] == before["helper"]["name"]
         bookmark[-1] = after["helper"]["name"]
+        epilogue = expected["routes"]["o5a-rebased-liststate-epilogue"]["segments"]
+        assert epilogue[-2:] == [list_update, "OUTLINED_FUNCTION_8"]
+        epilogue[-1] = proof["list epilogue"]["link"]["callee"]["name"]
         if proof["teardown"]:
             expected["routes"][route]["segments"].remove(dtor)
         original_routes = json.loads(source.read_text())["routes"]

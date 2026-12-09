@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
+#include <optional>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -572,14 +573,19 @@ uint8_t serviceConsole(uint8_t pending) {
     if (command != "SCREENSHOT") return 0;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.usesBandPath())
+  if (display.usesBandPath()) {
+    // Redrawing the source after the idle drop to 10 MHz takes over ten seconds. Take the
+    // power lock under the render lock: the render task holds both locks together.
+    std::optional<HalPowerManager::Lock> powerLock;
     return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
         display, logSerial,
-        [](DetachedRows& rows) {
+        [&powerLock](DetachedRows& rows) {
+          powerLock.emplace();
           auto* source = renderer.displayedSource();
           return source && source->captureDetachedRows(rows);
         },
         [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
+  }
 #endif
   // Buffered controllers expose the live pixels, including concurrent draws.
   if (const auto* pixels = display.getFrameBuffer()) {

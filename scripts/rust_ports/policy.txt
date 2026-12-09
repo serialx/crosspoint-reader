@@ -543,6 +543,8 @@ owned Runtime.console_service xp_xtc_owner_view RUNTIME-SHOT # The serial captur
 owned Runtime.console_service xp_xtc_resident_drop RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
 owned Runtime.console_service xp_xtc_resident_load RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
 owned Runtime.console_service xp_xtc_resident_paint RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_hal_power_lock power # A host-requested serial screenshot keeps the normal CPU clock while it redraws the source.
+owned Runtime.console_service xp_hal_power_unlock power # The scoped lock is released when the screenshot call returns.
 import xp_native_popup_band # Synchronous UC8253 update. The message is a translated C string and the bounds are borrowed through return.
 physical xp_native_popup_band xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # The admitted popup uses the shared FAST display operation.
 owned xp_native_popup_band xp_font_registry_provider font_runtime # Measure the translated popup with the current UI font.

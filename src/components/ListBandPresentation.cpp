@@ -891,44 +891,51 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
   renderer.endStripTarget();
   if (!text.finishPass()) return false;
 
-  // Both probes fit in the existing strip. Each immutable block describes at most eight rows.
+  // Every probe draws the whole dialog, so each half of the band strip takes one probe.
+  // Each immutable block still describes at most eight rows.
   static_assert(2 * stride + (stride + 1) / 2 + 2 <= UINT8_MAX);
-  constexpr int chunk = 8;
+  constexpr int chunk = 8, slice = bandRows / 2;
+  static_assert(slice % chunk == 0);
   auto* white = strip;
-  auto* black = white + stride * chunk;
-  for (int y = 0; y < height; y += chunk) {
-    const int rows = std::min(chunk, height - y);
+  auto* black = white + stride * slice;
+  for (int top = 0; top < height; top += slice) {
+    const int sliceRows = std::min(slice, height - top);
     const auto paint = [&](uint8_t* pixels, uint8_t background) {
       if (!text.beginBand()) return false;
-      memset(pixels, background, rows * stride);
-      renderer.beginStripTarget(pixels, y, rows);
+      memset(pixels, background, sliceRows * stride);
+      renderer.beginStripTarget(pixels, top, sliceRows);
       draw();
       renderer.endStripTarget();
       return text.finishPass();
     };
     if (!paint(white, 0xff) || !paint(black, 0)) return false;
-    unsigned sizes[chunk]{};
-    unsigned bytes = 0;
-    bool touched = false;
-    for (int row = 0; row < rows; ++row) {
-      const auto* a = white + row * stride;
-      const auto* b = black + row * stride;
-      if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
-        sizes[row] = packMessageRow(a, b, nullptr);
-        touched = true;
+    for (int y = top; y < top + sliceRows; y += chunk) {
+      const int rows = std::min(chunk, top + sliceRows - y);
+      const auto* whiteRows = white + (y - top) * stride;
+      const auto* blackRows = black + (y - top) * stride;
+      unsigned sizes[chunk]{};
+      unsigned bytes = 0;
+      bool touched = false;
+      for (int row = 0; row < rows; ++row) {
+        const auto* a = whiteRows + row * stride;
+        const auto* b = blackRows + row * stride;
+        if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
+          sizes[row] = packMessageRow(a, b, nullptr);
+          touched = true;
+        }
+        bytes += 1 + sizes[row];
       }
-      bytes += 1 + sizes[row];
-    }
-    if (!touched) continue;
-    auto block = makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + bytes);
-    if (!block) return false;
-    auto* patch = new (block.release())
-        Patch{mask.first, static_cast<uint16_t>(y), static_cast<uint8_t>(rows), 0, 0, Patch::Kind::Message, Ink::Both};
-    mask.first = patch;
-    auto* out = patch->data();
-    for (int row = 0; row < rows; ++row) {
-      *out++ = static_cast<uint8_t>(sizes[row]);
-      if (sizes[row]) out += packMessageRow(white + row * stride, black + row * stride, out);
+      if (!touched) continue;
+      auto block = makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + bytes);
+      if (!block) return false;
+      auto* patch = new (block.release()) Patch{
+          mask.first, static_cast<uint16_t>(y), static_cast<uint8_t>(rows), 0, 0, Patch::Kind::Message, Ink::Both};
+      mask.first = patch;
+      auto* out = patch->data();
+      for (int row = 0; row < rows; ++row) {
+        *out++ = static_cast<uint8_t>(sizes[row]);
+        if (sizes[row]) out += packMessageRow(whiteRows + row * stride, blackRows + row * stride, out);
+      }
     }
   }
   return true;

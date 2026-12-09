@@ -1730,6 +1730,8 @@ Runtime.console_service xp_assets_qr_band
 Runtime.console_service xp_epub_frozen_rows
 Runtime.console_service xp_glyph_draw
 Runtime.console_service xp_glyph_intersects_strip
+Runtime.console_service xp_hal_power_lock
+Runtime.console_service xp_hal_power_unlock
 Runtime.console_service xp_ui_render
 Runtime.console_service xp_ui_replay_band
 Runtime.console_service xp_xtc_frozen_status_overlay

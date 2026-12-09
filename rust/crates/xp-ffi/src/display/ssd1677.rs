@@ -309,7 +309,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
     }
 }
 
-#[cfg(feature = "reader-strips")]
+#[cfg(any(feature = "reader-strips", feature = "ssd1677-resident"))]
 pub(super) unsafe fn execute_source(
     storage: *mut c_void,
     bus: &mut &DisplayBus,
@@ -320,9 +320,43 @@ pub(super) unsafe fn execute_source(
     if r.data_len as usize != panel.frame_size() || source.width != panel.width {
         return Err(INVALID);
     }
+    #[cfg(feature = "ssd1677-resident")]
+    let resident = r.flags & FLAG_RESIDENT_SOURCE != 0;
     let mut frame = xp_display::frame::Frame::streamed(source)?;
+    #[cfg(feature = "ssd1677-resident")]
+    if resident {
+        frame.set_resident();
+    }
     let mut result = RESULT_COMMITTED;
     match r.operation {
+        #[cfg(feature = "ssd1677-resident")]
+        OP_DISPLAY_WINDOW if resident => {
+            panel.resident_window(
+                bus,
+                &mut frame,
+                Window {
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                },
+                r.flags & FLAG_TURN_OFF != 0,
+            )?;
+        }
+        #[cfg(feature = "ssd1677-resident")]
+        OP_GRAY_BEGIN if resident && r.mode == 1 => {
+            panel.begin_gray(
+                bus,
+                &[],
+                1,
+                refresh(r.arg).ok_or(INVALID)?,
+                r.flags & FLAG_TURN_OFF != 0,
+            );
+        }
+        #[cfg(feature = "ssd1677-resident")]
+        OP_GRAY_MSB | OP_GRAY_LSB if resident => {
+            panel.resident_gray_plane(bus, &mut frame, r.operation == OP_GRAY_MSB)?
+        }
         OP_GRAY_BEGIN => {
             if r.mode != 0 {
                 return Err(UNSUPPORTED);

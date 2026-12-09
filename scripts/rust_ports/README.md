@@ -26,7 +26,7 @@ matches against exact mangled symbols, not demangled guesses.
 |---|---|---|
 | table | symbol-pattern struct header | Decode each pointer slot from the named native table. |
 | patch | function-symbol | Key is Table.field; one static missing relocation is filled by this reviewed runtime store. |
-| import | none | Key is the exact direct import; even a clean import needs a reviewed signature/ownership contract. |
+| import | optional build feature | Key is the exact direct import. The SSD1677 geometry query requires the ssd1677-resident feature. The gate checks its presence or absence against the compiled mode. |
 | callback | none | Key is the root; explain parameter direction, retention and lifetime. |
 | dispatch | caller-pattern target-pattern [method-pattern] | Bind a native caller to a stored function, or only matching method slots of a named vtable. |
 | rustfill | caller-pattern header | Key is Struct.field; bind native callers to this Rust-filled function slot. |

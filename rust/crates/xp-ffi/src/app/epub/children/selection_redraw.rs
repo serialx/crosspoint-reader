@@ -192,12 +192,13 @@ struct Wire<'a> {
 }
 
 unsafe extern "C" fn feed(ctx: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let w = &mut *ctx.cast::<Wire>();
     if buf != w.scratch || xp_dictionary_rows_band(w.rows, first.into(), rows.into()) != buf {
         crate::app::epub::render_resources::renderer::source_lost()
     }
     if w.inverted {
-        for b in slice::from_raw_parts_mut(buf, usize::from(rows) * STRIDE) {
+        for b in slice::from_raw_parts_mut(buf, usize::from(rows) * panel_geometry.stride) {
             *b = !*b;
         }
     }
@@ -206,6 +207,7 @@ unsafe extern "C" fn feed(ctx: *mut c_void, buf: *mut u8, first: u16, rows: u16)
 
 #[inline(never)]
 unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<()> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let leaves = crate::app::app()?.epub;
     if leaves.query(Query::UsesBandPath) == 0
         || leaves.query(Query::IsBw) == 0
@@ -224,8 +226,14 @@ unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<(
     )?;
     rows.prepare(Some(slice::from_raw_parts(page.bytes, page.len)))?;
     let scratch = rows.pixels.as_ref()?.scratch.as_ptr();
-    let last = (HEIGHT - 1) / ROWS * ROWS;
-    if xp_dictionary_rows_band(&mut rows, last as i32, (HEIGHT - last) as i32).is_null() {
+    let last = panel_geometry.first();
+    if xp_dictionary_rows_band(
+        &mut rows,
+        last as i32,
+        (panel_geometry.height - last) as i32,
+    )
+    .is_null()
+    {
         return refused(leaves, b"Band refusal: lookup band");
     }
     let mut wire = Wire {
@@ -237,9 +245,9 @@ unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<(
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
         ctx: ptr::from_mut(&mut wire).cast(),
         scratch,
-        capacity: BYTES as u32,
+        capacity: (panel_geometry.stride * ROWS) as u32,
         rows: ROWS as u16,
-        width: WIDTH as u16,
+        width: panel_geometry.width as u16,
         paint: Some(feed),
     };
     if !leaves.source(&mut source) {

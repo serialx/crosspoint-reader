@@ -60,6 +60,7 @@ compare = "display-uc8253" in panel_features and any(
     for d in defines
 )
 env["XP_SIMPLE_BAND_COMPARE"] = compare
+env["XP_SSD1677_RESIDENT"] = "ssd1677-resident" in panel_features
 if compare:
     features.append("simple-band-compare")
 if any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):

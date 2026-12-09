@@ -9,7 +9,7 @@ struct WhitePage {
   static bool prepare(void* raw) {
     auto& page = *static_cast<WhitePage*>(raw);
     if (page.band) return true;
-    constexpr size_t bytes = DetachedRows::stride * DetachedRows::bandHeight;
+    const size_t bytes = residentpanel::stride() * DetachedRows::bandHeight;
     page.band = makeUniqueNoThrow<uint8_t[]>(bytes);
     if (page.band) memset(page.band.get(), 255, bytes);
     return page.band != nullptr;
@@ -30,7 +30,7 @@ bool ResidentImageFrame::replayWhite(void*, PresentationSource::Use use, void* c
     return true;
   }
   PresentationRows rows{nullptr, [](void*, uint8_t* dst, int, int count) {
-                          memset(dst, 255, DetachedRows::stride * count);
+                          memset(dst, 255, residentpanel::stride() * count);
                           return true;
                         }};
   use(context, rows);
@@ -54,7 +54,7 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
   band.rows = rows;
   band.strip = 1;
   band.buffer = source.scratch;
-  band.bufferLen = STRIDE * rows;
+  band.bufferLen = residentpanel::stride() * rows;
   return paint(context, band, pass);
 }
 
@@ -62,13 +62,20 @@ bool ResidentImageFrame::install(const bool invert) { return prepare(invert) && 
 
 XpDisplaySource* ResidentImageFrame::prepare(const bool invert, uint8_t* sharedStrip) {
   invertWire = invert;
-  if (target.width != WIDTH || target.height != HEIGHT || target.bufferLen != STRIDE * HEIGHT ||
-      target.stride != STRIDE || target.strip || target.scanning || target.plane != 0)
+  if (target.width != residentpanel::width() || target.height != residentpanel::height() ||
+      target.bufferLen != residentpanel::stride() * residentpanel::height() ||
+      target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != 0)
     return nullptr;
-  if (!sharedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(STRIDE * ROWS);
-  source = {sizeof(source), this, sharedStrip ? sharedStrip : scratch.get(), STRIDE * ROWS, ROWS, WIDTH, feed};
-  constexpr auto last = (HEIGHT - 1) / ROWS * ROWS;
-  if (!source.scratch || !raster(last, HEIGHT - last)) return nullptr;
+  if (!sharedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::stride() * ROWS);
+  source = {sizeof(source),
+            this,
+            sharedStrip ? sharedStrip : scratch.get(),
+            static_cast<uint32_t>(residentpanel::stride() * ROWS),
+            ROWS,
+            static_cast<uint16_t>(residentpanel::width()),
+            feed};
+  const auto first = residentpanel::first();
+  if (!source.scratch || !raster(first, residentpanel::firstRows())) return nullptr;
   return &source;
 }
 
@@ -79,15 +86,15 @@ bool ResidentImageFrame::installPrepared(bool replacePendingBaseline) {
 
 uint32_t ResidentImageFrame::feed(void* ctx, uint8_t* dest, uint16_t y, uint16_t rows) {
   auto& self = *static_cast<ResidentImageFrame*>(ctx);
-  if (dest != self.source.scratch || !rows || rows > ROWS || y + rows > HEIGHT ||
-      (self.firstBand ? y + rows != HEIGHT || rows != HEIGHT % ROWS : !self.raster(y, rows))) {
+  if (dest != self.source.scratch || !rows || rows > ROWS || y + rows > residentpanel::height() ||
+      (self.firstBand ? y != residentpanel::first() || rows != residentpanel::firstRows() : !self.raster(y, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
   self.firstBand = false;
   ++self.calls;
   if (self.invertWire) {
-    for (size_t i = 0; i < STRIDE * rows; ++i) dest[i] = ~dest[i];
+    for (size_t i = 0; i < residentpanel::stride() * rows; ++i) dest[i] = ~dest[i];
   }
   return XP_DISPLAY_OK;
 }

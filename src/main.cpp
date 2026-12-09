@@ -284,15 +284,13 @@ static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  const auto controller = display.getController();
-  if (controller == HalDisplay::Controller::UC8253 ||
-      (controller == HalDisplay::Controller::UC8279 && BoardConfig::usesOptionalBandPath())) {
+  if (display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath()) {
     // SD shares the panel clock. Read both planes' complete source before selecting the panel.
     auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
     bool read = pixels != nullptr;
-    for (int y = 0; read && y < DetachedRows::height; y += DetachedRows::bandHeight) {
-      const int count = std::min(DetachedRows::bandHeight, DetachedRows::height - y) * DetachedRows::stride;
-      read = file.read(pixels.get() + y * DetachedRows::stride, count) == count;
+    for (int y = 0; read && y < residentpanel::height(); y += DetachedRows::bandHeight) {
+      const int count = std::min(DetachedRows::bandHeight, residentpanel::height() - y) * residentpanel::stride();
+      read = file.read(pixels.get() + y * residentpanel::stride(), count) == count;
     }
     file.close();
     Storage.remove(SLEEP_FRAME_FILE);
@@ -308,6 +306,21 @@ static bool loadSleepFrameBuffer() {
     display.cleanupGrayscaleBuffers(pixels.get());
     renderer.publishPresentation(nullptr);
     return true;
+  }
+#endif
+#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
+  if (BoardConfig::usesSsd1677BandPath()) {
+    // The C3 X4 retains the glass on wake and never seeds the SSD1677 RAM here.
+    uint8_t chunk[128];
+    size_t left = display.getBufferSize();
+    while (left) {
+      const auto count = std::min(left, sizeof(chunk));
+      if (file.read(chunk, count) != count) break;
+      left -= count;
+    }
+    file.close();
+    Storage.remove(SLEEP_FRAME_FILE);
+    return left == 0;
   }
 #endif
   const size_t bufferSize = display.getBufferSize();

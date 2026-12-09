@@ -7,6 +7,8 @@
 #include <cstring>
 #include <utility>
 
+#include "ResidentPanelGeometry.h"
+
 struct Rect;
 class GfxRenderer;
 class OptionPopup;
@@ -37,7 +39,7 @@ struct DetachedRows {
     // Exclusive writable strip. The next band() call must rebuild every byte.
     uint8_t* (*redrawScratch)(void*) = nullptr;
   };
-  static constexpr int stride = 99, height = 528, bandHeight = 80;
+  static constexpr int bandHeight = residentpanel::bandRows;
   DetachedRows() = default;
   DetachedRows(DetachedRows&& other) noexcept : owner(other.owner), operations(other.operations) {
     other.owner = nullptr;
@@ -100,7 +102,7 @@ struct PresentationSource {
     PresentationRows source{&rows, [](void* p, uint8_t* out, int first, int count) {
                               const auto* data = static_cast<const DetachedRows*>(p)->band(first, count);
                               if (!data) return false;
-                              if (out != data) memcpy(out, data, count * DetachedRows::stride);
+                              if (out != data) memcpy(out, data, count * residentpanel::stride());
                               return true;
                             }};
     source.redrawScratch = rows.redrawScratch();

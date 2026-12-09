@@ -135,13 +135,15 @@ pub(super) struct Rows {
 
 impl Rows {
     unsafe fn prepare(&mut self, bytes: Option<&[u8]>) -> Option<()> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if self.pixels.is_some() {
             return Some(());
         }
         let app = crate::app::app()?;
         let (resources, leaves) = (app.resources, app.epub);
         let recipe = &mut self.recipe;
-        let scratch = Buffer::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?;
+        let scratch =
+            Buffer::allocate(resources, abi::MEMORY_DEFAULT, panel_geometry.stride * ROWS)?;
         let bytes = bytes.or_else(|| {
             recipe
                 .page
@@ -275,12 +277,13 @@ unsafe extern "C" fn xp_dictionary_rows_band(
     first: i32,
     count: i32,
 ) -> *const u8 {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let Some(f) = &mut owner.pixels else {
         return ptr::null();
     };
-    if !(0..HEIGHT as i32).contains(&first)
+    if !(0..panel_geometry.height as i32).contains(&first)
         || first % ROWS as i32 != 0
-        || count != (ROWS as i32).min(HEIGHT as i32 - first)
+        || count != (ROWS as i32).min(panel_geometry.height as i32 - first)
     {
         return ptr::null();
     }
@@ -289,7 +292,7 @@ unsafe extern "C" fn xp_dictionary_rows_band(
     target.origin_y = first as i32;
     target.rows = count;
     target.buffer = f.scratch.as_ptr();
-    target.buffer_len = count as u32 * STRIDE as u32;
+    target.buffer_len = count as u32 * panel_geometry.stride as u32;
     target.buffer.write_bytes(255, target.buffer_len as usize);
     if let Some(header) = &f.header {
         header.paint(target.buffer, first, count as usize);
@@ -308,7 +311,7 @@ unsafe extern "C" fn xp_dictionary_rows_band(
         }
     }
     clip_body(
-        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE),
+        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * panel_geometry.stride),
         owner.recipe.clip,
         first,
     );
@@ -317,7 +320,8 @@ unsafe extern "C" fn xp_dictionary_rows_band(
             return ptr::null();
         }
     }
-    let bytes = slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE);
+    let bytes =
+        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * panel_geometry.stride);
     Frame::overlay(bytes, &f.overlays[first / ROWS]);
     bytes.as_ptr()
 }

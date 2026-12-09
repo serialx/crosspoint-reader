@@ -625,7 +625,7 @@ struct KeyboardReplay {
       out->adopt(recipe.release(), ops);
     } else {
       PresentationRows rows{recipe.get(), [](void* p, uint8_t* dest, int first, int count) {
-                              memcpy(dest, band(p, first, count), count * DetachedRows::stride);
+                              memcpy(dest, band(p, first, count), count * residentpanel::stride());
                               return true;
                             }};
       use(context, rows);

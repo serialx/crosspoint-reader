@@ -9,7 +9,7 @@
 
 namespace {
 using Frame = ListBandPresentation;
-constexpr int firstBand = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
+
 }  // namespace
 
 bool ReaderActionPresentation::prepare(Frame& frame, const ReaderActionLabels& labels) {
@@ -76,10 +76,11 @@ struct ReaderActionPresentation::Active {
     label.value = next.progress[index] == ReaderActionLabels::noProgress ? INT16_MIN : next.progress[index];
     if (!frame->capturePopup(label, index)) return false;
     frame->popupCount = index + 1;
-    if (!frame->paintRows(frame->scratch.get(), firstBand, DetachedRows::height - firstBand) || !frame->install())
+    if (!frame->paintRows(frame->scratch.get(), residentpanel::first(), residentpanel::firstRows()) ||
+        !frame->install())
       return false;
     request.refresh(renderer);
-    if (frame->complete && frame->completedRows == DetachedRows::height && esp_ptr_in_drom(label.message) &&
+    if (frame->complete && frame->completedRows == residentpanel::height() && esp_ptr_in_drom(label.message) &&
         remember(root.owner, next))
       renderer.publishPresentation(root.owner, root.replay);
     LOG_INF("FBF", "Reader action popup bands=%u", frame->bands());

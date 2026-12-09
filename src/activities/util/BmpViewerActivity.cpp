@@ -186,7 +186,9 @@ struct ViewerUnderlay {
   std::unique_ptr<ViewerImagePresentation> bitmap() {
     HalFile file;
     if (!Storage.openFileForRead("BMP", path, file)) return {};
-    Bitmap source(file, true);
+    Bitmap source(
+        file, true,
+        residentpanel::forward() && renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported());
     const auto result = source.parseHeaders();
     if (result != BmpReaderError::Ok) {
       shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
@@ -315,7 +317,7 @@ struct ViewerRows {
     auto& self = *static_cast<ViewerRows*>(raw);
     auto t = self.target;
     t.buffer = dest;
-    t.bufferLen = count * DetachedRows::stride;
+    t.bufferLen = count * residentpanel::stride();
     t.originY = first;
     t.rows = count;
     return ViewerImagePresentation::paintLogical(self.image.get(), t);
@@ -398,7 +400,7 @@ bool BmpViewerActivity::replayBareImage(void* raw, PresentationSource::Use use, 
   }
   auto saved = makeUniqueNoThrow<ViewerRows>(std::move(page));
   if (!saved) return false;
-  saved->scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::bandHeight * DetachedRows::stride);
+  saved->scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::bandHeight * residentpanel::stride());
   if (!saved->scratch) return false;
   static constexpr DetachedRows::Operations ops{
       [](void* p, int first, int count) -> const uint8_t* {

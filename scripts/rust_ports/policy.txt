@@ -1025,3 +1025,5 @@ owned xp_settings_shell_theme_reload xp_glyph_draw glyph # Paint a prepared buil
 owned xp_settings_shell_theme_reload xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
 owned xp_settings_shell_theme_reload xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
 owned xp_settings_shell_theme_reload xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+
+import xp_native_x4_resident_bands ssd1677-resident # HAL reads only the detected board and controller to select native row geometry.

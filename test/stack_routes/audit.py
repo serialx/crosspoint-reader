@@ -267,6 +267,24 @@ assert spec["routes"][outline_route]["segments"][-2:] == [layout_name, "OUTLINED
 spec["routes"][outline_route]["segments"][-1] = after["helper"]["name"]
 proof["bookmark"] = dict(reference=before, checked=after)
 
+# LLVM can renumber the list epilogue. Bind the actual call to the exact stock register restores.
+list_steps = spec["routes"]["o5a-rebased-liststate-epilogue"]["segments"]
+list_update = "<xp_ui::model::ListState>::update"
+assert list_steps[-2:] == [list_update, "OUTLINED_FUNCTION_8"]
+restore_ops = "40b6 4426 4496 4906 59f2 5a62 5ad2 5b42 5bb2 8282".split()
+disassembly = (work / "all-disassembly.txt").read_text()
+matches = []
+for edge in by_name[list_update]["calls"]:
+    if edge["frame"] != 0 or not edge["name"].startswith("OUTLINED_FUNCTION_"):
+        continue
+    symbol = f"\n{edge['target'][2:]} <{edge['name']}>:\n"
+    body = disassembly.split(symbol, 1)[1].split("\n\n", 1)[0]
+    if re.findall(r"^[a-f0-9]+:\s+([a-f0-9]+)\s+", body, flags=re.M) == restore_ops:
+        matches.append(edge["name"])
+list_steps[-1], = matches
+proof["list epilogue"] = dict(link=call_edge(list_update, list_steps[-1]), opcodes=restore_ops)
+
+
 canonical_attestations = Path(cfg.data["linked"]["attestations_source"]["default"])
 attestations = rebind(spec, calls, canonical_attestations, work)
 bind_file_get(spec, by_name, work, attestations)
@@ -328,14 +346,26 @@ input_close_edges = {}
 
 def rebind_build_drop(steps):
     i = steps.index(old_build)
-    incoming = call_edge(steps[i - 1], new_build)
-    steps[i] = new_build
+    selection = new_build if new_build in by_name else (
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>"
+    )
+    incoming = [call_edge(steps[i - 1], selection)]
+    steps[i] = selection
     services = "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::services::BuildServices>"
-    if steps[i + 1] != services or any(call["name"] == services for call in by_name[new_build]["calls"]):
-        return [incoming, call_edge(new_build, steps[i + 1])]
-    # LLVM folded BuildServices into BuildOwner. Its Input still closes the live file.
+    if steps[i + 1] != services or any(call["name"] == services for call in by_name[selection]["calls"]):
+        return incoming + [call_edge(selection, steps[i + 1])]
+    if selection != new_build:
+        destroy = "<xp_ffi::app::epub::section_owner::services::BuildServices>::destroy"
+        body = disassembly.split(f"<{selection}>:\n", 1)[1].split("\n\n", 1)[0]
+        (jump,) = [line.strip() for line in body.splitlines() if re.search(r"\bjr?\s", line)
+                   and line.endswith(f"<{destroy}>")]
+        incoming.append(dict(caller=selection, tail=destroy, instruction=jump))
+        i += 1
+        steps.insert(i, destroy)
+        selection = destroy
+    # The linked destructor closes the input through the file_close leaf.
     input_drop = "<xp_ffi::app::epub::section_owner::input::Input as core::ops::drop::Drop>::drop"
-    edge = call_edge(new_build, input_drop)
+    edge = call_edge(selection, input_drop)
     leaf = next(row for row in leaves if row["field"] == "file_close")
     assert steps[i + 2] == leaf["function"] and leaf["index"] * 4 == 164
     block = (work / "all-disassembly.txt").read_text().split(f"<{input_drop}>:\n", 1)[1].split("\n\n", 1)[0]
@@ -345,7 +375,7 @@ def rebind_build_drop(steps):
         kind="linked callback table and field offset", source="XpEpubLeaves.file_close",
         mechanism=f"lw at {hit[1]}, jalr at {hit[3]} through file_close offset 164")
     steps[i + 1] = input_drop
-    return [incoming, edge, dict(instructions=hit[0], target=leaf)]
+    return incoming + [edge, dict(instructions=hit[0], target=leaf)]
 
 
 for name, row in spec["routes"].items():
@@ -589,6 +619,9 @@ for original, checked, patch in (
         bookmark = expected["routes"][outline_route]["segments"]
         assert bookmark[-1] == before["helper"]["name"]
         bookmark[-1] = after["helper"]["name"]
+        epilogue = expected["routes"]["o5a-rebased-liststate-epilogue"]["segments"]
+        assert epilogue[-2:] == [list_update, "OUTLINED_FUNCTION_8"]
+        epilogue[-1] = proof["list epilogue"]["link"]["callee"]["name"]
         if proof["teardown"]:
             expected["routes"][route]["segments"].remove(dtor)
         original_routes = json.loads(source.read_text())["routes"]
@@ -734,7 +767,10 @@ for label, row in spec["routes"].items():
             ]
             steps[index:index + 2] = [retry, closure, cache_read]
             continue
-    if target not in nested:
+    services_allocate = "<xp_ffi::app::epub::section_owner::services::BuildServices>::allocate"
+    if step == build_owner + "allocate" and services_allocate in nested and target == "heap_caps_malloc":
+        via.append(services_allocate)
+    elif target not in nested:
         closure, = (n for n in nested if n.startswith(chapter_start + "::{closure") and
                     any(edge["name"] == target for edge in by_name[n]["calls"]))
         via.append(closure)

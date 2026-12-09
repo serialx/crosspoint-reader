@@ -174,25 +174,33 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     if strips {
         render::prewarm(&call, || prewarm_status(&call));
-        let attempt = || {
+        let attempt = |_retry: bool| {
             let reason = match bands::render(&call) {
                 Ok(committed) => return committed,
                 Err(reason) => reason,
             };
             reason.log(context);
-            if matches!(
-                reason,
-                Refusal::Images | Refusal::UnsupportedPlan | Refusal::PlanCapacity
-            ) {
+            #[cfg(feature = "ssd1677-resident")]
+            let stage_after_retry = _retry
+                && crate::app::epub::band_geometry::BandGeometry::current().width == 800
+                && context.text_only();
+            #[cfg(not(feature = "ssd1677-resident"))]
+            let stage_after_retry = false;
+            if stage_after_retry
+                || matches!(
+                    reason,
+                    Refusal::Images | Refusal::UnsupportedPlan | Refusal::PlanCapacity
+                )
+            {
                 return bands::stage_plane(&call).unwrap_or(false);
             }
             false
         };
-        if attempt() {
+        if attempt(false) {
             return true;
         }
         context.release_optional_caches();
-        return attempt();
+        return attempt(true);
     }
     render::render(&call, strips);
     // The pinned callback context outlives the lease's final detach callback.

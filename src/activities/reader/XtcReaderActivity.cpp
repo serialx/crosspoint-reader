@@ -321,14 +321,14 @@ struct DetachedXtc {
                               self.displayed.generation, self.allowChangedSource);
     if (!self.page) return false;
     if (!self.status.prepare(self.displayed, self.target)) return false;
-    self.scratch = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
+    self.scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::stride() * DetachedRows::bandHeight);
     return self.scratch != nullptr;
   }
   static const uint8_t* band(void* raw, int y, int rows) {
     auto& self = *static_cast<DetachedXtc*>(raw);
     auto t = self.target.glyphs;
     t.buffer = self.scratch.get();
-    t.bufferLen = rows * DetachedRows::stride;
+    t.bufferLen = rows * residentpanel::stride();
     t.originY = y;
     t.rows = rows;
     if (!paintXtcBand(self.page.get(), t, 0)) abort();
@@ -341,8 +341,8 @@ struct DetachedXtc {
     if (!self) return false;
     renderer.pageTarget(self->target, false);
     auto& t = self->target.glyphs;
-    if (t.width != 792 || t.height != DetachedRows::height || t.stride != DetachedRows::stride || t.strip ||
-        t.plane != GfxRenderer::BW || t.scanning)
+    if (t.width != residentpanel::width() || t.height != residentpanel::height() ||
+        t.stride != residentpanel::stride() || t.strip || t.plane != GfxRenderer::BW || t.scanning)
       return false;
     t.buffer = nullptr;
     t.strip = 1;

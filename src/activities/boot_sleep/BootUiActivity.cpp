@@ -177,9 +177,9 @@ namespace {
   // The glass and file share the same frozen source. SD is idle during the panel transfer.
   HalFile file;
   bool saved = Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file);
-  for (int y = 0; saved && y < underlay.height; y += underlay.bandHeight) {
-    const int rows = std::min(underlay.bandHeight, underlay.height - y);
-    const size_t bytes = rows * underlay.stride;
+  for (int y = 0; saved && y < residentpanel::height(); y += underlay.bandHeight) {
+    const int rows = std::min(underlay.bandHeight, residentpanel::height() - y);
+    const size_t bytes = rows * residentpanel::stride();
     const auto* band = frame.logicalBand(y, rows);
     saved = band && file.write(band, bytes) == bytes;
   }

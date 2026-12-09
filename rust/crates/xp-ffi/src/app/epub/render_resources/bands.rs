@@ -13,12 +13,7 @@ use core::{
 
 use crate::page_render::images::resident::{history, LoadError, Placement, ResidentImage};
 
-const WIDTH: usize = 792;
-const HEIGHT: usize = 528;
-const STRIDE: usize = WIDTH / 8;
 const ROWS: usize = 80;
-pub(super) const PLANE_BYTES: usize = STRIDE * HEIGHT;
-const BYTES: usize = ROWS * STRIDE;
 
 struct Status {
     mask: Allocation,
@@ -66,34 +61,40 @@ impl Status {
         bottom: usize,
         mut target: crate::page_render::direct::Target,
     ) -> Option<Self> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if target.fonts != unsafe { resources.font_owner.get() }.cast() {
             return None;
         }
         let t = &mut target.glyphs;
         let orientation = t.orientation;
         let (width, height) = if orientation & 1 == 0 {
-            (HEIGHT, WIDTH)
+            (panel_geometry.height, panel_geometry.width)
         } else {
-            (WIDTH, HEIGHT)
+            (panel_geometry.width, panel_geometry.height)
         };
         let top = top.min(height);
         let bottom = bottom.min(height);
         let rows = bottom.checked_sub(top)?;
         let logical_stride = width / 8;
         let logical_bytes = rows * logical_stride;
-        if logical_bytes > BYTES {
+        if logical_bytes > (panel_geometry.stride * ROWS) {
             return None;
         }
         let (left, right, first, end) = match orientation {
-            0 => (top, bottom, 0, HEIGHT),
-            1 => (0, WIDTH, height - bottom, height - top),
-            2 => (WIDTH - bottom, WIDTH - top, 0, HEIGHT),
-            _ => (0, WIDTH, top, bottom),
+            0 => (top, bottom, 0, panel_geometry.height),
+            1 => (0, panel_geometry.width, height - bottom, height - top),
+            2 => (
+                panel_geometry.width - bottom,
+                panel_geometry.width - top,
+                0,
+                panel_geometry.height,
+            ),
+            _ => (0, panel_geometry.width, top, bottom),
         };
         let left = left / 8;
         let stride = right.div_ceil(8) - left;
         let bytes = stride * (end - first);
-        if bytes > BYTES {
+        if bytes > (panel_geometry.stride * ROWS) {
             return None;
         }
         // Keep logical paint storage separate from the already validated first body band.
@@ -151,6 +152,7 @@ impl Status {
     }
 
     unsafe fn pack(&self, dst: *mut u8, black: bool) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let t = &self.target.glyphs;
         let logical = slice::from_raw_parts(t.buffer, t.buffer_len as usize);
         let logical_stride = t.stride as usize;
@@ -171,9 +173,9 @@ impl Status {
                 }
                 let x = (index % logical_stride) * 8 + bit;
                 let (px, py) = match orientation {
-                    0 => (y, HEIGHT - 1 - x),
-                    1 => (WIDTH - 1 - x, HEIGHT - 1 - y),
-                    2 => (WIDTH - 1 - y, x),
+                    0 => (y, panel_geometry.height - 1 - x),
+                    1 => (panel_geometry.width - 1 - x, panel_geometry.height - 1 - y),
+                    2 => (panel_geometry.width - 1 - y, x),
                     _ => (x, y),
                 };
                 let dst = &mut native[(py - first) * row_bytes + px / 8 - left];
@@ -200,9 +202,10 @@ impl Status {
     }
 
     fn overlay(&self, band: &mut [u8], y: usize, rows: usize) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let (left, row_bytes, first, end) = self.region();
         for row in first.max(y)..end.min(y + rows) {
-            let offset = (row - y) * STRIDE + left;
+            let offset = (row - y) * panel_geometry.stride + left;
             let mask = unsafe {
                 slice::from_raw_parts(self.mask.as_ptr().add((row - first) * row_bytes), row_bytes)
             };
@@ -230,6 +233,14 @@ enum Body<'a> {
     Pixels(&'a [ResidentImage]),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Upload {
+    First,
+    Bw,
+    #[cfg(feature = "ssd1677-resident")]
+    Gray,
+}
+
 struct BandTurn<'a, 'b, P, C> {
     call: &'a Call<'b, P, C>,
     body: Body<'a>,
@@ -239,7 +250,7 @@ struct BandTurn<'a, 'b, P, C> {
     source: UnsafeCell<MaybeUninit<DisplaySource>>,
     status: RefCell<Option<Status>>,
     fonts: RefCell<Option<crate::font_runtime::PresentationFonts>>,
-    first_band: Cell<bool>,
+    upload: Cell<Upload>,
 }
 
 #[inline(always)]
@@ -263,10 +274,16 @@ impl From<LoadError> for Refusal {
 
 #[inline(never)]
 fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Result<bool, Refusal> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let geometry = call.frame.owner.frame.page();
     let placements = Placement::read_page(call.frame.arena, geometry.left, geometry.top)
         .map_err(Refusal::from)?;
-    let load = || ResidentImage::load_page(&placements, PLANE_BYTES * 2);
+    let load = || {
+        ResidentImage::load_page(
+            &placements,
+            (panel_geometry.stride * panel_geometry.height) * 2,
+        )
+    };
     // Off-screen images still participate in stock's cold placeholder refresh.
     let initial =
         if placements.iter().any(|p| !p.on_screen) && call.replay.context.images_need_decode() {
@@ -350,7 +367,7 @@ fn present<P: physical::Physical, C: Context>(
                 source: UnsafeCell::new(MaybeUninit::uninit()),
                 status: RefCell::new(None),
                 fonts: RefCell::new(None),
-                first_band: Cell::new(true),
+                upload: Cell::new(Upload::First),
             });
         })
     }
@@ -396,13 +413,29 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
     y: u16,
     rows: u16,
 ) -> u32 {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let turn = &*ctx.cast::<BandTurn<'_, '_, P, C>>();
     let count = usize::from(rows);
-    if !turn.first_band.replace(false) && !turn.raster(scratch, y, rows, true) {
+    #[cfg(feature = "ssd1677-resident")]
+    if turn.upload.get() == Upload::Gray {
+        let p = turn.call.replay.physical;
+        let mut begin = physical::Op::new(physical::Kind::StripBegin);
+        begin.y = y;
+        begin.rows = rows;
+        begin.buffer = scratch;
+        p.operation(&begin);
+        scratch.write_bytes(0, count * panel_geometry.stride);
+        if !turn.paint_body(false) {
+            source_lost();
+        }
+        p.operation(&physical::Op::new(physical::Kind::StripEnd));
+        return 0;
+    }
+    if turn.upload.replace(Upload::Bw) != Upload::First && !turn.raster(scratch, y, rows, true) {
         source_lost();
     }
     if turn.call.frame.owner.frame.page().inverted {
-        for byte in slice::from_raw_parts_mut(scratch, count * STRIDE) {
+        for byte in slice::from_raw_parts_mut(scratch, count * panel_geometry.stride) {
             *byte = !*byte;
         }
     }
@@ -412,11 +445,13 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
 impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
     #[inline(never)]
     fn prepare(&self, sample: &mut C::BandStatus) -> Result<(), Refusal> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let call = self.call;
-        if !call
-            .frame
-            .allocate(call.resources, PlaneBuffer::Scratch, BYTES)
-        {
+        if !call.frame.allocate(
+            call.resources,
+            PlaneBuffer::Scratch,
+            panel_geometry.stride * ROWS,
+        ) {
             return Err(Refusal::Scratch);
         }
         let scratch = call.frame.buffer(PlaneBuffer::Scratch);
@@ -460,11 +495,19 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                     images,
                 );
             }
-            status.overlay(slice::from_raw_parts_mut(scratch, 48 * STRIDE), 480, 48);
+            status.overlay(
+                slice::from_raw_parts_mut(
+                    scratch,
+                    panel_geometry.first_rows() * panel_geometry.stride,
+                ),
+                panel_geometry.first(),
+                panel_geometry.first_rows(),
+            );
         }
         Ok(())
     }
     unsafe fn raster(&self, scratch: *mut u8, y: u16, rows: u16, with_status: bool) -> bool {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let p = self.call.replay.physical;
         let mode = p.query(physical::Query::Mode);
         p.operation(&physical::Op::new(physical::Kind::Mode));
@@ -473,7 +516,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
         begin.rows = rows;
         begin.buffer = scratch;
         p.operation(&begin);
-        let length = usize::from(rows) * STRIDE;
+        let length = usize::from(rows) * panel_geometry.stride;
         scratch.write_bytes(255, length);
         if !self.highlights.0.is_empty() {
             if let Some(target) = gray::snapshot() {
@@ -535,6 +578,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
 
     #[inline(never)]
     fn attach(&self, scratch: *mut u8, stamp: u32) -> Result<(), Refusal> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let call = self.call;
         let owner =
             unsafe { call.resources.font_owner.get() }.cast::<crate::font_registry::Owner>();
@@ -579,7 +623,14 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
             );
         }
         // Keep the first pixel band ready before any command can reach the panel.
-        if !unsafe { self.raster(scratch, 480, 48, false) } {
+        if !unsafe {
+            self.raster(
+                scratch,
+                panel_geometry.first() as u16,
+                panel_geometry.first_rows() as u16,
+                false,
+            )
+        } {
             return Err(Refusal::FirstBand);
         }
         let source = self.source.get().cast::<DisplaySource>();
@@ -588,9 +639,9 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                 struct_size: core::mem::size_of::<DisplaySource>() as u32,
                 ctx: ptr::from_ref(self).cast_mut().cast(),
                 scratch,
-                capacity: BYTES as u32,
+                capacity: (panel_geometry.stride * ROWS) as u32,
                 rows: ROWS as u16,
-                width: WIDTH as u16,
+                width: panel_geometry.width as u16,
                 paint: Some(paint::<P, C>),
             });
         }
@@ -618,6 +669,12 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
 }
 
 impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
+    #[cfg(feature = "ssd1677-resident")]
+    fn has_whole_gray_source(&self) -> bool {
+        crate::app::epub::band_geometry::BandGeometry::current().width == 800
+            && matches!(self.body, Body::Text)
+    }
+
     fn query(&self, q: Query) -> u32 {
         if matches!(q, Query::ImagesNeedDecode) && !matches!(self.body, Body::Text) {
             return 0;
@@ -626,6 +683,13 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     }
     fn execute(&self, cmd: Command) -> u32 {
         match cmd {
+            #[cfg(feature = "ssd1677-resident")]
+            Command::CopyLsb | Command::CopyMsb if self.has_whole_gray_source() => {
+                self.upload.set(Upload::Gray);
+                let result = self.call.execute(cmd);
+                self.upload.set(Upload::Bw);
+                return result;
+            }
             Command::Status => return 0,
             Command::BorrowScratch => {
                 return u32::from(!self.call.frame.buffer(PlaneBuffer::Scratch).is_null())
@@ -656,10 +720,15 @@ pub(in crate::app::epub) struct StagedPlane {
 
 impl StagedPlane {
     fn new(resources: &'static abi::Resources) -> Option<Self> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         crate::assets::stream_cached_image_rows();
         Some(Self {
             strips: alloc::vec::Vec::new(),
-            scratch: Allocation::allocate(resources, abi::MEMORY_DEFAULT, BYTES)?,
+            scratch: Allocation::allocate(
+                resources,
+                abi::MEMORY_DEFAULT,
+                panel_geometry.stride * ROWS,
+            )?,
             generation: 0,
         })
     }
@@ -678,13 +747,17 @@ impl StagedPlane {
         write_cache: bool,
         highlights: &super::super::Highlights,
     ) -> Option<alloc::vec::Vec<GrayStrip>> {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let mut paint = crate::page_render::direct::ImagePaint::new()?;
         let mut strips = alloc::vec::Vec::new();
-        strips.try_reserve_exact(HEIGHT.div_ceil(ROWS)).ok()?;
+        strips
+            .try_reserve_exact(panel_geometry.height.div_ceil(ROWS))
+            .ok()?;
         let mut generation = 0;
-        for first in (0..HEIGHT).step_by(ROWS) {
-            let rows = ROWS.min(HEIGHT - first);
-            let bytes = slice::from_raw_parts_mut(self.scratch.as_ptr(), rows * STRIDE);
+        for first in (0..panel_geometry.height).step_by(ROWS) {
+            let rows = ROWS.min(panel_geometry.height - first);
+            let bytes =
+                slice::from_raw_parts_mut(self.scratch.as_ptr(), rows * panel_geometry.stride);
             bytes.fill(if mode == 0 { 255 } else { 0 });
             let g = &mut paint.target.glyphs;
             g.buffer = bytes.as_mut_ptr();
@@ -718,18 +791,19 @@ impl StagedPlane {
         y: usize,
         rows: usize,
     ) -> bool {
-        if dest.is_null() || y > HEIGHT || rows > HEIGHT - y {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+        if dest.is_null() || y > panel_geometry.height || rows > panel_geometry.height - y {
             return false;
         }
-        let output = slice::from_raw_parts_mut(dest, rows * STRIDE);
+        let output = slice::from_raw_parts_mut(dest, rows * panel_geometry.stride);
         let mut first = y;
         while first < y + rows {
             let index = first / ROWS;
             let origin = index * ROWS;
-            let height = ROWS.min(HEIGHT - origin);
+            let height = ROWS.min(panel_geometry.height - origin);
             let count = (origin + height - first).min(y + rows - first);
-            let begin = (first - y) * STRIDE;
-            let target = &mut output[begin..begin + count * STRIDE];
+            let begin = (first - y) * panel_geometry.stride;
+            let target = &mut output[begin..begin + count * panel_geometry.stride];
             if first == origin && count == height {
                 strips[index].restore(target);
             } else {
@@ -752,6 +826,7 @@ struct StagedUpload<'a> {
 
 impl StagedUpload<'_> {
     unsafe extern "C" fn feed(ctx: *mut c_void, scratch: *mut u8, y: u16, rows: u16) -> u32 {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let upload = &*ctx.cast::<Self>();
         if !StagedPlane::paint_rows(
             &upload.plane.strips,
@@ -763,7 +838,9 @@ impl StagedUpload<'_> {
             return 1;
         }
         if upload.inverted {
-            for byte in slice::from_raw_parts_mut(scratch, usize::from(rows) * STRIDE) {
+            for byte in
+                slice::from_raw_parts_mut(scratch, usize::from(rows) * panel_geometry.stride)
+            {
                 *byte = !*byte;
             }
         }
@@ -778,9 +855,10 @@ struct GrayStrip {
 }
 
 fn pack_strip(raw: &[u8], delta: bool, mut put: impl FnMut(u8)) {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let byte = |i| {
-        if delta && i >= STRIDE {
-            raw[i] ^ raw[i - STRIDE]
+        if delta && i >= panel_geometry.stride {
+            raw[i] ^ raw[i - panel_geometry.stride]
         } else {
             raw[i]
         }
@@ -835,13 +913,18 @@ impl GrayStrip {
     // A clipped consumer can start inside an XOR-coded band. Rebuild its preceding rows locally.
     #[inline(never)]
     fn restore_range(&self, out: &mut [u8], first: usize, height: usize) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let input = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
-        let start = first * STRIDE;
-        if input.len() == height * STRIDE {
+        let start = first * panel_geometry.stride;
+        if input.len() == height * panel_geometry.stride {
             out.copy_from_slice(&input[start..start + out.len()]);
             return;
         }
-        let mut row = [0u8; STRIDE];
+        let mut row = [0u8; if cfg!(feature = "ssd1677-resident") {
+            100
+        } else {
+            99
+        }];
         let mut pos = 0;
         let mut stream = input.iter().copied();
         while let Some(opcode) = stream.next() {
@@ -859,7 +942,7 @@ impl GrayStrip {
                     stream.next().unwrap()
                 };
                 if self.delta {
-                    let previous = &mut row[pos % STRIDE];
+                    let previous = &mut row[pos % panel_geometry.stride];
                     byte ^= *previous;
                     *previous = byte;
                 }
@@ -875,6 +958,7 @@ impl GrayStrip {
     }
 
     fn restore(&self, out: &mut [u8]) {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let bytes = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
         if out.len() == bytes.len() {
             out.copy_from_slice(bytes);
@@ -896,8 +980,8 @@ impl GrayStrip {
             }
         }
         if self.delta {
-            for i in STRIDE..out.len() {
-                out[i] ^= out[i - STRIDE];
+            for i in panel_geometry.stride..out.len() {
+                out[i] ^= out[i - panel_geometry.stride];
             }
         }
     }
@@ -916,6 +1000,7 @@ impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
         self.call.query(q)
     }
     fn execute(&self, cmd: Command) -> u32 {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         match cmd {
             Command::BorrowScratch => 1,
             Command::StripBegin { .. }
@@ -934,12 +1019,12 @@ impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
                 op.mode = plane(mode);
                 op.y = y;
                 op.rows = rows;
-                let index =
-                    (usize::from(plane(mode)) - 1) * HEIGHT.div_ceil(ROWS) + usize::from(y) / ROWS;
+                let index = (usize::from(plane(mode)) - 1) * panel_geometry.height.div_ceil(ROWS)
+                    + usize::from(y) / ROWS;
                 let dest = unsafe {
                     slice::from_raw_parts_mut(
                         self.plane.scratch.as_ptr(),
-                        usize::from(rows) * STRIDE,
+                        usize::from(rows) * panel_geometry.stride,
                     )
                 };
                 self.gray[index].restore(dest);
@@ -956,6 +1041,7 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
     call: &Call<'_, P, C>,
     plane: &mut StagedPlane,
 ) -> Option<alloc::vec::Vec<GrayStrip>> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let context = call.replay.context;
     let geometry = call.frame.owner.frame.page();
     let highlights = context.freeze_highlights()?;
@@ -977,7 +1063,8 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
     plane.strips = compose(plane, 0, !geometry.replay_without_cache)?;
     let mut gray = alloc::vec::Vec::new();
     if !geometry.inverted && (context.text_aa() || context.has_images()) {
-        gray.try_reserve_exact(2 * HEIGHT.div_ceil(ROWS)).ok()?;
+        gray.try_reserve_exact(2 * panel_geometry.height.div_ceil(ROWS))
+            .ok()?;
         for pass in [1, 2] {
             gray.extend(compose(plane, pass, false)?);
         }
@@ -1002,6 +1089,7 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
     gray: &[GrayStrip],
     sample: &mut C::BandStatus,
 ) -> Option<bool> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let geometry = call.frame.owner.frame.page();
     let context = call.replay.context;
     let fingerprints = if context.has_images() {
@@ -1040,9 +1128,9 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
         struct_size: core::mem::size_of::<DisplaySource>() as u32,
         ctx: ptr::from_ref(&upload).cast_mut().cast(),
         scratch: turn.plane.scratch.as_ptr(),
-        capacity: BYTES as u32,
+        capacity: (panel_geometry.stride * ROWS) as u32,
         rows: ROWS as u16,
-        width: WIDTH as u16,
+        width: panel_geometry.width as u16,
         paint: Some(StagedUpload::feed),
     };
     if !call.replay.physical.source(&mut source) {
@@ -1302,10 +1390,11 @@ impl FrozenPage {
 }
 impl FrozenBands {
     unsafe fn paint(&self, buffer: *mut u8, first: u16, rows: u16) -> bool {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let target = crate::page_render::direct::Target {
             glyphs: xp_core::glyph::GlyphTarget {
                 buffer,
-                buffer_len: u32::from(rows) * STRIDE as u32,
+                buffer_len: u32::from(rows) * panel_geometry.stride as u32,
                 origin_y: first.into(),
                 rows: rows.into(),
                 ..self.target.glyphs
@@ -1322,7 +1411,7 @@ impl FrozenBands {
             return false;
         }
         self.status.overlay(
-            slice::from_raw_parts_mut(buffer, usize::from(rows) * STRIDE),
+            slice::from_raw_parts_mut(buffer, usize::from(rows) * panel_geometry.stride),
             first.into(),
             rows.into(),
         );

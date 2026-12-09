@@ -589,7 +589,7 @@ struct EpubPageRows {
 
   static bool prepareStrip(void* raw) {
     auto& strip = static_cast<EpubPageRows*>(raw)->strip;
-    if (!strip) strip = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
+    if (!strip) strip = makeUniqueNoThrow<uint8_t[]>(residentpanel::stride() * DetachedRows::bandHeight);
     return strip != nullptr;
   }
 
@@ -609,7 +609,7 @@ struct EpubPageRows {
       rows->page.reset(xp_epub_page_reopen(saved.operands.get()));
       renderer.setOrientation(previous);
       if (!rows->page) return false;
-      rows->strip = makeUniqueNoThrow<uint8_t[]>(DetachedRows::stride * DetachedRows::bandHeight);
+      rows->strip = makeUniqueNoThrow<uint8_t[]>(residentpanel::stride() * DetachedRows::bandHeight);
       if (!rows->strip) return false;
       saved.pixels = std::move(rows);
       return true;

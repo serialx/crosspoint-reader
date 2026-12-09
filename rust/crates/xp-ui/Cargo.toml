@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+ssd1677-resident = []
 sd-font-catalog = ["xp-layout/sd-font-catalog"]
 legacy-reader-oracles = []
 legacy-keyboard-oracles = []

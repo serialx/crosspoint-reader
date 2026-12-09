@@ -196,8 +196,8 @@ class PopupPresentation final : public OwnedPresentation {
       if (auto* cache = renderer.getFontCacheManager()) cache->releaseSdFontCaches();
       snap = capture(false, false, true, false, true);
     }
-    constexpr int first = (DetachedRows::height - 1) / DetachedRows::bandHeight * DetachedRows::bandHeight;
-    if (!snap || !snap->frame->preparedBand(first, DetachedRows::height - first) || !snap->frame->install(true))
+    const int first = residentpanel::first();
+    if (!snap || !snap->frame->preparedBand(first, residentpanel::firstRows()) || !snap->frame->install(true))
       return false;
     request.refresh(renderer);
     renderer.publishPresentation(this);

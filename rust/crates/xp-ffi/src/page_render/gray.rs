@@ -622,9 +622,9 @@ impl GrayPlan {
             || t.absolute != 0
             || t.plane > 2
             || t.origin_y % 80 != 0
-            || !(0..528).contains(&t.origin_y)
-            || t.rows != (528 - t.origin_y).min(80)
-            || t.height != 528
+            || !(0..t.height).contains(&t.origin_y)
+            || t.rows != (t.height - t.origin_y).min(80)
+            || !(t.height == 528 || (cfg!(feature = "ssd1677-resident") && t.height == 480))
         {
             return false;
         }
@@ -838,7 +838,11 @@ unsafe extern "C" fn prewarm(ctx: *mut c_void, _: i32, _: *const u8, _: usize, _
 pub(crate) unsafe fn prepare(plan: &mut GrayPlan, arena: &[u8], font: i32, x: i32, y: i32) {
     let Some(target) = snapshot() else { return };
     let t = &target.glyphs;
-    if t.strip != 0 || t.height != 528 || t.width != 792 || t.scanning != 0 {
+    if t.strip != 0
+        || !(t.height == 528 || (cfg!(feature = "ssd1677-resident") && t.height == 480))
+        || !(t.width == 792 || (cfg!(feature = "ssd1677-resident") && t.width == 800))
+        || t.scanning != 0
+    {
         return;
     }
     let normal = font_registry::xp_font_registry_provider(target.fonts.cast());

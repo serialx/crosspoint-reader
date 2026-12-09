@@ -20,6 +20,7 @@ if (env.subst("$PIOENV") == "default" or compare) and env.subst("$ARDUINO_LIB_CO
     policy = project / "scripts/rust_ports/policy.txt"
     lock = project / "scripts/rust_ports/ports.lock"
     dynamic_lock = project / "scripts/rust_ports/dynamic.lock"
+    ssd1677 = env.get("XP_SSD1677_RESIDENT", False)
 
     def check_ports(source, target, env):
         command = [
@@ -38,6 +39,8 @@ if (env.subst("$PIOENV") == "default" or compare) and env.subst("$ARDUINO_LIB_CO
             "--dynamic-lock",
             str(dynamic_lock),
         ]
+        if ssd1677:
+            command.append("--ssd1677-resident")
         if mode == "report":
             command.append("--report")
         if compare:
@@ -62,6 +65,7 @@ if (env.subst("$PIOENV") == "default" or compare) and env.subst("$ARDUINO_LIB_CO
             *([str(policy.with_name("fbf-compare.policy")), str(lock.with_name("fbf-compare.lock")),
                str(lock.with_name("fbf-compare.dynamic.lock"))] if compare else []),
             env.Value(mode),
+            env.Value(ssd1677),
             str(project / "scripts/check_rust_ports_build.py"),
         ],
     )

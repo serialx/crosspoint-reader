@@ -1,5 +1,4 @@
 //! A word selector builds its absolute page and selection before a FAST refresh.
-use super::*;
 use xp_ui::scene::Rect;
 
 #[repr(C)]
@@ -13,6 +12,7 @@ pub struct SelectionPage {
 }
 
 pub(super) fn physical_clip(clip: Rect, orientation: u8) -> Option<[usize; 4]> {
+    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
     let (x, y, w, h) = (
         usize::try_from(clip.x).ok()?,
         usize::try_from(clip.y).ok()?,
@@ -20,17 +20,32 @@ pub(super) fn physical_clip(clip: Rect, orientation: u8) -> Option<[usize; 4]> {
         usize::try_from(clip.h).ok()?,
     );
     let (width, height) = if orientation & 1 == 0 {
-        (HEIGHT, WIDTH)
+        (panel_geometry.height, panel_geometry.width)
     } else {
-        (WIDTH, HEIGHT)
+        (panel_geometry.width, panel_geometry.height)
     };
     if x + w > width || y + h > height {
         return None;
     }
     Some(match orientation {
-        0 => [y, HEIGHT - x - w, y + h, HEIGHT - x],
-        1 => [WIDTH - x - w, HEIGHT - y - h, WIDTH - x, HEIGHT - y],
-        2 => [WIDTH - y - h, x, WIDTH - y, x + w],
+        0 => [
+            y,
+            panel_geometry.height - x - w,
+            y + h,
+            panel_geometry.height - x,
+        ],
+        1 => [
+            panel_geometry.width - x - w,
+            panel_geometry.height - y - h,
+            panel_geometry.width - x,
+            panel_geometry.height - y,
+        ],
+        2 => [
+            panel_geometry.width - y - h,
+            x,
+            panel_geometry.width - y,
+            x + w,
+        ],
         3 => [x, y, x + w, y + h],
         _ => return None,
     })

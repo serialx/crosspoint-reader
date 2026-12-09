@@ -48,16 +48,28 @@ impl CachedSection {
         &self,
         index: u32,
         partial: Option<super::PageRange>,
+        lost_partial: &mut bool,
     ) -> Option<super::super::page_owner::Page> {
         if let Some(range) = partial {
             let mut path = Text::default();
             path.assign_parts(&[self.path.bytes(), b".part"]).ok()?;
             if unsafe { (self.resources.path_exists)(path.wire()) } != 0 {
                 let mut file = super::super::book_owner::FileSlot::new();
-                if file.open(self.leaves, &path, false, c"SCT") && file.seek(range.offset.get()) {
-                    return file
-                        .load_page(self.resources, range.length, range.visible)
-                        .ok();
+                if file.open(self.leaves, &path, false, c"SCT") {
+                    if file.seek(range.offset.get()) {
+                        let page = file.load_page(self.resources, range.length, range.visible);
+                        // A failed chapter restart can leave only the header of the old page source.
+                        if matches!(page, Err(super::super::page_owner::LoadError::Source)) {
+                            *lost_partial =
+                                range.length > file.size().saturating_sub(range.offset.get());
+                        }
+                        return page.ok();
+                    }
+                    let truncated = range.offset.get() > file.size();
+                    drop(file);
+                    let page = self.page(index);
+                    *lost_partial = truncated && page.is_none();
+                    return page;
                 }
             }
         }

@@ -27,7 +27,11 @@ struct StatusOperands {
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 impl BandStatus {
     #[inline(never)]
-    fn sample(owner: &EpubSession, access: &ResourceAccess<'_>) -> Option<alloc::boxed::Box<Self>> {
+    fn sample(
+        owner: &EpubSession,
+        access: &ResourceAccess<'_>,
+        chapter_spine: Option<i32>,
+    ) -> Option<alloc::boxed::Box<Self>> {
         let mut status = unsafe {
             crate::app::stable_owner::allocate(|p: *mut BandStatus| {
                 p.write(BandStatus {
@@ -52,6 +56,7 @@ impl BandStatus {
         let ready = owner.sample_status(
             access,
             true,
+            chapter_spine,
             |f, p, shown, note| {
                 *facts = *f;
                 *publication = (p, shown, note);
@@ -155,7 +160,7 @@ impl Context for RenderContext<'_, '_> {
         if let Some(saved) = self.recovery {
             return self.access.owner.previous_status(self.access, *saved);
         }
-        BandStatus::sample(self.access.owner, self.access)
+        BandStatus::sample(self.access.owner, self.access, None)
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
@@ -412,9 +417,10 @@ impl EpubSession {
     pub(super) unsafe fn freeze_page(
         &self,
         access: &ResourceAccess<'_>,
+        lost_partial: &mut bool,
     ) -> Option<alloc::boxed::Box<renderer::FrozenPage>> {
         let receipt = self.page_resources(access).receipt()?;
-        let page = self.committed_page(access)?;
+        let page = self.committed_page(access, lost_partial)?;
         self.freeze_loaded_page(
             access,
             &page,
@@ -439,7 +445,11 @@ impl EpubSession {
     }
 
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-    unsafe fn committed_page(&self, access: &ResourceAccess<'_>) -> Option<Page> {
+    unsafe fn committed_page(
+        &self,
+        access: &ResourceAccess<'_>,
+        _lost_partial: &mut bool,
+    ) -> Option<Page> {
         #[cfg(not(feature = "app-test"))]
         let (pos, range) = self.committed_location();
         #[cfg(not(feature = "app-test"))]
@@ -455,7 +465,7 @@ impl EpubSession {
                 self.resources,
                 self.leaves,
             )?
-            .committed_page(pos.page.try_into().ok()?, range)?
+            .committed_page(pos.page.try_into().ok()?, range, _lost_partial)?
         };
         #[cfg(feature = "app-test")]
         let page = self.load_page(self.section(access)?, self.model(|s| s.current.page))?;
@@ -474,7 +484,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         saved: super::render_resources::PageReceipt,
     ) -> bool {
-        let Some(page) = self.committed_page(access) else {
+        let Some(page) = self.committed_page(access, &mut false) else {
             return false;
         };
         let view = page.borrow();
@@ -544,7 +554,11 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         receipt: super::render_resources::PageReceipt,
     ) -> Option<alloc::boxed::Box<BandStatus>> {
-        let mut sample = BandStatus::sample(self, access)?;
+        #[cfg(not(feature = "app-test"))]
+        let chapter_spine = Some(self.committed_location().0.spine);
+        #[cfg(feature = "app-test")]
+        let chapter_spine = None;
+        let mut sample = BandStatus::sample(self, access, chapter_spine)?;
         match (sample.operands.value.as_mut(), receipt.counters) {
             (Some(value), Some(saved)) => {
                 value.page = saved.page.into();
@@ -813,7 +827,7 @@ mod replay {
                 CachedSection::open(owner.book(&access)?, spine, owner.resources, owner.leaves)?;
             let mut status = owner.previous_status(&access, receipt)?;
             if owner.has_clippings() {
-                let page = owner.committed_page(&access)?;
+                let page = owner.committed_page(&access, &mut false)?;
                 status.highlights = owner.prepare_highlights(
                     &access,
                     page.borrow(),
@@ -842,7 +856,9 @@ mod replay {
     #[no_mangle]
     unsafe extern "C" fn xp_epub_page_reopen(saved: &SavedPage) -> *mut FrozenPage {
         let prepare = || {
-            let page = saved.section.committed_page(saved.index, saved.range)?;
+            let page = saved
+                .section
+                .committed_page(saved.index, saved.range, &mut false)?;
             let bytes = page.borrow().arena();
             let r = saved.receipt;
             let _scan = r.scan(saved.leaves, saved.resources, bytes)?;
@@ -883,10 +899,13 @@ mod replay {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn xp_epub_freeze_page(owner: &EpubSession) -> *mut FrozenPage {
+    unsafe extern "C" fn xp_epub_freeze_page(
+        owner: &EpubSession,
+        lost_partial: &mut bool,
+    ) -> *mut FrozenPage {
         let access = owner.borrowed_resources();
         owner
-            .freeze_page(&access)
+            .freeze_page(&access, lost_partial)
             .map_or(core::ptr::null_mut(), Box::into_raw)
     }
 

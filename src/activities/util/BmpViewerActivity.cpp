@@ -129,37 +129,6 @@ bool BmpViewerActivity::canSetSleepCover() const {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 namespace {
-struct WhitePage {
-  std::unique_ptr<uint8_t[]> band;
-  static bool prepare(void* raw) {
-    auto& page = *static_cast<WhitePage*>(raw);
-    if (page.band) return true;
-    constexpr size_t bytes = DetachedRows::stride * DetachedRows::bandHeight;
-    page.band = makeUniqueNoThrow<uint8_t[]>(bytes);
-    if (page.band) memset(page.band.get(), 255, bytes);
-    return page.band != nullptr;
-  }
-};
-
-bool replayWhite(void*, PresentationSource::Use use, void* context, DetachedRows* detached, bool) {
-  if (detached) {
-    auto page = makeUniqueNoThrow<WhitePage>();
-    if (!page) return false;
-    static constexpr DetachedRows::Operations ops{
-        [](void* raw, int, int) -> const uint8_t* { return static_cast<WhitePage*>(raw)->band.get(); },
-        [](void* raw) { delete static_cast<WhitePage*>(raw); }, WhitePage::prepare,
-        [](void* raw) { static_cast<WhitePage*>(raw)->band.reset(); }};
-    detached->adopt(page.release(), ops);
-    return true;
-  }
-  PresentationRows rows{nullptr, [](void*, uint8_t* dst, int, int count) {
-                          memset(dst, 255, DetachedRows::stride * count);
-                          return true;
-                        }};
-  use(context, rows);
-  return true;
-}
-
 [[gnu::noinline]] bool showBlank(GfxRenderer& renderer) {
   ResidentImageFrame frame(
       renderer,
@@ -173,7 +142,7 @@ bool replayWhite(void*, PresentationSource::Use use, void* context, DetachedRows
     return false;
   }
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-  static constexpr PresentationSource white{nullptr, replayWhite};
+  static constexpr PresentationSource white{nullptr, ResidentImageFrame::replayWhite};
   renderer.publishPresentation(&white);
   return true;
 }

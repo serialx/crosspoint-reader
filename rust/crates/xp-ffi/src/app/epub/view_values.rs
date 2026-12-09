@@ -176,6 +176,7 @@ impl EpubSession {
         &self,
         access: &ResourceAccess<'_>,
         empty_without_book: bool,
+        chapter_spine: Option<i32>,
         use_text: impl FnOnce(app_abi::Text) -> R,
     ) -> Option<R> {
         let fallback = if empty_without_book {
@@ -186,7 +187,7 @@ impl EpubSession {
         let Some(book) = self.book(access) else {
             return Some(use_text(fallback));
         };
-        let spine = self.model(|state| state.current.spine);
+        let spine = chapter_spine.unwrap_or_else(|| self.model(|state| state.current.spine));
         let index = unsafe { (super::session_book::toc_for_spine)(book.as_ptr(), spine) }?;
         if index == -1 {
             return Some(use_text(if empty_without_book {
@@ -224,7 +225,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         use_text: impl FnOnce(app_abi::Text) -> R,
     ) -> Option<R> {
-        self.with_chapter_title(access, true, use_text)
+        self.with_chapter_title(access, true, None, use_text)
     }
 
     fn paint_status_title(
@@ -358,6 +359,7 @@ impl EpubSession {
         self.sample_status(
             access,
             false,
+            None,
             |_, progress, shown, note| self.publish_status(progress, shown, note),
             draw,
         );
@@ -367,6 +369,7 @@ impl EpubSession {
         &self,
         access: &ResourceAccess<'_>,
         prepare: bool,
+        chapter_spine: Option<i32>,
         publish: impl FnOnce(&Facts, Option<i32>, bool, u8),
         draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) -> bool {
@@ -451,7 +454,7 @@ impl EpubSession {
                     self.paint_status_title(access, facts, &status, title.wire(), draw);
                 } else if facts.title_mode == 1 {
                     if self
-                        .with_chapter_title(access, false, |title| {
+                        .with_chapter_title(access, false, chapter_spine, |title| {
                             self.paint_status_title(access, facts, &status, title, draw)
                         })
                         .is_none()

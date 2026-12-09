@@ -139,6 +139,14 @@ impl ChildTarget {
             }
             Self::Chapters(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare"),
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                super::menu_underlay::handoff_chapters(parent, owner);
                 owner.model.with(|model| model.ready = false);
                 unsafe { &mut *owner.frame.get() }.list.commands.clear();
             }

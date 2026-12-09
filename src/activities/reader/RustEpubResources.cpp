@@ -466,7 +466,7 @@ uint8_t* xp_epub_toolbar_spare(void* drawing, size_t* bytes, const void** labels
 const char* xp_epub_toolbar_text(const void* labels, uint32_t handle);
 const OptionPopup* xp_epub_toolbar_popup(void* owner);
 struct XpFrozenEpubPage;
-XpFrozenEpubPage* xp_epub_freeze_page(void* owner);
+XpFrozenEpubPage* xp_epub_freeze_page(void* owner, bool* lostPartial);
 void xp_epub_retain_page(const XpFrozenEpubPage*);
 bool xp_epub_frozen_rows(const XpFrozenEpubPage*, uint8_t* dest, uint16_t first, uint16_t count);
 void xp_epub_release_page(XpFrozenEpubPage*);
@@ -627,8 +627,11 @@ struct EpubPageRows {
   static bool replayPage(void* owner, PresentationSource::Use use, void* context, DetachedRows* detached, bool repeat) {
     FrozenPageOwner page(OpenReaderPage::borrow(owner));
     const bool shared = page != nullptr;
-    if (!page) page.reset(xp_epub_freeze_page(owner));
-    if (!page) return false;
+    if (!page) {
+      bool lostPartial = false;
+      page.reset(xp_epub_freeze_page(owner, &lostPartial));
+      if (!page) return lostPartial && ResidentImageFrame::replayWhite(nullptr, use, context, detached, repeat);
+    }
     auto* registry = ReaderPageRegistry::current();
     if (registry) registry->rememberSleepPage(page.get());
     if (detached) {

@@ -47,8 +47,7 @@ pub fn selection(
         offset_x: x,
         offset_y: y,
         valid: 1,
-        absolute_backdrop: 0,
-        reserved: [0; 2],
+        reserved: [0; 3],
     };
     if mode == 4 {
         return Ok((next, mode));

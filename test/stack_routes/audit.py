@@ -941,6 +941,13 @@ for name, row in spec["routes"].items():
             assert steps[i+1] == "xp_ffi::app::epub::book_owner::log::formatted"
             proof["folded_render"].setdefault(name, []).append(call_edge(steps[i-1], steps[i+1]))
             steps.pop(i)
+    for i, step in enumerate(steps[1:-1], 1):
+        if step not in by_name and step.endswith("::move_clipping_store::{closure#1}::{closure#0}>"):
+            assert steps[i - 1] == "<xp_ffi::app::epub::EpubSession>::exit_owned"
+            assert steps[i + 1].endswith(">::move_book")
+            proof["folded_render"].setdefault(name, []).append(call_edge(steps[i - 1], steps[i + 1]))
+            steps.pop(i)
+            break
     # Follow the physical implementation of these legacy route names.
     replacements = {
         "xp_ffi::app::epub::section_owner::text::words::<<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text::{closure#1}::{closure#0}>": [],
@@ -953,6 +960,8 @@ for name, row in spec["routes"].items():
         "<xp_display::uc8253::Uc8253>::execute::<&xp_ffi::display::DisplayBus>": [
             "<xp_display::uc8253::Uc8253>::execute_source::<&xp_ffi::display::DisplayBus>"],
     }
+    if steps[-1] == "<xp_ffi::app::epub::EpubSession>::has_clippings":
+        replacements[steps[-1]] = ["<xp_ffi::app::epub::EpubSession>::clipping_count"]
     if steps[-1] == paint:
         replacements[paint] = [render]
     for pattern, replacement in replacements.items():

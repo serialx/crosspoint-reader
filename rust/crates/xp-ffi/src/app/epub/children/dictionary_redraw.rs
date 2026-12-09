@@ -102,7 +102,7 @@ impl Decoration {
         match self {
             Self::Result(r) => r.paint(resources),
             Self::Notice(n) => n.paint(resources),
-            Self::Words(w) => w.paint(resources),
+            Self::Words(w) => w.footer(resources),
             Self::Footnote(marker) => marker.paint(resources),
         }
     }
@@ -122,6 +122,7 @@ struct Pixels {
     glyphs: Option<gray::OwnedGlyphs>,
     shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
+    selection: Option<Box<selection_redraw::Glyphs>>,
     overlays: [Vec<MaskByte>; 7],
     scratch: Buffer,
 }
@@ -162,6 +163,14 @@ impl Rows {
                 Some(result.header(&target, resources, leaves, &scratch)?)
             }
             _ => None,
+        };
+        let selection = if let Decoration::Words(words) = &recipe.decoration {
+            let glyphs = words.prepare(target.fonts)?;
+            Some(allocate(|out: *mut selection_redraw::Glyphs| {
+                out.write(glyphs)
+            })?)
+        } else {
+            None
         };
         let mut images = Vec::new();
         let mut overlays = Default::default();
@@ -220,6 +229,7 @@ impl Rows {
                 glyphs,
                 shared,
                 images,
+                selection,
                 overlays,
                 scratch,
             })
@@ -297,8 +307,17 @@ unsafe extern "C" fn xp_dictionary_rows_band(
             return ptr::null();
         }
     }
+    clip_body(
+        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE),
+        owner.recipe.clip,
+        first,
+    );
+    if let (Decoration::Words(words), Some(glyphs)) = (&owner.recipe.decoration, &f.selection) {
+        if words.paint_words(glyphs, &mut f.target.glyphs).is_err() {
+            return ptr::null();
+        }
+    }
     let bytes = slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * STRIDE);
-    clip_body(bytes, owner.recipe.clip, first);
     Frame::overlay(bytes, &f.overlays[first / ROWS]);
     bytes.as_ptr()
 }

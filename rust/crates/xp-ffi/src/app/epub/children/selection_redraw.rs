@@ -8,23 +8,20 @@ use xp_ui::dictionary::{
     selection::{Layout, Painted, State, Word},
 };
 
-type DrawWord = unsafe extern "C" fn(*mut c_void, *const GlyphTarget, *const Word, i32, i32);
+#[path = "selection_glyphs.rs"]
+mod selection_glyphs;
+use super::super::selection_bands::{physical_clip, SelectionPage};
+pub(super) use selection_glyphs::Glyphs;
 
 pub(in crate::app::epub::children::lookup_bands) struct Selection {
     state: State,
     layout: Layout,
     words: Vec<Word>,
     _text: Vec<u8>,
-    draw_word: DrawWord,
 }
 
 impl Selection {
-    unsafe fn capture(
-        state: &State,
-        layout: &Layout,
-        words: &[Word],
-        draw_word: DrawWord,
-    ) -> Option<Self> {
+    unsafe fn capture(state: &State, layout: &Layout, words: &[Word]) -> Option<Self> {
         if layout.touch != 0 || !state.valid(words) {
             return None;
         }
@@ -33,6 +30,9 @@ impl Selection {
         let mut text = Vec::new();
         let mut records = Vec::new();
         let size = span.iter().try_fold(0usize, |size, w| {
+            if w.text.is_null() {
+                return None;
+            }
             size.checked_add(CStr::from_ptr(w.text).to_bytes_with_nul().len())
         })?;
         text.try_reserve_exact(size).ok()?;
@@ -55,30 +55,65 @@ impl Selection {
             layout: *layout,
             words: records,
             _text: text,
-            draw_word,
         })
     }
-    pub(super) unsafe fn paint(&mut self, resources: &abi::Resources) -> Result<(), Error> {
-        let mut target = gray::snapshot().ok_or(Error::Invalid)?.glyphs;
+    pub(super) unsafe fn prepare(
+        &self,
+        fonts: *const crate::font_registry::Owner,
+    ) -> Option<Glyphs> {
+        Glyphs::prepare(fonts, &self.words, self.state.page)
+    }
+
+    pub(super) unsafe fn paint_words(
+        &self,
+        glyphs: &Glyphs,
+        target: &mut GlyphTarget,
+    ) -> Result<(), Error> {
+        struct Words<'a> {
+            start: *const Word,
+            glyphs: &'a Glyphs,
+        }
+        unsafe extern "C" fn draw(
+            ctx: *mut c_void,
+            target: *const GlyphTarget,
+            word: *const Word,
+            x: i32,
+            y: i32,
+        ) {
+            let words = &*ctx.cast::<Words>();
+            words
+                .glyphs
+                .draw(word.offset_from(words.start) as usize, &*target, x, y);
+        }
+        let mut words = Words {
+            start: self.words.as_ptr(),
+            glyphs,
+        };
         let clip = self.layout.safe;
+        let old = target.clip;
         target.clip = xp_core::glyph::Clip {
             left: i32::from(clip.x),
             top: i32::from(clip.y),
             right: i32::from(clip.x) + i32::from(clip.w),
             bottom: i32::from(clip.y) + i32::from(clip.h),
         };
-        paint::paint(
+        let result = paint::paint(
             &self.state,
             &self.words,
             &self.layout,
             &Painted::default(),
-            &target,
+            target,
             paint::Fonts {
-                context: ptr::null_mut(),
-                word: Some(self.draw_word),
+                context: ptr::from_mut(&mut words).cast(),
+                word: Some(draw),
             },
             0,
-        )?;
+        );
+        target.clip = old;
+        result
+    }
+
+    pub(super) unsafe fn footer(&self, resources: &abi::Resources) -> Result<(), Error> {
         let action = if self.state.range_start < 0 {
             STR_SELECT
         } else if self.state.mode == 0 {
@@ -93,42 +128,131 @@ impl Selection {
     }
 }
 
+unsafe fn capture(
+    page: &SelectionPage,
+    state: &State,
+    layout: &Layout,
+    words: &[Word],
+    repeat: bool,
+    first_page: &mut abi::Text,
+) -> Option<Box<Rows>> {
+    let selection = Selection::capture(state, layout, words)?;
+    let clip = physical_clip(page.clip, gray::snapshot()?.glyphs.orientation)?;
+    let recipe = Recipe {
+        page: None,
+        font: page.font,
+        x: page.x,
+        y: page.y,
+        clip: Some(clip),
+        decoration: Decoration::Words(selection),
+    };
+    Rows::new(
+        recipe,
+        Some(slice::from_raw_parts(page.bytes, page.len)),
+        repeat,
+        first_page,
+    )
+}
+
 #[no_mangle]
 unsafe extern "C" fn xp_dictionary_capture_words(
-    page: &super::super::selection_bands::SelectionPage,
+    page: &SelectionPage,
     state: &State,
     layout: &Layout,
     input: *const Word,
     count: usize,
-    draw_word: DrawWord,
     repeat: bool,
     first_page: &mut abi::Text,
 ) -> *mut c_void {
-    let mut capture = || {
-        let selection = Selection::capture(
-            state,
-            layout,
-            slice::from_raw_parts(input, count),
-            draw_word,
-        )?;
-        let clip = super::super::selection_bands::physical_clip(
-            page.clip,
-            gray::snapshot()?.glyphs.orientation,
-        )?;
-        let recipe = Recipe {
-            page: None,
-            font: page.font,
-            x: page.x,
-            y: page.y,
-            clip: Some(clip),
-            decoration: Decoration::Words(selection),
-        };
-        Rows::new(
-            recipe,
-            Some(slice::from_raw_parts(page.bytes, page.len)),
-            repeat,
-            first_page,
-        )
+    capture(
+        page,
+        state,
+        layout,
+        slice::from_raw_parts(input, count),
+        repeat,
+        first_page,
+    )
+    .map_or(ptr::null_mut(), |rows| Box::into_raw(rows).cast())
+}
+
+#[repr(C)]
+struct Presentation<'a> {
+    context: *mut c_void,
+    state: &'a State,
+    layout: &'a Layout,
+    words: *const Word,
+    count: usize,
+    commit: unsafe extern "C" fn(*mut c_void),
+}
+
+struct Wire<'a> {
+    rows: &'a mut Rows,
+    scratch: *mut u8,
+    inverted: bool,
+}
+
+unsafe extern "C" fn feed(ctx: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
+    let w = &mut *ctx.cast::<Wire>();
+    if buf != w.scratch || xp_dictionary_rows_band(w.rows, first.into(), rows.into()) != buf {
+        crate::app::epub::render_resources::renderer::source_lost()
+    }
+    if w.inverted {
+        for b in slice::from_raw_parts_mut(buf, usize::from(rows) * STRIDE) {
+            *b = !*b;
+        }
+    }
+    0
+}
+
+#[inline(never)]
+unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<()> {
+    let leaves = crate::app::app()?.epub;
+    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 || page.bytes.is_null()
+    {
+        return None;
+    }
+    let mut first_page = abi::Text::from_bytes(b"");
+    let mut rows = capture(
+        page,
+        presentation.state,
+        presentation.layout,
+        slice::from_raw_parts(presentation.words, presentation.count),
+        false,
+        &mut first_page,
+    )?;
+    rows.prepare(Some(slice::from_raw_parts(page.bytes, page.len)))?;
+    let scratch = rows.pixels.as_ref()?.scratch.as_ptr();
+    let last = (HEIGHT - 1) / ROWS * ROWS;
+    if xp_dictionary_rows_band(&mut rows, last as i32, (HEIGHT - last) as i32).is_null() {
+        return refused(leaves, b"Band refusal: lookup band");
+    }
+    let mut wire = Wire {
+        rows: &mut rows,
+        scratch,
+        inverted: leaves.query(Query::Inverted) != 0,
     };
-    capture().map_or(ptr::null_mut(), |owner| Box::into_raw(owner).cast())
+    let mut source = DisplaySource {
+        struct_size: core::mem::size_of::<DisplaySource>() as u32,
+        ctx: ptr::from_mut(&mut wire).cast(),
+        scratch,
+        capacity: BYTES as u32,
+        rows: ROWS as u16,
+        width: WIDTH as u16,
+        paint: Some(feed),
+    };
+    if !leaves.source(&mut source) {
+        return refused(leaves, b"Band refusal: source-install (words)");
+    }
+    (presentation.commit)(presentation.context);
+    if !leaves.source(ptr::null_mut()) {
+        crate::app::epub::render_resources::renderer::source_lost();
+    }
+    Some(())
+}
+#[no_mangle]
+unsafe extern "C" fn xp_dictionary_words_present(
+    page: &SelectionPage,
+    presentation: &Presentation,
+) -> bool {
+    present(page, presentation).is_some()
 }

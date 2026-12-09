@@ -463,26 +463,16 @@ void ClipSelectionActivity::render(RenderLock&&) {
 #endif
   const bool complete = paintRustScene(scene);
   framePrewarm.reset();
-  if (complete) {
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-    if (display.getController() == HalDisplay::Controller::UC8253) {
-      // A full paint establishes an absolute backdrop. A no-op keeps the previous proof.
-      if (scene.refresh == XP_UI_NONE) nextPainted.absolute_backdrop = painted.absolute_backdrop;
-      if (scene.command_count && scene.commands[0].kind == XP_UI_CLEAR) nextPainted.absolute_backdrop = 1;
-    }
-#endif
-    painted = nextPainted;
-  }
+  if (complete) painted = nextPainted;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
   if (!complete) renderer.forgetDirectPresentation(commands + std::size(commands) - 3);
 #endif
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
-using DrawWord = decltype(XpUiSelectionFonts::word);
 extern "C" DictionaryRows* xp_dictionary_capture_words(const XpDictionaryBandPage*, const XpUiSelectionState*,
                                                        const XpUiSelectionLayout*, const XpUiSelectionWord*, size_t,
-                                                       DrawWord, bool, XpAppText*);
+                                                       bool, XpAppText*);
 
 void ClipSelectionActivity::onExit() {
   forgetDictionaryOptions(actionPopup);
@@ -490,82 +480,23 @@ void ClipSelectionActivity::onExit() {
   RustActivityAdapter::onExit();
 }
 
-struct ClipSelectionActivity::WordScenes {
-  struct Absolute {
-    XpUiCommand commands[20]{};
-    XpUiScene scene{};
-
-    bool build(ClipSelectionActivity& owner, const XpUiSelectionState& state) {
-      const XpUiBuffer buffer{commands, nullptr, 20, 0};
-      XpUiSelectionPainted empty{}, ignored{};
-      if (!xp_ui_selection_view(&state, owner.wireWords(), owner.wordCount, &owner.layout, &empty, &buffer, &ignored,
-                                &scene))
-        return false;
-      // The reader plan supplies the page beneath the selector and the clear background.
-      uint16_t count = 0;
-      for (uint16_t i = 0; i < scene.command_count; ++i) {
-        if (commands[i].kind == XP_UI_CLEAR ||
-            (commands[i].kind == XP_UI_PAGE && commands[i].resource == XP_UI_DICT_PAGE))
-          continue;
-        commands[count++] = commands[i];
-      }
-      scene.command_count = count;
-      return true;
-    }
-  };
-  ClipSelectionActivity& owner;
-  const XpUiScene& original;
-  XpUiSelectionState current;
-  XpUiSelectionState previous;
-  Absolute absolute;
-  std::unique_ptr<Absolute> prior;
-  XpUiPaint resources;
-
-  WordScenes(ClipSelectionActivity& owner, const XpUiScene& original)
-      : owner(owner),
-        original(original),
-        current(owner.rendered),
-        previous(current),
-        resources(owner.rustResources()) {}
-
-  bool prepare(bool incremental) {
-    if (!absolute.build(owner, current)) return false;
-    if (!incremental) return true;
-    previous.selected = owner.painted.selected;
-    previous.range_start = owner.painted.range_start;
-    previous.page = owner.painted.page;
-    prior = makeUniqueNoThrow<Absolute>();
-    return prior && prior->build(owner, previous);
-  }
-  static bool paint(void* context, uint8_t phase) {
-    auto& self = *static_cast<WordScenes*>(context);
-    if (phase == 1) {
-      self.owner.rendered = self.previous;
-      const bool ok = self.owner.renderer.drawUiScene(self.prior->scene, &self.resources);
-      self.owner.rendered = self.current;
-      return ok;
-    }
-    return self.owner.renderer.drawUiScene(phase == 0 ? self.absolute.scene : self.original, &self.resources);
-  }
-  static void commit(void* context) {
-    auto& self = *static_cast<WordScenes*>(context);
-    self.owner.finishPaintedScene(self.original, true);
-  }
-};
-
 [[gnu::noinline]] bool ClipSelectionActivity::paintSelectionBands(const XpUiScene& scene) {
   if (scene.refresh != XP_UI_FAST || !scene.command_count) return false;
-  const bool incremental = scene.commands[0].kind != XP_UI_CLEAR;
-  if (incremental && !painted.absolute_backdrop) return false;
   const auto& page = pageAt(rendered.page);
-  auto scenes = makeUniqueNoThrow<WordScenes>(*this, scene);
-  if (!scenes || !scenes->prepare(incremental)) return false;
   const int x = marginLeft + nextPainted.offset_x;
   const int y = marginTop + nextPainted.offset_y;
   const auto bytes = page.sourceBytes();
   const XpDictionaryBandPage source{bytes.data(), bytes.size(), fontId, x, y, layout.safe};
-  const XpDictionaryWordScenes phases{scenes.get(), incremental, WordScenes::paint, WordScenes::commit};
-  if (!xp_dictionary_words_present(&source, &phases, &nextPainted.absolute_backdrop)) return false;
+  struct Commit {
+    ClipSelectionActivity& owner;
+    const XpUiScene& original;
+  };
+  Commit pending{*this, scene};
+  const XpDictionaryWordScenes callbacks{&pending, &rendered, &layout, wireWords(), wordCount, [](void* context) {
+                                           auto& commit = *static_cast<Commit*>(context);
+                                           commit.owner.finishPaintedScene(commit.original, true);
+                                         }};
+  if (!xp_dictionary_words_present(&source, &callbacks)) return false;
   if (layout.touch) return true;
   auto capture = [](const void* p, const DictionarySample*, bool repeat, XpAppText* firstPage) {
     const auto& self = *static_cast<const ClipSelectionActivity*>(p);
@@ -576,17 +507,8 @@ struct ClipSelectionActivity::WordScenes {
                                     self.marginLeft + self.painted.offset_x,
                                     self.marginTop + self.painted.offset_y,
                                     self.layout.safe};
-    auto word = [](void*, const XpGlyphTarget* target, const XpUiSelectionWord* w, int32_t x, int32_t y) {
-      extern GfxRenderer renderer;
-      const auto previous = renderer.getClipRect();
-      renderer.setClipRect(target->clip.left, target->clip.top, target->clip.right - target->clip.left,
-                           target->clip.bottom - target->clip.top);
-      renderer.drawText(w->fontId, x, y, w->text, true, static_cast<EpdFontFamily::Style>(w->style),
-                        BidiUtils::BidiBaseDir::AUTO, w->characterSpacing);
-      renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
-    };
-    return xp_dictionary_capture_words(&page, &self.rendered, &self.layout, self.wireWords(), self.wordCount, word,
-                                       repeat, firstPage);
+    return xp_dictionary_capture_words(&page, &self.rendered, &self.layout, self.wireWords(), self.wordCount, repeat,
+                                       firstPage);
   };
   const DictionarySample sample{};
   xp_native_dictionary_publish(commands + std::size(commands) - 3, this, capture, &sample, false);

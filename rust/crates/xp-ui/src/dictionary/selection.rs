@@ -77,9 +77,7 @@ pub struct Painted {
     pub offset_x: i32,
     pub offset_y: i32,
     pub valid: u8,
-    /// The last published selection can be rebuilt from the page and its absolute selection span.
-    pub absolute_backdrop: u8,
-    pub reserved: [u8; 2],
+    pub reserved: [u8; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

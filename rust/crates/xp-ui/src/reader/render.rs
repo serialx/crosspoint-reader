@@ -111,6 +111,10 @@ pub struct Services {
     pub execute: Option<unsafe extern "C" fn(*mut c_void, *const Op) -> u32>,
 }
 pub trait Renderer {
+    #[cfg(feature = "ssd1677-resident")]
+    fn has_whole_gray_source(&self) -> bool {
+        false
+    }
     fn query(&self, query: Query) -> u32;
     fn execute(&self, command: Command) -> u32;
 }
@@ -301,9 +305,26 @@ impl Engine<'_> {
                     self.command(Command::Cleanup);
                 }
             } else {
-                self.plane(Buffer::Scratch, true, width, height, absolute, text);
-                self.mark();
-                self.plane(Buffer::Scratch, false, width, height, absolute, text);
+                #[cfg(feature = "ssd1677-resident")]
+                let whole = active && overlap && self.renderer.has_whole_gray_source();
+                #[cfg(not(feature = "ssd1677-resident"))]
+                let whole = false;
+                for plane in [Plane::Lsb, Plane::Msb] {
+                    let lsb = matches!(plane, Plane::Lsb);
+                    if whole {
+                        self.mode(plane);
+                        self.command(if lsb {
+                            Command::CopyLsb
+                        } else {
+                            Command::CopyMsb
+                        });
+                    } else {
+                        self.plane(Buffer::Scratch, lsb, width, height, absolute, text);
+                    }
+                    if lsb {
+                        self.mark();
+                    }
+                }
                 self.mark();
                 self.mode(Plane::Bw);
                 self.command(Command::GrayDisplay);

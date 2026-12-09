@@ -31,6 +31,10 @@ impl<'a> Frame<'a> {
             source: Some(source),
         })
     }
+    #[cfg(feature = "ssd1677-resident")]
+    pub fn set_resident(&mut self) {
+        self.resident = true;
+    }
     pub fn available(&self, size: usize) -> bool {
         self.source.is_some() || self.bytes.len() >= size
     }

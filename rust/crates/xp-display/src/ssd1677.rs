@@ -358,6 +358,16 @@ impl Ssd1677 {
         command: u8,
         frame: &mut Frame<'_>,
     ) -> Result<(), u32> {
+        #[cfg(feature = "ssd1677-resident")]
+        if frame.resident {
+            let rect = Window {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            };
+            return self.write_resident(bus, command, frame, rect, false);
+        }
         let Some(source) = frame.source() else {
             Self::write(bus, command, frame.bytes());
             return Ok(());
@@ -383,6 +393,71 @@ impl Ssd1677 {
         self.area(bus, 0, 0, self.width, self.height);
         Ok(())
     }
+    #[cfg(feature = "ssd1677-resident")]
+    fn write_resident(
+        &self,
+        bus: &mut impl Bus,
+        command: u8,
+        frame: &mut Frame<'_>,
+        rect: Window,
+        invert: bool,
+    ) -> Result<(), u32> {
+        let source = frame.source().ok_or(INVALID)?;
+        let stride = usize::from(self.width / 8);
+        let left = usize::from(rect.x / 8);
+        let width = usize::from(rect.width / 8);
+        let mut y = 0;
+        let mut selected = false;
+        if rect.width == 0 || rect.height == 0 {
+            Self::write(bus, command, &[]);
+            return Ok(());
+        }
+        let end = rect.y + rect.height;
+        while y < end {
+            let count = source.rows().min(self.height - y);
+            let pixels = match source.paint(y, count) {
+                Ok(data) if count > 0 && data.len() == usize::from(count) * stride => data,
+                _ => {
+                    if selected {
+                        bus.txn_end();
+                    }
+                    return Err(INVALID);
+                }
+            };
+            // Producers replay native bands, including the prevalidated first band.
+            let first = rect.y.saturating_sub(y).min(count);
+            let last = (end - y).min(count);
+            if first == last {
+                y += count;
+                continue;
+            }
+            let pixels = &pixels[usize::from(first) * stride..usize::from(last) * stride];
+            if !selected {
+                bus.cmd(command);
+                bus.txn_begin();
+                selected = true;
+            }
+            if invert {
+                let mut chunk = [0u8; 128];
+                for input in pixels.chunks(chunk.len()) {
+                    for (out, value) in chunk.iter_mut().zip(input) {
+                        *out = !value;
+                    }
+                    bus.txn_write(&chunk[..input.len()]);
+                }
+            } else if width == stride {
+                bus.txn_write(pixels);
+            } else {
+                for row in pixels.chunks_exact(stride) {
+                    bus.txn_write(&row[left..left + width]);
+                }
+            }
+            y += count;
+        }
+        bus.txn_end();
+        Ok(())
+    }
+
     fn fill(&self, bus: &mut impl Bus, command: u8, byte: u8) {
         let chunk = [byte; 128];
         bus.cmd(command);
@@ -741,6 +816,34 @@ impl Ssd1677 {
         self.finish_power_off(bus);
         Ok(())
     }
+    #[cfg(feature = "ssd1677-resident")]
+    pub fn resident_window(
+        &mut self,
+        bus: &mut impl Bus,
+        frame: &mut Frame<'_>,
+        rect: Window,
+        turn_off: bool,
+    ) -> Result<(), u32> {
+        if !rect.x.is_multiple_of(8)
+            || !rect.width.is_multiple_of(8)
+            || u32::from(rect.x) + u32::from(rect.width) > u32::from(self.width)
+            || u32::from(rect.y) + u32::from(rect.height) > u32::from(self.height)
+        {
+            return Ok(());
+        }
+        if self.has(STATE_IN_GRAY) || self.has(STATE_NEEDS_GRAY_CLEAR) {
+            return self.display_frame(bus, frame, None, self.clean_mode(), turn_off, false);
+        }
+        self.area(bus, rect.x, rect.y, rect.width, rect.height);
+        self.write_resident(bus, 0x24, frame, rect, false)?;
+        self.refresh(bus, Refresh::Fast, turn_off, false);
+        self.area(bus, rect.x, rect.y, rect.width, rect.height);
+        self.write_resident(bus, 0x24, frame, rect, false)?;
+        self.write_resident(bus, 0x26, frame, rect, false)?;
+        self.finish_power_off(bus);
+        Ok(())
+    }
+
     fn pack_window(&self, frame: &[u8], output: &mut [u8], rect: Window) {
         let row_bytes = usize::from(rect.width / 8);
         let stride = usize::from(self.width / 8);
@@ -777,6 +880,28 @@ impl Ssd1677 {
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.display_frame(bus, frame, None, fallback, turn_off, false)
     }
+    #[cfg(feature = "ssd1677-resident")]
+    pub fn resident_gray_plane(
+        &self,
+        bus: &mut impl Bus,
+        frame: &mut Frame<'_>,
+        msb: bool,
+    ) -> Result<(), u32> {
+        self.area(bus, 0, 0, self.width, self.height);
+        self.write_resident(
+            bus,
+            if msb { 0x26 } else { 0x24 },
+            frame,
+            Window {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            },
+            self.has(STATE_ABSOLUTE_INPUT),
+        )
+    }
+
     pub fn gray_strip(&self, bus: &mut impl Bus, msb: bool, rows: &[u8], y: u16, height: u16) {
         if height == 0 {
             return;

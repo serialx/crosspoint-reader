@@ -267,6 +267,24 @@ assert spec["routes"][outline_route]["segments"][-2:] == [layout_name, "OUTLINED
 spec["routes"][outline_route]["segments"][-1] = after["helper"]["name"]
 proof["bookmark"] = dict(reference=before, checked=after)
 
+# LLVM can renumber the list epilogue. Bind the actual call to the exact stock register restores.
+list_steps = spec["routes"]["o5a-rebased-liststate-epilogue"]["segments"]
+list_update = "<xp_ui::model::ListState>::update"
+assert list_steps[-2:] == [list_update, "OUTLINED_FUNCTION_8"]
+restore_ops = "40b6 4426 4496 4906 59f2 5a62 5ad2 5b42 5bb2 8282".split()
+disassembly = (work / "all-disassembly.txt").read_text()
+matches = []
+for edge in by_name[list_update]["calls"]:
+    if edge["frame"] != 0 or not edge["name"].startswith("OUTLINED_FUNCTION_"):
+        continue
+    symbol = f"\n{edge['target'][2:]} <{edge['name']}>:\n"
+    body = disassembly.split(symbol, 1)[1].split("\n\n", 1)[0]
+    if re.findall(r"^[a-f0-9]+:\s+([a-f0-9]+)\s+", body, flags=re.M) == restore_ops:
+        matches.append(edge["name"])
+list_steps[-1], = matches
+proof["list epilogue"] = dict(link=call_edge(list_update, list_steps[-1]), opcodes=restore_ops)
+
+
 canonical_attestations = Path(cfg.data["linked"]["attestations_source"]["default"])
 attestations = rebind(spec, calls, canonical_attestations, work)
 bind_file_get(spec, by_name, work, attestations)

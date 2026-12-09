@@ -381,7 +381,7 @@ bool CatalogUiActivity::replay(void* owner, PresentationSource::Use use, void* c
 void CatalogUiActivity::render(RenderLock&&) {
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 && renderCatalogPopup()) return;
+  if (display.usesBandPath() && renderCatalogPopup()) return;
   std::unique_ptr<ListBandPresentation> bands;
   ListBandPresentation::Receipt receipt{};
   std::unique_ptr<const char*[]> labels;
@@ -389,7 +389,7 @@ void CatalogUiActivity::render(RenderLock&&) {
   {
     ResourceLock resources(*this);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (display.usesBandPath()) {
       forgetListPresentation();
       overflowLabels.reset();
       new (&nextHits) XpUiCatalogHits{};
@@ -404,8 +404,7 @@ void CatalogUiActivity::render(RenderLock&&) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     const bool saveError = paintState.kind == XP_UI_CATALOG_EDITOR && paintState.save_error && scene.command_count &&
                            scene.commands[scene.command_count - 1].resource == 0x80000002;
-    if (display.getController() == HalDisplay::Controller::UC8253 && (!paintState.save_error || saveError) &&
-        !paintState.popup) {
+    if (display.usesBandPath() && (!paintState.save_error || saveError) && !paintState.popup) {
       bands = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
       if (bands) {
         receipt.source = {this, replay};
@@ -463,7 +462,7 @@ void CatalogUiActivity::render(RenderLock&&) {
       }
     }
 #if FREEINK_UC8253_RESIDENT_ONLY
-    else if (display.getController() == HalDisplay::Controller::UC8253) {
+    else if (display.usesBandPath()) {
       rejectRustScene();
       return;
     }
@@ -700,7 +699,7 @@ XpUiCatalogResources CatalogUiActivity::catalogResources() {
 void CatalogUiActivity::rustPublished() {
   xp_ui_catalog_publish(&ui, &next, paintState.list.pending_scroll);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) return;
+  if (display.usesBandPath()) return;
 #endif
   publishedHits = nextHits;
 }

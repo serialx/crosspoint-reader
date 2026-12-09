@@ -118,7 +118,7 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
     case XP_UI_BOOT_CRASH:
       // Clear/header + 10 description lines + reason + 5 panic lines + hints.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
-      if (display.getController() == HalDisplay::Controller::UC8253) return paintCrashView(refresh, data, flags);
+      if (display.usesBandPath()) return paintCrashView(refresh, data, flags);
 #endif
       return paintBootViewWithCapacity<19>(view, refresh, data, flags);
     case XP_UI_BOOT_IMAGE_ERROR:
@@ -283,7 +283,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
 #endif
   if (result) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
-    if (view == XP_UI_BOOT_SPLASH && display.getController() == HalDisplay::Controller::UC8253) {
+    if (view == XP_UI_BOOT_SPLASH && display.usesBandPath()) {
       if (!tryBandList(scene,
                        [](void* context, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
                          auto& self = *static_cast<BootUiActivity*>(context);
@@ -331,7 +331,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
     }
 #endif
 #if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
-    if (view == XP_UI_BOOT_CRASH && display.getController() == HalDisplay::Controller::UC8253) {
+    if (view == XP_UI_BOOT_CRASH && display.usesBandPath()) {
       using Result = SimpleScreenPresentation::Result;
       // A refused capture must release its stack before the ordinary header draws.
       const auto compare = [&]() __attribute__((noinline)) {
@@ -359,8 +359,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
 #endif
     {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF &&
-          display.getController() == HalDisplay::Controller::UC8253) {
+      if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF && display.usesBandPath()) {
         const bool presented = paintImageErrorBands(scene, nullptr);
         if (data.imageError) data.imageError->presented = presented;
         result = presented || paintRustScene(scene, !deferPublication);

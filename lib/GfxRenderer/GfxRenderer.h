@@ -650,7 +650,7 @@ class GfxRenderer {
   bool hasFrameBuffer() const { return frameBuffer != nullptr; }
   bool canDrawReaderUi() const {
 #if FREEINK_UC8253_RESIDENT_ONLY
-    if (display.getController() == HalDisplay::Controller::UC8253) return !buildOwnsDisplay;
+    if (display.usesBandPath()) return !buildOwnsDisplay;
 #endif
     return hasFrameBuffer();
   }

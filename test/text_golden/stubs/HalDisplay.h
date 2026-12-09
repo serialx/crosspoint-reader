@@ -20,6 +20,7 @@ class HalDisplay {
   static constexpr uint32_t BUFFER_SIZE = DISPLAY_WIDTH_BYTES * DISPLAY_HEIGHT;
   enum class Controller { UC8253, Other };
   Controller controller = Controller::UC8253;
+  bool usesBandPath() const { return getController() == Controller::UC8253; }
   Controller getController() const { return controller; }
 #ifdef XP_HOME_BAND_TEST
   XpDisplaySource* source = nullptr;

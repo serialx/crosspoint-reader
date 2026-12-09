@@ -123,7 +123,7 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 
 void GfxRenderer::begin() {
 #if FREEINK_UC8253_RESIDENT_ONLY
-  const bool buffered = display.getController() != HalDisplay::Controller::UC8253;
+  const bool buffered = !display.usesBandPath();
 #else
   constexpr bool buffered = true;
 #endif
@@ -165,7 +165,7 @@ void GfxRenderer::begin() {
 
 void GfxRenderer::releaseFrameBufferForBuild() {
 #if FREEINK_UC8253_RESIDENT_ONLY
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     // Suppress mid-build draws and keep the stock redraw boundary without lending memory.
     buildOwnsDisplay = true;
     ++frameBufferLoans;
@@ -2057,7 +2057,7 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
  */
 void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
 #if FREEINK_UC8253_RESIDENT_ONLY
-  if (display.getController() == HalDisplay::Controller::UC8253) return display.cleanupGrayscaleBuffers(nullptr);
+  if (display.usesBandPath()) return display.cleanupGrayscaleBuffers(nullptr);
 #endif
   if (frameBuffer) display.cleanupGrayscaleBuffers(frameBuffer);
 }

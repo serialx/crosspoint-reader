@@ -482,7 +482,7 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
         art->show(true))
       return AlphaOverlayResult::Rendered;
   }
-  if (banded && cover && display.getController() == HalDisplay::Controller::UC8253 &&
+  if (banded && cover && display.usesBandPath() &&
       showAlphaCoverBands(renderer, *cover, file, info, placement, row.get()))
     return AlphaOverlayResult::Rendered;
   if (banded) return AlphaOverlayResult::Error;
@@ -713,7 +713,7 @@ bool captureSleepUnderlay(GfxRenderer& renderer, DetachedRows& rows, bool repeat
 }  // namespace
 
 void SleepActivity::prepareForSleep() {
-  if (display.getController() != HalDisplay::Controller::UC8253) return;
+  if (!display.usesBandPath()) return;
   auto* entry = std::get_if<Entering>(&state);
   if (!entry) return;
   const auto plan = planForEntry();
@@ -774,7 +774,7 @@ void SleepActivity::onEnter() {
   Activity::onEnter();
   const auto plan = planForEntry();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     auto& previous = std::get<Entering>(state).previous;
     refreshSleepSource(plan, previous);
     if (plan.route == XP_UI_SLEEP_QUICK) return showQuickSleep(previous);
@@ -832,7 +832,7 @@ SleepActivity::BmpProbe SleepActivity::renderScreenReadyBmp(HalFile& file, const
       source.getBpp() > 2)
     return BmpProbe::NeedsConversion;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     return showSleepBitmapBands(renderer, source, path, false, false) ? BmpProbe::Rendered : BmpProbe::Refused;
 #endif
   renderBitmapSleepScreen(source);
@@ -845,7 +845,7 @@ SleepActivity::BmpProbe SleepActivity::renderBmpFile(HalFile& file, const char* 
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return BmpProbe::Invalid;
   if (source == BmpSource::Cache && !bitmap.hasCompletePixelData()) return BmpProbe::Invalid;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     return showSleepBitmapBands(renderer, bitmap, path, source == BmpSource::Original, originalThresholds)
                ? BmpProbe::Rendered
                : BmpProbe::Refused;
@@ -919,7 +919,7 @@ void SleepActivity::renderCustomSleepScreen() {
 // waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
 void SleepActivity::renderDefaultSleepScreen() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     drawing().plan.route = XP_UI_SLEEP_DEFAULT;
     return;
   }
@@ -1022,7 +1022,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
 }
 
 bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog, DetachedRows* background) {
-  const bool banded = display.getController() == HalDisplay::Controller::UC8253;
+  const bool banded = display.usesBandPath();
   const auto alphaResult = tryRenderTransparentOverlayBmp(file, renderer, pathForLog, banded, drawing().cover,
                                                           background, drawing().plan.invert_frame);
   if (alphaResult == AlphaOverlayResult::Rendered) return true;
@@ -1044,7 +1044,7 @@ bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog
   // drawBitmap leaves white pixels untouched; skipping the initial clear makes
   // them transparent while retaining the existing grayscale pipeline.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     return showSleepOverlayBitmap(renderer, drawing().cover, background, drawing().plan.invert_frame, pathForLog,
                                   bitmap);
 #endif
@@ -1072,7 +1072,7 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path, Detache
   LOG_DBG("SLP", "Rendering transparent PNG overlay: %s (%dx%d)", path.c_str(), dimensions.width, dimensions.height);
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (drawing().cover) return showPngCoverBands(renderer, *drawing().cover, {path, config, dimensions.height});
     if (!background) return false;
     auto art = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, drawing().plan.invert_frame);
@@ -1137,7 +1137,7 @@ void SleepActivity::renderTransparentCustomSleepScreen(DetachedRows* background)
     // Show the plain cover.
     const Bitmap& cover = drawing().cover->bitmap;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) {
+    if (display.usesBandPath()) {
       if (!showSleepBitmapBands(renderer, cover, drawing().cover->path.c_str(), false, false))
         renderDefaultSleepScreen();
       return;
@@ -1208,23 +1208,21 @@ bool SleepActivity::renderCoverSleepScreen(DetachedRows* background) {
     Bitmap bitmap(file);
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
+      SleepCover cover{bitmap, coverBmpPath};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (display.getController() == HalDisplay::Controller::UC8253) {
+      if (display.usesBandPath()) {
         if (!drawing().plan.overlay_cover)
           return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
         // A valid opaque cover replaces the page even when its overlay is missing.
         if (input.background) input.background->reset();
-        SleepCover cover{bitmap, coverBmpPath,
-                         bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER
-                             ? &bitmap
-                             : nullptr};
+        if (bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER)
+          cover.gray = &bitmap;
         drawing().cover = &cover;
         renderTransparentCustomSleepScreen();
         drawing().cover = nullptr;
         return true;
       }
 #endif
-      SleepCover cover{bitmap, coverBmpPath};
       if (drawing().plan.overlay_cover) drawing().cover = &cover;
       renderBitmapSleepScreen(bitmap);
       drawing().cover = nullptr;
@@ -1245,7 +1243,7 @@ void SleepActivity::renderLastScreenSleepScreen() {
 
 void SleepActivity::renderBlankSleepScreen() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (!paintBootView(XP_UI_BOOT_BLANK, XP_UI_HALF)) renderDefaultSleepScreen();
     return;
   }

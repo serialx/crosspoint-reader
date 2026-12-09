@@ -94,7 +94,7 @@ bool drawPageError(GfxRenderer& renderer, const char* text
                         }};
   if (!xp_ui_boot_view(&layout, &metrics, &buffer, &scene)) return false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
     auto capture = [](void* p, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
       return frame.text(command, clip, static_cast<Context*>(p)->text);
@@ -260,7 +260,7 @@ class XtcBandReader final : public XtcReaderActivity {
 
 std::unique_ptr<XtcReaderActivity> XtcReaderActivity::create(GfxRenderer& renderer, MappedInputManager& input,
                                                              std::string path, bool fast) {
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     return makeUniqueNoThrow<XtcBandReader>(renderer, input, std::move(path), fast);
   }
   return makeUniqueNoThrow<XtcReaderActivity>(renderer, input, std::move(path), fast);
@@ -555,7 +555,7 @@ bool XtcReaderActivity::renderPage() {
   const size_t pageBufferSize = bitDepth == 2 ? pageWidth * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2
                                               : ((static_cast<size_t>(pageWidth) + 7) / 8) * pageHeight;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     for (int attempt = 0; attempt != 2; ++attempt) {
       const auto result = renderResidentPage();
       if (result == PageRenderResult::Drawn) return true;

@@ -164,7 +164,7 @@ class OptionPopup {
 
   bool processOver(GfxRenderer& renderer, const MappedInputManager& input, [[maybe_unused]] const void* owner) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) return processListRender(renderer, input, owner);
+    if (display.usesBandPath()) return processListRender(renderer, input, owner);
 #endif
     return processRender(renderer, input);
   }
@@ -173,7 +173,7 @@ class OptionPopup {
     if (!active.load()) return false;
 #if FREEINK_UC8253_RESIDENT_ONLY
     // A refused source leaves the previous presentation on the panel.
-    if (display.getController() == HalDisplay::Controller::UC8253) return true;
+    if (display.usesBandPath()) return true;
 #endif
     const auto popupLabels = input.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
     GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4);

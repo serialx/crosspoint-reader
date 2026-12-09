@@ -27,7 +27,7 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
 
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
 #if FREEINK_UC8253_RESIDENT_ONLY
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     rejectRustScene();
     return false;
   }
@@ -126,7 +126,7 @@ void RustActivityAdapter::publishRustScene(const XpUiScene& scene) {
 void RustActivityAdapter::rejectRustScene() {
   ModelLock lock(*this);
 #if FREEINK_UC8253_RESIDENT_ONLY
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     xp_ui_scene_gate_reject_until_input(&gate);
   else
 #endif
@@ -173,7 +173,7 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 [[gnu::noinline]] std::unique_ptr<ListBandPresentation> RustActivityAdapter::prepareBandScene(
     const XpUiScene& scene, ListBandPresentation::Freeze freeze) {
-  if (display.getController() != HalDisplay::Controller::UC8253 || scene.refresh == XP_UI_NONE) return nullptr;
+  if (!display.usesBandPath() || scene.refresh == XP_UI_NONE) return nullptr;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame || !frame->prepare(rustResources(), freeze) || !frame->install()) return nullptr;
   return frame;

@@ -146,7 +146,7 @@ impl EpubSession {
         ))]
         let background = {
             use super::super::render_resources::physical::{Physical, Query};
-            if owner.is_some() && self.leaves.query(Query::IsUc8253) != 0 {
+            if owner.is_some() && self.leaves.query(Query::UsesBandPath) != 0 {
                 super::menu_underlay::Visit::new(
                     args.display_page,
                     args.pages,

@@ -616,6 +616,8 @@ pub unsafe extern "C" fn xp_display_execute_source(
     let status = match (*storage.cast::<Header>()).controller {
         #[cfg(feature = "display-uc8253")]
         UC8253_X3 => uc8253::execute_source(storage, &mut bus, request, source),
+        #[cfg(feature = "band-uc8279d")]
+        UC8279_X3 => uc8279_x3::execute_source(storage, &mut bus, request, source),
         #[cfg(all(feature = "reader-strips", feature = "display-ssd1677"))]
         SSD1677 => ssd1677::execute_source(storage, &mut bus, request, source),
         _ => Err(UNSUPPORTED),

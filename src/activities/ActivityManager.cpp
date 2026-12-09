@@ -157,8 +157,7 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
                   static_cast<EpdFontFamily::Style>(launch->value.message.style));
             case XP_APP_CRASH:
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
-              if (display.getController() == HalDisplay::Controller::UC8253)
-                return makeUniqueNoThrow<BandedCrashActivity>(renderer, input);
+              if (display.usesBandPath()) return makeUniqueNoThrow<BandedCrashActivity>(renderer, input);
 #endif
               return makeUniqueNoThrow<CrashActivity>(renderer, input);
             case XP_APP_FRONTLIGHT_PANEL:
@@ -401,8 +400,7 @@ void ActivityManager::goToSleep(bool fromTimeout) {
   event.value.sleep_from_timeout = fromTimeout;
   [[maybe_unused]] const bool accepted = send(event);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (!accepted && display.getController() == HalDisplay::Controller::UC8253 && Storage.exists(SLEEP_FRAME_FILE))
-    Storage.remove(SLEEP_FRAME_FILE);
+  if (!accepted && display.usesBandPath() && Storage.exists(SLEEP_FRAME_FILE)) Storage.remove(SLEEP_FRAME_FILE);
 #endif
 }
 void ActivityManager::goToBoot() { navigate({.kind = XP_APP_BOOT}); }

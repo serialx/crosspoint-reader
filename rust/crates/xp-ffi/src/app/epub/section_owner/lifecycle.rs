@@ -683,7 +683,7 @@ impl ReaderSection {
             let build = unsafe { (*owner).build.as_ref().expect("active section build") };
             if build.services().memory_failure.get() {
                 use super::super::render_resources::physical::{Physical, Query};
-                if build.services().leaves.query(Query::IsUc8253) != 0 {
+                if build.services().leaves.query(Query::UsesBandPath) != 0 {
                     unsafe {
                         (*owner).memory_failure = true;
                         // The published page can still refer to bytes in the unfinished section.

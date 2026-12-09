@@ -87,7 +87,7 @@ impl EpubSession {
         &self,
         access: &ResourceAccess<'_>,
     ) -> Result<bool, LoadError> {
-        if self.leaves.query(Query::IsUc8253) == 0 {
+        if self.leaves.query(Query::UsesBandPath) == 0 {
             (self.leaves.render_restore_bw)(0);
             return Ok(true);
         }
@@ -112,7 +112,7 @@ impl EpubSession {
     ) -> bool {
         // No-shadow refresh reads the baseline again when the next stock operation settles it.
         let deferred = self.leaves.query(Query::AsyncRefresh) != 0;
-        if self.leaves.query(Query::IsUc8253) == 0 {
+        if self.leaves.query(Query::UsesBandPath) == 0 {
             return false;
         }
         let history = self.page_resources(access);

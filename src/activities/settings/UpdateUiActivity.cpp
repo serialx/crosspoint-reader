@@ -77,7 +77,7 @@ bool UpdateUiActivity::replay(void* p, PresentationSource::Use use, void* contex
 
 [[gnu::noinline]] std::unique_ptr<ListBandPresentation> UpdateUiActivity::prepareUpdateBands(
     const XpUiScene& scene, ListBandPresentation::Receipt& receipt) {
-  if (display.getController() != HalDisplay::Controller::UC8253 || scene.refresh == XP_UI_NONE) return nullptr;
+  if (!display.usesBandPath() || scene.refresh == XP_UI_NONE) return nullptr;
   auto bands = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!bands) return nullptr;
   receipt.source = {this, replay};
@@ -117,7 +117,7 @@ void UpdateUiActivity::render(RenderLock&&) {
 #endif
       {
 #if FREEINK_UC8253_RESIDENT_ONLY
-        if (display.getController() != HalDisplay::Controller::UC8253)
+        if (!display.usesBandPath())
 #endif
         {
           const auto paint = rustResources();
@@ -368,7 +368,7 @@ bool UpdateUiActivity::buildRustScene(XpUiScene& scene) {
     ModelLock lock(*this);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     // A throttled progress update leaves the completed scene and its sampled labels on glass.
-    if (display.getController() == HalDisplay::Controller::UC8253 && xp_ui_updates_keeps_frame(&model)) {
+    if (display.usesBandPath() && xp_ui_updates_keeps_frame(&model)) {
       scene = {};
       return true;
     }

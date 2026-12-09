@@ -283,7 +283,9 @@ static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  const auto controller = display.getController();
+  if (controller == HalDisplay::Controller::UC8253 ||
+      (controller == HalDisplay::Controller::UC8279 && BoardConfig::usesOptionalBandPath())) {
     // SD shares the panel clock. Read both planes' complete source before selecting the panel.
     auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
     bool read = pixels != nullptr;
@@ -447,7 +449,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   if (isQuickResumeSleep) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() != HalDisplay::Controller::UC8253)
+    if (!display.usesBandPath())
 #endif
       saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
@@ -570,7 +572,7 @@ uint8_t serviceConsole(uint8_t pending) {
     if (command != "SCREENSHOT") return 0;
   }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
         display, logSerial,
         [](DetachedRows& rows) {
@@ -644,7 +646,7 @@ const XpAppRuntime& appRuntime() {
         return {renderer.getScreenWidth(), renderer.getScreenHeight(), renderer.getOrientation(),
                 static_cast<uint8_t>(renderer.hasFrameBuffer()),
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-                static_cast<uint8_t>(display.getController() == HalDisplay::Controller::UC8253)
+                static_cast<uint8_t>(display.usesBandPath())
 #else
                 0
 #endif
@@ -1004,7 +1006,7 @@ void setup() {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-          if (display.getController() != HalDisplay::Controller::UC8253)
+          if (!display.usesBandPath())
 #endif
             renderer.cleanupGrayscaleWithFrameBuffer();
           allowFastInitialReaderRefresh = true;

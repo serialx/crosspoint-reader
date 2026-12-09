@@ -9,7 +9,7 @@ constexpr int bandRows = 80;
 #if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4
 inline int width() { return BoardConfig::ACTIVE.displayWidth; }
 inline int height() { return BoardConfig::ACTIVE.displayHeight; }
-inline bool forward() { return BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4; }
+inline bool forward() { return BoardConfig::usesSsd1677BandPath(); }
 constexpr int maxStride = 100;
 #else
 constexpr int width() { return 792; }

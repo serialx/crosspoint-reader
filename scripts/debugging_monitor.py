@@ -35,6 +35,8 @@ import threading
 from collections import deque
 from datetime import datetime
 
+from screenshot_chunks import ScreenshotChunks
+
 DEFAULT_BAUDRATE = 115200
 
 
@@ -260,6 +262,8 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
             f"{Fore.YELLOW}Suppressing lines containing: '{suppress}'{Style.RESET_ALL}"
         )
 
+    pending_line = bytearray()
+    chunks = ScreenshotChunks()
     expecting_screenshot = False
     screenshot_size = 0
     screenshot_data = b""
@@ -290,7 +294,11 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
                     screenshot_data = b""
             else:
                 try:
-                    raw_data = ser.readline().decode("utf-8", errors="replace")
+                    pending_line.extend(ser.readline())
+                    if not pending_line.endswith(b"\n"):
+                        continue
+                    raw_data = pending_line.decode("utf-8", errors="replace")
+                    pending_line.clear()
 
                     if not raw_data:
                         continue
@@ -299,6 +307,25 @@ def serial_worker(ser, kwargs: dict[str, str]) -> None:
                     if not clean_line:
                         continue
 
+                    if clean_line.startswith(("SCREENSHOT_BEGIN:", "S:", "SCREENSHOT_ERROR:")) or (
+                        chunks.data is not None and clean_line == "SCREENSHOT_END"
+                    ):
+                        try:
+                            frame = chunks.feed(clean_line.encode())
+                        except ValueError as error:
+                            print(f"Screenshot failed: {error}")
+                            continue
+                        if frame is not None:
+                            width, height, data = frame
+                            if Image:
+                                image = Image.frombytes("1", (width, height), bytes(data))
+                                image.transpose(Image.ROTATE_270).save("screenshot.bmp")
+                                print("Screenshot saved to screenshot.bmp")
+                            else:
+                                with open("screenshot.raw", "wb") as output:
+                                    output.write(data)
+                                print("Screenshot saved to screenshot.raw")
+                        continue
                     if clean_line.startswith("SCREENSHOT_START:"):
                         screenshot_size = int(clean_line.split(":")[1])
                         expecting_screenshot = True

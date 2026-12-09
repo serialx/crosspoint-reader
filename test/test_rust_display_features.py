@@ -50,6 +50,12 @@ class DisplayFeaturesTest(unittest.TestCase):
         self.assertIn("reader-strips", self.select("FREEINK_DEVICE_X3", extra=["XP_STRIP_RENDER"]))
         self.assertNotIn("reader-strips", self.select("FREEINK_DEVICE_X3", extra=[("XP_STRIP_RENDER", 0)]))
 
+    def test_uc8279d_band_path_requires_an_enabled_x3_driver(self):
+        flag = "XP_BAND_PATH_UC8279D"
+        self.assertIn("band-uc8279d", self.select("FREEINK_DEVICE_X3", extra=[(flag, 1)]))
+        self.assertNotIn("band-uc8279d", self.select("FREEINK_DEVICE_X3", extra=[(flag, 0)]))
+        self.assertNotIn("band-uc8279d", self.select("FREEINK_DEVICE_X4", extra=[(flag, 1)]))
+
     def test_c3(self):
         self.assertEqual(self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4"), [
             "display-ssd1677", "display-uc8179", "display-uc8253",

@@ -195,7 +195,7 @@ impl DefinitionSession {
         leaves: &XpEpubLeaves,
     ) -> Option<bool> {
         use super::super::render_resources::physical::{Physical, Query};
-        if leaves.query(Query::IsUc8253) == 0 {
+        if leaves.query(Query::UsesBandPath) == 0 {
             return None;
         }
         let mut drawing = self.drawing(services, leaves);

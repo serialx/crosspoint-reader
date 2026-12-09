@@ -207,7 +207,9 @@ unsafe extern "C" fn feed(ctx: *mut c_void, buf: *mut u8, first: u16, rows: u16)
 #[inline(never)]
 unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<()> {
     let leaves = crate::app::app()?.epub;
-    if leaves.query(Query::IsUc8253) == 0 || leaves.query(Query::IsBw) == 0 || page.bytes.is_null()
+    if leaves.query(Query::UsesBandPath) == 0
+        || leaves.query(Query::IsBw) == 0
+        || page.bytes.is_null()
     {
         return None;
     }

@@ -109,7 +109,7 @@ impl BuildServices {
         #[cfg(all(feature = "display-uc8253", not(feature = "app-test")))]
         {
             use super::super::render_resources::physical::{Physical, Query};
-            if self.leaves.query(Query::IsUc8253) != 0 {
+            if self.leaves.query(Query::UsesBandPath) != 0 {
                 unsafe { self.leaves.font_release(self.resources.font_owner) };
                 return write().map_err(|_| assembly::Error::Allocation);
             }

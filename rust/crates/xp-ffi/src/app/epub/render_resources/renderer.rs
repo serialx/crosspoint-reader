@@ -525,7 +525,7 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 op.mode = mode as u8;
                 #[cfg(feature = "display-uc8253")]
                 if !cfg!(feature = "reader-strips")
-                    && physical.query(physical::Query::IsUc8253) != 0
+                    && physical.query(physical::Query::UsesBandPath) != 0
                     && context.text_aa()
                     && !self.frame.owner.frame.page().inverted
                     && context.text_only()

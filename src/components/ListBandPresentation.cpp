@@ -591,8 +591,7 @@ bool ListBandPresentation::prepare(XpUiPaint bindings, Freeze capture, bool allo
 
 bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion) {
   wireInverted = display.isInverted();
-  if (!scene.commands || display.getController() != HalDisplay::Controller::UC8253 ||
-      (wireInverted && !allowOutputInversion) || scene.command_count == 0)
+  if (!scene.commands || !display.usesBandPath() || (wireInverted && !allowOutputInversion) || scene.command_count == 0)
     return false;
 #ifndef XP_HOME_BAND_TEST
   if (!raster && scene.commands[0].kind != XP_UI_CLEAR) return false;

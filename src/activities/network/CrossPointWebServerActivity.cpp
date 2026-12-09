@@ -562,7 +562,7 @@ void CrossPointWebServerActivity::render(RenderLock&&) {
     if (built) {
       refresh = scene.refresh;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (refresh != XP_UI_NONE && display.getController() == HalDisplay::Controller::UC8253) {
+      if (refresh != XP_UI_NONE && display.usesBandPath()) {
         next.receipt = ListBandPresentation::Receipt{};
         next.receipt.source = {this, replay};
         next.receipt.commands = scene.command_count;

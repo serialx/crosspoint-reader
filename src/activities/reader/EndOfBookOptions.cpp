@@ -77,7 +77,7 @@ EndOfBookOptions::~EndOfBookOptions() {
 void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
   if (isLoaded.load(std::memory_order_acquire)) return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253)
+  if (display.usesBandPath())
     sourcePath = currentBookPath;
   else
 #endif
@@ -93,7 +93,7 @@ bool EndOfBookOptions::menuActive() const { return isLoaded.load(std::memory_ord
 std::string EndOfBookOptions::fullPath(size_t index) const {
   if (index >= names.size()) return {};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     const auto folder = FsHelpers::extractFolderPath(sourcePath);
     return folder == "/" ? "/" + names[index] : folder + "/" + names[index];
   }
@@ -135,8 +135,7 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
     // Redraw consumes activation while retaining the parent's long-Back route.
     if (frame.released & XP_UI_BACK) return Action::None;
 #if FREEINK_UC8253_RESIDENT_ONLY
-    if (display.getController() == HalDisplay::Controller::UC8253 &&
-        (heldOver || (!frame.pressed && !(frame.touch_flags & XP_UI_TOUCH_PRESSED))))
+    if (display.usesBandPath() && (heldOver || (!frame.pressed && !(frame.touch_flags & XP_UI_TOUCH_PRESSED))))
       return Action::None;
 #endif
     return Action::Redraw;
@@ -225,7 +224,7 @@ bool EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
     suppressedContact |= lastContact;
     taskEXIT_CRITICAL(&mutex);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-    if (display.getController() == HalDisplay::Controller::UC8253) return true;
+    if (display.usesBandPath()) return true;
 #endif
     return false;
   }
@@ -245,7 +244,7 @@ bool EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
           self.renderer.drawUiText(*command, clip, self.text(command->resource));
       }};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (presentBands(scene, paint, nextHits)) return true;
 #if FREEINK_UC8253_RESIDENT_ONLY
     publish(false, nextHits);
@@ -256,7 +255,7 @@ bool EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
   const bool painted = renderer.drawUiScene(scene, &paint);
   publish(painted, nextHits);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (!painted && display.getController() == HalDisplay::Controller::UC8253) return true;
+  if (!painted && display.usesBandPath()) return true;
 #endif
   return false;
 }

@@ -84,7 +84,7 @@ void DetailsActivity::render(RenderLock&&) {
   }
   if (pending) return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253 && tryDetailsBands(scene)) return;
+  if (display.usesBandPath() && tryDetailsBands(scene)) return;
 #endif
   paintRustScene(scene);
 }

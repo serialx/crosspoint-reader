@@ -110,7 +110,7 @@ impl RenderContext<'_, '_> {
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     #[inline(never)]
     fn resident_page(&self) -> bool {
-        self.access.owner.leaves.query(PhysicalQuery::IsUc8253) != 0
+        self.access.owner.leaves.query(PhysicalQuery::UsesBandPath) != 0
     }
     fn geometry(&self) -> PageGeometry {
         self.access.owner.page_resources(self.access).geometry()

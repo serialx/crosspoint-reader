@@ -976,7 +976,16 @@ session = "<xp_ffi::app::epub::EpubSession>::"
 toolbar = "<xp_ffi::app::epub::children::owned::Toolbar>::"
 image_decode = "xp_ffi::page_render::images::decode::"
 bitmap_codecs = {"xp_png_render", "xp_gif_frame"}
+bus_type = "::<&xp_ffi::display::DisplayBus>"
+uc8279 = "<xp_display::ultrachip::x3::Uc8279X3>::"
 extracted = {
+    "xp_display_execute": (
+        "xp_ffi::display::uc8279_x3::execute" + bus_type,
+        {uc8279 + name + bus_type for name in ("display", "finish")},
+    ),
+    uc8279 + "finish" + bus_type: (
+        uc8279 + "plane" + bus_type, {"xp_display::ultrachip::flipped" + bus_type}
+    ),
     image_decode + "render": (
         image_decode + "render_into", bitmap_codecs | {"xp_ffi::page_render::images::jpeg::render"}
     ),

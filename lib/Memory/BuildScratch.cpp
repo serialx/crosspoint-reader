@@ -18,7 +18,10 @@ std::atomic<bool> claimed{false};
 }  // namespace
 
 #if FREEINK_DEVICE_X3
-bool preferOwned() { return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8253; }
+bool preferOwned() {
+  return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8253 ||
+         BoardConfig::usesOptionalBandPath();
+}
 #endif
 
 void lend(uint8_t* buf, const size_t len) {

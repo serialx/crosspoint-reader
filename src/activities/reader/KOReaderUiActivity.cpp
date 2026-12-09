@@ -259,7 +259,7 @@ bool KOReaderUiActivity::replay(void* p, PresentationSource::Use use, void* cont
 }
 
 void KOReaderUiActivity::render(RenderLock&& lock) {
-  if (display.getController() != HalDisplay::Controller::UC8253) {
+  if (!display.usesBandPath()) {
     RustActivityAdapter::render(std::move(lock));
     return;
   }

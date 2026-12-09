@@ -30,6 +30,7 @@ struct {
   XpDisplaySource* source = nullptr;
   bool reject = false;
   bool isInverted() const { return false; }
+  bool usesBandPath() const { return getController() == HalDisplay::Controller::UC8253; }
   HalDisplay::Controller getController() const {
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
     return HalDisplay::Controller::UC8253;

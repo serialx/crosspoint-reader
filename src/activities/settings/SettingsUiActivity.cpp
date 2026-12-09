@@ -361,7 +361,7 @@ void SettingsUiActivity::render(RenderLock&& lock) {
   using Result = SimpleScreenPresentation::Result;
   // Release capture scratch before entering the ordinary header on fallback.
   const auto compare = [&]() __attribute__((noinline)) {
-    if (display.getController() != HalDisplay::Controller::UC8253) return Result::Unavailable;
+    if (!display.usesBandPath()) return Result::Unavailable;
     struct TextRows {
       XpUiPaint source;
       GfxRenderer& renderer;
@@ -420,7 +420,7 @@ void SettingsUiActivity::render(RenderLock&& lock) {
   }
 #else
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     renderBandList([](void* owner, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
       auto& self = *static_cast<SettingsUiActivity*>(owner);
       switch (command.resource) {

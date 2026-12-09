@@ -325,7 +325,7 @@ struct ViewerRows {
 
 std::unique_ptr<BmpViewerActivity> BmpViewerActivity::create(GfxRenderer& renderer, MappedInputManager& input,
                                                              std::string path) {
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (auto viewer = makeUniqueNoThrow<BandViewer>(renderer, input, std::move(path))) return viewer;
     if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
     return makeUniqueNoThrow<BandViewer>(renderer, input, std::move(path));
@@ -688,7 +688,7 @@ void BmpViewerActivity::showImageError(StrId error, uint8_t flags) {
 void BmpViewerActivity::onExit() {
   Activity::onExit();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (display.getController() == HalDisplay::Controller::UC8253) {
+  if (display.usesBandPath()) {
     if (!showBlank(renderer)) {
       if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
       showBlank(renderer);
@@ -972,8 +972,7 @@ void BmpViewerActivity::applyRustEffect(const XpUiEffect& effect) {
       std::string dirPath = FsHelpers::extractFolderPath(filePath);
       if (dirPath.back() != '/') dirPath += "/";
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (committedImage && display.getController() == HalDisplay::Controller::UC8253)
-        return selectSibling(dirPath, effect.value);
+      if (committedImage && display.usesBandPath()) return selectSibling(dirPath, effect.value);
 #endif
       filePath = dirPath + siblingImages[effect.value];
       onEnter();

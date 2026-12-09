@@ -1262,7 +1262,13 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             .release();
       },
       .popup_open = []() -> void* { return makeUniqueNoThrow<OptionPopup>().release(); },
-      .popup_close = [](void* handle) { delete static_cast<OptionPopup*>(handle); },
+      .popup_close =
+          [](void* handle) {
+#if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_APP_TEST)
+            target->forgetDirectPresentation(handle);
+#endif
+            delete static_cast<OptionPopup*>(handle);
+          },
       .popup_active = [](void* handle) -> uint8_t { return static_cast<OptionPopup*>(handle)->isActive(); },
       .popup_show =
           [](void* handle, XpAppText title, XpAppText message, uint32_t count, int32_t selected,
@@ -1293,8 +1299,17 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->active = popup.isActive();
           },
       .popup_paint = [](void* handle) { static_cast<OptionPopup*>(handle)->render(*target); },
-      .popup_process_render = [](void* handle, const void* slot) -> uint8_t {
+      .popup_process_render = [](void* handle, const void* slot, uint8_t whiteBands) -> uint8_t {
         auto& popup = *static_cast<OptionPopup*>(handle);
+        if (whiteBands) {
+#if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_APP_TEST)
+          if (display.getController() == HalDisplay::Controller::UC8253) {
+            popup.presentOnWhite(*target);
+            return true;
+          }
+#endif
+          return false;
+        }
         if (!slot) return popup.processRender(*target, *mapped);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
         const auto* source = target->presentationSource();

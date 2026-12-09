@@ -506,6 +506,7 @@ EPUB.child_definition_selection_child xp_ui_replay_band
 EPUB.child_definition_selection_child xp_ui_scene_gate_input
 EPUB.child_definition_selection_child xp_ui_scene_gate_publish
 EPUB.child_definition_selection_child xp_ui_scene_gate_reject
+EPUB.child_definition_selection_child xp_ui_scene_gate_reject_until_input
 EPUB.child_definition_selection_child xp_ui_selection_buttons
 EPUB.child_definition_selection_child xp_ui_selection_dequeue
 EPUB.child_definition_selection_child xp_ui_selection_init
@@ -648,6 +649,7 @@ EPUB.child_selection xp_ui_replay_band
 EPUB.child_selection xp_ui_scene_gate_input
 EPUB.child_selection xp_ui_scene_gate_publish
 EPUB.child_selection xp_ui_scene_gate_reject
+EPUB.child_selection xp_ui_scene_gate_reject_until_input
 EPUB.child_selection xp_ui_selection_buttons
 EPUB.child_selection xp_ui_selection_dequeue
 EPUB.child_selection xp_ui_selection_init
@@ -832,6 +834,7 @@ EPUB.child_sync xp_ui_replay_band
 EPUB.child_sync xp_ui_scene_gate_input
 EPUB.child_sync xp_ui_scene_gate_publish
 EPUB.child_sync xp_ui_scene_gate_reject
+EPUB.child_sync xp_ui_scene_gate_reject_until_input
 EPUB.child_sync xp_ui_status_draw
 EPUB.child_sync xp_ui_status_glyphs
 EPUB.child_sync xp_ui_status_glyphs_drop
@@ -927,6 +930,7 @@ EPUB.child_text_settings xp_ui_replay_band
 EPUB.child_text_settings xp_ui_scene_gate_input
 EPUB.child_text_settings xp_ui_scene_gate_publish
 EPUB.child_text_settings xp_ui_scene_gate_reject
+EPUB.child_text_settings xp_ui_scene_gate_reject_until_input
 EPUB.child_text_settings xp_ui_status_draw
 EPUB.child_text_settings xp_ui_status_glyphs
 EPUB.child_text_settings xp_ui_status_glyphs_drop
@@ -1114,6 +1118,7 @@ EPUB.popup_paint xp_native_draw_pixels
 EPUB.popup_paint xp_native_resolve
 EPUB.popup_paint xp_native_width
 EPUB.popup_paint xp_sd_font_prewarm
+EPUB.popup_process_render xp_assets_qr_band
 EPUB.popup_process_render xp_book_bidi_should_shape
 EPUB.popup_process_render xp_display_abort
 EPUB.popup_process_render xp_display_capabilities
@@ -1128,13 +1133,20 @@ EPUB.popup_process_render xp_font_registry_provider
 EPUB.popup_process_render xp_font_registry_query
 EPUB.popup_process_render xp_font_registry_source
 EPUB.popup_process_render xp_font_scanning
+EPUB.popup_process_render xp_font_screen_end
+EPUB.popup_process_render xp_font_screen_pin_resident
+EPUB.popup_process_render xp_glyph_draw
+EPUB.popup_process_render xp_glyph_intersects_strip
 EPUB.popup_process_render xp_hal_display_refresh
 EPUB.popup_process_render xp_hal_wake_reason
 EPUB.popup_process_render xp_i18n_get
+EPUB.popup_process_render xp_native_draw
 EPUB.popup_process_render xp_native_draw_pixels
 EPUB.popup_process_render xp_native_resolve
 EPUB.popup_process_render xp_native_width
 EPUB.popup_process_render xp_sd_font_prewarm
+EPUB.popup_process_render xp_ui_render
+EPUB.popup_process_render xp_ui_replay_band
 EPUB.protection_close xp_book_reclaim_content
 EPUB.protection_close xp_font_cache_release
 EPUB.protection_close xp_inflate_init
@@ -1575,6 +1587,7 @@ Legacy.create xp_ui_replay_band
 Legacy.create xp_ui_scene_gate_input
 Legacy.create xp_ui_scene_gate_publish
 Legacy.create xp_ui_scene_gate_reject
+Legacy.create xp_ui_scene_gate_reject_until_input
 Legacy.create xp_ui_settings_ble_action
 Legacy.create xp_ui_settings_ble_activate
 Legacy.create xp_ui_settings_ble_back

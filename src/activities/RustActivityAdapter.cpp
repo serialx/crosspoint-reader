@@ -28,7 +28,10 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
 #if FREEINK_UC8253_RESIDENT_ONLY
   if (display.getController() == HalDisplay::Controller::UC8253) {
-    rejectRustScene();
+    ModelLock lock(*this);
+    xp_ui_scene_gate_reject_until_input(&gate);
+    if (auto* publication = rustPublication()) publication->ready = false;
+    rustSceneFailed();
     return false;
   }
 #endif
@@ -141,17 +144,16 @@ bool RustActivityAdapter::consumeRejectedInput() {
     if (!gate.failed && !gate.suppressed_buttons && !gate.suppressed_contact) return false;
   }
   const auto input = sampleRustInput();
-  bool failed, consume;
+  bool retry, failed, consume;
   {
     ModelLock lock(*this);
     const auto admission = xp_ui_scene_gate_input(&gate, &input);
     consume = (admission & 1) != 0;
-    failed = (admission & 2) != 0;
+    retry = (admission & 2) != 0;
+    failed = gate.failed != 0;
   }
-  if (failed) {
-    requestUpdate();
-    cancelRejectedInput(input);
-  }
+  if (retry) requestUpdate();
+  if (failed) cancelRejectedInput(input);
   return consume;
 }
 

@@ -212,7 +212,8 @@ static const XpEpubLeaves leaves = [] {
     locked();
     return activeLeaf(p);
   };
-  value.popup_process_render = [](void* p, const void* source) -> uint8_t {
+  value.popup_process_render = [](void* p, const void* source, uint8_t whiteBands) -> uint8_t {
+    assert(!whiteBands);
     assert(!source);
     locked();
     static_cast<OptionPopup*>(p)->processRender(renderer, physicalInput);

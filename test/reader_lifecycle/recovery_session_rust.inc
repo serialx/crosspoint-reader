@@ -310,7 +310,8 @@ static const XpEpubLeaves leaves = [] {
     locked(); assert(popup == &activeFixture->loadFailurePopup);
     return activeFixture->loadFailurePopup.isActive();
   };
-  table.popup_process_render = [](void* popup, const void* source) -> uint8_t {
+  table.popup_process_render = [](void* popup, const void* source, uint8_t whiteBands) -> uint8_t {
+    assert(!whiteBands);
     assert(!source);
     locked(); assert(popup == &activeFixture->loadFailurePopup);
     activeFixture->loadFailurePopup.processRender(activeFixture->renderer, activeFixture->mappedInput);

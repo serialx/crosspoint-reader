@@ -201,6 +201,7 @@ impl ChildTarget {
                                 (parent.leaves.popup_process_render)(
                                     handle.as_ptr(),
                                     core::ptr::null(),
+                                    0,
                                 );
                             }
                         }

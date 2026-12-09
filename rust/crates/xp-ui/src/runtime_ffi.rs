@@ -14,6 +14,15 @@ pub unsafe extern "C" fn xp_ui_scene_gate_reject(gate: *mut SceneGate) {
 }
 
 /// # Safety
+/// The gate is exclusively borrowed for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_scene_gate_reject_until_input(gate: *mut SceneGate) {
+    if let Some(gate) = unsafe { gate.as_mut() } {
+        gate.reject_until_input();
+    }
+}
+
+/// # Safety
 /// Same gate loan as `xp_ui_scene_gate_reject`.
 #[no_mangle]
 pub unsafe extern "C" fn xp_ui_scene_gate_publish(gate: *mut SceneGate, current: u8) -> u8 {

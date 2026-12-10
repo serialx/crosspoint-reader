@@ -49,6 +49,7 @@ class PopupPresentation final : public OwnedPresentation {
       const auto& overlay = self.overlay;
       auto frame = makeUniqueNoThrow<Frame>(overlay.renderer, XpUiScene{});
       if (!frame) return false;
+      frame->accountUnderlay(self.parentRows.planBytes());
       const auto orientation = overlay.renderer.getOrientation();
       overlay.renderer.setOrientation(overlay.orientation);
       auto* shared = self.reuseParentStrip ? self.parentRows.redrawScratch() : nullptr;
@@ -98,15 +99,25 @@ class PopupPresentation final : public OwnedPresentation {
     auto snap = capture(repeat, out && out->allowChangedSource, false, out && out->forSleep);
     if (!snap) return false;
     static constexpr DetachedRows::Operations once{
-        Snapshot::band, [](void* p) { delete static_cast<Snapshot*>(p); }, nullptr, nullptr,
-        [](void* p) { return static_cast<Snapshot*>(p)->frame->redrawRasterStrip(); }};
-    static constexpr DetachedRows::Operations twice{Snapshot::band, once.release, Snapshot::prepare,
+        Snapshot::band,
+        [](void* p) { delete static_cast<Snapshot*>(p); },
+        nullptr,
+        nullptr,
+        [](void* p) { return static_cast<Snapshot*>(p)->frame->redrawRasterStrip(); },
+        [](void* p) -> size_t {
+          const auto& frame = static_cast<Snapshot*>(p)->frame;
+          return frame ? frame->planBytes() : 0;
+        }};
+    static constexpr DetachedRows::Operations twice{Snapshot::band,
+                                                    once.release,
+                                                    Snapshot::prepare,
                                                     [](void* p) {
                                                       auto& s = *static_cast<Snapshot*>(p);
                                                       s.frame.reset();
                                                       s.parentRows.releasePixels();
                                                     },
-                                                    once.redrawScratch};
+                                                    once.redrawScratch,
+                                                    once.planBytes};
     const bool reusable = repeat && (!snap->parentRows || snap->parentRows.canReleasePixels());
     DetachedRows frozen;
     frozen.adopt(snap.release(), reusable ? twice : once);

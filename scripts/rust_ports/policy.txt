@@ -1028,3 +1028,133 @@ owned xp_settings_shell_theme_reload xp_ui_render ui # Paint the two logical pop
 
 import xp_native_uc8179_resident_bands ssd1677-resident # UC8179 reads physical rows in reverse.
 import xp_native_x4_resident_bands ssd1677-resident # HAL reads only the detected board and controller to select native row geometry.
+owned App.icon_draw xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned App.icon_draw xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned App.polygon_draw xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned App.polygon_draw xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned App.rounded_mask xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.end_close xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned EPUB.end_close xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned EPUB.end_close xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned EPUB.end_close xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned EPUB.end_close xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned EPUB.end_close xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned EPUB.end_close xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.end_close xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned EPUB.end_close xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned EPUB.paint_pixel xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.render_physical_operation xp_ui_plan_clear ui_plan # The renderer records a native plane clear in painter order.
+owned Runtime.console_service xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_definition_band_battery xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_battery xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_battery xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_definition_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_definition_band_title xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_title xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_title xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_dialog_begin xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_dialog_begin xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_dialog_begin xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_dialog_begin xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_dialog_begin xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_dialog_begin xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_dialog_begin xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_dialog_begin xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_dialog_begin xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_dictionary_publish xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_dictionary_publish xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_dictionary_publish xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_dictionary_publish xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_dictionary_publish xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_dictionary_publish xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_dictionary_publish xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_dictionary_publish xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_dictionary_publish xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_home_band_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_home_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_home_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_home_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_home_band_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_replay xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_home_band_replay xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_home_band_replay xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_replay xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_home_band_replay xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_home_band_replay xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_home_band_replay xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_home_band_replay xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_home_band_replay xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_join_network_handoff xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_join_network_handoff xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_join_network_handoff xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_join_network_handoff xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_join_network_handoff xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_join_network_handoff xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_join_network_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_join_network_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_join_network_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_keyboard_rows xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_keyboard_rows xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_keyboard_rows xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_keyboard_rows xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_keyboard_rows xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_keyboard_rows xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_popup_band xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_popup_band xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_popup_band xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_popup_band xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_popup_band xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_popup_band xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_popup_band xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_popup_band xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_popup_band xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_reader_source xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_reader_source xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_reader_source xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_reader_source xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_reader_source xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_reader_source xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_reader_source xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_reader_source xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_reader_source xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_restore_navigation xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_restore_navigation xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_restore_navigation xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_restore_navigation xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_restore_navigation xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_restore_navigation xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_restore_navigation xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_restore_navigation xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_restore_navigation xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_simple_band_prepare xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_simple_band_prepare xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_simple_band_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_simple_band_prepare xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_simple_band_prepare xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_simple_band_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_simple_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_simple_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_simple_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_simple_band_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_toolbar_prepare xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_toolbar_prepare xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_toolbar_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_toolbar_prepare xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_toolbar_prepare xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_toolbar_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_toolbar_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_toolbar_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_toolbar_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_toolbar_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_wifi_handoff xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_wifi_handoff xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_wifi_handoff xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_wifi_handoff xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_wifi_handoff xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_wifi_handoff xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_wifi_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_wifi_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_wifi_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.

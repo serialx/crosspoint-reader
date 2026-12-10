@@ -81,6 +81,16 @@ unsafe fn scene(view: &SceneView) -> Option<Scene<'_>> {
         },
     })
 }
+/// Visit resolved painter operations in order. The owner keeps its bindings live
+/// through validation and recording. Resource emission is synchronous.
+pub unsafe fn record(
+    view: &SceneView,
+    viewport: Rect,
+    sink: &mut impl Sink,
+) -> Result<(), crate::scene::Error> {
+    let data = scene(view).ok_or(crate::scene::Error::Invalid)?;
+    draw::record(&data, viewport, sink)
+}
 struct Raster<'a> {
     target: &'a GlyphTarget,
     services: &'a Paint,

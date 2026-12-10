@@ -56,6 +56,9 @@ class GfxRenderer {
 #endif
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class RecordScope;
+#endif
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
 
   // Logical screen orientation from the perspective of callers
@@ -134,12 +137,24 @@ class GfxRenderer {
   // planes render band-by-band straight to the controller without destroying
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
-  mutable uint8_t* _stripBuf = nullptr;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  union {
+    mutable uint8_t* _stripBuf = nullptr;
+    mutable const RecordScope* recorder_;
+  };
+  bool recordBitmap1Bit(const Bitmap&, int x, int y, int maxWidth, int maxHeight) const;
+  bool recordBitmap(const Bitmap&, int x, int y, int maxWidth, int maxHeight, float cropX, float cropY,
+                    bool whiteAsTransparent) const;
+  bool stageBitmap(const Bitmap&, int x, int y, int maxWidth, int maxHeight, float cropX, float cropY,
+                   bool whiteAsTransparent, bool oneBit) const;
+  void recordShape(uint8_t kind, int x, int y, int w, int h, Color ink, int width = 0, int radius = 0,
+                   uint8_t corners = 15) const;
+
   // Panel dimensions are uint16_t. Packing the band bounds leaves room for the scoped text owner.
   mutable uint16_t _stripY0 = 0;
   mutable uint16_t _stripRows = 0;
 #else
+  mutable uint8_t* _stripBuf = nullptr;
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
 #endif
@@ -463,6 +478,32 @@ class GfxRenderer {
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool recordingPlan() const { return _stripRows == UINT16_MAX; }
+  bool recordUiImage(const XpPlanImage& image) const;
+  // A recording and a transfer strip are mutually exclusive render targets.
+  class RecordScope {
+    friend class GfxRenderer;
+    const GfxRenderer& renderer;
+    XpUiPlan& plan;
+    const XpUiRecorder* resources;
+    PreparedScreenText* previousText;
+    bool scene(const XpUiScene&) const;
+
+   public:
+    RecordScope(const GfxRenderer& renderer, XpUiPlan& plan, const XpUiRecorder* resources = nullptr)
+        : renderer(renderer), plan(plan), resources(resources), previousText(renderer.preparedText) {
+      assert(!renderer._stripActive && !renderer.recordingPlan());
+      renderer.preparedText = nullptr;
+      renderer.recorder_ = this;
+      renderer._stripRows = UINT16_MAX;
+    }
+    RecordScope(const RecordScope&) = delete;
+    ~RecordScope() {
+      renderer.preparedText = previousText;
+      renderer._stripBuf = nullptr;
+      renderer._stripRows = 0;
+    }
+  };
   // Inclusive physical pixel bounds of a clipped, logical resource rectangle.
   bool physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const;
   // Bind a private raster target during admission without starting a panel operation.

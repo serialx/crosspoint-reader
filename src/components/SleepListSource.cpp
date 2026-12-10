@@ -192,14 +192,17 @@ static bool captureListOperands(GfxRenderer& renderer, const XpUiCommand* comman
   if (!list->copy(commands, owner, describe) || (!deferPixels && !SleepList::prepare(list.get()))) return false;
   static constexpr DetachedRows::Operations ops{
       [](void* raw, int y, int rows) { return static_cast<SleepList*>(raw)->pixels.band(y, rows); },
-      [](void* raw) { delete static_cast<SleepList*>(raw); }, SleepList::prepare,
+      [](void* raw) { delete static_cast<SleepList*>(raw); },
+      SleepList::prepare,
       [](void* raw) {
         auto& list = *static_cast<SleepList*>(raw);
         list.pixels.reset();
         if (list.underlay) list.underlay.releasePixels();
       },
-      [](void* raw) { return static_cast<SleepList*>(raw)->pixels.redrawScratch(); }};
-  static constexpr DetachedRows::Operations once{ops.band, ops.release, nullptr, nullptr, ops.redrawScratch};
+      [](void* raw) { return static_cast<SleepList*>(raw)->pixels.redrawScratch(); },
+      [](void* raw) { return static_cast<SleepList*>(raw)->pixels.planBytes(); }};
+  static constexpr DetachedRows::Operations once{ops.band, ops.release,       nullptr,
+                                                 nullptr,  ops.redrawScratch, ops.planBytes};
   const bool repeat = !list->underlay || list->underlay.canReleasePixels();
   out.adopt(list.release(), repeat ? ops : once);
   return true;

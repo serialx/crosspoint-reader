@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numeric>
 
 #include "FontManifestReader.h"
 #include "MappedInputManager.h"
@@ -208,7 +209,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   const auto groups = doc.field(doc.root, "scriptGroups");
   const auto families = doc.field(doc.root, "families");
   size_t arenaBytes = 1;
-  auto countString = [&](XpJsonSpan value) {
+  auto countString = [&](const XpJsonSpan& value) {
     const size_t bytes = doc.string(value);
     if (bytes >= std::numeric_limits<uint32_t>::max() - arenaBytes) return false;
     arenaBytes += bytes + 1;
@@ -216,25 +217,25 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   };
 
   size_t groupCount = 0;
-  XpJsonSpan row{};
+  XpJsonSpan entry{};
   std::array<size_t, MAX_SCRIPT_GROUPS> tagOffsets{};
-  for (size_t cursor = 0; groupCount < tagOffsets.size() && doc.next(groups, cursor, row); ++groupCount) {
-    const auto tag = doc.field(row, "tag");
+  for (size_t cursor = 0; groupCount < tagOffsets.size() && doc.next(groups, cursor, entry); ++groupCount) {
+    const auto tag = doc.field(entry, "tag");
     tagOffsets[groupCount] = tag.begin;
-    const auto label = doc.field(row, "label");
+    const auto label = doc.field(entry, "label");
     if (!doc.string(tag) || !doc.string(label) || !countString(label)) {
       errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
       return false;
     }
   }
-  size_t familyCount = 0;
+  size_t manifestFamilyCount = 0;
   size_t manifestFileCount = 0;
-  for (size_t cursor = 0; doc.next(families, cursor, row); ++familyCount) {
-    if (!countString(doc.field(row, "name")) || !countString(doc.field(row, "description"))) {
+  for (size_t cursor = 0; doc.next(families, cursor, entry); ++manifestFamilyCount) {
+    if (!countString(doc.field(entry, "name")) || !countString(doc.field(entry, "description"))) {
       errorMessage_ = tr(STR_MEMORY_ERROR);
       return false;
     }
-    const auto files = doc.field(row, "files");
+    const auto files = doc.field(entry, "files");
     XpJsonSpan file{};
     for (size_t f = 0; doc.next(files, f, file); ++manifestFileCount) {
       if (!countString(doc.field(file, "name"))) {
@@ -256,7 +257,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   stringArena_[0] = '\0';
   arenaUsed_ = 1;
   arenaCapacity_ = static_cast<uint32_t>(arenaBytes);
-  auto intern = [&](XpJsonSpan value) -> StrRef {
+  auto intern = [&](const XpJsonSpan& value) -> StrRef {
     char* dest = stringArena_.get() + arenaUsed_;
     const size_t capacity = arenaCapacity_ - arenaUsed_;
     const size_t size = doc.string(value, dest, capacity ? capacity - 1 : 0);
@@ -268,28 +269,26 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   };
 
   scriptGroupLabels_.reserve(groupCount);
-  for (size_t cursor = 0; scriptGroupLabels_.size() < groupCount && doc.next(groups, cursor, row);) {
-    scriptGroupLabels_.push_back(intern(doc.field(row, "label")));
+  for (size_t cursor = 0; scriptGroupLabels_.size() < groupCount && doc.next(groups, cursor, entry);) {
+    scriptGroupLabels_.push_back(intern(doc.field(entry, "label")));
   }
-  families_.reserve(familyCount);
-  filteredIndices_.reserve(familyCount);
-  for (size_t cursor = 0; doc.next(families, cursor, row);) {
+  families_.reserve(manifestFamilyCount);
+  filteredIndices_.reserve(manifestFamilyCount);
+  for (size_t cursor = 0; doc.next(families, cursor, entry);) {
     ManifestFamily family;
-    family.name = intern(doc.field(row, "name"));
-    family.description = intern(doc.field(row, "description"));
-    const auto scripts = doc.field(row, "scripts");
+    family.name = intern(doc.field(entry, "name"));
+    family.description = intern(doc.field(entry, "description"));
+    const auto scripts = doc.field(entry, "scripts");
     XpJsonSpan script{};
     for (size_t i = 0; doc.next(scripts, i, script);) {
-      for (size_t group = 0; group < groupCount; ++group) {
-        if (doc.equalsTag(script, tagOffsets[group])) {
-          family.scriptMask |= uint32_t{1} << group;
-          break;
-        }
-      }
+      const auto end = tagOffsets.begin() + groupCount;
+      const auto match =
+          std::find_if(tagOffsets.begin(), end, [&](size_t offset) { return doc.equalsTag(script, offset); });
+      if (match != end) family.scriptMask |= uint32_t{1} << (match - tagOffsets.begin());
     }
 
     family.fileStart = fileEntryCount_;
-    const auto fileArray = doc.field(row, "files");
+    const auto fileArray = doc.field(entry, "files");
     XpJsonSpan fileRow{};
     for (size_t i = 0; doc.next(fileArray, i, fileRow);) {
       ManifestFile file;
@@ -373,17 +372,13 @@ void FontDownloadActivity::updateAll() {
 }
 
 bool FontDownloadActivity::showDownloadAllRow() const {
-  for (const int familyIndex : filteredIndices_) {
-    if (!families_[familyIndex].installed) return true;
-  }
-  return false;
+  return std::any_of(filteredIndices_.begin(), filteredIndices_.end(),
+                     [&](int familyIndex) { return !families_[familyIndex].installed; });
 }
 
 bool FontDownloadActivity::showUpdateAllRow() const {
-  for (const int familyIndex : filteredIndices_) {
-    if (families_[familyIndex].hasUpdate) return true;
-  }
-  return false;
+  return std::any_of(filteredIndices_.begin(), filteredIndices_.end(),
+                     [&](int familyIndex) { return families_[familyIndex].hasUpdate; });
 }
 
 int FontDownloadActivity::specialRowCount() const {
@@ -425,28 +420,20 @@ int FontDownloadActivity::familyIndexFromList(const int listIndex) const {
 int FontDownloadActivity::groupMemberCount(const int scriptGroupIndex) const {
   if (scriptGroupIndex < 0 || scriptGroupIndex >= static_cast<int>(scriptGroupLabels_.size())) return 0;
   const uint32_t groupBit = uint32_t{1} << scriptGroupIndex;
-  int count = 0;
-  for (const auto& family : families_) {
-    if (family.scriptMask & groupBit) count++;
-  }
-  return count;
+  return static_cast<int>(std::count_if(families_.begin(), families_.end(),
+                                        [&](const auto& family) { return (family.scriptMask & groupBit) != 0; }));
 }
 
 void FontDownloadActivity::buildFilteredIndices(const int groupListIndex) {
   ResourceLock resources(*this);
   filteredIndices_.clear();
   filteredIndices_.reserve(families_.size());
-  if (groupListIndex <= 0) {
-    for (int familyIndex = 0; familyIndex < static_cast<int>(families_.size()); familyIndex++) {
-      filteredIndices_.push_back(familyIndex);
-    }
-    return;
-  }
+  filteredIndices_.resize(families_.size());
+  std::iota(filteredIndices_.begin(), filteredIndices_.end(), 0);
+  if (groupListIndex <= 0) return;
 
   const uint32_t groupBit = uint32_t{1} << (groupListIndex - 1);
-  for (int familyIndex = 0; familyIndex < static_cast<int>(families_.size()); familyIndex++) {
-    if (families_[familyIndex].scriptMask & groupBit) filteredIndices_.push_back(familyIndex);
-  }
+  std::erase_if(filteredIndices_, [&](int familyIndex) { return !(families_[familyIndex].scriptMask & groupBit); });
 }
 
 void FontDownloadActivity::enterGroup(const int groupListIndex) {
@@ -464,19 +451,15 @@ void FontDownloadActivity::enterGroup(const int groupListIndex) {
 }
 
 size_t FontDownloadActivity::totalDownloadSize() const {
-  size_t total = 0;
-  for (const int familyIndex : filteredIndices_) {
-    if (!families_[familyIndex].installed) total += families_[familyIndex].totalSize;
-  }
-  return total;
+  return std::accumulate(filteredIndices_.begin(), filteredIndices_.end(), size_t{0}, [&](size_t sum, int familyIndex) {
+    return sum + (!families_[familyIndex].installed ? families_[familyIndex].totalSize : 0);
+  });
 }
 
 size_t FontDownloadActivity::totalUpdateSize() const {
-  size_t total = 0;
-  for (const int familyIndex : filteredIndices_) {
-    if (families_[familyIndex].hasUpdate) total += families_[familyIndex].totalSize;
-  }
-  return total;
+  return std::accumulate(filteredIndices_.begin(), filteredIndices_.end(), size_t{0}, [&](size_t sum, int familyIndex) {
+    return sum + (families_[familyIndex].hasUpdate ? families_[familyIndex].totalSize : 0);
+  });
 }
 
 // Standard CRC32 matching zlib/Python zlib.crc32().
@@ -673,17 +656,17 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
 void FontDownloadActivity::activateFamilyRow(const int index) {
   if (filteredIndices_.empty()) return;
   if (isDownloadAllRow(index)) {
-    uint32_t count = 0;
-    for (const int familyIndex : filteredIndices_) {
-      if (!families_[familyIndex].installed) count += families_[familyIndex].fileCount;
-    }
+    const auto count = std::accumulate(
+        filteredIndices_.begin(), filteredIndices_.end(), uint32_t{0}, [&](uint32_t sum, int familyIndex) {
+          return sum + (!families_[familyIndex].installed ? families_[familyIndex].fileCount : 0);
+        });
     notify(XP_UI_UPDATE_FONT_BATCH, count);
     downloadAll();
   } else if (isUpdateAllRow(index)) {
-    uint32_t count = 0;
-    for (const int familyIndex : filteredIndices_) {
-      if (families_[familyIndex].hasUpdate) count += families_[familyIndex].fileCount;
-    }
+    const auto count = std::accumulate(
+        filteredIndices_.begin(), filteredIndices_.end(), uint32_t{0}, [&](uint32_t sum, int familyIndex) {
+          return sum + (families_[familyIndex].hasUpdate ? families_[familyIndex].fileCount : 0);
+        });
     notify(XP_UI_UPDATE_FONT_BATCH, count);
     updateAll();
   } else {

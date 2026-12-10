@@ -27,16 +27,16 @@ using Headers = std::vector<std::pair<std::string, std::string>>;
 // --- JSON / template helpers ---
 
 // Resolves a dotted path against a parsed document.
-Value resolvePath(Value node, const std::string& dotted);
+Value resolvePath(const Value& node, const std::string& dotted);
 
 // String or integral variant as text; "" for anything else.
-std::string variantToString(Value v);
+std::string variantToString(const Value& v);
 
 // Replaces every occurrence of `key` in `s` with `value`.
 void substituteAll(std::string& s, const char* key, const std::string& value);
 
 // Reads a manifest "headers" object into name/value pairs.
-void readHeaders(Value node, Headers& out);
+void readHeaders(const Value& node, Headers& out);
 
 // One declarative HTTP request as manifests express it. Shared by the catalog
 // auth/poll groups and the event handlers so the {url, method, body, headers}
@@ -48,7 +48,7 @@ struct RequestSpec {
 
 // Fills `out` from a manifest request node ({url, method, body, headers}).
 XpPluginRequest requestOutput(RequestSpec& out);
-void readRequest(Value node, const char* defaultMethod, RequestSpec& out);
+void readRequest(const Value& node, const char* defaultMethod, RequestSpec& out);
 
 // Percent-encodes a query value ('/' included).
 std::string urlEncodeQuery(const std::string& s);

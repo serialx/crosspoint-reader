@@ -42,9 +42,9 @@ freeink::SecureHttpClient* openClient(freeink::SecureHttpClient* session, freein
 
 namespace pluginhttp {
 
-Value resolvePath(Value node, const std::string& dotted) { return {xp_plugin_resolve(node.view, span(dotted))}; }
+Value resolvePath(const Value& node, const std::string& dotted) { return {xp_plugin_resolve(node.view, span(dotted))}; }
 
-std::string variantToString(Value value) {
+std::string variantToString(const Value& value) {
   if (value.kind() == XP_JSON_STRING) return value.text();
   int64_t n;
   return xp_json_slice_integer(value.view, &n) ? std::to_string(n) : std::string{};
@@ -81,12 +81,12 @@ XpPluginRequest requestOutput(RequestSpec& out) {
   return target;
 }
 
-void readRequest(Value node, const char* defaultMethod, RequestSpec& out) {
+void readRequest(const Value& node, const char* defaultMethod, RequestSpec& out) {
   auto target = requestOutput(out);
   xp_plugin_read_request(node.view, span(defaultMethod), &target);
 }
 
-void readHeaders(Value node, Headers& out) {
+void readHeaders(const Value& node, Headers& out) {
   static const XpPluginRequest targetCallbacks{nullptr, nullptr,
                                                [](void* p, XpPluginSpan key, XpPluginSpan value) {
                                                  static_cast<Headers*>(p)->emplace_back(
@@ -280,8 +280,8 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
 
   int status = -1;
   bool writeOk = true;
-  size_t written = 0;
   {
+    size_t written = 0;
     HalFile file;
     if (!Storage.openFileForWrite("PHTP", destPath, file)) return -1;
     status = http.sendRequest(method.c_str(), reinterpret_cast<const uint8_t*>(body.data()), body.size(),

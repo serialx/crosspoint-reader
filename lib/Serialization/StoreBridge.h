@@ -53,18 +53,13 @@ struct Rows : RowStrings {
   std::string& (*field)(T&, uint32_t);
   std::string* extra = nullptr;
 
-  Rows(std::vector<T>& values, T* scratch, std::string& (*field)(T&, uint32_t), std::string* extra = nullptr)
-      : RowStrings{[](RowStrings* ctx, size_t row, uint32_t id) -> std::string& {
-          return static_cast<Rows*>(ctx)->string(row, id);
-        }},
-        values(values),
-        scratch(scratch),
-        field(field),
-        extra(extra) {}
+  Rows(std::vector<T>& entries, T* pending, std::string& (*getField)(T&, uint32_t), std::string* extraText = nullptr)
+      : RowStrings{lookupString}, values(entries), scratch(pending), field(getField), extra(extraText) {}
 
-  std::string& string(size_t row, uint32_t id) {
-    if (id == 8) return *extra;
-    return field(row == SIZE_MAX ? *scratch : values[row], id);
+  static std::string& lookupString(RowStrings* ctx, size_t row, uint32_t id) {
+    auto& self = *static_cast<Rows*>(ctx);
+    if (id == 8) return *self.extra;
+    return self.field(row == SIZE_MAX ? *self.scratch : self.values[row], id);
   }
 
   XpStoreRows ops(void (*diagnostic)(void*, uint32_t, size_t, size_t, size_t)) {

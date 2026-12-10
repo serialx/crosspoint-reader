@@ -97,9 +97,8 @@ size_t operation(void* opaque, uint32_t op, size_t n, uint8_t* bytes) {
   }
   return 0;
 }
-bool parse(void* opaque, XpLcpParse* state) {
+bool parse(const Context& c, XpLcpParse* state) {
   if constexpr (sizeof(RELEASE_KEY) == 1) return false;
-  auto& c = *static_cast<Context*>(opaque);
   JsonCallbacks callbacks{};
   callbacks.ctx = state;
   callbacks.onKey = [](void* p, const char* s, size_t n) {
@@ -119,8 +118,7 @@ bool parse(void* opaque, XpLcpParse* state) {
   parser.feed(c.response.data(), c.response.size());
   return !parser.hasError();
 }
-void diagnostic(void* opaque, uint32_t event) {
-  auto& c = *static_cast<Context*>(opaque);
+void diagnostic(const Context& c, uint32_t event) {
   switch (event) {
     case 0:
       LOG_ERR("LCPDEV", "Keygen failed");
@@ -139,8 +137,10 @@ void diagnostic(void* opaque, uint32_t event) {
 XpLcpServices services(Context& c) {
   return {&c,
           operation,
-          parse,
-          sizeof(RELEASE_KEY) == 1 ? nullptr : diagnostic,
+          [](void* ctx, XpLcpParse* state) { return parse(*static_cast<const Context*>(ctx), state); },
+          sizeof(RELEASE_KEY) == 1
+              ? nullptr
+              : +[](void* ctx, uint32_t event) { diagnostic(*static_cast<const Context*>(ctx), event); },
           &loaded,
           reinterpret_cast<const uint8_t*>(RELEASE_KEY),
           strlen(RELEASE_KEY)};

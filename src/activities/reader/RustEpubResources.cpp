@@ -92,7 +92,7 @@ const XpParaAllocator* paragraphAllocator();
 const XpParaAllocator* paragraphPhysicalAllocator();
 
 namespace {
-uint32_t physicalRenderQuery(GfxRenderer& renderer, uint8_t query) {
+uint32_t physicalRenderQuery(const GfxRenderer& renderer, uint8_t query) {
   switch (query) {
     case XP_EPUB_RENDER_IS_BW:
       return renderer.getRenderMode() == GfxRenderer::BW;
@@ -252,7 +252,7 @@ uint8_t physicalDisplaySource(XpDisplaySource* source) {
   return 0;
 #endif
 }
-uint8_t* physicalFramebuffer(GfxRenderer& renderer, uint32_t* bytes) {
+uint8_t* physicalFramebuffer(const GfxRenderer& renderer, uint32_t* bytes) {
   *bytes = renderer.getBufferSize();
   return renderer.getFrameBuffer();
 }
@@ -444,7 +444,7 @@ CrossPointPosition position(const XpEpubPosition& value) {
   return result;
 }
 
-void readMargins(GfxRenderer& renderer, int32_t* out) {
+void readMargins(const GfxRenderer& renderer, int32_t* out) {
   int margins[4]{};
   renderer.getOrientedViewableTRBL(&margins[0], &margins[1], &margins[2], &margins[3]);
   for (size_t i = 0; i < std::size(margins); ++i) out[i] = margins[i];

@@ -9,7 +9,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NAMES = ['OtaUpdate', 'SdFirmwareUpdate', 'ClearCache', 'FontDownload']
-EXCLUDE = {'fetchAndParseManifest', 'internString', 'computeFileCrc32', 'rebuildRowItems', 'rebuildGroupRowItems', 'rebuildFamilyRowItems', 'prepareRows', 'row'}
+EXCLUDE = {'fetchAndParseManifest', 'parseManifest', 'internString', 'computeFileCrc32', 'rebuildRowItems', 'rebuildGroupRowItems', 'rebuildFamilyRowItems', 'prepareRows', 'row'}
 
 def filtered(data):
     return '\n'.join(line.rstrip() for line in data.splitlines() if not line.startswith(('paint.', 'popup', 'DBG UI ', 'DBG OTA Update progress:', 'tap.clear', 'routing.close')))+'\n'

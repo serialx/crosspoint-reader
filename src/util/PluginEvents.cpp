@@ -174,7 +174,7 @@ const XpPluginSubscriber* subscriptionView() { return subscribers; }
 bool anySubscriber(Event e) { return xp_plugin_any(subscribers, static_cast<uint32_t>(e)); }
 uint8_t subscriptionMask(const char* plugin) { return xp_plugin_mask(subscribers, span(plugin)); }
 bool wantsConnectAny() {
-  std::string raw;
+  std::string contents;
   static const XpPluginConnectOps opsCallbacks{
       nullptr, [](void* p, const Subscriber* sub) {
         auto& raw = *static_cast<std::string*>(p);
@@ -184,7 +184,7 @@ bool wantsConnectAny() {
         return span(raw);
       }};
   auto ops = opsCallbacks;
-  ops.ctx = &raw;
+  ops.ctx = &contents;
   return xp_plugin_wants_connect(subscribers, &ops);
 }
 
@@ -202,6 +202,18 @@ static_assert(sizeof(Context) <= sizeof(XpPluginEventStorage));
 static_assert(alignof(Context) <= alignof(XpPluginEventStorage));
 static_assert(sizeof(AppendContext) <= sizeof(XpPluginAppendStorage));
 static_assert(alignof(AppendContext) <= alignof(XpPluginAppendStorage));
+static const XpPluginEmitOps emitCallbacks{
+    nullptr,
+    [](void*) {
+      static const uint32_t nonce = esp_random();
+      return nonce;
+    },
+    [](void*) { return static_cast<int64_t>(time(nullptr)); },
+    [](void* p, XpPluginSpan bytes) {
+      return static_cast<Context*>(p)->line.concat(reinterpret_cast<const char*>(bytes.data), bytes.len) != 0;
+    },
+    nullptr,
+    [](void*, size_t size) { LOG_ERR("PEVT", "event line too large (%u); dropped", static_cast<unsigned>(size)); }};
 }  // namespace
 
 void eventAppend(XpPluginAppendStorage* storage, void* event, const Subscriber* sub, XpPluginOps* ops) {
@@ -209,41 +221,41 @@ void eventAppend(XpPluginAppendStorage* storage, void* event, const Subscriber* 
     reinterpret_cast<AppendContext*>(storage)->~AppendContext();
     return;
   }
-  auto& context = *new (storage) AppendContext{*sub, outboxPath(*sub), static_cast<Context*>(event)->line, {}};
-  *ops = {&context, [](void* p, uint32_t operation, uint64_t argument) -> uint64_t {
-            auto& c = *static_cast<AppendContext*>(p);
-            switch (static_cast<XpPluginAppendOp>(operation)) {
-              case XP_PLUGIN_FILE_OPEN:
-                c.file = Storage.open(c.path.c_str(), O_WRONLY | O_CREAT | O_APPEND);
-                return c.file && c.file.isOpen();
-              case XP_PLUGIN_FILE_CLOSE:
-                c.file.close();
-                break;
-              case XP_PLUGIN_FILE_REMOVE:
-                Storage.remove(c.path.c_str());
-                break;
-              case XP_PLUGIN_FILE_SIZE:
-                return c.file.fileSize64();
-              case XP_PLUGIN_FILE_WRITE:
-                return c.file.write(reinterpret_cast<const uint8_t*>(c.line.c_str()), c.line.length());
-              case XP_PLUGIN_FILE_TRUNCATE:
-                c.file.truncate(argument);
-                break;
-              case XP_PLUGIN_FILE_FLUSH:
-                c.file.flush();
-                break;
-              case XP_PLUGIN_FILE_OPEN_ERROR:
-                LOG_ERR("PEVT", "%s: outbox open failed", c.sub.name);
-                break;
-              case XP_PLUGIN_FILE_CAP:
-                LOG_DBG("PEVT", "%s: outbox over cap, dropped", c.sub.name);
-                break;
-              case XP_PLUGIN_FILE_SHORT:
-                LOG_ERR("PEVT", "%s: short outbox append; event dropped", c.sub.name);
-                break;
-            }
-            return 0;
-          }};
+  ops->ctx = new (storage) AppendContext{*sub, outboxPath(*sub), static_cast<Context*>(event)->line, {}};
+  ops->call = [](void* p, uint32_t operation, uint64_t argument) -> uint64_t {
+    auto& c = *static_cast<AppendContext*>(p);
+    switch (static_cast<XpPluginAppendOp>(operation)) {
+      case XP_PLUGIN_FILE_OPEN:
+        c.file = Storage.open(c.path.c_str(), O_WRONLY | O_CREAT | O_APPEND);
+        return c.file && c.file.isOpen();
+      case XP_PLUGIN_FILE_CLOSE:
+        c.file.close();
+        break;
+      case XP_PLUGIN_FILE_REMOVE:
+        Storage.remove(c.path.c_str());
+        break;
+      case XP_PLUGIN_FILE_SIZE:
+        return c.file.fileSize64();
+      case XP_PLUGIN_FILE_WRITE:
+        return c.file.write(reinterpret_cast<const uint8_t*>(c.line.c_str()), c.line.length());
+      case XP_PLUGIN_FILE_TRUNCATE:
+        c.file.truncate(argument);
+        break;
+      case XP_PLUGIN_FILE_FLUSH:
+        c.file.flush();
+        break;
+      case XP_PLUGIN_FILE_OPEN_ERROR:
+        LOG_ERR("PEVT", "%s: outbox open failed", c.sub.name);
+        break;
+      case XP_PLUGIN_FILE_CAP:
+        LOG_DBG("PEVT", "%s: outbox over cap, dropped", c.sub.name);
+        break;
+      case XP_PLUGIN_FILE_SHORT:
+        LOG_ERR("PEVT", "%s: short outbox append; event dropped", c.sub.name);
+        break;
+    }
+    return 0;
+  };
 }
 
 XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops) {
@@ -253,19 +265,7 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
   }
   static XpPluginSequence sequence{};
   auto& context = *new (storage) Context;
-  static const XpPluginEmitOps opsCallbacks{
-      nullptr,
-      [](void*) {
-        static const uint32_t nonce = esp_random();
-        return nonce;
-      },
-      [](void*) { return static_cast<int64_t>(time(nullptr)); },
-      [](void* p, XpPluginSpan bytes) {
-        return static_cast<Context*>(p)->line.concat(reinterpret_cast<const char*>(bytes.data), bytes.len) != 0;
-      },
-      nullptr,
-      [](void*, size_t size) { LOG_ERR("PEVT", "event line too large (%u); dropped", static_cast<unsigned>(size)); }};
-  *ops = opsCallbacks;
+  *ops = emitCallbacks;
   ops->ctx = &context;
   return &sequence;
 }
@@ -392,17 +392,17 @@ std::string drainSubstituted(std::string tpl, const std::string& token, const pl
       },
       [](void* p, XpPluginSpan key, XpPluginSpan value, bool event) {
         auto& c = *static_cast<Context*>(p);
-        std::string pattern;
-        if (event) {
-          pattern = "{event." + std::string(reinterpret_cast<const char*>(key.data), key.len) + "}";
-          key = span(pattern);
-        }
         const XpPluginString text{&c.text, [](void* p) { return span(*static_cast<std::string*>(p)); },
                                   [](void* p, size_t pos, size_t len, XpPluginSpan value) {
                                     static_cast<std::string*>(p)->replace(
                                         pos, len, reinterpret_cast<const char*>(value.data), value.len);
                                   }};
-        xp_plugin_substitute(&text, key, value, false);
+        if (event) {
+          const std::string pattern = "{event." + std::string(reinterpret_cast<const char*>(key.data), key.len) + "}";
+          xp_plugin_substitute(&text, span(pattern), value, false);
+        } else {
+          xp_plugin_substitute(&text, key, value, false);
+        }
       }};
   auto ops = opsCallbacks;
   ops.ctx = &context;
@@ -458,7 +458,8 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
     }
     void prepare(const pluginhttp::RequestSpec& req, pluginhttp::Headers& out) const {
       out.reserve(req.headers.size());
-      for (const auto& h : req.headers) out.emplace_back(h.first, substituted(h.second));
+      std::transform(req.headers.begin(), req.headers.end(), std::back_inserter(out),
+                     [&](const auto& h) { return std::make_pair(h.first, substituted(h.second)); });
     }
   } context{mf, *handler, token, config, meta, vars, ts, id.c_str(), renderer, {}, {}, {}};
   const XpPluginOps ops{
@@ -579,7 +580,7 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
         for (auto& kv : c.config) kv.first = "{cfg." + kv.first + "}";
       },
       [](void* p, size_t* budget) {
-        auto& c = *static_cast<Context*>(p);
+        const auto& queue = *static_cast<const Context*>(p);
         const XpPluginDrainOps lines{p,
                                      [](void* p, XpPluginSpan line) {
                                        auto& c = *static_cast<Context*>(p);
@@ -589,21 +590,21 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
                                      },
                                      [](void* p) { Storage.remove(static_cast<Context*>(p)->path.c_str()); },
                                      [](void* p, size_t pos) {
-                                       auto& c = *static_cast<Context*>(p);
+                                       const auto& c = *static_cast<const Context*>(p);
                                        return pluginhttp::saveTextFile(c.path.c_str(), c.raw.c_str() + pos);
                                      },
                                      [](void* p, uint32_t event, bool stalled) {
-                                       const auto& sub = static_cast<Context*>(p)->sub;
+                                       const auto& subscriber = static_cast<Context*>(p)->sub;
                                        switch (static_cast<XpPluginDrainDiagnostic>(event)) {
                                          case XP_PLUGIN_DRAIN_REWRITE:
-                                           LOG_ERR("PEVT", "%s: outbox rewrite failed", sub.name);
+                                           LOG_ERR("PEVT", "%s: outbox rewrite failed", subscriber.name);
                                            break;
                                          case XP_PLUGIN_DRAIN_FINISHED:
-                                           LOG_DBG("PEVT", "%s: drained (stalled=%d)", sub.name, stalled);
+                                           LOG_DBG("PEVT", "%s: drained (stalled=%d)", subscriber.name, stalled);
                                            break;
                                        }
                                      }};
-        xp_plugin_drain_lines(span(c.raw), budget, &lines);
+        xp_plugin_drain_lines(span(queue.raw), budget, &lines);
       }};
   auto ops = opsCallbacks;
   ops.ctx = &context;

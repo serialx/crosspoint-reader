@@ -47,22 +47,22 @@ class FontManifestReader {
 
   XpJsonSpan root{};
   bool good() const { return good_; }
-  XpJsonSpan field(XpJsonSpan object, const char* key) {
+  XpJsonSpan field(const XpJsonSpan& object, const char* key) {
     XpJsonSpan value{};
     good_ = good_ && xp_json_member(&input_, object, reinterpret_cast<const uint8_t*>(key), std::strlen(key), &value);
     return value;
   }
-  bool next(XpJsonSpan array, size_t& cursor, XpJsonSpan& element) {
+  bool next(const XpJsonSpan& array, size_t& cursor, XpJsonSpan& element) {
     good_ = good_ && xp_json_element(&input_, array, &cursor, &element);
     return good_ && element.kind != XP_JSON_MISSING;
   }
-  bool number(XpJsonSpan value, uint32_t& out) const { return xp_json_u32(&input_, value, &out); }
-  size_t string(XpJsonSpan value, char* dst = nullptr, size_t cap = 0) {
+  bool number(const XpJsonSpan& value, uint32_t& out) const { return xp_json_u32(&input_, value, &out); }
+  size_t string(const XpJsonSpan& value, char* dst = nullptr, size_t cap = 0) {
     size_t size = 0;
     good_ = good_ && xp_json_cstring(&input_, value, reinterpret_cast<uint8_t*>(dst), cap, &size);
     return size;
   }
-  bool equalsTag(XpJsonSpan left, size_t tagStart) {
+  bool equalsTag(const XpJsonSpan& left, size_t tagStart) {
     // The validated tag decoder stops at its closing quote.
     const XpJsonSpan right{tagStart, input_.size, XP_JSON_STRING};
     bool result = false;

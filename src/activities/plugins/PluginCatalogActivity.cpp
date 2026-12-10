@@ -129,7 +129,7 @@ bool matchesCapabilities(const std::string& required) {
   });
 }
 
-bool matchesListRequirements(pluginhttp::Value requirements) {
+bool matchesListRequirements(const pluginhttp::Value& requirements) {
   if (requirements.kind() == XP_JSON_MISSING) return true;
   if (requirements.kind() != XP_JSON_ARRAY) return false;
   size_t count = 0, cursor = 0;
@@ -484,14 +484,14 @@ bool PluginCatalogActivity::buildRequest(pluginhttp::RequestSpec& out, std::stri
   plugincatalog::Template literal;
   size_t remaining = 0;
   const auto field = [&](std::string_view lead, std::string_view text, bool escape, std::string* dest) {
-    auto& resolver = escape && literalUrl ? literal : vars;
-    if (!dest) return resolver.expand(lead, text, escape, remaining);
+    const plugincatalog::Template* resolver = escape && literalUrl ? &literal : &vars;
+    if (!dest) return resolver->expand(lead, text, escape, remaining);
     // The full wire request fits. Measure this field again to reserve only its raw bytes.
     size_t spare = plugincatalog::MAX_REQUEST_BYTES;
-    if (!resolver.expand(lead, text, false, spare)) return false;
+    if (!resolver->expand(lead, text, false, spare)) return false;
     size_t size = plugincatalog::MAX_REQUEST_BYTES - spare;
     dest->reserve(size);
-    return resolver.expand(lead, text, false, size, dest);
+    return resolver->expand(lead, text, false, size, dest);
   };
   size_t user = 0, password = 0, basic = 0;
   if (credentials) {
@@ -1070,7 +1070,7 @@ bool PluginCatalogActivity::parseBrowseResponse() {
     int rowIndex = 0;
     plugincatalogpaging::PageWindow compatibleWindow(pageOffset, manifest.pageSize);
     const std::string unused;
-    auto selectCompatible = [&](JsonListParser::Row& row) {
+    auto selectCompatible = [&](const JsonListParser::Row& row) {
       const int thisRow = rowIndex++;
       const bool shown =
           !row.field[JsonListParser::F_TITLE].empty() &&
@@ -1364,13 +1364,14 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
   }
   // ponytail: a failed swap mid-loop leaves a mixed old/new bundle; a
   // directory-level swap would close that, at the cost of copying the tree.
-  for (size_t i = 0; i < staged.size(); i++) {
-    if (!Storage.replaceFile((staged[i] + ".new").c_str(), staged[i].c_str())) {
-      LOG_ERR("PCAT", "bundle swap failed: %s", staged[i].c_str());
-      for (size_t j = i; j < staged.size(); j++) Storage.remove((staged[j] + ".new").c_str());
-      complete = true;  // already-swapped files stay; the rollback must not touch them
-      return HttpDownloader::FILE_ERROR;
-    }
+  const auto failed = std::find_if(staged.begin(), staged.end(), [&](const auto& path) {
+    return !Storage.replaceFile((path + ".new").c_str(), path.c_str());
+  });
+  if (failed != staged.end()) {
+    LOG_ERR("PCAT", "bundle swap failed: %s", failed->c_str());
+    for (auto it = failed; it != staged.end(); ++it) Storage.remove((*it + ".new").c_str());
+    complete = true;  // Already-swapped files stay.
+    return HttpDownloader::FILE_ERROR;
   }
   complete = true;
   emitBookDownloaded(manifestPath, staged.empty() ? "" : staged.front(), item.title);

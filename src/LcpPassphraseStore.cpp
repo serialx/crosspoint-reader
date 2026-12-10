@@ -40,10 +40,9 @@ bool LcpPassphraseStore::fromJson(const XpStoreJsonOps& doc) {
 }
 
 std::string LcpPassphraseStore::get(const std::string& provider) const {
-  for (const auto& entry : entries) {
-    if (entry.provider == provider) return entry.userKeyHex;
-  }
-  return {};
+  const auto it =
+      std::find_if(entries.begin(), entries.end(), [&](const Entry& entry) { return entry.provider == provider; });
+  return it == entries.end() ? std::string{} : it->userKeyHex;
 }
 
 bool LcpPassphraseStore::put(const std::string& provider, const std::string& userKeyHex) {

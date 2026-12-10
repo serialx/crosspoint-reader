@@ -135,9 +135,9 @@ std::vector<WifiCredentialSummary> WifiCredentialStore::getCredentialSummaries()
   std::lock_guard<std::mutex> lock(credentialMutex);
   std::vector<WifiCredentialSummary> summaries;
   summaries.reserve(credentials.size());
-  for (const auto& credential : credentials) {
-    summaries.push_back({credential.ssid, !credential.password.empty(), credential.ssid == lastConnectedSsid});
-  }
+  std::transform(credentials.begin(), credentials.end(), std::back_inserter(summaries), [&](const auto& credential) {
+    return WifiCredentialSummary{credential.ssid, !credential.password.empty(), credential.ssid == lastConnectedSsid};
+  });
   return summaries;
 }
 

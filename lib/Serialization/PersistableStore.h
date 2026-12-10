@@ -78,12 +78,16 @@ class PersistableStore : public PersistableStoreBase {
           String bytes;
           store_bridge::Input doc;
           if (!readDocFromFile(T::getFilePath(), bytes, doc)) return 0;
-          const bool ok = static_cast<T&>(self).fromJson(doc.ops);
-          const bool resave = self.resaveRequested;
-          self.resaveRequested = false;
-          return static_cast<uint32_t>(ok) | (static_cast<uint32_t>(resave) << 1);
+          return self.loadResult(static_cast<T&>(self).fromJson(doc.ops));
         },
         [](void* ctx) { return static_cast<PersistableStore*>(ctx)->saveToFile(); },
         [](void*) { LOG_ERR("PERSIST", "Failed to resave %s after format update", T::getFilePath()); });
+  }
+
+ private:
+  uint32_t loadResult(bool ok) {
+    const bool resave = resaveRequested;
+    resaveRequested = false;
+    return static_cast<uint32_t>(ok) | (static_cast<uint32_t>(resave) << 1);
   }
 };

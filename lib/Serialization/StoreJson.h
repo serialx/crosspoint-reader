@@ -7,7 +7,7 @@
 
 namespace store_bridge {
 struct Input {
-  XpStoreInputStorage storage;
+  XpStoreInputStorage storage{};
   XpStoreJsonOps ops{};
   Input() = default;
   Input(const Input&) = delete;

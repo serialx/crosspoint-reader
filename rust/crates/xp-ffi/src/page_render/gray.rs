@@ -1,5 +1,6 @@
 //! X3 placements. An admitted text turn retains resolved bitmap spans under its font pin.
 use super::*;
+use crate::placement::{Bitmap, PaintKind, Position};
 use crate::{
     app::{abi, resources::Buffer},
     font_registry::{self, Owner},
@@ -39,33 +40,6 @@ const LAST: u16 = TWO_BIT - 1;
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<FrozenGlyph>() == 12);
 
-// The overflow pass packs positions from the front, shared bitmap descriptors from the back.
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Position {
-    left: i16,
-    top: i16,
-    glyph: u16,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(C)]
-struct Bitmap {
-    bits: *const u8,
-    width: u8,
-    height: u8,
-    two_bit: bool,
-    kind: PaintKind,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PaintKind {
-    Bitmap,
-    Half,
-    SmallCaps,
-    Fill,
-    Shade,
-}
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<Bitmap>() == 8);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Records {
     Buffered,
@@ -83,64 +57,6 @@ pub(crate) const PLAN_BYTES: usize = INDEX_OFFSET + core::mem::size_of::<Index>(
 pub(crate) struct GrayPlan {
     storage: Buffer,
 }
-impl Bitmap {
-    #[inline(never)]
-    unsafe fn draw(&self, surface: &mut Surface<'_>, p: &Position) {
-        let (x, y) = (i32::from(p.left), i32::from(p.top));
-        let (w, h) = (i32::from(self.width), i32::from(self.height));
-        match self.kind {
-            PaintKind::Fill => {
-                surface.fill(x, y, w, h, true);
-                return;
-            }
-            PaintKind::Shade => {
-                surface.shade(x, y, w, h);
-                return;
-            }
-            _ => {}
-        }
-        let len =
-            (usize::from(self.width) * usize::from(self.height) * if self.two_bit { 2 } else { 1 })
-                .div_ceil(8);
-        let bits = slice::from_raw_parts(self.bits, len);
-        if self.kind == PaintKind::Bitmap {
-            surface.draw_bitmap_at(bits, p.left, p.top, self.width, self.height, self.two_bit);
-            return;
-        }
-        // Bearings have already been applied using the original scale.
-        let (num, den) = if self.kind == PaintKind::Half {
-            (1, 2)
-        } else {
-            (3, 4)
-        };
-        let glyph = xp_core::font::raw::Glyph {
-            width: self.width,
-            height: self.height,
-            advance_x: 0,
-            left: 0,
-            top: 0,
-            data_length: len as u16,
-            data_offset: 0,
-        };
-        surface.draw(
-            bits,
-            &Draw {
-                glyph,
-                x,
-                y,
-                ascender: 0,
-                scale_num: num,
-                scale_den: den,
-                scale256: 256,
-                kind: Kind::Coverage as u8,
-                two_bit: self.two_bit.into(),
-                state: 1,
-                solid: 0,
-            },
-        );
-    }
-}
-
 // Keep the list index in the plan allocation. Buffered image renders never need it.
 struct Index {
     heads: [u16; 7],
@@ -649,7 +565,7 @@ impl GrayPlan {
                 let two = g.link & TWO_BIT != 0;
                 let len = (usize::from(g.width) * usize::from(g.height) * if two { 2 } else { 1 })
                     .div_ceil(8);
-                surface.draw_bitmap_at(
+                surface.draw_placed_bitmap::<true>(
                     slice::from_raw_parts(g.bits, len),
                     g.left,
                     g.top,

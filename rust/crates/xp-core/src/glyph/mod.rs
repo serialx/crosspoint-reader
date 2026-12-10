@@ -207,12 +207,25 @@ impl<'a> Surface<'a> {
         height: u8,
         two_bit: bool,
     ) {
+        self.draw_placed_bitmap::<false>(bytes, x, y, width, height, two_bit);
+    }
+
+    /// Draw a normal unscaled bitmap whose bearings were applied during placement.
+    pub fn draw_placed_bitmap<const PACKED: bool>(
+        &mut self,
+        bytes: &[u8],
+        x: i16,
+        y: i16,
+        width: u8,
+        height: u8,
+        two_bit: bool,
+    ) {
         let len =
             (usize::from(width) * usize::from(height) * if two_bit { 2 } else { 1 }).div_ceil(8);
         if bytes.len() < len {
             return;
         }
-        self.bitmap(
+        self.bitmap::<PACKED>(
             bytes,
             i32::from(width),
             i32::from(height),
@@ -228,7 +241,7 @@ impl<'a> Surface<'a> {
             true,
         );
     }
-    fn bitmap(
+    fn bitmap<const PACKED: bool>(
         &mut self,
         bitmap: &[u8],
         width: i32,
@@ -276,6 +289,85 @@ impl<'a> Surface<'a> {
         let start_x = frame.x + clip.left * frame.dx_x + clip.top * frame.dy_x;
         let start_y = frame.y + clip.left * frame.dx_y + clip.top * frame.dy_y;
         let mut row = (start_y - t.origin_y) * stride + start_x;
+        let table = match levels {
+            4 => &LSB,
+            6 => &MSB,
+            _ => &BW,
+        };
+        if PACKED && step_x.abs() == 1 {
+            for y in clip.top..clip.bottom {
+                let mut dest = row;
+                let mut x = clip.left;
+                while x < clip.right {
+                    let offset = dest & 7;
+                    let room = if step_x > 0 { 8 - offset } else { offset + 1 };
+                    let n = room.min(clip.right - x);
+                    let bits = coverage(bitmap, y * width + x, n, two_bit, table);
+                    let mask = if step_x > 0 {
+                        bits >> offset
+                    } else {
+                        bits.reverse_bits() << (7 - offset)
+                    };
+                    apply(&mut self.buffer[(dest >> 3) as usize], mask, clear);
+                    x += n;
+                    dest += n * step_x;
+                }
+                row += step_y;
+            }
+            return;
+        }
+        if PACKED {
+            let mut y = clip.top;
+            while y < clip.bottom {
+                let dest = row;
+                let offset = dest & 7;
+                let room = if step_y > 0 { 8 - offset } else { offset + 1 };
+                let n = room.min(clip.bottom - y);
+                let mut x = clip.left;
+                let mut column = dest;
+                while n >= 2 && x + 2 <= clip.right {
+                    let cols = 8.min(clip.right - x);
+                    // Gather in physical x order, so output bytes need no bit reversal.
+                    let first_y = if step_y > 0 { y } else { y + n - 1 };
+                    let row_step = if step_y > 0 { width } else { -width };
+                    let mut source = first_y * width + x;
+                    let mut tile = 0u64;
+                    for _ in 0..n {
+                        tile =
+                            tile << 8 | u64::from(coverage(bitmap, source, cols, two_bit, table));
+                        source += row_step;
+                    }
+                    tile <<= (8 - n) * 8;
+                    // Exchange off-diagonal 1-, 2- and 4-bit groups.
+                    tile = exchange(tile, 7, 0x00aa00aa00aa00aa);
+                    tile = exchange(tile, 14, 0x0000cccc0000cccc);
+                    tile = exchange(tile, 28, 0x00000000f0f0f0f0);
+                    let shift = if step_y > 0 { offset } else { offset + 1 - n };
+                    for _ in 0..cols {
+                        let mask = ((tile >> 56) as u8) >> shift;
+                        tile <<= 8;
+                        apply(&mut self.buffer[(column >> 3) as usize], mask, clear);
+                        column += step_x;
+                    }
+                    x += cols;
+                }
+                for dy in 0..n {
+                    let mut dest = column + dy * step_y;
+                    for sx in x..clip.right {
+                        self.paint(
+                            dest,
+                            raw(bitmap, (y + dy) * width + sx, two_bit),
+                            levels,
+                            clear,
+                        );
+                        dest += step_x;
+                    }
+                }
+                y += n;
+                row += n * step_y;
+            }
+            return;
+        }
         for y in clip.top..clip.bottom {
             let mut source = y * width + clip.left;
             let mut dest = row;
@@ -473,7 +565,7 @@ impl<'a> Surface<'a> {
                 if d.solid != 0 {
                     self.fill(x0, y0, x1 - x0 + 1, y1 - y0 + 1, state);
                 } else {
-                    self.bitmap(bitmap, w, h, frame, two, state);
+                    self.bitmap::<false>(bitmap, w, h, frame, two, state);
                 }
             }
             Kind::Coverage => {
@@ -568,6 +660,52 @@ fn raw(bitmap: &[u8], pos: i32, two: bool) -> u8 {
     } else {
         (unsafe { *bitmap.get_unchecked((pos >> 3) as usize) } >> (7 - (pos & 7))) & 1
     }
+}
+#[inline(always)]
+fn exchange(tile: u64, shift: u32, mask: u64) -> u64 {
+    let swap = (tile ^ (tile >> shift)) & mask;
+    tile ^ swap ^ (swap << shift)
+}
+const fn selectors(levels: u8) -> [u8; 256] {
+    let mut table = [0; 256];
+    let mut index = 0;
+    while index < 256 {
+        let mut result = 0;
+        let mut shift = 8;
+        while shift != 0 {
+            shift -= 2;
+            result = (result << 1) | ((levels >> ((index >> shift) & 3)) & 1);
+        }
+        table[index] = result;
+        index += 1;
+    }
+    table
+}
+static BW: [u8; 256] = selectors(0xe);
+static LSB: [u8; 256] = selectors(0x4);
+static MSB: [u8; 256] = selectors(0x6);
+/// Left-align up to eight selected pixels from a continuously packed glyph.
+#[inline]
+fn coverage(bitmap: &[u8], source: i32, count: i32, two: bool, table: &[u8; 256]) -> u8 {
+    let bit = (source as usize) << usize::from(two);
+    let index = bit >> 3;
+    let offset = bit & 7;
+    // Clipping bounds the last bit to the validated source extent.
+    let end = offset + ((count as usize) << usize::from(two));
+    let mut word = u32::from(unsafe { *bitmap.get_unchecked(index) }) << 16;
+    if end > 8 {
+        word |= u32::from(unsafe { *bitmap.get_unchecked(index + 1) }) << 8;
+    }
+    if end > 16 {
+        word |= u32::from(unsafe { *bitmap.get_unchecked(index + 2) });
+    }
+    let packed = (word << offset) >> 8;
+    let bits = if two {
+        table[(packed >> 8) as u8 as usize] << 4 | table[packed as u8 as usize]
+    } else {
+        (packed >> 8) as u8
+    };
+    bits & (0xff << (8 - count))
 }
 fn sample(bitmap: &[u8], pos: i32, two: bool) -> i32 {
     let r = raw(bitmap, pos, two);

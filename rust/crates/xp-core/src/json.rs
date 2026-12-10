@@ -25,7 +25,10 @@ pub fn write_display<E>(
     emit(b"\"")
 }
 
-fn write_content<E>(bytes: &[u8], emit: &mut impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+pub fn write_content<E>(
+    bytes: &[u8],
+    emit: &mut (impl FnMut(&[u8]) -> Result<(), E> + ?Sized),
+) -> Result<(), E> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut start = 0;
     for (index, &byte) in bytes.iter().enumerate() {

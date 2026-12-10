@@ -12,6 +12,8 @@ use xp_core::json::{
     reader::{Error, Kind},
 };
 
+const CLIPPING_DEPTH_LIMIT: usize = 4;
+
 fn cstr(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
 }
@@ -93,7 +95,9 @@ unsafe extern "C" fn xp_clipping_json_upload(
 
 #[no_mangle]
 unsafe extern "C" fn xp_clipping_json_ack(input: abi::Text, upload: bool) -> bool {
-    let Some(root) = (unsafe { input.bytes() }).and_then(|s| Value::parse(s, 4).ok()) else {
+    let Some(root) =
+        (unsafe { input.bytes() }).and_then(|s| Value::parse(s, CLIPPING_DEPTH_LIMIT).ok())
+    else {
         return false;
     };
     let (key, expected) = if upload {
@@ -202,7 +206,9 @@ unsafe extern "C" fn xp_clipping_json_page(
     cursor: &mut u64,
     more: &mut bool,
 ) -> bool {
-    let Some(root) = (unsafe { input.bytes() }).and_then(|s| Value::parse(s, 4).ok()) else {
+    let Some(root) =
+        (unsafe { input.bytes() }).and_then(|s| Value::parse(s, CLIPPING_DEPTH_LIMIT).ok())
+    else {
         return false;
     };
     let Some(next) = root.member(b"cursor").uint() else {

@@ -85,13 +85,14 @@ impl Read for &mut Stream<'_> {
 
 // An object scan retains just the last matching immediate member.
 #[derive(Default)]
-struct Select<'a> {
+pub(super) struct Select<'a> {
     key: Option<&'a [u8]>,
-    result: Span,
+    pub(super) result: Span,
     level: usize,
     key_pos: Option<usize>,
     matched: bool,
     capture: bool,
+    retained_strings: bool,
 }
 
 impl Visitor for Select<'_> {
@@ -111,7 +112,10 @@ impl Visitor for Select<'_> {
         if matches!(kind, Kind::Object | Kind::Array) {
             self.level += 1;
         }
-        Ok(StringPolicy::default())
+        Ok(StringPolicy {
+            retained: self.retained_strings,
+            ..StringPolicy::default()
+        })
     }
     fn text(&mut self, bytes: &[u8]) -> Result<(), Error> {
         if let (Some(key), Some(pos)) = (self.key, self.key_pos) {
@@ -232,7 +236,10 @@ struct Text<'a> {
 }
 impl Visitor for Text<'_> {
     fn begin(&mut self, _: Kind, _: usize) -> Result<StringPolicy, Error> {
-        Ok(StringPolicy::default())
+        Ok(StringPolicy {
+            retained: true,
+            ..StringPolicy::default()
+        })
     }
     fn text(&mut self, bytes: &[u8]) -> Result<(), Error> {
         if self.terminated {
@@ -359,7 +366,7 @@ pub(crate) struct Value<'a> {
 }
 
 impl<'a> Value<'a> {
-    fn from_span(input: &'a [u8], span: Span) -> Self {
+    pub(super) fn from_span(input: &'a [u8], span: Span) -> Self {
         let kind = match span.kind {
             1 => Kind::Object,
             2 => Kind::Array,
@@ -375,9 +382,14 @@ impl<'a> Value<'a> {
         }
     }
     pub fn parse(input: &'a [u8], depth: usize) -> Result<Self, Error> {
-        let mut select = Select::default();
+        let mut select = Select {
+            retained_strings: true,
+            ..Select::default()
+        };
         reader::document(reader::SliceLexer::new(input), depth, &mut select)?;
-        Ok(Self::from_span(input, select.result))
+        let root = Self::from_span(input, select.result);
+        root.check_pool_limit()?;
+        Ok(root)
     }
     pub fn member(self, key: &[u8]) -> Self {
         if self.kind == Kind::Object {

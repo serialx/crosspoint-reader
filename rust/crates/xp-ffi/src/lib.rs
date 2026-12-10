@@ -33,6 +33,7 @@ mod i18n;
 mod image;
 mod inflate;
 mod json;
+mod json_value;
 mod library;
 mod page;
 mod page_render;

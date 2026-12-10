@@ -1,6 +1,8 @@
 //! Web settings and credential policy. Store and descriptor owners remain C++.
 use super::{Output, Request, Services, Span};
+use crate::json::Value;
 use core::ffi::{c_char, c_void};
+use xp_core::json::reader::Kind;
 
 const EMPTY: Span = Span {
     data: core::ptr::null(),
@@ -40,15 +42,6 @@ impl Setting {
         obfuscated: false,
         off_on: false,
     };
-}
-#[repr(C)]
-struct JsonValue {
-    text: Span,
-    integer: i32,
-    present: bool,
-    string: bool,
-    is_int: bool,
-    array: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -101,8 +94,6 @@ pub(crate) enum FontChoicesStage {
 #[repr(C)]
 pub struct Config {
     files: *const Services,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    json_value: unsafe extern "C" fn(*mut c_void, *const c_char, i32, bool) -> JsonValue,
     #[cfg(feature = "sd-font-catalog")]
     count: unsafe extern "C" fn(
         *mut c_void,
@@ -114,7 +105,7 @@ pub struct Config {
     count: unsafe extern "C" fn(*mut c_void, u32) -> usize,
     setting: unsafe extern "C" fn(*mut c_void, usize, bool, *mut Setting),
     option: unsafe extern "C" fn(*mut c_void, usize, usize) -> Span,
-    set_setting: unsafe extern "C" fn(*mut c_void, usize, i32),
+    set_setting: unsafe extern "C" fn(*mut c_void, usize, i32, Span),
     save_settings: unsafe extern "C" fn(*mut c_void),
     opds: unsafe extern "C" fn(*mut c_void, usize, *mut Opds) -> bool,
     put_opds: unsafe extern "C" fn(*mut c_void, i32, *const Opds) -> bool,
@@ -206,28 +197,29 @@ impl ConfigRequest<'_> {
             (self.c.diagnostic)(self.r.ctx, event as u32, count, text);
         }
     }
-    fn value(&self, key: &core::ffi::CStr) -> JsonValue {
-        unsafe { (self.c.json_value)(self.r.ctx, key.as_ptr(), -1, false) }
-    }
-    fn parse(&self) -> bool {
+    fn parse(&self) -> Option<Value<'_>> {
         let body = unsafe { (self.r.services.argument)(self.r.ctx, c"plain".as_ptr()) };
         if body.data.is_null() {
             self.r.send(400, b"Missing JSON body");
-            return false;
+            return None;
         }
-        let error = unsafe { (self.c.parse)(self.r.ctx, body) };
-        unsafe {
-            (self.r.services.argument)(self.r.ctx, core::ptr::null());
+        let bytes = unsafe { body.bytes() };
+        match Value::parse(bytes, xp_core::json::reader::MAX_DEPTH) {
+            Ok(root) => Some(root),
+            Err(error) => {
+                let message: &[u8] = if bytes.iter().all(u8::is_ascii_whitespace) {
+                    b"Invalid JSON: EmptyInput"
+                } else if error == xp_core::json::reader::Error::Limit {
+                    b"Invalid JSON: NoMemory"
+                } else if error == xp_core::json::reader::Error::Depth {
+                    b"Invalid JSON: TooDeep"
+                } else {
+                    b"Invalid JSON: InvalidInput"
+                };
+                self.r.send(400, message);
+                None
+            }
         }
-        if error.len != 0 {
-            let mut bytes = [0u8; 96];
-            let mut out = Output::new(&mut bytes);
-            out.add(b"Invalid JSON: ");
-            out.add(unsafe { error.bytes() });
-            self.r.send(400, out.bytes());
-            return false;
-        }
-        true
     }
     fn count(&self, route: u32) -> usize {
         #[cfg(feature = "sd-font-catalog")]
@@ -336,9 +328,9 @@ impl ConfigRequest<'_> {
         self.end_array(Event::Settings, 0);
     }
     fn settings_post(&self) {
-        if !self.parse() {
+        let Some(root) = self.parse() else {
             return;
-        }
+        };
         let count = self.count(1);
         let mut applied = 0;
         for index in 0..count {
@@ -349,12 +341,11 @@ impl ConfigRequest<'_> {
             if s.key.data.is_null() || s.hidden || s.kind > 3 {
                 continue;
             }
-            let value =
-                unsafe { (self.c.json_value)(self.r.ctx, s.key.data.cast(), -1, s.kind == 3) };
-            if !value.present {
+            let value = root.member(unsafe { s.key.bytes() });
+            if value.bytes.is_empty() {
                 continue;
             }
-            let number = value.integer;
+            let number = value.coerced_i32();
             let number = match s.kind {
                 0 => i32::from(number != 0),
                 1 if number < 0 || number as u32 >= s.options => continue,
@@ -362,7 +353,16 @@ impl ConfigRequest<'_> {
                 _ => number,
             };
             unsafe {
-                (self.c.set_setting)(self.r.ctx, index, number);
+                let text = if s.kind == 3 {
+                    let Ok(text) = value.converted_text() else {
+                        self.r.send(503, b"Out of memory");
+                        return;
+                    };
+                    text
+                } else {
+                    super::alloc::borrow::Cow::Borrowed(&[][..])
+                };
+                (self.c.set_setting)(self.r.ctx, index, number, Span::new(&text));
             }
             applied += 1;
         }
@@ -435,90 +435,115 @@ impl ConfigRequest<'_> {
         );
     }
     fn opds_post(&self) {
-        if !self.parse() {
+        let Some(root) = self.parse() else {
             return;
-        }
+        };
         let mut value = Opds::EMPTY;
-        value.name = self.value(c"name").text;
-        value.url = self.value(c"url").text;
-        value.username = self.value(c"username").text;
-        let password = self.value(c"password");
-        value.password = password.text;
-        let headers = self.value(c"headers").array;
-        let index = self.value(c"index");
+        let fields = [b"name".as_slice(), b"url", b"username", b"password"];
+        let [Ok(name), Ok(url), Ok(username), Ok(password)] =
+            fields.map(|key| root.member(key).string_or_empty())
+        else {
+            self.r.send(503, b"Out of memory");
+            return;
+        };
+        value.name = Span::new(&name);
+        value.url = Span::new(&url);
+        value.username = Span::new(&username);
+        value.password = Span::new(&password);
+        let index = root
+            .member(b"index")
+            .integer()
+            .and_then(|n| i32::try_from(n).ok());
         let mut old = Opds::EMPTY;
-        let update = index.is_int;
-        if update {
-            if index.integer < 0 || index.integer as usize >= self.count(3) {
+        if let Some(index) = index {
+            if index < 0 || index as usize >= self.count(3) {
                 self.r.send(400, b"Invalid server index");
                 return;
             }
             unsafe {
-                (self.c.opds)(self.r.ctx, index.integer as usize, &mut old);
+                (self.c.opds)(self.r.ctx, index as usize, &mut old);
             }
-            if !password.string {
+            if root.member(b"password").kind != Kind::String {
                 value.password = old.password;
             }
         }
-        for (i, h) in value.headers.iter_mut().enumerate() {
-            if headers {
-                let name =
-                    unsafe { (self.c.json_value)(self.r.ctx, c"name".as_ptr(), i as i32, false) };
-                let val =
-                    unsafe { (self.c.json_value)(self.r.ctx, c"value".as_ptr(), i as i32, false) };
-                h.name = name.text;
-                h.value = if update && name.text.len == 0 {
-                    EMPTY
-                } else if !update || val.string {
-                    val.text
-                } else {
-                    old.headers.get(i).map_or(EMPTY, |h| h.value)
-                };
-            } else if update {
-                *h = old.headers.get(i).copied().unwrap_or(Header {
-                    name: EMPTY,
-                    value: EMPTY,
-                });
+        let headers = root.member(b"headers");
+        let mut owned = core::array::from_fn::<_, 2, _>(|_| {
+            [
+                super::alloc::borrow::Cow::Borrowed(&[][..]),
+                super::alloc::borrow::Cow::Borrowed(&[][..]),
+            ]
+        });
+        if headers.kind == Kind::Array {
+            let mut items = headers.elements();
+            for (i, h) in value.headers.iter_mut().enumerate() {
+                if let Some(item) = items.next() {
+                    let val = item.member(b"value");
+                    let (Ok(name), Ok(text)) = (
+                        item.member(b"name").string_or_empty(),
+                        val.string_or_empty(),
+                    ) else {
+                        self.r.send(503, b"Out of memory");
+                        return;
+                    };
+                    owned[i] = [name, text];
+                    h.name = Span::new(&owned[i][0]);
+                    h.value = if index.is_some() && h.name.len == 0 {
+                        EMPTY
+                    } else if index.is_some() && val.kind != Kind::String {
+                        old.headers[i].value
+                    } else {
+                        Span::new(&owned[i][1])
+                    };
+                }
             }
+        } else if index.is_some() {
+            value.headers = old.headers;
         }
-        if !unsafe {
-            (self.c.put_opds)(self.r.ctx, if update { index.integer } else { -1 }, &value)
-        } {
+        if !unsafe { (self.c.put_opds)(self.r.ctx, index.unwrap_or(-1), &value) } {
             self.r.send(400, b"Cannot add server (limit reached)");
             return;
         }
         self.event(
-            if update {
+            if index.is_some() {
                 Event::OpdsUpdated
             } else {
                 Event::OpdsAdded
             },
-            index.integer as usize,
+            index.unwrap_or(0) as usize,
             value.name,
         );
         self.r.send(200, b"OK");
     }
     fn wifi_post(&self) {
-        if !self.parse() {
+        let Some(root) = self.parse() else {
             return;
-        }
-        let ssid = self.value(c"ssid").text;
+        };
+        let password = root.member(b"password");
+        let (Ok(ssid), Ok(pass_text)) = (
+            root.member(b"ssid").string_or_empty(),
+            password.string_or_empty(),
+        ) else {
+            self.r.send(503, b"Out of memory");
+            return;
+        };
+        let ssid = Span::new(&ssid);
         if ssid.len == 0 {
             self.r.send(400, b"SSID is required");
             return;
         }
-        let password = self.value(c"password");
-        let index = self.value(c"index");
-        let mut pass = password.text;
-        if index.is_int {
+        let mut pass = Span::new(&pass_text);
+        if let Some(index) = root
+            .member(b"index")
+            .integer()
+            .and_then(|n| i32::try_from(n).ok())
+        {
             let mut old = Wifi::EMPTY;
-            if index.integer < 0
-                || !unsafe { (self.c.wifi)(self.r.ctx, index.integer as usize, 1, &mut old) }
-            {
+            if index < 0 || !unsafe { (self.c.wifi)(self.r.ctx, index as usize, 1, &mut old) } {
                 self.r.send(400, b"Invalid network index");
                 return;
             }
-            if !password.string {
+            if password.kind != Kind::String {
                 pass = old.password;
             }
             let renamed = unsafe { old.ssid.bytes() != ssid.bytes() };
@@ -527,7 +552,7 @@ impl ConfigRequest<'_> {
                 self.r.send(400, b"Failed to update Wi-Fi network");
                 return;
             }
-            self.event(Event::WifiUpdated, index.integer as usize, ssid);
+            self.event(Event::WifiUpdated, index as usize, ssid);
         } else {
             if !unsafe { (self.c.put_wifi)(self.r.ctx, ssid, pass) } {
                 self.r.send(400, b"Cannot add network (limit reached)");
@@ -538,20 +563,23 @@ impl ConfigRequest<'_> {
         self.r.send(200, b"OK");
     }
     fn delete(&self, wifi: bool) {
-        if !self.parse() {
+        let Some(root) = self.parse() else {
             return;
-        }
-        let index = self.value(c"index");
-        if !index.is_int {
+        };
+        let Some(index) = root
+            .member(b"index")
+            .integer()
+            .and_then(|n| i32::try_from(n).ok())
+        else {
             self.r.send(400, b"Missing index");
             return;
-        }
+        };
         let mut old = Wifi::EMPTY;
-        let valid = index.integer >= 0
+        let valid = index >= 0
             && if wifi {
-                unsafe { (self.c.wifi)(self.r.ctx, index.integer as usize, 2, &mut old) }
+                unsafe { (self.c.wifi)(self.r.ctx, index as usize, 2, &mut old) }
             } else {
-                (index.integer as usize) < self.count(4)
+                (index as usize) < self.count(4)
             };
         if !valid {
             self.r.send(
@@ -569,12 +597,12 @@ impl ConfigRequest<'_> {
                 self.r.send(400, b"Failed to delete Wi-Fi network");
                 return;
             }
-            self.event(Event::WifiDeleted, index.integer as usize, old.ssid);
+            self.event(Event::WifiDeleted, index as usize, old.ssid);
         } else {
             unsafe {
-                (self.c.remove_opds)(self.r.ctx, index.integer as usize);
+                (self.c.remove_opds)(self.r.ctx, index as usize);
             }
-            self.event(Event::OpdsDeleted, index.integer as usize, EMPTY);
+            self.event(Event::OpdsDeleted, index as usize, EMPTY);
         }
         self.r.send(200, b"OK");
     }

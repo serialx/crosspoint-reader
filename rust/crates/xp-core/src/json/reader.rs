@@ -3,6 +3,8 @@ use hifijson::{escape::Lex as _, num::Lex as _, token::Lex as _};
 pub use hifijson::{Read, SliceLexer};
 
 pub const MAX_DEPTH: usize = 10;
+/// The released ArduinoJson StringNode stores decoded length in sixteen bits.
+pub const MAX_RETAINED_STRING_BYTES: usize = u16::MAX as usize;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -19,12 +21,14 @@ pub enum Kind {
 pub struct StringPolicy {
     pub raw_controls: bool,
     pub non_utf8: bool,
+    pub retained: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     Syntax,
     Depth,
+    Limit,
     Sink,
 }
 
@@ -111,12 +115,17 @@ fn string<R: Read>(
     visitor: &mut impl Visitor,
     policy: StringPolicy,
 ) -> Result<(), Error> {
+    let mut length = 0;
     let mut high_bits = 0;
     let mut buf = [0; 4];
     loop {
         let len = string_unit(input, &mut high_bits, &mut buf, policy)?;
         if len == 0 {
             return Ok(());
+        }
+        length += len;
+        if policy.retained && length > MAX_RETAINED_STRING_BYTES {
+            return Err(Error::Limit);
         }
         visitor.text(&buf[..len])?;
     }
@@ -258,6 +267,7 @@ mod tests {
             Ok(StringPolicy {
                 raw_controls: legacy,
                 non_utf8: legacy,
+                retained: true,
             })
         }
         fn text(&mut self, bytes: &[u8]) -> Result<(), Error> {

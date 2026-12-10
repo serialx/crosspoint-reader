@@ -1,6 +1,5 @@
 #include "CrossPointWebServer.h"
 
-#include <ArduinoJson.h>
 #include <BoardConfig.h>
 #include <BookKey.h>
 #include <Crypto.h>
@@ -138,7 +137,6 @@ struct WebFileBridge {
   CrossPointWebServer::PluginFsUploadState* pluginState = nullptr;
   bool websocket = false;
   String argument;
-  JsonDocument paths;
   NetworkClient client;
   std::unique_ptr<uint8_t[]> streamBuffer;
 
@@ -148,17 +146,8 @@ struct WebFileBridge {
   static XpWebText span(const std::string& value) {
     return {reinterpret_cast<const uint8_t*>(value.c_str()), value.size()};
   }
-  static XpWebText jsonString(void* ctx, const char* key) {
-    const char* value = self(ctx).paths[key].as<const char*>();
-    return {reinterpret_cast<const uint8_t*>(value), value ? strlen(value) : 0};
-  }
   static void sendJsonLiteral(void* ctx, uint16_t status, const char* json) {
     self(ctx).owner.server->send(status, "application/json", json);
-  }
-  static XpWebText parseJson(void* ctx, XpWebText body) {
-    const auto error = deserializeJson(self(ctx).paths, body.data, body.len);
-    const char* message = error ? error.c_str() : nullptr;
-    return {reinterpret_cast<const uint8_t*>(message), message ? strlen(message) : 0};
   }
   static XpWebText requestHeader(void* ctx, const char* name) {
     auto& b = self(ctx);
@@ -350,20 +339,6 @@ const XpWebServices WebFileBridge::services = {
       return (b.owner.apMode ? 1u : 0u) | (b.owner.server && b.owner.server->method() == HTTP_OPTIONS ? 2u : 0u) |
              (SETTINGS.showHiddenFiles ? 4u : 0u) | (b.owner.running && b.owner.server ? 8u : 0u) |
              (b.owner.server && b.owner.server->client().connected() ? 16u : 0u) | (SETTINGS.pluginsEnabled ? 32u : 0u);
-    },
-    .paths = [](void* ctx, bool multiple) -> ptrdiff_t {
-      auto& b = self(ctx);
-      if (multiple) {
-        if (deserializeJson(b.paths, b.owner.server->arg("paths"))) return -1;
-      } else
-        b.paths.add(b.owner.server->arg("path"));
-      const auto paths = b.paths.as<JsonArray>();
-      return paths.isNull() || paths.size() == 0 ? -2 : static_cast<ptrdiff_t>(paths.size());
-    },
-    .path = [](void* ctx, size_t index) -> XpWebText {
-      auto& b = self(ctx);
-      b.argument = b.paths[index].as<String>();
-      return span(b.argument);
     },
     .diagnostic =
         [](void*, uint32_t event, XpWebText a, XpWebText b) {
@@ -885,7 +860,6 @@ void CrossPointWebServer::handleNotFound() const { WebFileBridge::route(*this, X
 struct WebStatusBridge {
   const CrossPointWebServer& owner;
   String argument;
-  JsonDocument paths;
   explicit WebStatusBridge(const CrossPointWebServer& owner) : owner(owner) {}
   static WebStatusBridge& self(void* ctx) { return *static_cast<WebStatusBridge*>(ctx); }
   static const XpWebStatusServices services;
@@ -931,12 +905,6 @@ const XpWebStatusServices WebStatusBridge::services = {
       }
       return 0;
     },
-    .put_text =
-        [](void* ctx, const char* key, XpWebText value, bool copy) {
-          self(ctx).paths[JsonString(key, true)] =
-              JsonString(reinterpret_cast<const char*>(value.data), value.len, !copy);
-        },
-    .put_number = [](void* ctx, const char* key, int64_t value) { self(ctx).paths[JsonString(key, true)] = value; },
     .hash = [](void*, XpWebText plugin, uint8_t* hash) -> bool {
       uint8_t secret[32];
       if (!deviceSecret(secret)) return false;
@@ -953,10 +921,8 @@ const XpWebStatusServices WebStatusBridge::services = {
 #endif
     },
     .send =
-        [](void* ctx) {
-          String response;
-          serializeJson(self(ctx).paths, response);
-          self(ctx).owner.server->send(200, "application/json", response);
+        [](void* ctx, uint16_t status, XpWebText body) {
+          self(ctx).owner.server->send(status, "application/json", WebFileBridge::string(body));
         }};
 void CrossPointWebServer::handleStatus() const {
   WebStatusBridge bridge(*this);
@@ -1183,23 +1149,6 @@ struct WebConfigBridge : WebFileBridge {
 
 const XpWebConfig WebConfigBridge::services = {
     .files = &WebFileBridge::services,
-    .parse = parseJson,
-    .json_value = [](void* ctx, const char* key, int32_t header, bool convert) -> XpWebJsonValue {
-      auto& b = config(ctx);
-      const JsonVariantConst value =
-          header < 0 ? b.paths[key].as<JsonVariantConst>() : b.paths["headers"][header][key].as<JsonVariantConst>();
-      const bool present =
-          header < 0 ? b.paths[key].is<JsonVariant>() : b.paths["headers"][header][key].is<JsonVariant>();
-      XpWebText text{nullptr, 0};
-      if (convert && present) {
-        b.scratch = value.as<std::string>();
-        text = view(b.scratch);
-      } else if (value.is<const char*>()) {
-        const JsonString string = value.as<JsonString>();
-        text = {reinterpret_cast<const uint8_t*>(string.c_str()), string.size()};
-      }
-      return {text, value.as<int>(), present, value.is<const char*>(), value.is<int>(), value.is<JsonArrayConst>()};
-    },
     .count = [](void* ctx, uint32_t route
 #ifdef XP_SD_FONT_CATALOG
                 ,
@@ -1300,15 +1249,16 @@ const XpWebConfig WebConfigBridge::services = {
           return s.enumStringValues.empty() ? view(I18N.get(s.enumLabels()[option])) : view(s.enumStringValues[option]);
         },
     .set_setting =
-        [](void* ctx, size_t index, int32_t value) {
+        [](void* ctx, size_t index, int32_t value, XpWebText text) {
           const auto& b = config(ctx);
           const auto& s = b.settings[index];
           if (s.type == SettingType::STRING) {
+            const std::string str = copy(text);
             if (s.stringSetter)
-              s.stringSetter(b.scratch);
+              s.stringSetter(str);
             else if (s.stringMaxLen > 0) {
               char* ptr = reinterpret_cast<char*>(&SETTINGS) + s.stringOffset;
-              strncpy(ptr, b.scratch.c_str(), s.stringMaxLen - 1);
+              strncpy(ptr, str.c_str(), s.stringMaxLen - 1);
               ptr[s.stringMaxLen - 1] = '\0';
             }
           } else if (s.valuePtr)
@@ -1441,17 +1391,6 @@ void CrossPointWebServer::handleDeleteWifiNetwork() { WebConfigBridge::route(*th
 // Browser-side plugins (JS on the SD card)
 // ---------------------------------------------------------------------------
 
-void CrossPointWebServer::sendJson(const JsonDocument& doc) const {
-  String out;
-  if (!out.reserve(measureJson(doc))) {
-    LOG_ERR("WEB", "OOM: JSON response");
-    server->send(503, "application/json", "{\"error\":\"out of memory\"}");
-    return;
-  }
-  serializeJson(doc, out);
-  server->send(200, "application/json", out);
-}
-
 struct WebPluginBridge : WebFileBridge {
   explicit WebPluginBridge(const CrossPointWebServer& owner) : WebFileBridge(owner) {}
   std::vector<PluginLocations::Entry> entries;
@@ -1479,12 +1418,6 @@ struct WebPluginBridge : WebFileBridge {
 
 const XpWebPlugins WebPluginBridge::services = {
     .transfers = &WebFileBridge::transfers,
-    .parse = parseJson,
-    .json_string = [](void* ctx, const char* key) -> XpWebText {
-      const JsonString value = self(ctx).paths[key].as<JsonString>();
-      return {reinterpret_cast<const uint8_t*>(value.c_str()), value.size()};
-    },
-    .expires = [](void* ctx) -> int64_t { return self(ctx).paths["expires"] | static_cast<int64_t>(0); },
     .scan = [](void* ctx) -> size_t {
       auto& b = plugins(ctx);
       b.entries = PluginLocations::scanPlugins();
@@ -1504,7 +1437,6 @@ const XpWebPlugins WebPluginBridge::services = {
       auto& b = plugins(ctx);
       if (!path) {
         std::string{}.swap(b.scratch);
-        b.paths.clear();
         return {nullptr, 0};
       }
       if (!Storage.readFileToString("WEB", path, 64 * 1024, b.scratch)) return {nullptr, 0};
@@ -1570,18 +1502,12 @@ struct WebRpcBridge : WebFileBridge {
 
 const XpWebRpc WebRpcBridge::request = {
     .files = &WebFileBridge::services,
-    .parse = parseJson,
-    .string = jsonString,
     .send = sendJsonLiteral,
     .release =
         [](void* ctx, bool arguments) {
           auto& b = self(ctx);
-          b.paths.clear();
-          if (arguments) {
-            b.paths.shrinkToFit();
-            b.argument = static_cast<const char*>(nullptr);
-            releaseRequestArguments(b.owner.server.get());
-          }
+          b.argument = static_cast<const char*>(nullptr);
+          if (arguments) releaseRequestArguments(b.owner.server.get());
         },
 };
 
@@ -1591,7 +1517,6 @@ struct WebRelayBridge : WebRpcBridge {
   std::string url, method, body;
   pluginhttp::Headers headers, responseHeaders;
   String responseBody;
-  JsonDocument response;
   static WebRelayBridge& relay(void* ctx) { return static_cast<WebRelayBridge&>(self(ctx)); }
   static const XpWebRelay services;
 };
@@ -1602,7 +1527,6 @@ const XpWebRelay WebRelayBridge::services = {
           auto& b = relay(ctx);
           b.url.assign(reinterpret_cast<const char*>(url.data), url.len);
           b.method.assign(reinterpret_cast<const char*>(method.data), method.len);
-          pluginhttp::readHeaders(b.paths["headers"], b.headers);
           b.body.assign(reinterpret_cast<const char*>(body.data), body.len);
         },
     .suspend =
@@ -1612,8 +1536,6 @@ const XpWebRelay WebRelayBridge::services = {
             b.mutableOwner.suspendTransferServices();
           } else {
             // Reclaim upstream response storage before restarting network services.
-            b.response.clear();
-            b.response.shrinkToFit();
             b.responseBody = static_cast<const char*>(nullptr);
             pluginhttp::Headers{}.swap(b.responseHeaders);
             b.mutableOwner.resumeTransferServices();
@@ -1631,27 +1553,22 @@ const XpWebRelay WebRelayBridge::services = {
     },
     .header_count = [](void* ctx) -> size_t {
       auto& b = relay(ctx);
-      b.response.to<JsonArray>();
       return b.responseHeaders.size();
     },
     .header = [](void* ctx, size_t index) -> XpWebHeader {
       const auto& h = relay(ctx).responseHeaders[index];
       return {span(h.first), span(h.second)};
     },
-    .append_header =
+    .request_header =
         [](void* ctx, XpWebHeader header) {
-          JsonArray pair = relay(ctx).response.as<JsonArray>().add<JsonArray>();
-          pair.add(JsonString(reinterpret_cast<const char*>(header.name.data), header.name.len));
-          pair.add(JsonString(reinterpret_cast<const char*>(header.value.data), header.value.len));
+          relay(ctx).headers.emplace_back(WebConfigBridge::copy(header.name), WebConfigBridge::copy(header.value));
         },
     .respond =
         [](void* ctx, int32_t upstreamStatus, const char* statusHeader, const char* headersHeader, uint16_t status,
-           const char* contentType) {
+           const char* contentType, XpWebText headers) {
           auto& b = relay(ctx);
-          String headersJson;
-          serializeJson(b.response, headersJson);
           b.owner.server->sendHeader(statusHeader, String(upstreamStatus));
-          b.owner.server->sendHeader(headersHeader, headersJson);
+          b.owner.server->sendHeader(headersHeader, string(headers));
           b.owner.server->send(status, contentType, b.responseBody);
         },
 };
@@ -1662,14 +1579,13 @@ struct WebCryptoBridge : WebRpcBridge {
   std::unique_ptr<uint8_t[]> buffers[4];
   std::vector<uint8_t> first, second;
   std::string password;
-  JsonDocument response;
+  String encoded;
   static WebCryptoBridge& crypt(void* ctx) { return static_cast<WebCryptoBridge&>(self(ctx)); }
   static const XpWebCrypto services;
 };
 const XpWebCrypto WebCryptoBridge::services = {
     .request = &WebRpcBridge::request,
     .initialize = [](void* ctx) { crypt(ctx).crypto.emplace(); },
-    .integer = [](void* ctx, const char* key, int32_t fallback) -> int32_t { return self(ctx).paths[key] | fallback; },
     .allocate = [](void* ctx, uint32_t slot, size_t n) -> uint8_t* {
       auto& buffer = crypt(ctx).buffers[slot];
       buffer = makeUniqueNoThrow<uint8_t[]>(n);
@@ -1731,26 +1647,13 @@ const XpWebCrypto WebCryptoBridge::services = {
     .last_error = [](void* ctx) -> XpWebText { return span(crypt(ctx).crypto->lastError); },
     .password = [](void* ctx,
                    XpWebText text) { crypt(ctx).password.assign(reinterpret_cast<const char*>(text.data), text.len); },
-    .encode = [](void* ctx, const char* key, XpWebText bytes) -> bool {
-      const uint8_t empty = 0;
-      const String encoded = base64::encode(bytes.len ? bytes.data : &empty, bytes.len);
-      if ((bytes.len && encoded.isEmpty()) || encoded == "-FAIL-") return false;
-      crypt(ctx).response[key] = encoded;
-      return true;
-    },
-    .error =
-        [](void* ctx, const XpWebText* parts, size_t count, bool linked) {
-          auto& response = crypt(ctx).response;
-          if (linked) {
-            response["error"] = JsonString(reinterpret_cast<const char*>(parts[0].data), parts[0].len, true);
-            return;
-          }
-          size_t size = 0;
-          for (size_t i = 0; i < count; ++i) size += parts[i].len;
-          std::string text;
-          text.reserve(size);
-          for (size_t i = 0; i < count; ++i) text.append(reinterpret_cast<const char*>(parts[i].data), parts[i].len);
-          response["error"] = text;
+    .encode =
+        [](void* ctx, XpWebText bytes, XpWebText* output) {
+          const uint8_t empty = 0;
+          auto& encoded = crypt(ctx).encoded;
+          encoded = base64::encode(bytes.len ? bytes.data : &empty, bytes.len);
+          *output = span(encoded);
+          return !(bytes.len && encoded.isEmpty()) && encoded != "-FAIL-";
         },
     .clear =
         [](void* ctx) {
@@ -1759,9 +1662,8 @@ const XpWebCrypto WebCryptoBridge::services = {
           std::vector<uint8_t>{}.swap(b.first);
           std::vector<uint8_t>{}.swap(b.second);
           std::string{}.swap(b.password);
+          b.encoded = static_cast<const char*>(nullptr);
         },
-    .overflowed = [](void* ctx) { return crypt(ctx).response.overflowed(); },
-    .send_response = [](void* ctx) { crypt(ctx).owner.sendJson(crypt(ctx).response); },
     .oom = [](void*, const char* operation) { LOG_ERR("WEB", "OOM: crypto %s", operation); },
 };
 
@@ -1781,7 +1683,6 @@ struct WebFetchBridge : WebRpcBridge {
   std::string url, dest, part;
   pluginhttp::Headers headers;
   std::optional<WifiPowerSaveGuard> powerSave;
-  String response;
   String errorBody;
   template <typename Configure>
   static XpWebFetchResult single(WebFetchBridge& b, const char* method, XpWebText body, const freeink::FetchSink& sink,
@@ -1808,17 +1709,16 @@ struct WebFetchBridge : WebRpcBridge {
 };
 const XpWebFetch WebFetchBridge::services = {
     .request = &WebRpcBridge::request,
-    .integer = [](void* ctx, const char* key) -> int32_t { return self(ctx).paths[key] | 0; },
     .prepare =
-        [](void* ctx, const char* suffix) {
+        [](void* ctx, uint32_t field, XpWebText bytes) {
           auto& b = fetch(ctx);
-          if (suffix) {
-            b.part = b.dest + suffix;
-            return;
-          }
-          b.url = b.paths["url"] | "";
-          b.dest = b.paths["dest"] | "";
-          pluginhttp::readHeaders(b.paths["headers"], b.headers);
+          auto& out = field == 0 ? b.url : field == 1 ? b.dest : b.part;
+          if (field == 2) out = b.dest;
+          out.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
+        },
+    .request_header =
+        [](void* ctx, XpWebHeader header) {
+          fetch(ctx).headers.emplace_back(WebConfigBridge::copy(header.name), WebConfigBridge::copy(header.value));
         },
     .path = [](void* ctx, uint32_t slot) -> XpWebText {
       const auto& b = fetch(ctx);
@@ -1835,7 +1735,6 @@ const XpWebFetch WebFetchBridge::services = {
             b.mutableOwner.suspendTransferServices();
             b.powerSave.emplace();
           } else {
-            b.response = static_cast<const char*>(nullptr);
             b.powerSave.reset();
             b.mutableOwner.resumeTransferServices();
           }
@@ -1869,38 +1768,6 @@ const XpWebFetch WebFetchBridge::services = {
           http.setTimeout(timeout);
         },
     .time = WebFileBridge::transfers.time,
-    .response = [](void* ctx, uint32_t kind, const char* error, int32_t status, size_t bytes, bool complete,
-                   size_t total, XpWebText detail) -> XpWebText {
-      auto& out = fetch(ctx).response;
-      switch (static_cast<XpWebFetchResponse>(kind)) {
-        case XP_WEB_FETCH_OFFSET: {
-          char msg[96];
-          snprintf(msg, sizeof(msg), "{\"error\":\"offset mismatch\",\"bytes\":%u}", (unsigned)bytes);
-          out = msg;
-          break;
-        }
-        case XP_WEB_FETCH_TRUNCATED: {
-          char msg[96];
-          snprintf(msg, sizeof(msg), "{\"error\":\"%s\",\"bytes\":%u,\"complete\":false}", error, (unsigned)bytes);
-          out = msg;
-          break;
-        }
-        case XP_WEB_FETCH_RESULT: {
-          JsonDocument response;
-          if (error) response["error"] = error;
-          if (detail.len) response["body"] = JsonString(reinterpret_cast<const char*>(detail.data), detail.len);
-          response["status"] = status;
-          response["bytes"] = bytes;
-          response["complete"] = complete;
-          if (total > 0) response["total"] = total;
-          serializeJson(response, out);
-          break;
-        }
-      }
-      return span(out);
-    },
-    .send = [](void* ctx,
-               uint16_t status) { self(ctx).owner.server->send(status, "application/json", fetch(ctx).response); },
     .diagnostic =
         [](void* ctx, uint32_t event, size_t bytes, uint32_t elapsed, const char* text, bool connected) {
           const auto& url = fetch(ctx).url;
@@ -1918,13 +1785,7 @@ const XpWebFetch WebFetchBridge::services = {
               break;
           }
         },
-    .field =
-        [](void* ctx, const char* key, XpWebText* out) {
-          const JsonVariantConst value = self(ctx).paths[key];
-          const JsonString text = value.as<JsonString>();
-          *out = {reinterpret_cast<const uint8_t*>(text.c_str()), text.size()};
-          return value.isNull() || !text.isNull();
-        },
+
 };
 
 void CrossPointWebServer::handleFetch() {
@@ -1942,38 +1803,28 @@ struct WebJobBridge : WebFileBridge {
 
 const XpWebJobServices WebJobBridge::services = {
     .files = &WebFileBridge::services,
-    .parse = parseJson,
-    .string = jsonString,
-    .integer = [](void* ctx, const char* key) -> uint32_t { return self(ctx).paths[key] | 0; },
-    .boolean = [](void* ctx, const char* key) -> bool { return self(ctx).paths[key] | false; },
-    .json = [](void* ctx, const char* key, uint8_t* out, size_t capacity) -> size_t {
-      const auto value = self(ctx).paths[key];
-      if (value.isNull()) return 0;
-      return out ? serializeJson(value, reinterpret_cast<char*>(out), capacity) : measureJson(value);
-    },
     .time = WebFileBridge::transfers.time,
     .send = sendJsonLiteral,
     // Queued/expired/stale/completed map to the original WEB milestones.
-    .diagnostic =
-        [](void*, uint32_t event, uint32_t id, XpWebText plugin, XpWebText action) {
-          switch (static_cast<XpWebJobDiagnostic>(event)) {
-            case XP_WEB_JOB_QUEUED:
-              LOG_INF("WEB", "Plugin job %u queued: %.*s/%.*s", (unsigned)id, static_cast<int>(plugin.len),
-                      reinterpret_cast<const char*>(plugin.data), static_cast<int>(action.len),
-                      reinterpret_cast<const char*>(action.data));
-              break;
-            case XP_WEB_JOB_EXPIRED:
-              LOG_INF("WEB", "Plugin job %u lease expired; requeued", (unsigned)id);
-              break;
-            case XP_WEB_JOB_STALE:
-              LOG_INF("WEB", "Plugin job %u: stale completion ignored", (unsigned)id);
-              break;
-            case XP_WEB_JOB_DONE:
-            case XP_WEB_JOB_FAILED:
-              LOG_INF("WEB", "Plugin job %u %s", (unsigned)id, event == XP_WEB_JOB_DONE ? "done" : "failed");
-              break;
-          }
-        }};
+    .diagnostic = [](void*, uint32_t event, uint32_t id, XpWebText plugin, XpWebText action) {
+      switch (static_cast<XpWebJobDiagnostic>(event)) {
+        case XP_WEB_JOB_QUEUED:
+          LOG_INF("WEB", "Plugin job %u queued: %.*s/%.*s", (unsigned)id, static_cast<int>(plugin.len),
+                  reinterpret_cast<const char*>(plugin.data), static_cast<int>(action.len),
+                  reinterpret_cast<const char*>(action.data));
+          break;
+        case XP_WEB_JOB_EXPIRED:
+          LOG_INF("WEB", "Plugin job %u lease expired; requeued", (unsigned)id);
+          break;
+        case XP_WEB_JOB_STALE:
+          LOG_INF("WEB", "Plugin job %u: stale completion ignored", (unsigned)id);
+          break;
+        case XP_WEB_JOB_DONE:
+        case XP_WEB_JOB_FAILED:
+          LOG_INF("WEB", "Plugin job %u %s", (unsigned)id, event == XP_WEB_JOB_DONE ? "done" : "failed");
+          break;
+      }
+    }};
 
 void CrossPointWebServer::handlePluginJobSubmit() { WebJobBridge::route(*this, XP_WEB_JOB_SUBMIT); }
 void CrossPointWebServer::handlePluginJobClaim() { WebJobBridge::route(*this, XP_WEB_JOB_CLAIM); }
@@ -2048,11 +1899,6 @@ struct WebFontBridge : WebFileBridge {
 
 const XpWebFonts WebFontBridge::services = {
     .transfers = &WebFileBridge::transfers,
-    .parse = parseJson,
-    .json_string = [](void* ctx, const char* key) -> XpWebText {
-      const char* value = self(ctx).paths[key].as<const char*>();
-      return {reinterpret_cast<const uint8_t*>(value), value ? strlen(value) : 0};
-    },
 #ifdef XP_SD_FONT_CATALOG
     .registry = [](void*, bool* vectors) -> const XpLoadedFonts* {
       *vectors = HalMemory::getPsramHeap().totalBytes > 0;

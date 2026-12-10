@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 pub mod cache;
 pub mod frame;
 pub mod probe;
+pub mod span;
 use cache::{ByteSink, PixelCacheWriter};
 use frame::{Target, Writer};
 

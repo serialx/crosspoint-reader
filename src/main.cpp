@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
+#include <iterator>
 #include <optional>
 
 #include "CrossPointSettings.h"
@@ -354,18 +355,17 @@ static bool loadSleepFrameBuffer() {
   // reader.exit only fires later, inside goToSleep() — after this drain. Carry
   // the book and progress on sleep.enter itself so a sync handler bound to it
   // pushes current progress on THIS connection, not the next one.
-  pluginevents::Var vars[3];
-  size_t varCount = 0;
-  char percent[8], endPercent[8];
   const ScreenshotInfo info = activityManager.getScreenshotInfo();
   if (info.readerType != ScreenshotInfo::ReaderType::None && !APP_STATE.openEpubPath.empty()) {
+    char percent[8], endPercent[8];
     snprintf(percent, sizeof(percent), "%d", info.progressPercent);
-    vars[varCount++] = {"book", APP_STATE.openEpubPath.c_str()};
-    vars[varCount++] = {"percent", percent};
     snprintf(endPercent, sizeof(endPercent), "%d", info.endProgressPercent);
-    vars[varCount++] = {"end_percent", endPercent};
+    const pluginevents::Var vars[] = {
+        {"book", APP_STATE.openEpubPath.c_str()}, {"percent", percent}, {"end_percent", endPercent}};
+    pluginevents::emit(pluginevents::Event::SleepEnter, vars, std::size(vars));
+  } else {
+    pluginevents::emit(pluginevents::Event::SleepEnter, nullptr, 0);
   }
-  pluginevents::emit(pluginevents::Event::SleepEnter, vars, varCount);
   if (!allowNetwork) return;
   if (WiFi.status() == WL_CONNECTED) {
     pluginevents::drain(&renderer);
@@ -683,11 +683,11 @@ const XpAppRuntime& appRuntime() {
       .memory_diagnostic =
           [] {
             if (!(Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF)) return;
-            const auto heap = HalMemory::getInternalHeap();
+            [[maybe_unused]] const auto heap = HalMemory::getInternalHeap();
             LOG_INF("MEM", "Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
                     heap.freeBytes, heap.totalBytes, heap.minFreeBytes, heap.largestBlockBytes);
 #ifdef BOARD_HAS_PSRAM
-            const auto psram = HalMemory::getPsramHeap();
+            [[maybe_unused]] const auto psram = HalMemory::getPsramHeap();
             LOG_INF("MEM", "PSRAM: Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
                     psram.freeBytes, psram.totalBytes, psram.minFreeBytes, psram.largestBlockBytes);
 #endif
@@ -827,7 +827,7 @@ void setup() {
   HalSystem::begin();
   constexpr char RUST_CHECK[] = "123456789";
   const auto* rustCheck = reinterpret_cast<const uint8_t*>(RUST_CHECK);
-  const bool rustOk =
+  [[maybe_unused]] const bool rustOk =
       xp_fnv1a64(rustCheck, sizeof(RUST_CHECK) - 1) == ZipFile::fnvHash64(RUST_CHECK, sizeof(RUST_CHECK) - 1) &&
       xp_crc32(rustCheck, sizeof(RUST_CHECK) - 1) == mz_crc32(0, rustCheck, sizeof(RUST_CHECK) - 1);
   LOG_INF("RUST", "ABI version %lu; self-check %s", static_cast<unsigned long>(xp_abi_version()),
@@ -992,7 +992,7 @@ void setup() {
       break;
   }
 
-  LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+  LOG_DBG("MAIN", "Starting CrossPoint version %s", CROSSPOINT_VERSION);
   applySlideSwitchAtWake();
 
   // Resolve the single boot-presentation decision. Skipping the splash also

@@ -46,7 +46,7 @@ class FontInstaller {
   static bool ensureFamilyDirAt(const char* root, const char* familyName);
 
   /// Validate a .cpfont file on disk (check magic bytes).
-  bool validateCpfontFile(const char* path);
+  static bool validateCpfontFile(const char* path);
 
   /// Build the full SD path for a font file.
   /// Writes "/<root>/<family>/<filename>" to outBuf, choosing <root> the same
@@ -55,7 +55,7 @@ class FontInstaller {
 
   /// Delete a family directory and all .cpfont files in it.
   /// If the deleted family is the active reader font, clears the setting.
-  Error deleteFamily(const char* familyName);
+  static Error deleteFamily(const char* familyName);
 
   /// Re-run registry discovery to pick up new/removed fonts.
   void refreshRegistry();

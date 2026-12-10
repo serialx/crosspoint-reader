@@ -72,7 +72,8 @@ for marker, path, signature in [
     ('// ACTUAL_EXIT', 'src/activities/reader/RustEpubResources.cpp', 'void emitExit')]:
     boundaries = replace_once(boundaries, marker, definition((ROOT / path).read_text(), signature))
 main = (ROOT / 'src/main.cpp').read_text()
-start = main.index('  pluginevents::Var vars[', main.index('static void deliverSleepPluginEvents'))
+start = main.index('  const ScreenshotInfo info = activityManager.getScreenshotInfo();',
+                   main.index('static void deliverSleepPluginEvents'))
 end = main.index('  if (!allowNetwork)', start)
 boundaries = replace_once(boundaries, '// ACTUAL_SLEEP', main[start:end])
 source += boundaries

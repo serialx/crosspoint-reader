@@ -28,7 +28,13 @@ BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
   const int width = residentpanel::width(), height = residentpanel::height(), stride = residentpanel::stride();
   const int fileStride = ((height + 31) / 32) * 4;
   auto strip = makeUniqueNoThrow<uint8_t[]>(bandRows * stride);
-  auto rotated = makeUniqueNoThrow<uint8_t[]>(fileRows * fileStride);
+  // Each file chunk repaints every band. A quarter-screen chunk (13 KB on X3) needs four passes, not 13.
+  int chunkRows = (width + 3) / 4;
+  auto rotated = makeUniqueNoThrow<uint8_t[]>(chunkRows * fileStride);
+  if (!rotated) {
+    chunkRows = fileRows;
+    rotated = makeUniqueNoThrow<uint8_t[]>(chunkRows * fileStride);
+  }
   if (!strip || !rotated) return BandScreenshot::Refused;
   HalFile file;
   if (!ScreenshotUtil::openScreenshot(filename, file)) return BandScreenshot::Failed;
@@ -36,8 +42,8 @@ BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
   createBmpHeader(&header, height, width, BmpRowOrder::BottomUp);
   bool written = file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) == sizeof(header);
   bool painted = true;
-  for (int firstFile = 0; written && painted && firstFile < width; firstFile += fileRows) {
-    const int count = std::min(fileRows, width - firstFile);
+  for (int firstFile = 0; written && painted && firstFile < width; firstFile += chunkRows) {
+    const int count = std::min(chunkRows, width - firstFile);
     memset(rotated.get(), 0, count * fileStride);
     for (int first = 0; painted && first < height; first += bandRows) {
       const int rows = std::min(bandRows, height - first);

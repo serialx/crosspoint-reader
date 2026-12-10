@@ -21,12 +21,21 @@ extern HalDisplay display;
 
 namespace {
 constexpr int bandRows = residentpanel::bandRows;
-constexpr std::array<uint8_t, residentpanel::maxStride> blackRow{};
-constexpr auto whiteRow = [] {
-  std::array<uint8_t, residentpanel::maxStride> row{};
-  row.fill(255);
-  return row;
-}();
+
+// True when every byte equals value. The ESP32-C3 ROM memcmp compares one byte at a time.
+bool filled(const uint8_t* row, size_t bytes, uint8_t value) {
+  for (; bytes && (reinterpret_cast<uintptr_t>(row) & 3); --bytes)
+    if (*row++ != value) return false;
+  const uint32_t word = value * 0x01010101u;
+  for (; bytes >= 4; bytes -= 4, row += 4) {
+    uint32_t w;
+    memcpy(&w, __builtin_assume_aligned(row, 4), 4);
+    if (w != word) return false;
+  }
+  for (; bytes; --bytes)
+    if (*row++ != value) return false;
+  return true;
+}
 }  // namespace
 
 // The two masks map an incoming byte to (incoming & keep) | set.
@@ -403,21 +412,28 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     if (!paintOn(scratch.get(), ink == Ink::White ? 0 : 255)) return false;
     if (ink == Ink::Both && !paintOn(second.get(), 0)) return false;
     int left = residentpanel::stride(), right = 0, top = rows, bottom = 0;
-    const auto& blank = ink == Ink::White ? blackRow : whiteRow;
+    const uint8_t blank = ink == Ink::White ? 0 : 255;
     for (int row = 0; row < rows; ++row) {
       const auto* a = scratch.get() + row * residentpanel::stride();
       const auto* b = ink == Ink::Both ? second.get() + row * residentpanel::stride() : nullptr;
-      if (!memcmp(a, blank.data(), residentpanel::stride()) &&
-          (ink != Ink::Both || !memcmp(b, blackRow.data(), residentpanel::stride())))
+      if (filled(a, residentpanel::stride(), blank) && (ink != Ink::Both || filled(b, residentpanel::stride(), 0)))
         continue;
       top = std::min(top, row);
       bottom = row + 1;
-      int x = 0;
-      while (x < left && a[x] == blank[x] && (ink != Ink::Both || b[x] == 0)) ++x;
-      left = x;
-      x = residentpanel::stride();
-      while (x > right && a[x - 1] == blank[x - 1] && (ink != Ink::Both || b[x - 1] == 0)) --x;
-      right = x;
+      // Most rows stay inside the bounds found so far; only a row that crosses one needs the byte search.
+      const auto outside = [&](int from, int bytes) {
+        return filled(a + from, bytes, blank) && (ink != Ink::Both || filled(b + from, bytes, 0));
+      };
+      if (!outside(0, left)) {
+        int x = 0;
+        while (x < left && a[x] == blank && (ink != Ink::Both || b[x] == 0)) ++x;
+        left = x;
+      }
+      if (!outside(right, residentpanel::stride() - right)) {
+        int x = residentpanel::stride();
+        while (x > right && a[x - 1] == blank && (ink != Ink::Both || b[x - 1] == 0)) --x;
+        right = x;
+      }
     }
     if (top == rows) continue;
     const int bytes = right - left, span = (bottom - top) * bytes;
@@ -567,14 +583,22 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
 bool ListBandPresentation::deliver(std::unique_ptr<ListBandPresentation> frame, PresentationSource::Use use,
                                    void* context, DetachedRows* serial) {
 #ifndef XP_HOME_BAND_TEST
-  if (frame->original && !frame->restorePopups()) return false;
+  if (frame->original) {
+    // A popup request may replace the saved popup. Restore it only when rows are read.
+    if (serial && !frame->restorePopups()) return false;
+    frame->popupsDeferred = !serial;
+  }
 #endif
   if (serial) {
     if (!frame->releaseDetachedRows(*serial)) return false;
     return true;
   }
   PresentationRows rows{frame.get(), [](void* owner, uint8_t* dst, int first, int count) {
-                          return static_cast<ListBandPresentation*>(owner)->paintRows(dst, first, count);
+                          auto& frame = *static_cast<ListBandPresentation*>(owner);
+#ifndef XP_HOME_BAND_TEST
+                          if (frame.popupsDeferred && !frame.restorePopups()) return false;
+#endif
+                          return frame.paintRows(dst, first, count);
                         }};
 #ifndef XP_HOME_BAND_TEST
   rows.popup = [](void* owner, const PopupRequest& request) {
@@ -876,7 +900,8 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
   return true;
 }
 
-bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip) {
+bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip,
+                                              bool ownStrip) {
   if (popup.kind == Popup::Kind::Message && captureFlashMessage(mask, popup.message, bounds)) return true;
   auto draw = [&] {
     if (popup.kind == Popup::Kind::ReaderDialog) {
@@ -895,15 +920,19 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
   renderer.endStripTarget();
   if (!text.finishPass()) return false;
 
-  // Every probe draws the whole dialog, so each half of the band strip takes one probe.
+  // Every probe draws the whole dialog. A transient second band strip (7,920 B on X3, freed on return)
+  // halves the probes; without it each half of the band strip takes one probe.
   // Each immutable block still describes at most eight rows.
   static_assert(2 * residentpanel::maxStride + (residentpanel::maxStride + 1) / 2 + 2 <= UINT8_MAX);
   const int stride = residentpanel::stride();
   const int height = residentpanel::height();
-  constexpr int chunk = 8, slice = bandRows / 2;
-  static_assert(slice % chunk == 0);
+  constexpr int chunk = 8;
+  static_assert(bandRows % (2 * chunk) == 0);
+  std::unique_ptr<uint8_t[]> blackStrip;
+  if (ownStrip) blackStrip = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
+  const int slice = blackStrip ? bandRows : bandRows / 2;
   auto* white = strip;
-  auto* black = white + stride * slice;
+  auto* black = blackStrip ? blackStrip.get() : white + stride * slice;
   for (int top = 0; top < height; top += slice) {
     const int sliceRows = std::min(slice, height - top);
     const auto paint = [&](uint8_t* pixels, uint8_t background) {
@@ -925,7 +954,7 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
       for (int row = 0; row < rows; ++row) {
         const auto* a = whiteRows + row * stride;
         const auto* b = blackRows + row * stride;
-        if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
+        if (!filled(a, stride, 0xff) || !filled(b, stride, 0)) {
           sizes[row] = packMessageRow(a, b, nullptr);
           touched = true;
         }
@@ -964,7 +993,8 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint
   std::construct_at(&mask);
   if ((popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) || popup.kind == Popup::Kind::ReaderDialog ||
       popup.kind == Popup::Kind::SavedReaderDialog) {
-    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip());
+    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip(),
+                                          !sharedStrip && !borrowedStrip);
     if (!ready) LOG_ERR("FBF", "Cannot freeze popup rows");
     return xp_font_screen_end(fonts) && ready;
   }
@@ -1084,6 +1114,7 @@ bool ListBandPresentation::presentMessage(const char* message) {
 }
 
 bool ListBandPresentation::restorePopups() {
+  popupsDeferred = false;
   if (!original) return false;
   while (popupCount < 2 && original->popups[popupCount].kind != Popup::Kind::Empty) {
     if (!capturePopup(original->popups[popupCount], popupCount)) return false;
@@ -1094,6 +1125,9 @@ bool ListBandPresentation::restorePopups() {
 
 bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   unsigned index = popupCount;
+  if (popupsDeferred) {
+    while (index < 2 && original->popups[index].kind != Popup::Kind::Empty) ++index;
+  }
   Popup next{};
   if (request.options) {
     if (index && original->popups[index - 1].kind == Popup::Kind::Options &&
@@ -1116,6 +1150,14 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
     next.value = static_cast<int16_t>(request.progress);
   }
   if (index >= 2) return false;
+  if (popupsDeferred) {
+    // Replacing the only popup leaves the verified list frame below. Otherwise check the restored stack.
+    if (index == 0) {
+      popupsDeferred = false;
+    } else if (!restorePopups()) {
+      return false;
+    }
+  }
   if (!capturePopup(next, index)) return false;
   popupCount = index + 1;
   if (!paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows())) return false;

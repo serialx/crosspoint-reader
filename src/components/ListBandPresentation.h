@@ -162,12 +162,13 @@ class ListBandPresentation {
   Receipt* recording = nullptr;
   const Receipt* original = nullptr;
   bool publishPopup = true;
+  bool popupsDeferred = false;
   std::unique_ptr<Leaf[]> popupMasks;
   unsigned popupCount = 0;
   const Popup* immediateMessages = nullptr;
   void paintImmediateMessages(const XpGlyphTarget& band);
   bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
-  bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip);
+  bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip, bool ownStrip);
   bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);

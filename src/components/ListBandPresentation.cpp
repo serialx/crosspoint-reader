@@ -27,6 +27,12 @@ bool filled(const uint8_t* row, size_t bytes, uint8_t value) {
   for (; bytes && (reinterpret_cast<uintptr_t>(row) & 3); --bytes)
     if (*row++ != value) return false;
   const uint32_t word = value * 0x01010101u;
+  // One branch per 16 bytes: most scanned rows are blank.
+  for (; bytes >= 16; bytes -= 16, row += 16) {
+    uint32_t w[4];
+    memcpy(w, __builtin_assume_aligned(row, 4), 16);
+    if ((w[0] ^ word) | (w[1] ^ word) | (w[2] ^ word) | (w[3] ^ word)) return false;
+  }
   for (; bytes >= 4; bytes -= 4, row += 4) {
     uint32_t w;
     memcpy(&w, __builtin_assume_aligned(row, 4), 4);
@@ -417,6 +423,9 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     if (ink == Ink::Both && !paintOn(second.get(), 0)) return false;
     int left = residentpanel::stride(), right = 0, top = rows, bottom = 0;
     const uint8_t blank = ink == Ink::White ? 0 : 255;
+    const size_t planeBytes = rows * residentpanel::stride();
+    // A band without ink needs one pass over the plane, not one call per row.
+    if (filled(scratch.get(), planeBytes, blank) && (ink != Ink::Both || filled(second.get(), planeBytes, 0))) continue;
     for (int row = 0; row < rows; ++row) {
       const auto* a = scratch.get() + row * residentpanel::stride();
       const auto* b = ink == Ink::Both ? second.get() + row * residentpanel::stride() : nullptr;

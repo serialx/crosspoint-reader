@@ -21,6 +21,8 @@ policy += "\nnamespace UrlUtils {\n" + url_utils[start:url_utils.rindex("}  // n
 plugin_http = (ROOT / "src/util/PluginHttp.cpp").read_text()
 start = plugin_http.index("std::string escapeUrl(")
 policy += "\nnamespace pluginhttp {\n" + plugin_http[start:plugin_http.index("\n}", start) + 2] + "\n}\n"
+start = plugin_http.index("bool saveTextFile(")
+policy += "\nnamespace pluginhttp {\n" + plugin_http[start:plugin_http.index("\n}", start) + 2] + "\n}\n"
 start = plugin_http.index("freeink::SecureHttpClient* openClient(")
 open_client = plugin_http[start:plugin_http.index("\n}", start) + 2]
 
@@ -96,6 +98,14 @@ void operator delete(void* p, size_t) noexcept {::operator delete(p);}
 struct String : std::string {
   using std::string::operator=;
   String(const char* s) : std::string(s) { ++live; }
+  bool concat(const char* text, size_t bytes) {
+    try {
+      append(text, bytes);
+      return true;
+    } catch (const std::bad_alloc&) {
+      return false;
+    }
+  }
   inline static int live = 0;
   String() { ++live; }
   ~String() { --live; }

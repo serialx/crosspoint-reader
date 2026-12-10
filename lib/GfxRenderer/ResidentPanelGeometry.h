@@ -10,7 +10,10 @@ constexpr int lastBandStart(int rows) { return (rows - 1) / bandRows * bandRows;
 #if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
 inline int width() { return BoardConfig::ACTIVE.displayWidth; }
 inline int height() { return BoardConfig::ACTIVE.displayHeight; }
-inline bool forward() { return BoardConfig::usesSsd1677BandPath(); }
+inline bool forward() {
+  return BoardConfig::usesX4BandPath() &&
+         BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8179;
+}
 inline int first() { return forward() ? 0 : lastBandStart(height()); }
 inline int firstRows() { return forward() ? bandRows : height() - first(); }
 constexpr int maxStride = 100;

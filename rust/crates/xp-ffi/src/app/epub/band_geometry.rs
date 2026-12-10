@@ -31,7 +31,16 @@ impl BandGeometry {
         }
     }
     pub(super) fn first(&self) -> usize {
-        if self.height == 480 {
+        #[cfg(feature = "ssd1677-resident")]
+        let reverse_x4 = unsafe {
+            extern "C" {
+                fn xp_native_uc8179_resident_bands() -> bool;
+            }
+            xp_native_uc8179_resident_bands()
+        };
+        #[cfg(not(feature = "ssd1677-resident"))]
+        let reverse_x4 = false;
+        if self.height == 480 && !reverse_x4 {
             0
         } else {
             (self.height - 1) / 80 * 80

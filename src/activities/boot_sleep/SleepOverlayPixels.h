@@ -24,6 +24,7 @@ class SleepOverlayPixels {
   const bool invert;
   int width, height, stride, maskStride;
   bool ready = true;
+  bool relative = false;
   std::unique_ptr<uint8_t[]> blocks[(792 + lines - 1) / lines];
   uint8_t* block(int y);
   static bool paint(void* ctx, const XpGlyphTarget& band, uint8_t plane);

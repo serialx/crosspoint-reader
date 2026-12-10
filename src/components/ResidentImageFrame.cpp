@@ -53,7 +53,7 @@ bool ResidentImageFrame::raster(uint16_t y, uint16_t rows) {
   band.originY = y;
   band.rows = rows;
   band.strip = 1;
-  band.buffer = source.scratch;
+  band.buffer = planes.source.scratch;
   band.bufferLen = residentpanel::stride() * rows;
   return paint(context, band, pass);
 }
@@ -67,26 +67,44 @@ XpDisplaySource* ResidentImageFrame::prepare(const bool invert, uint8_t* sharedS
       target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != 0)
     return nullptr;
   if (!sharedStrip) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::stride() * ROWS);
-  source = {sizeof(source),
-            this,
-            sharedStrip ? sharedStrip : scratch.get(),
-            static_cast<uint32_t>(residentpanel::stride() * ROWS),
-            ROWS,
-            static_cast<uint16_t>(residentpanel::width()),
-            feed};
+  planes.paint_plane = feedPlane;
+  planes.source = {sizeof(planes),
+                   this,
+                   sharedStrip ? sharedStrip : scratch.get(),
+                   static_cast<uint32_t>(residentpanel::stride() * ROWS),
+                   ROWS,
+                   static_cast<uint16_t>(residentpanel::width()),
+                   feed};
   const auto first = residentpanel::first();
-  if (!source.scratch || !raster(first, residentpanel::firstRows())) return nullptr;
-  return &source;
+  if (!planes.source.scratch || !raster(first, residentpanel::firstRows())) return nullptr;
+  return &planes.source;
 }
 
 bool ResidentImageFrame::installPrepared(bool replacePendingBaseline) {
-  installed = display.setResidentTextSource(&source, replacePendingBaseline);
+  installed = display.setResidentTextSource(&planes.source, replacePendingBaseline);
   return installed;
+}
+
+uint32_t ResidentImageFrame::feedPlane(void* ctx, uint8_t* dest, uint16_t y, uint16_t rows, uint8_t plane) {
+  auto& self = *static_cast<ResidentImageFrame*>(ctx);
+  self.firstBand = false;
+  ++self.calls;
+  auto band = self.target;
+  band.originY = y;
+  band.rows = rows;
+  band.strip = 1;
+  band.buffer = dest;
+  band.bufferLen = residentpanel::stride() * rows;
+  if (!self.paint(self.context, band, plane)) return XP_DISPLAY_INVALID;
+  if (self.invertWire) {
+    for (size_t i = 0; i < band.bufferLen; ++i) dest[i] = ~dest[i];
+  }
+  return XP_DISPLAY_OK;
 }
 
 uint32_t ResidentImageFrame::feed(void* ctx, uint8_t* dest, uint16_t y, uint16_t rows) {
   auto& self = *static_cast<ResidentImageFrame*>(ctx);
-  if (dest != self.source.scratch || !rows || rows > ROWS || y + rows > residentpanel::height() ||
+  if (dest != self.planes.source.scratch || !rows || rows > ROWS || y + rows > residentpanel::height() ||
       (self.firstBand ? y != residentpanel::first() || rows != residentpanel::firstRows() : !self.raster(y, rows))) {
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;

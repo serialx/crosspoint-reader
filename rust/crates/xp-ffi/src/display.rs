@@ -614,10 +614,23 @@ pub unsafe extern "C" fn xp_display_execute_source(
         return INVALID;
     }
     let request = &*request;
+    #[cfg(all(
+        feature = "ssd1677-resident",
+        any(feature = "display-uc8179", feature = "display-uc8279-x4")
+    ))]
+    let paint_plane = if (*source).struct_size as usize
+        == size_of::<crate::display_source::DisplayPlaneSource>()
+    {
+        (*source.cast::<crate::display_source::DisplayPlaneSource>()).paint_plane
+    } else {
+        None
+    };
     let source = &mut *source;
     if request.struct_size as usize != size_of::<DisplayRequest>()
         || !DisplayBus::valid(bus, (*storage.cast::<Header>()).controller)
-        || source.struct_size as usize != size_of::<DisplaySource>()
+        || (source.struct_size as usize != size_of::<DisplaySource>()
+            && source.struct_size as usize
+                != size_of::<crate::display_source::DisplayPlaneSource>())
         || source.scratch.is_null()
         || source.paint.is_none()
         || source.rows == 0
@@ -638,6 +651,13 @@ pub unsafe extern "C" fn xp_display_execute_source(
             feature = "display-ssd1677"
         ))]
         SSD1677 => ssd1677::execute_source(storage, &mut bus, request, source),
+        #[cfg(all(
+            feature = "ssd1677-resident",
+            any(feature = "display-uc8179", feature = "display-uc8279-x4")
+        ))]
+        UC8179 | UC8279_X4 => {
+            uc8179::execute_source(storage, &mut bus, request, source, paint_plane)
+        }
         _ => Err(UNSUPPORTED),
     };
     match status {

@@ -389,7 +389,7 @@ struct PngOverlay {
   const auto filter = SETTINGS.sleepScreenCoverFilter;
   auto read = [&](int first, int end) {
     if (!frame->readCoverRows(bitmap, place, first, end)) return false;
-    if (filter != CrossPointSettings::NO_FILTER)
+    if (filter != CrossPointSettings::NO_FILTER || !cover.gray)
       frame->flattenCover(filter == CrossPointSettings::INVERTED_BLACK_AND_WHITE, first, end);
     return true;
   };
@@ -1215,7 +1215,8 @@ bool SleepActivity::renderCoverSleepScreen(DetachedRows* background) {
           return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
         // A valid opaque cover replaces the page even when its overlay is missing.
         if (input.background) input.background->reset();
-        if (bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER)
+        if (bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER &&
+            renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported())
           cover.gray = &bitmap;
         drawing().cover = &cover;
         renderTransparentCustomSleepScreen();

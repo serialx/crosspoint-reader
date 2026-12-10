@@ -109,6 +109,7 @@ impl Kind {
         })
     }
 
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn widths(self) -> &'static [u8] {
         match self {
             Self::U8 | Self::ElementTag | Self::WordFontFlag => &[1],
@@ -150,6 +151,7 @@ pub enum Error {
 }
 
 /// Encode atomically: insufficient output never changes its bytes.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
     let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
     let size = kind.size();
@@ -163,6 +165,29 @@ pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
         pos += width;
     }
     Ok(size)
+}
+
+/// Accepts exactly what `decode` accepts after `encode`: each value truncated to its field width.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+pub fn validate_encoded(record: &Record) -> Result<(), Error> {
+    let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
+    let mut stored = Record {
+        kind: record.kind,
+        ..Record::default()
+    };
+    for ((&width, &value), out) in kind
+        .widths()
+        .iter()
+        .zip(&record.values)
+        .zip(&mut stored.values)
+    {
+        *out = if width >= 4 {
+            value
+        } else {
+            value & ((1u32 << (8 * u32::from(width))) - 1)
+        };
+    }
+    validate(&stored, &mut Diagnostic::default())
 }
 
 /// Failure details contain no borrowed storage and never affect acceptance.
@@ -236,6 +261,7 @@ pub fn decode_detailed(
     Ok((record, size))
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn validate(record: &Record, detail: &mut Diagnostic) -> Result<(), Error> {
     use DiagnosticEvent as D;
     let v = &record.values;
@@ -438,6 +464,65 @@ mod tests {
             }
             for length in 0..size {
                 assert_eq!(decode(kind, &bytes[..length]), Err(Error::NeedInput(size)));
+            }
+        }
+    }
+    #[test]
+    fn validate_encoded_matches_decode_after_encode() {
+        const EDGES: [u32; 24] = [
+            0,
+            1,
+            2,
+            4,
+            5,
+            10,
+            12,
+            13,
+            16,
+            17,
+            32,
+            33,
+            72,
+            73,
+            255,
+            256,
+            0x7fff,
+            0x8000,
+            0xffff,
+            0x1_0000,
+            10000,
+            10001,
+            65535,
+            u32::MAX,
+        ];
+        let mut seed = 0x1234_5678u32;
+        for raw in 0..=15 {
+            let kind = Kind::from_raw(raw).unwrap();
+            for round in 0..4000 {
+                let mut record = Record {
+                    kind: raw,
+                    ..Record::default()
+                };
+                for value in &mut record.values {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    *value = if round % 3 == 0 {
+                        seed
+                    } else {
+                        EDGES[(seed >> 16) as usize % EDGES.len()]
+                    };
+                }
+                if round % 2 == 0 {
+                    record.values[0] =
+                        [u32::from(VERSION), u32::from(PARTIAL_VERSION)][round % 4 / 2];
+                }
+                let mut bytes = [0; HEADER_SIZE];
+                let size = encode(&record, &mut bytes).unwrap();
+                assert_eq!(
+                    validate_encoded(&record).is_ok(),
+                    decode(kind, &bytes[..size]).is_ok(),
+                    "{kind:?} {:?}",
+                    record.values
+                );
             }
         }
     }

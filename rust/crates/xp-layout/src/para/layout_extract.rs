@@ -44,6 +44,7 @@ impl Line {
 /// Live disjoint exclusive owners. order is null (logical order) or count u16
 /// indices into [start,start+count). Line initialized for count words. paragraph
 /// output is writable/disjoint. Borrowed arrays remain valid until line destruction.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub unsafe fn sources(
     line: &mut Line,
     store: &WordStore,

@@ -95,8 +95,28 @@ impl Engine {
             }),
         }
     }
+    // The hit test stays inline in every metric accessor; the refill is shared and out of line.
     #[inline(always)]
     fn index(&self, id: i32) -> usize {
+        // SAFETY: `new`'s contract; no family loan is live across this read.
+        unsafe {
+            let cache = &*self.cache.get();
+            let generation =
+                (*self.provider.generation).load(core::sync::atomic::Ordering::Relaxed);
+            if cache.generation == generation {
+                if cache.valid[0] && cache.ids[0] == id {
+                    return 0;
+                }
+                if cache.valid[1] && cache.ids[1] == id {
+                    return 1;
+                }
+            }
+        }
+        self.refill(id)
+    }
+    #[cold]
+    #[inline(never)]
+    fn refill(&self, id: i32) -> usize {
         unsafe {
             let cache = &mut *self.cache.get();
             let generation =
@@ -217,7 +237,25 @@ impl Engine {
             Some(f(&mut FlashFace(&font)))
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn gap(&self, id: i32, left: u32, right: u32, style: u8) -> i32 {
+        // SD layout with a nonzero table entry: space_advance's result from one family lookup.
+        let table = self.family_value(id, |family| {
+            if family.sd == 0 || family.advance_table == 0 {
+                return None;
+            }
+            let resolved = family.resolved[usize::from(style & 3)];
+            let view = &family.styles[usize::from(resolved & 3)];
+            if view.data.is_null() {
+                return None;
+            }
+            // SAFETY: the same loan as `loan`: a non-null SD view of the current generation.
+            let advance = unsafe { Font::from_sd(view) }.advance(32)?;
+            (advance != 0).then(|| super::to_pixel(i32::from(advance)))
+        });
+        if let Some(gap) = table {
+            return gap;
+        }
         self.with_flash(id, style, |face| {
             super::space_advance(face, left, right, style)
         })
@@ -330,22 +368,27 @@ impl FontFace for Face<'_> {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.ligature(left, right)))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn has_advance_table(&self) -> bool {
         self.engine.family_value(self.id, |f| f.advance_table != 0)
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn resolve_style(&self, style: u8) -> u8 {
         self.engine
             .family_value(self.id, |f| f.resolved[usize::from(style & 3)])
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn advance(&self, cp: u32, style: u8) -> u16 {
         self.engine.loan(self.id, style, |f| {
             f.and_then(|f| f.advance(cp)).unwrap_or(0)
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn ascender(&self, style: u8) -> i32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.data().ascender))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn size_in_pixels(&self) -> f32 {
         let points = self.engine.family_value(self.id, |f| f.points);
         if points == 0 {
@@ -354,6 +397,7 @@ impl FontFace for Face<'_> {
             f32::from(points) * super::FONT_RASTER_DPI as f32 / 72.0
         }
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn line_height(&self) -> u8 {
         self.engine
             .loan(self.id, 0, |f| f.map_or(0, |f| f.data().advance_y))
@@ -533,5 +577,111 @@ impl FontFace for DrawingFace<'_> {
     }
     fn line_height(&self) -> u8 {
         self.loan(|font| font.data().advance_y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::raw::{Advance, FontData};
+    use core::sync::atomic::AtomicU32;
+
+    const TABLES: [&[Advance]; 4] = [
+        &[Advance {
+            codepoint: 32,
+            advance_x: 37,
+        }],
+        &[Advance {
+            codepoint: 32,
+            advance_x: 0,
+        }],
+        &[Advance {
+            codepoint: 33,
+            advance_x: 9,
+        }],
+        &[
+            Advance {
+                codepoint: 31,
+                advance_x: 4,
+            },
+            Advance {
+                codepoint: 32,
+                advance_x: 200,
+            },
+        ],
+    ];
+    static GENERATION: AtomicU32 = AtomicU32::new(1);
+
+    // The id selects the family shape: table flag, table per style, style remap, null views.
+    unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
+        let id = id as u32;
+        let out = unsafe { &mut *out };
+        out.sd = u8::from(id & 32 == 0);
+        out.advance_table = u8::from(id & 1 != 0);
+        for style in 0..4u32 {
+            out.resolved[style as usize] = if id & 8 != 0 {
+                (3 - style) as u8
+            } else {
+                style as u8
+            };
+            let table = TABLES[((id >> 1) + style) as usize % 4];
+            out.styles[style as usize] = SdView {
+                data: if id & 16 != 0 && style % 2 == 1 {
+                    ptr::null()
+                } else {
+                    context.cast()
+                },
+                advances: table.as_ptr(),
+                advance_count: table.len() as u32,
+                ..Family::EMPTY.styles[0]
+            };
+        }
+    }
+    unsafe extern "C" fn glyph(_: *mut c_void, _: i32, cp: u32, style: u8, out: *mut Glyph) -> u8 {
+        unsafe { (*out).advance = (cp + u32::from(style) * 7) as _ };
+        1
+    }
+    unsafe extern "C" fn coverage(_: *mut c_void, _: i32, _: u32, _: u8) -> u8 {
+        1
+    }
+    unsafe extern "C" fn kern(_: *mut c_void, _: i32, left: u32, right: u32, _: u8) -> i8 {
+        (left as i8).wrapping_sub(right as i8) % 5
+    }
+    unsafe extern "C" fn no_bidi() -> *mut bidi::Workspace {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn release() {}
+    unsafe extern "C" fn prewarm(_: *mut c_void, _: i32, _: *const u8, _: usize, _: u8) {}
+
+    #[test]
+    fn gap_equals_space_advance_for_every_family_shape() {
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        let engine = unsafe {
+            Engine::new(Provider {
+                context: ptr::from_mut(&mut data).cast(),
+                generation: &GENERATION,
+                family,
+                glyph,
+                coverage,
+                kern,
+                bidi_acquire: no_bidi,
+                bidi_release: release,
+                prewarm,
+                diagnostic: None,
+            })
+        };
+        for id in 0..64 {
+            for style in 0..8 {
+                for (left, right) in [(0, 0), (65, 66), (0xac00, 33)] {
+                    let expected =
+                        super::super::space_advance(&mut engine.face(id), left, right, style);
+                    assert_eq!(
+                        engine.gap(id, left, right, style),
+                        expected,
+                        "{id} {style} {left}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -178,6 +178,7 @@ impl Storage {
         self.bytes.truncate(write);
         self.links.truncate(links);
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn font_data(&self, p: &Payload) -> (i32, Option<[i32; 3]>, u32, bool, i16) {
         let s = &self.slots[p.index];
         let wire = &self.bytes[s.start..s.start + s.size];
@@ -205,6 +206,7 @@ impl Storage {
         let s = &self.slots[p.index];
         &self.links[s.links_start..s.links_start + s.links_count]
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn append(
         &mut self,
         content: Content<'_>,
@@ -280,6 +282,7 @@ impl Storage {
     }
     /// # Safety
     /// The packed graph is valid, aligned and disjoint from storage. It is borrowed from paragraph extraction until this call returns.
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub(crate) unsafe fn line(&mut self, l: &Output, reclaim: Reclaim) -> Result<usize> {
         let n = l.count as usize;
         let b = &*l.block;
@@ -414,6 +417,7 @@ fn content(c: &super::Content<Payload>) -> Content<'_> {
 fn read16(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn read32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }

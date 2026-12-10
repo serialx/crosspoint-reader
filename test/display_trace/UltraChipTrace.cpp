@@ -5,7 +5,6 @@
 
 #include "Trace.h"
 #include "src/driver/Uc8179Driver.h"
-#include "src/driver/Uc8279Driver.h"
 #include "src/driver/Uc8279X4Driver.h"
 #include "src/driver/Uc8279cA4Driver.h"
 
@@ -15,11 +14,8 @@ int ultraChipTrace(const std::string& controller, int failAfter) {
 #if FREEINK_DRIVER_UC8179
   if (controller == "uc8179") panel = &uc8179Driver();
 #endif
-#if FREEINK_DRIVER_UC8279
-  if (controller == "uc8279-x3") panel = &uc8279Driver();
-#endif
 #if FREEINK_DRIVER_UC8279_X4
-  if (controller.starts_with("uc8279-") && controller != "uc8279-x3") panel = &uc8279X4Driver();
+  if (controller.starts_with("uc8279-")) panel = &uc8279X4Driver();
 #endif
 #if FREEINK_DRIVER_UC8279C
   if (controller == "uc8279c") panel = &uc8279cA4Driver();

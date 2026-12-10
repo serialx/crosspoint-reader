@@ -1,13 +1,13 @@
 #pragma once
 
-#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4
+#if FREEINK_DEVICE_X4
 #include <BoardConfig.h>
 #endif
 
 namespace residentpanel {
 constexpr int bandRows = 80;
 constexpr int lastBandStart(int rows) { return (rows - 1) / bandRows * bandRows; }
-#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
+#if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
 inline int width() { return BoardConfig::ACTIVE.displayWidth; }
 inline int height() { return BoardConfig::ACTIVE.displayHeight; }
 inline bool forward() { return BoardConfig::usesSsd1677BandPath(); }

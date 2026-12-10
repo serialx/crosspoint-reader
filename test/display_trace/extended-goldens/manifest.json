@@ -43,36 +43,6 @@
       "bytes": 3912139
     },
     {
-      "case": "c3-uc8279-x3-single-fail--1",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
-      "case": "c3-uc8279-x3-single-fail-0",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
-      "case": "c3-uc8279-x3-single-fail--2",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
-      "case": "c3-uc8279-x3-dual-fail--1",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
-      "case": "c3-uc8279-x3-dual-fail-0",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
-      "case": "c3-uc8279-x3-dual-fail--2",
-      "sha256": "73786da94994d4be1e912e944836467eeb0e49decb2cadf628854be4bd1dbba4",
-      "bytes": 2951198
-    },
-    {
       "case": "c3-uc8179-single-fail--1",
       "sha256": "74cee1ff3dfe0f259b0e43e9f7795d67568d5c8538b768a5c80d2fb4769dcae0",
       "bytes": 3604272

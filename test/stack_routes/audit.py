@@ -1015,6 +1015,33 @@ image_decode = "xp_ffi::page_render::images::decode::"
 bitmap_codecs = {"xp_png_render", "xp_gif_frame"}
 bus_type = "::<&xp_ffi::display::DisplayBus>"
 uc8279 = "<xp_display::ultrachip::x3::Uc8279X3>::"
+# The X3 UC8279d now writes full planes only through an installed band source.
+# Preserve the buffered chain when auditing an older ELF.
+plane = uc8279 + "plane" + bus_type
+flipped = "xp_display::ultrachip::flipped" + bus_type
+resident_execute = "xp_ffi::display::uc8279_x3::execute_source"
+if resident_execute in blocks and f"<{flipped}>" not in blocks[plane]:
+    for name, row in spec["routes"].items():
+        steps = row["segments"]
+        if not any(step.startswith(uc8279) for step in steps):
+            continue
+        i = steps.index("xp_display_execute")
+        dispatch = ["xp_display_execute_source", resident_execute, "xp_ffi::display::uc8279_x3::execute" + bus_type]
+        steps[i:i+1] = dispatch
+        if flipped in steps:
+            # The complemented old plane writes one 99-byte row through DisplayBus.txn_write.
+            j = steps.index(flipped)
+            steps[j-1:j+1] = [uc8279 + "start" + bus_type, plane]
+            callback = steps[j+1]
+            match = re.search(r"lw\s+(\w+),40\(\w+\)\n(?:[^\n]+\n){0,4}[^\n]*li\s+a2,99\n[^\n]+jalr\s+\1\b", blocks[plane])
+            assert match, "missing 99-byte txn_write in UC8279d plane"
+            att["edges"].append(dict(caller=plane, callee=callback,
+                kind="resident UC8279d inverted row writer", source="rust/crates/xp-display/src/ultrachip/x3.rs:plane",
+                instructions=match.group(0).splitlines(),
+                mechanism="DisplayBus.txn_write at slot 40 receives each complemented row and calls the SDK SPI writer."))
+        end = steps.index(plane) if plane in steps else steps.index(uc8279 + "finish" + bus_type)
+        proof.setdefault("UC8279d resident source", {})[name] = [
+            instruction_edge(a, b) for a, b in zip(steps[i-1:end], steps[i:end+1])]
 extracted = {
     "xp_display_execute": (
         "xp_ffi::display::uc8279_x3::execute" + bus_type,

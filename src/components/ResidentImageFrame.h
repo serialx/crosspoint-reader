@@ -19,7 +19,7 @@ class ResidentImageFrame {
   unsigned bands() const { return calls; }
   void repaintFirstBand() { firstBand = false; }
   void setPass(uint8_t next) {
-#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4
+#if FREEINK_DEVICE_X4
     if (installed && pass != next && residentpanel::forward()) firstBand = false;
 #endif
     pass = next;

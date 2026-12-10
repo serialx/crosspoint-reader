@@ -6,5 +6,5 @@ struct ActiveBoard {
   DisplayController displayController = DisplayController::Other;
 };
 inline ActiveBoard ACTIVE;
-inline bool usesOptionalBandPath() { return false; }
+inline bool usesDetectedBandPath() { return false; }
 }  // namespace BoardConfig

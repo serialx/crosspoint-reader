@@ -21,12 +21,21 @@ extern HalDisplay display;
 
 namespace {
 constexpr int bandRows = residentpanel::bandRows;
-constexpr std::array<uint8_t, residentpanel::maxStride> blackRow{};
-constexpr auto whiteRow = [] {
-  std::array<uint8_t, residentpanel::maxStride> row{};
-  row.fill(255);
-  return row;
-}();
+
+// True when every byte equals value. The ESP32-C3 ROM memcmp compares one byte at a time.
+bool filled(const uint8_t* row, size_t bytes, uint8_t value) {
+  for (; bytes && (reinterpret_cast<uintptr_t>(row) & 3); --bytes)
+    if (*row++ != value) return false;
+  const uint32_t word = value * 0x01010101u;
+  for (; bytes >= 4; bytes -= 4, row += 4) {
+    uint32_t w;
+    memcpy(&w, __builtin_assume_aligned(row, 4), 4);
+    if (w != word) return false;
+  }
+  for (; bytes; --bytes)
+    if (*row++ != value) return false;
+  return true;
+}
 }  // namespace
 
 // The two masks map an incoming byte to (incoming & keep) | set.
@@ -403,21 +412,28 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     if (!paintOn(scratch.get(), ink == Ink::White ? 0 : 255)) return false;
     if (ink == Ink::Both && !paintOn(second.get(), 0)) return false;
     int left = residentpanel::stride(), right = 0, top = rows, bottom = 0;
-    const auto& blank = ink == Ink::White ? blackRow : whiteRow;
+    const uint8_t blank = ink == Ink::White ? 0 : 255;
     for (int row = 0; row < rows; ++row) {
       const auto* a = scratch.get() + row * residentpanel::stride();
       const auto* b = ink == Ink::Both ? second.get() + row * residentpanel::stride() : nullptr;
-      if (!memcmp(a, blank.data(), residentpanel::stride()) &&
-          (ink != Ink::Both || !memcmp(b, blackRow.data(), residentpanel::stride())))
+      if (filled(a, residentpanel::stride(), blank) && (ink != Ink::Both || filled(b, residentpanel::stride(), 0)))
         continue;
       top = std::min(top, row);
       bottom = row + 1;
-      int x = 0;
-      while (x < left && a[x] == blank[x] && (ink != Ink::Both || b[x] == 0)) ++x;
-      left = x;
-      x = residentpanel::stride();
-      while (x > right && a[x - 1] == blank[x - 1] && (ink != Ink::Both || b[x - 1] == 0)) --x;
-      right = x;
+      // Most rows stay inside the bounds found so far; only a row that crosses one needs the byte search.
+      const auto outside = [&](int from, int bytes) {
+        return filled(a + from, bytes, blank) && (ink != Ink::Both || filled(b + from, bytes, 0));
+      };
+      if (!outside(0, left)) {
+        int x = 0;
+        while (x < left && a[x] == blank && (ink != Ink::Both || b[x] == 0)) ++x;
+        left = x;
+      }
+      if (!outside(right, residentpanel::stride() - right)) {
+        int x = residentpanel::stride();
+        while (x > right && a[x - 1] == blank && (ink != Ink::Both || b[x - 1] == 0)) --x;
+        right = x;
+      }
     }
     if (top == rows) continue;
     const int bytes = right - left, span = (bottom - top) * bytes;
@@ -938,7 +954,7 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
       for (int row = 0; row < rows; ++row) {
         const auto* a = whiteRows + row * stride;
         const auto* b = blackRows + row * stride;
-        if (memcmp(a, whiteRow.data(), stride) || memcmp(b, blackRow.data(), stride)) {
+        if (!filled(a, stride, 0xff) || !filled(b, stride, 0)) {
           sizes[row] = packMessageRow(a, b, nullptr);
           touched = true;
         }

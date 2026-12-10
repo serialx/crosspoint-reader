@@ -44,8 +44,8 @@ void MappedInputManager::pollFinish() const {
   }
 }
 
-HomeButtonAction MappedInputManager::homeButtonAction() const { return activityManager.homeButtonAction(); }
-void MappedInputManager::resetHomeButtonInput() const {
+HomeButtonAction MappedInputManager::homeButtonAction() { return activityManager.homeButtonAction(); }
+void MappedInputManager::resetHomeButtonInput() {
   const XpAppEvent event{.kind = XP_APP_RESET_HOME_INPUT};
   xp_app_event(&event);
 }
@@ -475,7 +475,7 @@ MappedInputManager::Labels MappedInputManager::mapDirectionalLabels(const char* 
 }
 
 MappedInputManager::Labels MappedInputManager::mapFrontLabels(const char* back, const char* confirm, const char* left,
-                                                              const char* right) const {
+                                                              const char* right) {
   // Build the label order based on the configured hardware mapping.
   auto labelForHardware = [&](uint8_t hw) -> const char* {
     // Compare against configured logical roles and return the matching label.

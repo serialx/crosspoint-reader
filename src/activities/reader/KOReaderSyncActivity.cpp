@@ -95,7 +95,7 @@ void KOReaderSyncActivity::performSync() {
   const auto config = options();
   const XpKoServices services{this, &KOReaderSyncActivity::service};
   xp_ui_koreader_sync(&config, &services);
-  KOReaderProgress released = std::move(scratch);
+  [[maybe_unused]] KOReaderProgress released = std::move(scratch);
 }
 void KOReaderSyncActivity::performUpload() {
   RunGuard guard(runActive);
@@ -103,7 +103,7 @@ void KOReaderSyncActivity::performUpload() {
   const auto config = options();
   const XpKoServices services{this, &KOReaderSyncActivity::service};
   xp_ui_koreader_upload(&config, &services);
-  KOReaderProgress released = std::move(scratch);
+  [[maybe_unused]] KOReaderProgress released = std::move(scratch);
 }
 void KOReaderSyncActivity::startUpload() {
   if (documentHash.empty()) documentHash = calculateDocumentHashForMethod(epubPath, KOREADER_STORE.getMatchMethod());
@@ -239,7 +239,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
               matchMethodName(alternateMatchMethod(KOREADER_STORE.getMatchMethod())), result,
               KOReaderSyncClient::lastHttpCode, alternateHash.c_str(), localProgress.percentage, scratch.percentage,
               scratch.progress.c_str());
-      std::string released = std::move(alternateHash);
+      std::string{}.swap(alternateHash);
       return result;
     }
     case XP_KO_ADOPT_ALTERNATE:
@@ -373,10 +373,10 @@ void KOReaderSyncActivity::snapshotResources() {
 }
 void KOReaderSyncActivity::prepareText() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
+  const auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
   presentedSpine = book ? remotePosition.spineIndex : -1;
 #else
-  auto* book = paintingEpub;
+  const auto* book = paintingEpub;
   paintingEpub = nullptr;
 #endif
   {

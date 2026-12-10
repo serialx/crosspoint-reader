@@ -40,7 +40,7 @@ Release and RC profiles share the display flags of their named development profi
 
 | Runner profile | CrossPoint environments | Controllers / probe inputs |
 | --- | --- | --- |
-| c3 | default, slim, gh_release, gh_release_rc | X3 UC8253 and UC8279; X4 SSD1677, UC8179, UC8279 variants 02/03/67/68 |
+| c3 | default, slim, gh_release, gh_release_rc | X3 UC8253; X4 UC8179, UC8279 variants 02/03/67/68 |
 | x4pro | x4pro and its release/RC profiles | SSD1677, UC8179, UC8279 variants 02/03/67/68 |
 | x4c | x4c and its release/RC profiles | SSD1677, UC8179, UC8279 variants 02/03/67/68 |
 | sticky | sticky and its release/RC profiles | SSD1677, SSD2677 (GPIO ID probe) |
@@ -49,7 +49,7 @@ Release and RC profiles share the display flags of their named development profi
 | a4 | eego_a4 and its release/RC profiles | UC8279C |
 | picco | picco and its release/RC profiles | SSD1677 YRD0426, DEPG0397, OPM040B3, unknown fallback; SSD2677 SE0400NQW47 |
 
-This is 60 facade cases plus one bus-only case. ED2208, M5Official, IT8951,
+This is 56 facade cases plus one bus-only case. ED2208, M5Official, IT8951,
 LgfxEpd and UC8253Murphy have no selectable CrossPoint environment in this
 checkout and are excluded. Optional SDK tuning flags absent from CrossPoint's
 `platformio.ini` are outside this matrix.
@@ -69,7 +69,7 @@ After initial conditioning, two shadowed async updates use distinct consecutive
 frames, each followed by a wait. `frame 0` copies the current BW pattern;
 `frame 1` complements the pattern before copying it. This sequence runs on every
 profile and detects copying the new frame into the single-buffer shadow before
-`displayStart` on all nine SSD1677 cases (X4, X4 Pro, X4C, Sticky, Metalio and four
+`displayStart` on all eight SSD1677 cases (X4 Pro, X4C, Sticky, Metalio and four
 Picco panel probes). UC8179 and UC8279-X4 also enter the shadowed path but ignore
 the previous-frame argument; X3, A4, Paper Mono and SSD2677 use blocking fallbacks
 for this API. Their traces preserve those behaviors.
@@ -178,9 +178,9 @@ remain the trace boundary. The host archive enables all controllers with
 `display-panel`; firmware enables only each board's selected families. Missing
 Rust linkage is a build error.
 
-`display_trace` compares the original 61 frozen goldens. `display_trace_extended`
-compares 138 additional traces frozen at reader `e39d25c2` / SDK `62a72e7c`:
-eight X3 cases, 112 UltraChip cases and 18 retained-driver cases. Each compressed
+`display_trace` compares the 57 frozen goldens. `display_trace_extended`
+compares 132 additional traces frozen at reader `e39d25c2` / SDK `62a72e7c`:
+eight X3 cases, 106 UltraChip cases and 18 retained-driver cases. Each compressed
 trace has a SHA-256 entry in `extended-goldens/manifest.json`.
 
 X3 covers both buffer modes, default/custom/zero-length LUTs, disabled Direct,

@@ -85,21 +85,11 @@ fn fill(bus: &mut impl Bus, cmd: u8, height: u16, stride: u16) {
 }
 
 #[cfg(feature = "uc8279-x3")]
-fn flipped(bus: &mut impl Bus, cmd: u8, data: &[u8], stride: u16, invert: bool) {
-    let mut row = [0; 128];
+fn flipped(bus: &mut impl Bus, cmd: u8, data: &[u8], stride: u16) {
     bus.cmd(cmd);
     bus.txn_begin();
-    for src in data.chunks_exact(stride as usize).rev() {
-        if invert {
-            for chunk in src.chunks(row.len()) {
-                for (dst, src) in row.iter_mut().zip(chunk) {
-                    *dst = !src;
-                }
-                bus.txn_write(&row[..chunk.len()]);
-            }
-        } else {
-            bus.txn_write(src);
-        }
+    for row in data.rchunks_exact(stride as usize) {
+        bus.txn_write(row);
     }
     bus.txn_end();
 }

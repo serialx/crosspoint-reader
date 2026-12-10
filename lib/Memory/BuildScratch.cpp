@@ -20,7 +20,7 @@ std::atomic<bool> claimed{false};
 #if FREEINK_DEVICE_X3
 bool preferOwned() {
   return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8253 ||
-         BoardConfig::usesOptionalBandPath();
+         BoardConfig::usesDetectedBandPath();
 }
 #endif
 

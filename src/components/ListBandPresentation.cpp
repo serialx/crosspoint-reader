@@ -605,7 +605,13 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
   frozen->target.buffer = nullptr;
   frozen->scratch = std::move(scratch);
   frozen->invert = invert;
-  for (int y = 0; y < residentpanel::height(); y += bandRows) {
+#ifndef XP_HOME_BAND_TEST
+  // checkPixels() already painted these masks into every band. Frozen::paint replays the same ones.
+  const bool painted = checkedPopups == popupCount && !raster && !immediateMessages;
+#else
+  constexpr bool painted = false;
+#endif
+  for (int y = 0; !painted && y < residentpanel::height(); y += bandRows) {
     if (!frozen->paint(y, std::min(bandRows, residentpanel::height() - y))) return false;
   }
   static constexpr DetachedRows::Operations ops{
@@ -711,6 +717,9 @@ const XpUiCommand* ListBandPresentation::collectedResource(uint32_t handle) cons
 
 bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* missingSdPixels) {
   if (missingSdPixels) *missingSdPixels = false;
+#ifndef XP_HOME_BAND_TEST
+  checkedPopups = UINT_MAX;
+#endif
   if (!complete || !commands || !capture) return false;
   // Collection retained commands and clips only. A preview can prewarm its fonts before we pin them here.
   fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
@@ -1016,6 +1025,7 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
 }
 
 bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip) {
+  checkedPopups = UINT_MAX;
   if (!popupMasks) popupMasks = makeUniqueNoThrow<Leaf[]>(2);
   if (!popupMasks) return false;
   const auto* fonts = renderer.getFontMap().raw();
@@ -1086,6 +1096,7 @@ void ListBandPresentation::paintImmediateMessages(const XpGlyphTarget& band) {
 
 bool ListBandPresentation::prepareMessages(const Popup* messages, unsigned length, bool immediate,
                                            uint8_t* sharedStrip) {
+  checkedPopups = UINT_MAX;
   popupMasks = makeUniqueNoThrow<Leaf[]>(length);
   bool ready = popupMasks != nullptr;
   for (unsigned i = 0; ready && i < length; ++i) ready = capturePopup(messages[i], i, sharedStrip);
@@ -1232,7 +1243,9 @@ bool ListBandPresentation::checkPixels(uint32_t expected) {
     if (!paintRows(scratch.get(), y, rows)) return false;
     value = digest(value, scratch.get(), rows * residentpanel::stride());
   }
-  return value == expected;
+  if (value != expected) return false;
+  checkedPopups = popupCount;
+  return true;
 }
 #endif
 

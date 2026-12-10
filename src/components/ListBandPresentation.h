@@ -6,6 +6,7 @@
 #include <PresentationSource.h>
 #include <xp_display.h>
 
+#include <climits>
 #include <memory>
 #ifndef XP_HOME_BAND_TEST
 #include "MappedInputManager.h"
@@ -176,6 +177,8 @@ class ListBandPresentation {
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);
+  // Popup count of the last checkPixels() that painted and matched every band; UINT_MAX if none.
+  unsigned checkedPopups = UINT_MAX;
 #endif
   static uint8_t valid(void*, uint32_t, uint32_t);
   static void resource(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);

@@ -170,7 +170,7 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
                           fui::Paint::solid(c->paint == 1 ? fui::Color::White : fui::Color::Black));
             renderer.setClipRect(prev[0], prev[1], prev[2], prev[3]);
           },
-          &icon, c, clip);
+          &icon, c, ListBandPresentation::inside(clip, c.rect));
     }
   }
   return false;

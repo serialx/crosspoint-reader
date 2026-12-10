@@ -44,8 +44,11 @@ class ListBandPresentation {
   bool collect(XpUiPaint source, bool allowOutputInversion = false);
   const XpUiCommand* collectedResource(uint32_t handle) const;
   bool freezeResources(Freeze freeze, void* owner, bool* missingSdPixels = nullptr);
+  // Bands the clip cannot reach are skipped, so a paint must stay inside its clip. An empty clip is unbounded.
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
              Release release = nullptr, bool retained = false);
+  // Narrows a scene clip for a leaf whose paint never leaves its command rectangle.
+  static XpUiRect inside(XpUiRect clip, XpUiRect rect);
 #ifndef XP_HOME_BAND_TEST
   bool sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);

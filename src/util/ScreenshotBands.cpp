@@ -8,6 +8,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include "ScreenshotUtil.h"
@@ -24,9 +25,36 @@ struct Capture {
   BandScreenshot result = BandScreenshot::Refused;
 };
 
+// File row r takes panel column lastX - r, and band row y lands in file column outEnd - 1 - y.
+// One 8x8 bit transpose per source byte. outEnd and rows must be multiples of 8.
+void rotate(const uint8_t* strip, int stride, int rows, int outEnd, int lastX, int count, uint8_t* rotated,
+            int fileStride) {
+  const int firstByte = (lastX - count + 1) / 8, lastByte = lastX / 8;
+  for (int y = 0; y < rows; y += 8) {
+    // Rows y..y+7 fill bits 0..7 of one file byte.
+    const int outByte = (outEnd - 8 - y) / 8;
+    for (int b = firstByte; b <= lastByte; ++b) {
+      uint64_t x = 0;
+      for (int k = 0; k < 8; ++k) x = x << 8 | strip[(y + 7 - k) * stride + b];
+      uint64_t t = (x ^ (x >> 7)) & 0x00AA00AA00AA00AAULL;
+      x ^= t ^ (t << 7);
+      t = (x ^ (x >> 14)) & 0x0000CCCC0000CCCCULL;
+      x ^= t ^ (t << 14);
+      t = (x ^ (x >> 28)) & 0x00000000F0F0F0F0ULL;
+      x ^= t ^ (t << 28);
+      for (int j = 0; j < 8; ++j) {
+        const int r = lastX - (b * 8 + j);
+        if (r >= 0 && r < count) rotated[r * fileStride + outByte] = static_cast<uint8_t>(x >> (56 - 8 * j));
+      }
+    }
+  }
+}
+
 BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
   const int width = residentpanel::width(), height = residentpanel::height(), stride = residentpanel::stride();
   const int fileStride = ((height + 31) / 32) * 4;
+  // The band panels are 528 or 480 rows high, so whole bytes of file columns come from whole band rows.
+  if (height % 8 != 0) return BandScreenshot::Refused;
   auto strip = makeUniqueNoThrow<uint8_t[]>(bandRows * stride);
   // Each file chunk repaints every band. A quarter-screen chunk (13 KB on X3) needs four passes, not 13.
   int chunkRows = (width + 3) / 4;
@@ -49,17 +77,10 @@ BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
       const int rows = std::min(bandRows, height - first);
       painted = source.paintRows(strip.get(), first, rows);
       if (!painted) break;
-      for (int y = 0; y < rows; ++y) {
-        const int outX = height - 1 - first - y;
-        for (int r = 0; r < count; ++r) {
-          const int srcX = width - 1 - firstFile - r;
-          if (strip[y * stride + srcX / 8] & (0x80 >> (srcX % 8)))
-            rotated[r * fileStride + outX / 8] |= 0x80 >> (outX % 8);
-        }
-      }
+      rotate(strip.get(), stride, rows, height - first, width - 1 - firstFile, count, rotated.get(), fileStride);
     }
-    for (int r = 0; written && painted && r < count; ++r)
-      written = file.write(rotated.get() + r * fileStride, fileStride) == fileStride;
+    if (written && painted)
+      written = file.write(rotated.get(), count * fileStride) == static_cast<size_t>(count * fileStride);
   }
   written = file.close() && written;
   if (painted && written) return BandScreenshot::NeedsFeedback;

@@ -567,14 +567,22 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
 bool ListBandPresentation::deliver(std::unique_ptr<ListBandPresentation> frame, PresentationSource::Use use,
                                    void* context, DetachedRows* serial) {
 #ifndef XP_HOME_BAND_TEST
-  if (frame->original && !frame->restorePopups()) return false;
+  if (frame->original) {
+    // A popup request may replace the saved popup. Restore it only when rows are read.
+    if (serial && !frame->restorePopups()) return false;
+    frame->popupsDeferred = !serial;
+  }
 #endif
   if (serial) {
     if (!frame->releaseDetachedRows(*serial)) return false;
     return true;
   }
   PresentationRows rows{frame.get(), [](void* owner, uint8_t* dst, int first, int count) {
-                          return static_cast<ListBandPresentation*>(owner)->paintRows(dst, first, count);
+                          auto& frame = *static_cast<ListBandPresentation*>(owner);
+#ifndef XP_HOME_BAND_TEST
+                          if (frame.popupsDeferred && !frame.restorePopups()) return false;
+#endif
+                          return frame.paintRows(dst, first, count);
                         }};
 #ifndef XP_HOME_BAND_TEST
   rows.popup = [](void* owner, const PopupRequest& request) {
@@ -964,7 +972,8 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint
   std::construct_at(&mask);
   if ((popup.kind == Popup::Kind::Message && popup.value == INT16_MIN) || popup.kind == Popup::Kind::ReaderDialog ||
       popup.kind == Popup::Kind::SavedReaderDialog) {
-    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip());
+    const bool ready = capturePackedPopup(mask, popup, capture.box, sharedStrip ? sharedStrip : strip(),
+                                          !sharedStrip && !borrowedStrip);
     if (!ready) LOG_ERR("FBF", "Cannot freeze popup rows");
     return xp_font_screen_end(fonts) && ready;
   }
@@ -1084,6 +1093,7 @@ bool ListBandPresentation::presentMessage(const char* message) {
 }
 
 bool ListBandPresentation::restorePopups() {
+  popupsDeferred = false;
   if (!original) return false;
   while (popupCount < 2 && original->popups[popupCount].kind != Popup::Kind::Empty) {
     if (!capturePopup(original->popups[popupCount], popupCount)) return false;
@@ -1094,6 +1104,9 @@ bool ListBandPresentation::restorePopups() {
 
 bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   unsigned index = popupCount;
+  if (popupsDeferred) {
+    while (index < 2 && original->popups[index].kind != Popup::Kind::Empty) ++index;
+  }
   Popup next{};
   if (request.options) {
     if (index && original->popups[index - 1].kind == Popup::Kind::Options &&
@@ -1116,6 +1129,14 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
     next.value = static_cast<int16_t>(request.progress);
   }
   if (index >= 2) return false;
+  if (popupsDeferred) {
+    // Replacing the only popup leaves the verified list frame below. Otherwise check the restored stack.
+    if (index == 0) {
+      popupsDeferred = false;
+    } else if (!restorePopups()) {
+      return false;
+    }
+  }
   if (!capturePopup(next, index)) return false;
   popupCount = index + 1;
   if (!paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows())) return false;

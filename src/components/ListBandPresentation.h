@@ -162,6 +162,7 @@ class ListBandPresentation {
   Receipt* recording = nullptr;
   const Receipt* original = nullptr;
   bool publishPopup = true;
+  bool popupsDeferred = false;
   std::unique_ptr<Leaf[]> popupMasks;
   unsigned popupCount = 0;
   const Popup* immediateMessages = nullptr;

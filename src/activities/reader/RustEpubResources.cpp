@@ -677,6 +677,13 @@ struct EpubPageRows {
   }
 };
 
+struct PendingToolbarPage {
+  const void* reader;
+  const XpFrozenEpubPage* page;
+  uint8_t orientation;
+};
+bool matchesPendingToolbarPage(const PendingToolbarPage& candidate);
+
 bool borrowPendingToolbar(const PresentationSource&, PresentationSource::Use, void*);
 
 // The command arena belongs to the open toolbar. It is invalidated before a new draw or teardown.
@@ -791,6 +798,8 @@ extern "C" bool xp_native_reader_source(void* owner, uint8_t operation) {
       return true;
     case 3:
       return ReaderPageRegistry::ensure(owner);
+    case 4:
+      return matchesPendingToolbarPage(*static_cast<const PendingToolbarPage*>(owner));
     default:
       const auto* source = renderer.presentationSource();
       return source && source->owner == owner && source->replay == EpubPageRows::replay;
@@ -842,6 +851,15 @@ struct ToolbarUpdate : ListBandPresentation, HalDisplay::DeferredBaseline {
     update->drop();
   }
 };
+
+bool matchesPendingToolbarPage(const PendingToolbarPage& candidate) {
+  auto* update = ToolbarUpdate::pending();
+  if (!update || update->page.get() != candidate.page || !update->presentation ||
+      update->presentation != renderer.presentationSource())
+    return false;
+  const auto* item = static_cast<const ToolbarPresentation*>(update->presentation->owner);
+  return item->reader == candidate.reader && candidate.orientation == renderer.getOrientation();
+}
 
 bool borrowPendingToolbar(const PresentationSource& source, PresentationSource::Use use, void* context) {
   auto* update = ToolbarUpdate::pending();

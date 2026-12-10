@@ -88,7 +88,7 @@ def main():
     production_file = ROOT / 'rust' / PRODUCTION_PATH
     production = production_file.read_text()
     mutants = [
-        ('overlay', 'popup-settle', 'self.settle_overlay_refresh(&access);',
+        ('overlay', 'popup-settle', 'self.settle_overlay_refresh(access);',
          '/* deliberate mutant: omitted pending-refresh settlement */'),
         ('refresh-orientation', 'refresh-counter', 'self.set_refresh_counter(0);',
          'self.set_refresh_counter(1);'),

@@ -97,6 +97,33 @@ impl EpubSession {
         self.render_operation(access, Command::Cleanup);
     }
 
+    pub(super) fn settle_and_replace_toolbar(
+        &self,
+        access: &ResourceAccess<'_>,
+        opening: bool,
+    ) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            return self.replace_toolbar(access, opening, || {});
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        )))]
+        {
+            let _ = opening;
+            self.settle_overlay_refresh(access);
+            false
+        }
+    }
+
     pub(super) fn paint_overlay_popup(&self) {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.overlay_input_hooks {
@@ -116,14 +143,7 @@ impl EpubSession {
             return;
         }
         let access = self.lock_resources();
-        self.settle_overlay_refresh(&access);
-        #[cfg(all(
-            feature = "display-uc8253",
-            not(feature = "reader-strips"),
-            target_os = "none",
-            not(feature = "app-test")
-        ))]
-        if unsafe { self.toolbar_from_page(&access, false) } {
+        if self.settle_and_replace_toolbar(&access, false) {
             return;
         }
         let popup = self.overlay_popup(&access).expect("overlay popup");

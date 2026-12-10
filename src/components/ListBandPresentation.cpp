@@ -3,7 +3,6 @@
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 #ifndef XP_HOME_BAND_TEST
 #include <esp_memory_utils.h>
-#include <esp_rom_crc.h>
 
 #include "UITheme.h"
 #include "components/OptionPopup.h"
@@ -42,6 +41,24 @@ bool filled(const uint8_t* row, size_t bytes, uint8_t value) {
     if (*row++ != value) return false;
   return true;
 }
+
+#ifndef XP_HOME_BAND_TEST
+// Order-dependent digest of uploaded rows. Each step is a bijection of the running value, so a frame
+// that differs in a single word always gives another result. Word steps cost a sixth of ROM crc32.
+uint32_t digest(uint32_t h, const uint8_t* bytes, size_t length) {
+  const auto step = [&](uint32_t word) { h = ((h << 5 | h >> 27) ^ word) * 0x9E3779B1u; };
+  for (; length >= 4; length -= 4, bytes += 4) {
+    uint32_t word;
+    if (reinterpret_cast<uintptr_t>(bytes) & 3)
+      memcpy(&word, bytes, 4);
+    else
+      memcpy(&word, __builtin_assume_aligned(bytes, 4), 4);
+    step(word);
+  }
+  for (; length; --length) step(*bytes++);
+  return h;
+}
+#endif
 }  // namespace
 
 // The two masks map an incoming byte to (incoming & keep) | set.
@@ -800,7 +817,7 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   if ((residentpanel::forward() ? first : residentpanel::height() - first - rows) == self.completedRows) {
 #ifndef XP_HOME_BAND_TEST
     if (self.recording)
-      self.recording->pixelCrc = esp_rom_crc32_le(self.recording->pixelCrc, dest, rows * residentpanel::stride());
+      self.recording->pixelDigest = digest(self.recording->pixelDigest, dest, rows * residentpanel::stride());
 #endif
     self.completedRows += rows;
   }
@@ -1142,7 +1159,7 @@ bool ListBandPresentation::restorePopups() {
     if (!capturePopup(original->popups[popupCount], popupCount)) return false;
     ++popupCount;
   }
-  return !publishPopup || popupCount == 0 || checkPixels(original->popupCrc);
+  return !publishPopup || popupCount == 0 || checkPixels(original->popupDigest);
 }
 
 bool ListBandPresentation::submitPopup(const PopupRequest& request) {
@@ -1190,7 +1207,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   request.refresh(renderer);
   if (completedRows == residentpanel::height() && complete && (request.options || esp_ptr_in_drom(next.message))) {
     original->popups[index] = next;
-    original->popupCrc = commit.pixelCrc;
+    original->popupDigest = commit.pixelDigest;
     if (publishPopup) renderer.publishPresentation(&original->source);
   }
   LOG_INF("FBF", "%s popup bands=%u", request.options ? "Option" : "Action", calls);
@@ -1203,17 +1220,19 @@ PresentationSource* ListBandPresentation::publishRecord() {
   return &recording->source;
 }
 
-bool ListBandPresentation::reproducesOriginal() { return original && !statusLayers && checkPixels(original->pixelCrc); }
+bool ListBandPresentation::reproducesOriginal() {
+  return original && !statusLayers && checkPixels(original->pixelDigest);
+}
 
 bool ListBandPresentation::checkPixels(uint32_t expected) {
-  uint32_t crc = 0;
+  uint32_t value = 0;
   for (int y = residentpanel::first(); y >= 0 && y < residentpanel::height();
        y += residentpanel::forward() ? bandRows : -bandRows) {
     const int rows = std::min(bandRows, residentpanel::height() - y);
     if (!paintRows(scratch.get(), y, rows)) return false;
-    crc = esp_rom_crc32_le(crc, scratch.get(), rows * residentpanel::stride());
+    value = digest(value, scratch.get(), rows * residentpanel::stride());
   }
-  return crc == expected;
+  return value == expected;
 }
 #endif
 

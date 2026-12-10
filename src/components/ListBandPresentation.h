@@ -66,10 +66,10 @@ class ListBandPresentation {
   struct Receipt {
     PresentationSource source;
     HeaderSample status;
-    uint32_t pixelCrc;
+    uint32_t pixelDigest;
     uint16_t commands;
     mutable Popup popups[2]{};
-    mutable uint32_t popupCrc = 0;
+    mutable uint32_t popupDigest = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);

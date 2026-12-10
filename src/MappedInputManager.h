@@ -105,8 +105,8 @@ class MappedInputManager {
   bool wasHomeGesture() const;
   bool wasHomeGesture(HomeButtonAction home) const;
   // Configured one-frame action, independent of the gesture that triggered it.
-  HomeButtonAction homeButtonAction() const;
-  void resetHomeButtonInput() const;
+  static HomeButtonAction homeButtonAction();
+  static void resetHomeButtonInput();
   bool wasMenuGesture() const;
   // Bottom-edge up-swipe as the reader-menu gesture (SHOW_READER_MENU's Swipe
   // Up option). Only meaningful on home-key boards, where Home lives on the
@@ -139,7 +139,7 @@ class MappedInputManager {
   const GfxRenderer& renderer;
 
   Button mapScreenDirection(Button button) const;
-  Labels mapFrontLabels(const char* back, const char* confirm, const char* left, const char* right) const;
+  static Labels mapFrontLabels(const char* back, const char* confirm, const char* left, const char* right);
   bool mapButton(Button button, bool (HalGPIO::*fn)(uint8_t) const) const;
   // SDK edge classification (fui::edgeSwipe) + the shared decode/held-time
   // bookkeeping; the wrappers below give each edge its board meaning.

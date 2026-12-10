@@ -14,6 +14,7 @@ strip-spike = []
 reader-strips = ["strip-spike"]
 
 [dependencies]
+hifijson = { path = "../../vendor/hifijson-0.5.1", version = "=0.5.1", default-features = false }
 embedded-graphics-core.workspace = true
 miniz_oxide = { path = "src/inflate/miniz" }
 xp-gif = { path = "src/gif/decoder" }

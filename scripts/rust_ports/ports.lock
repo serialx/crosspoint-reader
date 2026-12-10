@@ -1366,6 +1366,12 @@ Legacy.create xp_inflate_init
 Legacy.create xp_inflate_state_align
 Legacy.create xp_inflate_state_size
 Legacy.create xp_inflate_step
+Legacy.create xp_json_cstring
+Legacy.create xp_json_document
+Legacy.create xp_json_element
+Legacy.create xp_json_member
+Legacy.create xp_json_text_equal
+Legacy.create xp_json_u32
 Legacy.create xp_keyboard_image_rows
 Legacy.create xp_lcp_existing
 Legacy.create xp_lcp_forget

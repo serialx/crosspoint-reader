@@ -15,3 +15,5 @@ Only no-std dependencies are enabled. Normalized manifests use local paths; opti
 - Rustfmt applies the workspace formatter’s whitespace layout.
 
 Cargo uses no network for these crates, including the C3 build. No firmware feature selects the host-only `strip-spike` entry points.
+
+The streaming JSON reader uses hifijson 0.5.1 from crates.io (SHA-256 5a9dfcf92104a9752d8dbac1879032a51873d7cebcf7e4cb2bdd0513e069440f, MIT). The pinned source is unchanged. The offline manifest omits optional Serde and development dependencies. Firmware disables std and alloc.

@@ -20,6 +20,13 @@ use core::{
 };
 use font_registry::{xp_font_registry_init, Owner};
 
+#[cfg(feature = "sd-font-catalog")]
+#[path = "../../xp-ffi/src/json.rs"]
+mod json;
+#[cfg(feature = "sd-font-catalog")]
+#[path = "../../xp-ffi/src/json_value.rs"]
+mod json_value;
+
 #[path = "support/font_catalog.rs"]
 mod catalog_cases;
 #[cfg(feature = "sd-font-catalog")]

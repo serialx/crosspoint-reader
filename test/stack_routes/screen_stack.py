@@ -185,6 +185,7 @@ def reference_totals(folder=None):
 
 
 def audit(out, reference, mode):
+    from json_routes import baseline_kind
     work = out / "stack/candidate/default"
     image = Image(work)
     measured = read(work / "selected-production-chains.json")
@@ -199,22 +200,15 @@ def audit(out, reference, mode):
     assert sleep["elf"] == image.digest
     assert sleep["rows"].keys() == base_sleep.keys()
     for family, variants in sleep["rows"].items():
-        reference_kinds = base_sleep[family]
-        if variants.keys() != reference_kinds.keys():
-            # The released audit stopped at the ArduinoJson entry frame. The
-            # replacement accounts for every returning and fatal continuation.
-            assert set(reference_kinds) == {"entry"} and set(variants) <= {"returning", "fatal"}
-            assert all(r["root"] in {"xp_store_input", "xp_store_output_finish",
-                                     "xp_ffi::settings::wire::get_number", "xp_ffi::settings::wire::put"}
-                       for r in variants.values())
         for kind, row in variants.items():
+            reference_kind = baseline_kind(variants, base_sleep[family], kind)
             key = "sleep/" + family + "/" + kind
             result[key] = dict(
                 task="loop",
                 total=row["total"],
                 margin=LIMITS["loop"] - row["total"],
-                base=reference_kinds[kind if kind in reference_kinds else "entry"],
-                base_route="sleep/" + family + "/" + (kind if kind in reference_kinds else "entry"),
+                base=base_sleep[family][reference_kind],
+                base_route="sleep/" + family + "/" + reference_kind,
                 chain=row["chain"],
             )
     frame = image.frame

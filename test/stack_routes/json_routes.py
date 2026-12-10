@@ -102,3 +102,19 @@ def file_operations(spec, instruction):
                 receipt[label] = [instruction(steps[i], via), instruction(via, steps[i + 1])]
                 steps.insert(i + 1, via)
     return receipt
+
+
+def baseline_kind(rows, baseline, kind):
+    if rows.keys() == baseline.keys():
+        return kind
+    # The old audit stopped at the DOM entry frame. Compare each new complete
+    # continuation against that smaller bound, so growth still requires 800 B.
+    roots = {r["root"] for r in rows.values()}
+    assert len(roots) == 1 and set(baseline) == {"entry"}
+    root, = roots
+    if root == "xp_ffi::settings::wire::get_number":
+        assert set(rows) == {"returning"}
+    else:
+        assert root in {"xp_store_input", "xp_store_output_finish", "xp_ffi::settings::wire::put"}
+        assert set(rows) == {"returning", "fatal"}
+    return "entry"

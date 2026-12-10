@@ -5,6 +5,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from json_routes import baseline_kind
+
 out = Path(sys.argv[1])
 here = Path(__file__).resolve().parent
 work = out / "stack/candidate/default"
@@ -40,9 +42,9 @@ for name, route in routes.items():
 
 assert sleep["rows"].keys() == baseline["sleep"].keys()
 for name, rows in sleep["rows"].items():
-    assert rows.keys() == baseline["sleep"][name].keys()
     for kind, row in rows.items():
-        gate(name + "/" + kind, baseline["sleep"][name][kind], row["total"], 8192)
+        reference_kind = baseline_kind(rows, baseline["sleep"][name], kind)
+        gate(name + "/" + kind, baseline["sleep"][name][reference_kind], row["total"], 8192)
 
 protected = {}
 for name, key, ceiling in [

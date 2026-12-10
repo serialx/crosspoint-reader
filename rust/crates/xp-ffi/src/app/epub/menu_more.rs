@@ -45,25 +45,38 @@ impl EpubSession {
             let Some(popup) = self.overlay_popup(&access) else {
                 return;
             };
-            let mut source = LabelSource {
-                owner: self,
-                labels,
+            let show = || {
+                let mut source = LabelSource {
+                    owner: self,
+                    labels,
+                };
+                self.model(|state| state.popup = intent);
+                unsafe {
+                    (self.leaves.popup_show)(
+                        popup.as_ptr(),
+                        self.resources.translate(title),
+                        app_abi::Text::from_bytes(&b"\0"[..0]),
+                        count as u32,
+                        selected,
+                        label_at,
+                        (&mut source as *mut LabelSource<'_>).cast(),
+                        menu_choice,
+                        (self as *const Self).cast_mut().cast(),
+                    );
+                    self.set_font_sizes(&access, Default::default());
+                }
             };
-            self.model(|state| state.popup = intent);
-            unsafe {
-                (self.leaves.popup_show)(
-                    popup.as_ptr(),
-                    self.resources.translate(title),
-                    app_abi::Text::from_bytes(&b"\0"[..0]),
-                    count as u32,
-                    selected,
-                    label_at,
-                    (&mut source as *mut LabelSource<'_>).cast(),
-                    menu_choice,
-                    (self as *const Self).cast_mut().cast(),
-                );
-                self.set_font_sizes(&access, Default::default());
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            if self.page_resources(&access).overlay_backing() {
+                unsafe { self.replace_toolbar(&access, false, show) };
+                return;
             }
+            show();
         }
         self.paint_overlay_popup();
     }
@@ -139,7 +152,24 @@ impl EpubSession {
                 self.request_update();
                 return;
             }
-            self.settle_overlay_refresh(&access);
+            let replace = false;
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            let replace = replace
+                || (self.page_resources(&access).overlay_backing()
+                    && [
+                        Action::Orientation as u8,
+                        Action::Auto as u8,
+                        Action::Bluetooth as u8,
+                    ]
+                    .contains(&action));
+            if !replace {
+                self.settle_overlay_refresh(&access);
+            }
         }
         match action {
             x if x == Action::Orientation as u8 => {
@@ -177,7 +207,7 @@ impl EpubSession {
                     target_os = "none",
                     not(feature = "app-test")
                 ))]
-                if unsafe { self.toolbar_from_page(&access, false) } {
+                if unsafe { self.replace_toolbar(&access, false, || {}) } {
                     return;
                 }
                 self.render_overlay(&access);

@@ -437,7 +437,7 @@ impl ResidentImage {
         if dither && g.plane != 0 {
             return;
         }
-        let mut writer = Writer::new(ImageTarget {
+        let image_target = ImageTarget {
             data: g.buffer,
             len: g.buffer_len as usize,
             stride: g.stride,
@@ -452,21 +452,35 @@ impl ResidentImage {
             },
             orientation: g.orientation,
             absolute: g.absolute,
-        });
-        for (i, chunk) in self.chunks.iter().enumerate() {
-            let y = self.y + (i * self.rows_per_chunk) as i32;
-            for (dy, row) in chunk.chunks_exact(self.stride).enumerate() {
-                let y = y + dy as i32;
-                if self.monochrome {
-                    writer.begin_row(y);
-                    let (start, end) = writer.columns(self.x, self.width as i32);
-                    for col in start.max(0)..end {
-                        if row[col as usize / 8] & (0x80 >> (col & 7)) != 0 {
-                            writer.pixel(self.x + col, 0, false);
+        };
+        if g.buffer.is_null() {
+            return;
+        }
+        if !xp_core::image::span::paint(
+            &image_target,
+            slice::from_raw_parts_mut(g.buffer, g.buffer_len as usize),
+            &self.chunks,
+            self.x as usize,
+            self.y as usize,
+            self.width,
+            self.monochrome,
+        ) {
+            let mut writer = Writer::new(image_target);
+            for (i, chunk) in self.chunks.iter().enumerate() {
+                let y = self.y + (i * self.rows_per_chunk) as i32;
+                for (dy, row) in chunk.chunks_exact(self.stride).enumerate() {
+                    let y = y + dy as i32;
+                    if self.monochrome {
+                        writer.begin_row(y);
+                        let (start, end) = writer.columns(self.x, self.width as i32);
+                        for col in start.max(0)..end {
+                            if row[col as usize / 8] & (0x80 >> (col & 7)) != 0 {
+                                writer.pixel(self.x + col, 0, false);
+                            }
                         }
+                    } else {
+                        writer.packed_row(self.x, y, self.width as i32, row);
                     }
-                } else {
-                    writer.packed_row(self.x, y, self.width as i32, row);
                 }
             }
         }

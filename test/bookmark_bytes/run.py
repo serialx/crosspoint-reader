@@ -232,7 +232,7 @@ def main():
     cmd = ['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-O2', '-ffp-contract=off', '-ffunction-sections', '-fdata-sections', *flags,
            *['-I'+str(p) for p in include], str(HERE/'Oracle.cpp'),
            str(HERE/'RustRecords.cpp' if args.rust_owner else frozen/'BookmarkOracleFixture.cpp'), str(ROOT/'src/util/BookmarkUtil.cpp'),
-           str(ROOT/'lib/Serialization/PersistableStore.cpp'), str(args.build/'SdkStorage.cpp'), str(args.build/'HalAtomic.cpp'),
+           str(args.build/'SdkStorage.cpp'), str(args.build/'HalAtomic.cpp'),
            str(ROOT/'test/cmake/xp_ffi_host.cpp'), str(args.archive),
            '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections', '-o', str(args.build/'oracle')]
     manifest['proof_boundary'] = {

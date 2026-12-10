@@ -16,6 +16,7 @@
 #include <StreamingJsonParser.h>
 #include <Util.h>
 #include <WolfsslCrypto.h>
+#include <xp_json.h>
 
 #include <iterator>
 
@@ -543,16 +544,29 @@ OpdsBookBrowserActivity::LcpUnlock OpdsBookBrowserActivity::requestLcpUnlock(con
     return LcpUnlock::Failed;
   }
 
+  // Fulfillment forwards the original license. Here it becomes a field in a new JSON request.
+  if (!xp_json_license_document(reinterpret_cast<const uint8_t*>(pendingLcpLicenseText.data()),
+                                pendingLcpLicenseText.size(), StreamingJsonParser::MAX_NESTING)) {
+    fail(StrId::STR_DOWNLOAD_FAILED);
+    return LcpUnlock::Failed;
+  }
+
   // Up to two attempts: a 401 means the registry no longer knows this device
   // (revoked or reset), so re-enroll fresh once and retry.
   for (int attempt = 0; attempt < 2; ++attempt) {
     std::string request;
     request.reserve(pendingLcpLicenseText.size() + 160);
-    request += "{\"device_id\":\"";
-    request += deviceId;
-    request += "\",\"user_key\":\"";
-    request += userKeyHex;
-    request += "\",\"license\":";
+    const auto quoted = [&request](const std::string& value) {
+      xp_json_write_string(reinterpret_cast<const uint8_t*>(value.data()), value.size(), &request,
+                           [](void* out, const uint8_t* bytes, size_t len) {
+                             static_cast<std::string*>(out)->append(reinterpret_cast<const char*>(bytes), len);
+                           });
+    };
+    request += "{\"device_id\":";
+    quoted(deviceId);
+    request += ",\"user_key\":";
+    quoted(userKeyHex);
+    request += ",\"license\":";
     request += pendingLcpLicenseText;  // verbatim: it parsed as JSON at download time
     request += '}';
 

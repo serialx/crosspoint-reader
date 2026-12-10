@@ -51,7 +51,7 @@ fn normalize(raw: &mut [u8]) {
     }
 }
 
-pub(super) fn parse(bytes: &mut [u8]) -> Result<Value<'_>, xp_core::json::reader::Error> {
+pub(crate) fn parse(bytes: &mut [u8]) -> Result<Value<'_>, xp_core::json::reader::Error> {
     normalize(bytes);
     Value::parse(bytes, MAX_DEPTH)
 }

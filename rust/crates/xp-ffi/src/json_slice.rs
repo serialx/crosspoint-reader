@@ -164,3 +164,43 @@ pub unsafe extern "C" fn xp_json_slice_pair(
     }
     false
 }
+
+/// # Safety
+/// The license is readable for len bytes. The SDK supplies its own depth cap.
+#[no_mangle]
+pub unsafe extern "C" fn xp_json_license_document(
+    data: *const u8,
+    len: usize,
+    depth: usize,
+) -> bool {
+    if data.is_null() {
+        return false;
+    }
+    let raw = slice::from_raw_parts(data, len);
+    reader::sdk_document(
+        reader::SliceLexer::new(raw),
+        depth,
+        &mut crate::json::Select::default(),
+    )
+    .is_ok()
+}
+
+/// # Safety
+/// The input is readable for len bytes. The synchronous sink copies each span.
+#[no_mangle]
+pub unsafe extern "C" fn xp_json_write_string(
+    data: *const u8,
+    len: usize,
+    ctx: *mut c_void,
+    append: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) {
+    let raw = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(data, len)
+    };
+    let _ = xp_core::json::write_string(raw, |p| {
+        append(ctx, p.as_ptr(), p.len());
+        Ok::<_, core::convert::Infallible>(())
+    });
+}

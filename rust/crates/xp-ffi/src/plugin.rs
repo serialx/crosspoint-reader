@@ -1,7 +1,7 @@
 //! Plugin policy. Containers, JSON conversions and I/O remain synchronous leaves.
 extern crate alloc;
 mod legacy;
-mod sidecar;
+pub(crate) mod sidecar;
 use crate::web_jobs::paths::{xp_plugin_path_candidate, xp_sensitive_path};
 use crate::{json::Value, json_slice::View};
 use alloc::{borrow::Cow, vec::Vec};

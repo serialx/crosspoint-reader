@@ -32,6 +32,8 @@ typedef struct {
   size_t len;
   uint32_t kind;
 } XpJsonView;
+bool xp_json_license_document(const uint8_t*, size_t len, size_t sdkDepth);
+void xp_json_write_string(const uint8_t*, size_t len, void*, void (*append)(void*, const uint8_t*, size_t));
 bool xp_json_slice_document(const uint8_t*, size_t, XpJsonView*);
 XpJsonView xp_json_slice_member(XpJsonView, const uint8_t*, size_t);
 bool xp_json_slice_next(XpJsonView, size_t* cursor, XpJsonView*);

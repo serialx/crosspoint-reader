@@ -811,7 +811,6 @@ EPUB.child_sync xp_store_buffer_flush
 EPUB.child_sync xp_store_buffer_read
 EPUB.child_sync xp_store_buffer_seek
 EPUB.child_sync xp_store_buffer_write
-EPUB.child_sync xp_store_xor
 EPUB.child_sync xp_sync_base_url
 EPUB.child_sync xp_sync_compare
 EPUB.child_sync xp_sync_error_string
@@ -1375,6 +1374,7 @@ Legacy.create xp_inflate_step
 Legacy.create xp_json_cstring
 Legacy.create xp_json_document
 Legacy.create xp_json_element
+Legacy.create xp_json_license_document
 Legacy.create xp_json_member
 Legacy.create xp_json_slice_count
 Legacy.create xp_json_slice_document
@@ -1385,6 +1385,7 @@ Legacy.create xp_json_slice_pair
 Legacy.create xp_json_slice_text
 Legacy.create xp_json_text_equal
 Legacy.create xp_json_u32
+Legacy.create xp_json_write_string
 Legacy.create xp_keyboard_image_rows
 Legacy.create xp_lcp_existing
 Legacy.create xp_lcp_forget

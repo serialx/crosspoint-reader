@@ -205,18 +205,14 @@ pub unsafe extern "C" fn xp_sync_store_load(
 ) -> u8 {
     u8::from(credentials::load(&*j, &*m, resave != 0, diag))
 }
-use xp_core::sync::protocol::{self, Transport};
+mod protocol;
+use protocol::Transport;
 /// # Safety
 /// Descriptors and callbacks remain live for the synchronous request. No callback
 /// may retain borrowed spans. Only defined model fields are requested by Rust.
 #[no_mangle]
-pub unsafe extern "C" fn xp_sync_request(
-    method: u32,
-    j: *const Json,
-    m: *const Model,
-    t: *const Transport,
-) -> u32 {
-    protocol::run(method, &*j, &*m, &*t)
+pub unsafe extern "C" fn xp_sync_request(method: u32, m: *const Model, t: *const Transport) -> u32 {
+    protocol::run(method, &*m, &*t)
 }
 #[no_mangle]
 pub extern "C" fn xp_sync_error_string(error: u32) -> *const core::ffi::c_char {

@@ -26,7 +26,9 @@ static void position(const CrossPointPosition& p) {
             << ',' << p.hasLiIndex << ',' << p.hasResolvedSpineIndex << ',' << p.hasMappedPage << ':';
   line(p.xpathAnchorId);
 }
-int main() {
+int wireOracle();
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--wire") return wireOracle();
   logging_stub::Capture logs;
   auto& store = KOREADER_STORE;
   for (const std::string path : {"", "/", "book.epub", "/folder/é中.epub", "a//book.epub", "\\book.epub"})

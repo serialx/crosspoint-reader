@@ -27,6 +27,7 @@ pub struct StringPolicy {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     Syntax,
+    Incomplete,
     Depth,
     Limit,
     Sink,
@@ -66,9 +67,12 @@ pub fn string_unit<R: Read>(
         match byte {
             b'"' => return Ok(0),
             b'\\' => {
-                let esc = input.take_next().ok_or(Error::Syntax)?;
+                let esc = input.take_next().ok_or(Error::Incomplete)?;
                 let ch = if esc == b'u' {
-                    let code = input.hex::<u16>().map_err(|_| Error::Syntax)? as u32;
+                    let code = input.hex::<u16>().map_err(|e| match e {
+                        hifijson::escape::Error::Eof => Error::Incomplete,
+                        _ => Error::Syntax,
+                    })? as u32;
                     // ArduinoJson's Utf16 decoder retains the last high surrogate's bits.
                     match code {
                         0xd800..=0xdbff => {
@@ -96,7 +100,7 @@ pub fn string_unit<R: Read>(
                 };
                 buf[0] = byte;
                 for next in &mut buf[1..len] {
-                    *next = input.take_next().ok_or(Error::Syntax)?;
+                    *next = input.take_next().ok_or(Error::Incomplete)?;
                 }
                 core::str::from_utf8(&buf[..len]).map_err(|_| Error::Syntax)?;
                 return Ok(len);
@@ -107,7 +111,7 @@ pub fn string_unit<R: Read>(
             }
         }
     }
-    Err(Error::Syntax)
+    Err(Error::Incomplete)
 }
 
 fn string<R: Read>(
@@ -142,12 +146,21 @@ enum State {
 
 /// Parses exactly one document. For fallible streams, also check the adapter's I/O error.
 pub fn document<R: Read>(source: R, limit: usize, visitor: &mut impl Visitor) -> Result<(), Error> {
-    parse(source, limit, visitor, true).map(|_| ())
+    parse(source, limit.min(MAX_DEPTH), visitor, true).map(|_| ())
+}
+
+/// Validate a verbatim license inside the SDK parser's existing nesting limit.
+pub fn sdk_document(
+    source: SliceLexer<'_>,
+    limit: usize,
+    visitor: &mut impl Visitor,
+) -> Result<(), Error> {
+    parse(source, limit.min(u32::BITS as usize), visitor, true).map(|_| ())
 }
 
 /// Parse one value and return the end offset, leaving following bytes unexamined.
 pub fn value<R: Read>(source: R, limit: usize, visitor: &mut impl Visitor) -> Result<usize, Error> {
-    parse(source, limit, visitor, false)
+    parse(source, limit.min(MAX_DEPTH), visitor, false)
 }
 
 fn parse<R: Read>(
@@ -157,7 +170,7 @@ fn parse<R: Read>(
     exact: bool,
 ) -> Result<usize, Error> {
     let mut input = Input { source, offset: 0 };
-    let mut stack = [Kind::Array; MAX_DEPTH];
+    let mut objects = 0u32;
     let mut depth = 0;
     let mut state = State::Value;
     loop {
@@ -168,7 +181,7 @@ fn parse<R: Read>(
                 Err(Error::Syntax)
             };
         }
-        let next = input.ws_peek().ok_or(Error::Syntax)?;
+        let next = input.ws_peek().ok_or(Error::Incomplete)?;
         let start = input.offset;
         match state {
             State::FirstKey if next == b'}' => {}
@@ -187,7 +200,7 @@ fn parse<R: Read>(
                 continue;
             }
             State::AfterValue => {
-                let object = stack[depth - 1] == Kind::Object;
+                let object = objects & (1 << (depth - 1)) != 0;
                 if next == b',' {
                     input.take_next();
                     state = if object { State::Key } else { State::Value };
@@ -212,11 +225,16 @@ fn parse<R: Read>(
                 let policy = visitor.begin(kind, start)?;
                 match kind {
                     Kind::Object | Kind::Array => {
-                        if depth == limit.min(MAX_DEPTH) {
+                        if depth == limit {
                             return Err(Error::Depth);
                         }
                         input.take_next();
-                        stack[depth] = kind;
+                        let bit = 1 << depth;
+                        if kind == Kind::Object {
+                            objects |= bit;
+                        } else {
+                            objects &= !bit;
+                        }
                         depth += 1;
                         state = if kind == Kind::Object {
                             State::FirstKey
@@ -241,7 +259,12 @@ fn parse<R: Read>(
         }
         input.take_next();
         depth -= 1;
-        visitor.end(stack[depth], input.offset)?;
+        let kind = if objects & (1 << depth) != 0 {
+            Kind::Object
+        } else {
+            Kind::Array
+        };
+        visitor.end(kind, input.offset)?;
         state = State::AfterValue;
     }
 }

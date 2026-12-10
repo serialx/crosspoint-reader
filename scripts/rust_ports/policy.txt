@@ -1077,3 +1077,5 @@ owned XP_WIFI_PHYSICAL xp_json_slice_pair json # Read config and event variables
 owned XP_WIFI_PHYSICAL xp_json_slice_text json # Copy decoded plugin text into the native output owner.
 owned XP_WIFI_PHYSICAL xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
 owned XP_WIFI_PHYSICAL xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned Legacy.create xp_json_license_document json # Validate the raw license embedded in the new unlock request.
+owned Legacy.create xp_json_write_string json # Quote device and user identifiers in the OPDS unlock request.

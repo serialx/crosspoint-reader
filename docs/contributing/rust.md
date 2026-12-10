@@ -78,6 +78,13 @@ Layout code in `xp-layout` uses `2` for speed, and the page renderer in `xp-core
 plus the remaining packages keep `"s"`. `xp-gif` is the local, dependency-free
 package under [`rust/crates/xp-core/src/gif/decoder`](../../rust/crates/xp-core/src/gif/decoder),
 reexported by `xp-core::gif`.
+Functions that run once per laid-out line carry
+`#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]`. The C3 has a
+16 KB flash cache, and the per-line code of the chapter build is larger than one
+cache way. When the linker scatters these functions, some cache sets hold more
+lines than they have ways, and they miss on every line. One input section keeps
+the functions next to each other in `.flash.text`. Tag a function only when it
+runs for every line; this does not change host builds.
 Overflow checks retain the release default (off); hash arithmetic wraps
 explicitly. Debug symbols remain in the ELF, not the firmware binary.
 

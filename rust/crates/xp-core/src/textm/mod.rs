@@ -254,6 +254,7 @@ pub fn advance_stream(
     width.wrapping_add(to_pixel(previous_advance))
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn space_fp(face: &mut impl FontFace, style: u8) -> i32 {
     let resolved = face.resolve_style(style);
     let advance = face.advance(32, resolved);

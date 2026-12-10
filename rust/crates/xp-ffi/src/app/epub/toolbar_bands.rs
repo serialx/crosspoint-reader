@@ -31,7 +31,39 @@ pub(super) enum Pending {
     Percent,
 }
 
+#[repr(C)]
+struct PendingToolbarPage {
+    reader: *const EpubSession,
+    page: *const FrozenPage,
+    orientation: u8,
+}
+
+struct PageLoan(ptr::NonNull<FrozenPage>);
+
+impl Drop for PageLoan {
+    fn drop(&mut self) {
+        unsafe { super::render::xp_epub_release_page(self.0.as_ptr()) };
+    }
+}
+
 impl EpubSession {
+    unsafe fn borrow_toolbar_page(&self, orientation: Option<u8>) -> Option<PageLoan> {
+        let held = PageLoan(ptr::NonNull::new(
+            xp_native_borrow_reader_page(ptr::from_ref(self).cast()).cast(),
+        )?);
+        if let Some(orientation) = orientation {
+            let mut candidate = PendingToolbarPage {
+                reader: self,
+                page: held.0.as_ptr(),
+                orientation,
+            };
+            if !super::render::xp_native_reader_source(ptr::from_mut(&mut candidate).cast(), 4) {
+                return None;
+            }
+        }
+        Some(held)
+    }
+
     fn toolbar_underlay_labels(&self, access: &ResourceAccess<'_>) -> Option<ActionLabels> {
         let receipt = self.page_resources(access).receipt()?;
         (!receipt.messages[0].is_null()).then_some(ActionLabels {
@@ -91,24 +123,58 @@ impl EpubSession {
             (self.leaves.render_restore_bw)(0);
             return Ok(true);
         }
-        let existing = xp_native_borrow_reader_page(ptr::from_ref(self).cast());
-        if existing.is_null() {
+        if self.borrow_toolbar_page(None).is_none() {
             let _page = self.toolbar_page(access).or_else(|_| {
                 self.leaves.font_release(self.resources.font_owner);
                 self.toolbar_page(access)
             })?;
-        } else {
-            super::render::xp_epub_release_page(existing.cast());
         }
         self.page_resources(access).mark_restored_percent();
         Ok(true)
     }
 
-    #[inline(never)]
+    pub(super) unsafe fn replace_toolbar(
+        &self,
+        access: &ResourceAccess<'_>,
+        opening: bool,
+        after_settle: impl FnOnce(),
+    ) -> bool {
+        let history = self.page_resources(access);
+        let loan = if !opening
+            && history.overlay_backing()
+            && self.with_recovery(|state, recovery| {
+                state.refresh_pending
+                    && !state.facts.frame_stale
+                    && recovery.committed_position.is_some_and(|pos| {
+                        pos.page == state.current.page && pos.spine == state.current.spine
+                    })
+            }) == Some(true)
+        {
+            history
+                .receipt()
+                .and_then(|r| self.borrow_toolbar_page(Some(r.display.orientation())))
+        } else {
+            None
+        };
+        self.settle_overlay_refresh(access);
+        after_settle();
+        self.prepare_toolbar(access, opening, loan)
+    }
+
     pub(super) unsafe fn toolbar_from_page(
         &self,
         access: &ResourceAccess<'_>,
         opening: bool,
+    ) -> bool {
+        self.prepare_toolbar(access, opening, None)
+    }
+
+    #[inline(never)]
+    unsafe fn prepare_toolbar(
+        &self,
+        access: &ResourceAccess<'_>,
+        opening: bool,
+        mut loan: Option<PageLoan>,
     ) -> bool {
         // No-shadow refresh reads the baseline again when the next stock operation settles it.
         let deferred = self.leaves.query(Query::AsyncRefresh) != 0;
@@ -129,10 +195,17 @@ impl EpubSession {
             if attempt != 0 {
                 self.leaves.font_release(self.resources.font_owner);
             }
-            let existing = xp_native_borrow_reader_page(ptr::from_ref(self).cast());
-            let page = if existing.is_null() {
+            // A rejected replacement must reload from the receipt, even if another reader consumer survives settle.
+            let existing = if opening {
+                self.borrow_toolbar_page(None)
+            } else {
+                loan.take()
+            };
+            let page = if let Some(page) = existing {
+                page
+            } else {
                 match self.toolbar_page(access) {
-                    Ok(page) => super::Box::into_raw(page),
+                    Ok(page) => PageLoan(ptr::NonNull::from(super::Box::leak(page))),
                     Err(LoadError::Source) if attempt != 0 => {
                         history.set_overlay_backing(false);
                         self.model(|state| state.page_stored = false);
@@ -141,14 +214,12 @@ impl EpubSession {
                     }
                     Err(_) => continue,
                 }
-            } else {
-                existing.cast()
             };
             let mut frame = ptr::null_mut();
             self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(
                     ptr::from_ref(self).cast(),
-                    page.cast(),
+                    page.0.as_ptr().cast(),
                     view,
                     paint,
                     popup.map_or(ptr::null_mut(), |p| p.as_ptr()),
@@ -159,13 +230,13 @@ impl EpubSession {
             });
             if !frame.is_null() {
                 // A prepared toolbar owns the page through the deferred baseline upload.
+                core::mem::forget(page);
                 self.push_overlay_refresh(access);
                 xp_native_toolbar_release(frame);
                 history.set_overlay_backing(true);
                 self.model(|state| state.page_stored = true);
                 return true;
             }
-            super::render::xp_epub_release_page(page);
         }
         self.model(|state| state.toolbar_retry = Pending::Menu);
         true

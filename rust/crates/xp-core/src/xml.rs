@@ -449,18 +449,26 @@ impl Parser {
                 )
             {
                 let tail = self.input.get(self.scan..).ok_or((4, self.token.len()))?;
-                // Leave syntax, line endings, controls and non-ASCII scalars to
-                // the stateful scanner. Feed and event boundaries stay unchanged.
+                // U+FFFE and U+FFFF start with EF. Leave that lead byte and XML
+                // delimiters to the scalar path, including across feed boundaries.
+                let utf8 = self.encoding == Encoding::Utf8
+                    && matches!(self.token_kind, Token::Text | Token::Cdata);
                 let count = tail
                     .iter()
                     .position(|&b| {
-                        !(0x20..0x80).contains(&b)
+                        b < 0x20
+                            || (b >= 0x80 && (!utf8 || b == 0xef))
                             || matches!(b, b'<' | b'>' | b'&' | b'%' | b']' | b'\'' | b'"')
                     })
                     .unwrap_or(tail.len());
+                let run = tail.get(..count).ok_or((4, 0))?;
+                let count = if utf8 {
+                    core::str::from_utf8(run).map_or_else(|e| e.valid_up_to(), str::len)
+                } else {
+                    count
+                };
                 if count != 0 {
-                    append(&mut self.token, tail.get(..count).ok_or((4, 0))?)
-                        .map_err(|e| (e, 0))?;
+                    append(&mut self.token, run.get(..count).ok_or((4, 0))?).map_err(|e| (e, 0))?;
                     self.scan += count;
                     continue;
                 }

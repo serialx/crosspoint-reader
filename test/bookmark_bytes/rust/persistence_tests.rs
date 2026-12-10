@@ -109,7 +109,7 @@ fn missing_empty_and_malformed_reads_keep_native_diagnostics() {
         [
             "exists",
             "read",
-            "1:PERSIST:JSON parse error in /.crosspoint/bookmarks/a.json: IncompleteInput"
+            "1:PERSIST:JSON parse error in /.crosspoint/bookmarks/a.json: InvalidInput"
         ]
     );
 }
@@ -228,4 +228,15 @@ fn physical_read_callback_loan_ends_before_native_input_is_destroyed() {
     let prepared = persistence::prepare(&rows);
     drop(rows);
     assert!(persistence::write(&io, b"/a.epub", prepared));
+}
+
+#[test]
+fn save_allocation_failure_preserves_previous_file() {
+    let original = br#"{"bookmarks":[{"name":"previous"}]}"#;
+    let io = Volume::new(original);
+    let records = bookmarks::decode::<Vec<u8>>(br#"{"bookmarks":[{"name":"new"}]}"#).unwrap();
+    let prepared = crate::tests::deny_next_allocation(|| persistence::prepare(&records));
+    assert!(!persistence::write(&io, b"/sample.epub", prepared));
+    assert_eq!(&io.body.borrow()[..], original);
+    assert!(io.events.borrow().is_empty());
 }

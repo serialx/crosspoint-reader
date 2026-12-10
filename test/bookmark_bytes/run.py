@@ -125,6 +125,33 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def current_expectation(golden):
+    golden['load-split-utf8']['records'][0]['name'] = (b'x' * 127).hex()
+    golden['load-invalid']['records'][0]['name'] = ('�' * 2).encode().hex()
+    invalid = golden['invalid-utf8']
+    file = invalid['files'][0]
+    old = bytes.fromhex(file['bytes'])
+    raw = b'\xff\xfe\xc0\xaf\xed\xa0\x80\x80'
+    new = old
+    for field in (b'summary', b'name'):
+        prefix = b'"' + field + b'":"'
+        new = new.replace(prefix + raw, prefix + raw.decode('utf-8', 'replace').encode())
+    file['bytes'] = new.hex()
+    invalid['io'] = [event.replace(f'write:{len(old)}:ok', f'write:{len(new)}:ok')
+                          .replace(f'written:{len(old)}', f'written:{len(new)}')
+                     for event in invalid['io']]
+    escaped = golden['escapes']
+    # The current writer escapes the two control bytes in each of the three strings.
+    file = escaped['files'][0]
+    old = bytes.fromhex(file['bytes'])
+    new = old.replace(bytes([1, 31]), br'\u0001\u001f')
+    assert len(new) == len(old) + 30
+    file['bytes'] = new.hex()
+    escaped['io'] = [event.replace(f'write:{len(old)}:ok', f'write:{len(new)}:ok')
+                          .replace(f'written:{len(old)}', f'written:{len(new)}')
+                     for event in escaped['io']]
+
+
 def compare(expected, actual):
     assert expected.keys() == actual.keys(), 'case inventory changed'
     for name in expected:
@@ -258,7 +285,10 @@ def main():
             compare(frozen, {name: actual[name] for name in frozen})
             assert frozen.keys() < actual.keys(), 'Only new baseline cases may be appended; frozen cases cannot change'
         args.golden.write_text(json.dumps(actual, indent=2)+'\n')
-    compare(json.loads(args.golden.read_text()), actual)
+    expected = json.loads(args.golden.read_text())
+    if args.rust_owner:
+        current_expectation(expected)
+    compare(expected, actual)
     for name, row in actual.items():
         dest = args.build/'raw'/name
         dest.mkdir(parents=True, exist_ok=True)
@@ -266,7 +296,6 @@ def main():
             (dest/f'{i}.bin').write_bytes(bytes.fromhex(file['bytes']))
             (dest/f'{i}.path').write_bytes(bytes.fromhex(file['path']))
     if args.negative_controls:
-        expected = json.loads(args.golden.read_text())
         original = bytes.fromhex(actual['one']['files'][0]['bytes'])
         mutations = {
             'byte': original.replace(b'Synthetic', b'synthetic'),

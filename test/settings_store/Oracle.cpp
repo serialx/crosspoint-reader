@@ -8,12 +8,17 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "../support/StoreWire.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "KOReaderCredentialStore.h"
+#include "LcpPassphraseStore.h"
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
 #include "RecentBooksStore.h"
+#include "Strings.h"
 #include "WifiCredentialStore.h"
+#include "network/LcpDeviceStore.h"
 
 extern "C" {
 volatile unsigned char mbedtls_ct_zero = 0;
@@ -24,72 +29,67 @@ bool anyPluginInstalledOnDisk() { return false; }
 }  // namespace PluginLocations
 
 namespace {
-class CountingAllocator : public ArduinoJson::Allocator {
- public:
-  std::map<void*, size_t> sizes;
-  std::vector<std::string> events;
-  size_t live = 0, peak = 0;
-  int failAt = -1;
-  void* allocate(size_t size) override {
-    if (failAt == 0) {
-      events.push_back("failed:" + std::to_string(size));
-      failAt = -1;
-      return nullptr;
-    }
-    if (failAt > 0) --failAt;
-    void* p = malloc(size);
-    events.push_back("allocate:" + std::to_string(size));
-    if (p) {
-      sizes[p] = size;
-      live += size;
-      peak = std::max(peak, live);
-    }
-    return p;
-  }
-  void deallocate(void* p) override {
-    if (p) {
-      events.push_back("free:" + std::to_string(sizes[p]));
-      live -= sizes[p];
-      sizes.erase(p);
-    }
-    free(p);
-  }
-  void* reallocate(void* p, size_t size) override {
-    const auto old = p ? sizes[p] : 0;
-    void* replacement = realloc(p, size);
-    events.push_back("reallocate:" + std::to_string(old) + ":" + std::to_string(size));
-    if (replacement) {
-      sizes.erase(p);
-      sizes[replacement] = size;
-      live = live - old + size;
-      peak = std::max(peak, live);
-    }
-    return replacement;
-  }
-};
-
 template <typename T>
-void roundTrip(const std::string& input, JsonDocument& result, int failAt = -1) {
+void roundTrip(const std::string& input, JsonDocument& result) {
   auto& store = T::getInstance();
   JsonDocument empty;
   deserializeJson(empty, "{}");
-  store.fromJson(empty.as<JsonVariantConst>());
+  wire_test::load(store, empty.as<JsonVariantConst>());
   store_test::logs.clear();
   store_test::io.clear();
   store_test::files.clear();
   store_test::files[T::getFilePath()] = input;
+  result["before"] = wire_test::write([&](const auto& ops) { store.toJson(ops); });
   result["ok"] = store.loadFromFile();
-  CountingAllocator allocator;
-  allocator.failAt = failAt;
-  JsonDocument state(&allocator);
-  store.toJson(state);
-  std::string bytes;
-  serializeJson(state, bytes);
-  result["state"] = bytes;
-  JsonArray allocations = result["jsonAllocations"].to<JsonArray>();
-  for (const auto& event : allocator.events) allocations.add(event);
-  result["jsonPeak"] = allocator.peak;
+  result["state"] = wire_test::write([&](const auto& ops) { store.toJson(ops); });
   result["file"] = static_cast<std::string>(store_test::files[T::getFilePath()]);
+}
+template <typename T>
+void checkSaveAllocationFailure() {
+  auto& store = T::getInstance();
+  const auto path = T::getFilePath();
+  String::appendCalls = 0;
+  if (!store.saveToFile()) throw std::runtime_error(path);
+  const int calls = String::appendCalls;
+  const std::string complete = store_test::files[path];
+  if (calls < 2) throw std::runtime_error(path);
+  // Deny every output append, including those made by native secret encoding.
+  const String previous = R"({"previous":true})";
+  for (int index = 0; index < calls; ++index) {
+    store_test::files[path] = previous;
+    store_test::io.clear();
+    String::appendCalls = 0;
+    String::failAppendAt = index;
+    const bool saved = store.saveToFile();
+    String::failAppendAt = -1;
+    if (saved || store_test::files[path] != previous ||
+        std::find(store_test::io.begin(), store_test::io.end(), std::string("writeFile:") + path) !=
+            store_test::io.end())
+      throw std::runtime_error(std::string("failed save touched ") + path);
+  }
+  for (size_t n = 0; n < complete.size(); ++n) {
+    store_test::files[path] = complete.substr(0, n);
+    if (store.loadFromFile() || wire_test::write([&](auto& json) { store.toJson(json); }) != complete)
+      throw std::runtime_error(std::string("partial load applied to ") + path);
+  }
+}
+void checkReleasedSettingsStrings() {
+  // v1.1.1 JsonSettingsIO::saveSettings assigned these two fixed buffers to the document.
+  for (const char* key : {"opdsServerUrl", "opdsUsername"}) {
+    for (int i = 1; i <= 255; ++i) {
+      char value[] = {'a', static_cast<char>(i), 'z', 0};
+      JsonDocument old;
+      old[key] = value;
+      old["wordSpacing"] = 130;
+      std::string file;
+      serializeJson(old, file);
+      auto& settings = CrossPointSettings::getInstance();
+      settings.wordSpacing = 100;
+      store_test::files[settings.getFilePath()] = file;
+      if (!settings.loadFromFile() || settings.wordSpacing != 130)
+        throw std::runtime_error(std::string("v1.1.1 settings field ") + key);
+    }
+  }
 }
 void actions(JsonDocument& result, bool failWrite) {
   JsonDocument empty;
@@ -98,10 +98,10 @@ void actions(JsonDocument& result, bool failWrite) {
   auto& wifi = WifiCredentialStore::getInstance();
   auto& opds = OpdsServerStore::getInstance();
   auto& tokens = OpdsTokenStore::getInstance();
-  recent.fromJson(empty.as<JsonVariantConst>());
-  wifi.fromJson(empty.as<JsonVariantConst>());
-  opds.fromJson(empty.as<JsonVariantConst>());
-  tokens.fromJson(empty.as<JsonVariantConst>());
+  wire_test::load(recent, empty.as<JsonVariantConst>());
+  wire_test::load(wifi, empty.as<JsonVariantConst>());
+  wire_test::load(opds, empty.as<JsonVariantConst>());
+  wire_test::load(tokens, empty.as<JsonVariantConst>());
   store_test::logs.clear();
   store_test::io.clear();
   store_test::files.clear();
@@ -112,7 +112,7 @@ void actions(JsonDocument& result, bool failWrite) {
     entry["op"] = operation;
     entry["ok"] = ok;
     JsonDocument doc;
-    store.toJson(doc);
+    wire_test::save(store, doc);
     std::string text;
     serializeJson(doc, text);
     entry["state"] = text;
@@ -185,28 +185,24 @@ void scaling(JsonDocument& result, const std::string& kind, size_t count) {
   }
   auto valid = rows.add<JsonObject>();
   valid[wifi ? "ssid" : "url"] = "valid";
-  CountingAllocator allocator;
-  JsonDocument saved(&allocator);
+  JsonDocument saved;
   store_test_list_steps = 0;
   if (wifi) {
     auto& store = WifiCredentialStore::getInstance();
-    store.fromJson(doc.as<JsonVariantConst>());
+    wire_test::load(store, doc.as<JsonVariantConst>());
     result["steps"] = store_test_list_steps;
-    store.toJson(saved);
+    wire_test::save(store, saved);
     result["valid"] = saved["credentials"].size() == 1 && saved["credentials"][0]["ssid"] == "valid";
   } else {
     auto& store = OpdsTokenStore::getInstance();
-    store.fromJson(doc.as<JsonVariantConst>());
+    wire_test::load(store, doc.as<JsonVariantConst>());
     result["steps"] = store_test_list_steps;
-    store.toJson(saved);
+    wire_test::save(store, saved);
     result["valid"] = saved["tokens"].size() == 1 && saved["tokens"][0]["url"] == "valid";
   }
   std::string bytes;
   serializeJson(saved, bytes);
   result["state"] = bytes;
-  JsonArray allocations = result["jsonAllocations"].to<JsonArray>();
-  for (const auto& event : allocator.events) allocations.add(event);
-  result["jsonPeak"] = allocator.peak;
 }
 
 void buffered(JsonDocument& result, size_t capacity, bool failAlloc, bool shortIo) {
@@ -238,11 +234,25 @@ void buffered(JsonDocument& result, size_t capacity, bool failAlloc, bool shortI
   actions.add(in.position());
   result["bytes"] = std::string(file.bytes.begin(), file.bytes.end());
 }
+void recentDisplayText(JsonDocument& result) {
+  auto& recent = RECENT_BOOKS;
+  std::string first = "/book-\xff", second = "/book-\xfe";
+  store_test::files[first] = "one";
+  store_test::files[second] = "two";
+  recent.addBook(first, "title-\xff", "author-\xff", first);
+  recent.addBook(second, "title-\xfe", "author-\xfe", second);
+  recent.addBook(first, "title-\xff", "new-\xfe", first);
+  recent.loadFromFile();
+  const auto& rows = recent.getBooks();
+  result["valid"] = rows.size() == 2 && rows[0].path == first && rows[1].path == second &&
+                    rows[0].coverBmpPath == first && rows[1].coverBmpPath == second && rows[0].title == "title-�" &&
+                    rows[1].title == rows[0].title && rows[0].author == "new-�" && rows[1].author == "author-�";
+}
 void wifiBorrowed(JsonDocument& result, size_t length) {
   auto& wifi = WIFI_STORE;
   JsonDocument empty;
   deserializeJson(empty, "{}");
-  wifi.fromJson(empty.as<JsonVariantConst>());
+  wire_test::load(wifi, empty.as<JsonVariantConst>());
   std::string key(length + 2, 'k'), password(length + 2, 'p');
   key.front() = '!';
   key.back() = '?';
@@ -281,18 +291,37 @@ int main(int argc, char** argv) {
     store_test::logs.clear();
     store_test::io.clear();
     JsonDocument result;
-    if (kind == "wifi-borrowed") {
+    if (kind == "released-settings") {
+      checkReleasedSettingsStrings();
+      checkReleasedFields();
+      result["valid"] = true;
+    } else if (kind == "failed-save") {
+      RECENT_BOOKS.addBook("/sample.epub", "title", "author", "/generated/cover");
+      WIFI_STORE.addCredential("generated", "sample");
+      OpdsServer server;
+      server.name = "generated";
+      server.password = "sample";
+      OpdsServerStore::getInstance().addServer(server);
+      OpdsTokenStore::getInstance().put("generated", {"sample", "refresh", "url"});
+      LcpPassphraseStore::getInstance().put("generated", "1234");
+      lcpdevice::LcpDeviceStore::getInstance().privHex = "1234";
+      KOReaderCredentialStore::getInstance().setCredentials("generated", "sample");
+      checkSaveAllocationFailure<CrossPointSettings>();
+      checkSaveAllocationFailure<CrossPointState>();
+      checkSaveAllocationFailure<RecentBooksStore>();
+      checkSaveAllocationFailure<WifiCredentialStore>();
+      checkSaveAllocationFailure<OpdsServerStore>();
+      checkSaveAllocationFailure<OpdsTokenStore>();
+      checkSaveAllocationFailure<LcpPassphraseStore>();
+      checkSaveAllocationFailure<lcpdevice::LcpDeviceStore>();
+      checkSaveAllocationFailure<KOReaderCredentialStore>();
+      result["valid"] = true;
+    } else if (kind == "recent-display") {
+      recentDisplayText(result);
+    } else if (kind == "wifi-borrowed") {
       wifiBorrowed(result, std::stoul(input));
     } else if (kind.starts_with("scaling-")) {
       scaling(result, kind, std::stoul(input));
-    } else if (kind == "alloc-recent") {
-      roundTrip<RecentBooksStore>(
-          R"({"books":[{"path":"/long-path-first","title":"long-title-first"},{"path":"/long-path-second","title":"long-title-second"}]})",
-          result, std::stoi(input));
-    } else if (kind == "alloc-opds") {
-      roundTrip<OpdsServerStore>(
-          R"({"servers":[{"name":"long-name-first","headers":[{"name":"long-header-first","value_obf":"AAAA"}]},{"name":"long-name-second"}]})",
-          result, std::stoi(input));
     } else if (kind == "reader-layout") {
       store_test::readerLayout = true;
       auto& settings = CrossPointSettings::getInstance();

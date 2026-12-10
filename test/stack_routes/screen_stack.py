@@ -199,15 +199,22 @@ def audit(out, reference, mode):
     assert sleep["elf"] == image.digest
     assert sleep["rows"].keys() == base_sleep.keys()
     for family, variants in sleep["rows"].items():
-        assert variants.keys() == base_sleep[family].keys()
+        reference_kinds = base_sleep[family]
+        if variants.keys() != reference_kinds.keys():
+            # The released audit stopped at the ArduinoJson entry frame. The
+            # replacement accounts for every returning and fatal continuation.
+            assert set(reference_kinds) == {"entry"} and set(variants) <= {"returning", "fatal"}
+            assert all(r["root"] in {"xp_store_input", "xp_store_output_finish",
+                                     "xp_ffi::settings::wire::get_number", "xp_ffi::settings::wire::put"}
+                       for r in variants.values())
         for kind, row in variants.items():
             key = "sleep/" + family + "/" + kind
             result[key] = dict(
                 task="loop",
                 total=row["total"],
                 margin=LIMITS["loop"] - row["total"],
-                base=base_sleep[family][kind],
-                base_route=key,
+                base=reference_kinds[kind if kind in reference_kinds else "entry"],
+                base_route="sleep/" + family + "/" + (kind if kind in reference_kinds else "entry"),
                 chain=row["chain"],
             )
     frame = image.frame

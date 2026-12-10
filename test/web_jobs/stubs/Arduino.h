@@ -62,7 +62,10 @@ class String : public std::string {
 #else
   using std::string::string;
   String(const std::string& s) : std::string(s) {}
-  void concat(const char* p, size_t n) { append(p, n); }
+  bool concat(const char* p, size_t n) {
+    append(p, n);
+    return true;
+  }
 #endif
   String(size_t n) : std::string(std::to_string(n)) {}
   char* begin() { return data(); }

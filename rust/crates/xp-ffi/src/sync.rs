@@ -170,7 +170,7 @@ pub extern "C" fn xp_sync_xpath_target(total: usize, progress: f32) -> usize {
 }
 use xp_core::sync::{
     credentials,
-    json::{Json, Model},
+    json::Model,
 };
 /// # Safety
 /// Span is readable; prefix is writable. Returned span borrows input or static storage.
@@ -187,23 +187,6 @@ pub extern "C" fn xp_sync_server_type(v: u8) -> u8 {
 #[no_mangle]
 pub extern "C" fn xp_sync_behavior(v: u8) -> u8 {
     credentials::behavior(v)
-}
-/// # Safety
-/// Both descriptors and their callbacks are valid for this synchronous call.
-#[no_mangle]
-pub unsafe extern "C" fn xp_sync_store_save(j: *const Json, m: *const Model) {
-    credentials::save(&*j, &*m);
-}
-/// # Safety
-/// Both descriptors and their callbacks are valid; diagnostics do not reenter Rust.
-#[no_mangle]
-pub unsafe extern "C" fn xp_sync_store_load(
-    j: *const Json,
-    m: *const Model,
-    resave: u8,
-    diag: credentials::Diagnostic,
-) -> u8 {
-    u8::from(credentials::load(&*j, &*m, resave != 0, diag))
 }
 mod protocol;
 use protocol::Transport;

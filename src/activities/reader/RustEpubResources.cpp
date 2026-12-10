@@ -1379,15 +1379,15 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
       .state_save = [] { APP_STATE.saveToFile(); },
 #else
       .store_document =
-          [](uint8_t operation, void* storage, XpStoreJsonOps* json, XpStorePersistOps* file, XpStoreState* state) {
+          [](uint8_t operation, void* storage, XpStoreSink* sink, XpStorePersistOps* file, XpStoreState* state) {
             enum class Operation : uint8_t { State, Recent, Close };
             switch (static_cast<Operation>(operation)) {
               case Operation::State:
-                APP_STATE.beginReaderSave(CrossPointState::getFilePath(), storage, json, file);
+                APP_STATE.beginReaderSave(CrossPointState::getFilePath(), storage, sink, file);
                 *state = APP_STATE.readerView();
                 break;
               case Operation::Recent:
-                RECENT_BOOKS.beginReaderSave(RecentBooksStore::getFilePath(), storage, json, file);
+                RECENT_BOOKS.beginReaderSave(RecentBooksStore::getFilePath(), storage, sink, file);
                 break;
               case Operation::Close:
                 PersistableStoreBase::endReaderSave(storage);

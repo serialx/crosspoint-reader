@@ -13,6 +13,8 @@
 #include <iostream>
 #include <limits>
 
+#include "../support/StoreWire.h"
+
 static void line(const std::string& s) {
   for (unsigned char c : s) std::cout << "0123456789abcdef"[c >> 4] << "0123456789abcdef"[c & 15];
   std::cout << '\n';
@@ -57,7 +59,7 @@ int main(int argc, char** argv) {
     JsonDocument in;
     deserializeJson(in, config);
     fake::resaves = 0;
-    std::cout << store.fromJson(in.as<JsonVariantConst>()) << ',' << fake::resaves << '\n';
+    std::cout << wire_test::load(store, in.as<JsonVariantConst>()) << ',' << fake::resaves << '\n';
     store.saveToFile();
     line(fake::persisted);
     line(store.getBaseUrl());
@@ -65,7 +67,7 @@ int main(int argc, char** argv) {
     JsonDocument round;
     deserializeJson(round, fake::persisted);
     fake::resaves = 0;
-    store.fromJson(round.as<JsonVariantConst>());
+    wire_test::load(store, round.as<JsonVariantConst>());
     store.saveToFile();
     line(fake::persisted);
     std::cout << fake::resaves << '\n';

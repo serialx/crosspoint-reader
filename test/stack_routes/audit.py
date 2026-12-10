@@ -17,6 +17,7 @@ from simple_screens import qualify as qualify_simple_screens
 from dictionary_rebind import rebind
 from gray_routes import qualify as qualify_gray_routes
 from plugin_bindings import bind_file_get
+from json_routes import bookmark_codec, clipping_page, file_operations
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
@@ -1057,6 +1058,18 @@ if slot_drop not in by_name:
             ])
             steps[i] = section_close
 rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge)
+if "xp_store_output_finish" in by_name:
+    proof["file operations"] = file_operations(spec, instruction_edge)
+    writer, = [n for n in by_name if n.startswith("PersistableStoreBase::writeDocToFile(")]
+    for label, route in spec["routes"].items():
+        chain = route["segments"]
+        for i, step in enumerate(chain):
+            if step.startswith("PersistableStoreBase::writeDocToFile("):
+                proof.setdefault("persistent write", {})[label] = [
+                    instruction_edge(chain[i - 1], writer), instruction_edge(writer, chain[i + 1])]
+                chain[i] = writer
+proof["bookmark JSON"] = bookmark_codec(spec, by_name, instruction_edge)
+proof["clipping page JSON"] = clipping_page(spec, by_name, blocks, att["edges"], instruction_edge)
 # The End painter's lambda ordinal depends on the physical port signatures.
 end_leaf = next(leaf for leaf in leaves if leaf["field"] == "end_paint")
 end_view = "EndOfBookOptions::render(GfxRenderer&, MappedInputManager const&)"

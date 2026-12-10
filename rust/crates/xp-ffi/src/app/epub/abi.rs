@@ -598,7 +598,7 @@ pub struct XpEpubLeaves {
     pub store_document: unsafe extern "C" fn(
         u8,
         *mut core::ffi::c_void,
-        *mut crate::settings::JsonOps,
+        *mut crate::settings::wire::OutputSink,
         *mut crate::settings::PersistOps,
         *mut crate::settings::State,
     ),

@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <PersistableStore.h>
 
 #include <optional>
@@ -43,8 +42,8 @@ class WifiCredentialStore : public PersistableStore<WifiCredentialStore> {
 
  public:
   static const char* getFilePath() { return "/.crosspoint/wifi.json"; }
-  void toJson(JsonDocument& doc) const;
-  bool fromJson(JsonVariantConst doc);
+  void toJson(const XpStoreJsonOps& doc) const;
+  bool fromJson(const XpStoreJsonOps& doc);
 
   // Credential management
   bool addCredential(std::string_view ssid, std::string_view password);

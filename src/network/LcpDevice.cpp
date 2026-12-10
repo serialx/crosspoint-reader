@@ -1,10 +1,7 @@
 #include "LcpDevice.h"
 
-#include <ArduinoJson.h>
 #include <LcpLicense.h>
 #include <Logging.h>
-#include <ObfuscationUtils.h>
-#include <PersistableStore.h>
 #include <StreamingJsonParser.h>
 #include <Util.h>
 #include <WolfsslCrypto.h>
@@ -13,6 +10,7 @@
 
 #include <cstring>
 
+#include "LcpDeviceStore.h"
 #include "network/HttpDownloader.h"
 
 // Injected from CI secrets into official release builds; self-compiled
@@ -29,31 +27,6 @@ namespace {
 
 constexpr char RELEASE_KEY[] = FREEINK_LCP_RELEASE_KEY;
 constexpr const char* LCP_ENROLL_URL = "https://lcp.freeink.org/enroll";
-
-// One enrolled identity per device, persisted like the other credential
-// stores: the private key obfuscated with the device key, the id plain.
-class LcpDeviceStore : public PersistableStore<LcpDeviceStore> {
- private:
-  LcpDeviceStore() = default;
-  friend class PersistableStore<LcpDeviceStore>;
-
- public:
-  std::string deviceId;
-  std::string privHex;  // 64 hex chars
-
-  static const char* getFilePath() { return "/.crosspoint/lcp_device.json"; }
-  void toJson(JsonDocument& doc) const {
-    doc["device_id"] = deviceId;
-    doc["priv_obf"] = obfuscation::obfuscateToBase64(privHex);
-  }
-  bool fromJson(JsonVariantConst doc) {
-    deviceId = doc["device_id"] | "";
-    bool ok = false;
-    bool tooLong = false;
-    privHex = obfuscation::deobfuscateFromBase64(doc["priv_obf"] | "", 64, &ok, &tooLong);
-    return true;
-  }
-};
 
 #define LCP_DEVICE LcpDeviceStore::getInstance()
 

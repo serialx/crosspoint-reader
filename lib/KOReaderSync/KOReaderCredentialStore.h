@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <HttpHeader.h>
 #include <PersistableStore.h>
 
@@ -63,8 +62,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   static constexpr size_t MAX_CUSTOM_HEADERS = KOREADER_MAX_CUSTOM_HEADERS;
 
   static const char* getFilePath() { return "/.crosspoint/koreader.json"; }
-  void toJson(JsonDocument& doc) const;
-  bool fromJson(JsonVariantConst doc);
+  void toJson(const XpStoreJsonOps& doc) const;
+  bool fromJson(const XpStoreJsonOps& doc);
 
   // Credential management
   void setCredentials(const std::string& user, const std::string& pass);

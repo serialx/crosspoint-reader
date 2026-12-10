@@ -521,7 +521,7 @@ typedef struct XpEpubLeaves {
 #ifdef XP_APP_TEST
   void (*state_save)(void);
 #else
-  void (*store_document)(uint8_t operation, void* storage, XpStoreJsonOps* json, XpStorePersistOps* file,
+  void (*store_document)(uint8_t operation, void* storage, XpStoreSink* sink, XpStorePersistOps* file,
                          XpStoreState* state);
 #endif
   uint8_t (*has_sync_credentials)(void);

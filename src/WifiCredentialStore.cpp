@@ -22,7 +22,7 @@ std::string& rowField(T& row, uint32_t field) {
 
 }  // namespace
 
-void WifiCredentialStore::toJson(JsonDocument& doc) const {
+void WifiCredentialStore::toJson(const XpStoreJsonOps& doc) const {
   std::lock_guard<std::mutex> lock(credentialMutex);
   store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI> rows{const_cast<std::vector<WifiCredential>&>(credentials),
                                                              nullptr, rowField<WifiCredential>,
@@ -30,7 +30,7 @@ void WifiCredentialStore::toJson(JsonDocument& doc) const {
   store_bridge::save(XP_STOREKIND_WIFI, doc, rows);
 }
 
-bool WifiCredentialStore::fromJson(JsonVariantConst doc) {
+bool WifiCredentialStore::fromJson(const XpStoreJsonOps& doc) {
   std::lock_guard<std::mutex> lock(credentialMutex);
   WifiCredential scratch;
   store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI> rows{credentials, &scratch, rowField<WifiCredential>,

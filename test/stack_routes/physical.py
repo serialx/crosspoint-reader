@@ -107,6 +107,29 @@ if a.metadata:
         + [n for n in f if "::parseVariant<" in n and n in g["xp_native_plugin_metadata"]]
         + [n for n in f if "VariantData::clear(" in n]
     )
+sink_calls = set()
+if not a.metadata and "xp_store_input" in f:
+    writer = "<xp_ffi::settings::wire::Output>"
+    quoted, = [n for n in f if n.startswith("xp_core::json::write_string::<") and writer + "::quoted" in n]
+    sink_calls = {"xp_store_output", "xp_ffi::settings::wire::put", quoted} | {
+        writer + "::" + name for name in ("close", "field", "next", "row")
+    }
+    sink = "store_bridge::append(void*, unsigned char const*, unsigned int)"
+    for n in sorted(sink_calls):
+        assert n in u and (n == "xp_store_output" or re.search(r"lw\s+\w+,16\(\w+\)", b[n]))
+        g[n].add(sink)
+        typed.append(dict(caller=n, callee=sink, sites=u[n],
+                          reason="StoreJson.h Output installs the append sink at construction. The writer retains its pointer at offset 16."))
+    roots.append("xp_store_output")
+    roots += ["xp_store_input", "xp_store_output_finish",
+              "xp_ffi::settings::wire::get_number", "xp_ffi::settings::wire::put"]
+    # SDCardManager::readFile returns at most 50,000 bytes. check_pool_limit
+    # enters pool_end only above 65,535 bytes, including the legacy-string pass.
+    pool = "<xp_ffi::json::Value>::pool_end"
+    for owner in g:
+        if pool in g[owner] and owner != pool:
+            g[owner].remove(pool)
+            notes.append(dict(function=owner, excluded=pool, reason="50000-byte persistence read cap"))
 for n in set(caps) | throw:
     g[n] = set()
 for n in ["StreamFile<FsBaseFile, unsigned long long>::~StreamFile()", "FsFile::~FsFile()"]:
@@ -289,6 +312,7 @@ allowed = (
 )
 allowed.update(n for n in unknown if "ArduinoJson::" in n)
 allowed.update(["tlsf_walk_pool", mask])
+allowed.update(sink_calls)
 assert set(unknown) <= allowed, set(unknown) - allowed
 notes.append(
     dict(
@@ -312,6 +336,7 @@ for n in sorted(reached):
             assert (
                 "StringNode::destroy(" in n
                 or "ResourceManager::~ResourceManager" in n
+                or (n in sink_calls and n == quoted)
                 or n
                 in {
                     "Print::write(char const*)",
@@ -319,6 +344,10 @@ for n in sorted(reached):
                     "esp_timer_get_time",
                     "_svfprintf_r",
                     "get_arg.isra.0",
+                    "<xp_ffi::json::Value>::coerced_i32",
+                    "xp_ffi::settings::wire::get_number",
+                    "xp_ffi::saved_json::parse",
+                    "xp_store_input",
                     "xp_core::json::reader::string_unit::<hifijson::SliceLexer>",
                     "xp_core::json::reader::string_unit::<xp_core::json::reader::Input<hifijson::SliceLexer>>",
                     "xp_core::json::reader::parse::<hifijson::SliceLexer, xp_ffi::json::Select>",

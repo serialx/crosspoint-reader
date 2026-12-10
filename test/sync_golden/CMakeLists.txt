@@ -8,7 +8,6 @@ if(APPLE)
       ${REPO_ROOT}/lib/KOReaderSync/KOReaderSyncClient.cpp
       ${REPO_ROOT}/lib/KOReaderSync/ProgressMapper.cpp
       ${REPO_ROOT}/lib/KOReaderSync/ProgressComparison.cpp
-      ${REPO_ROOT}/lib/KOReaderSync/SyncJson.cpp
       ${REPO_ROOT}/lib/Utf8/Utf8.cpp
       ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
       ${REPO_ROOT}/lib/expat/ExpatErrors.cpp)

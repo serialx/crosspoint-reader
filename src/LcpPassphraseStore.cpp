@@ -10,29 +10,30 @@ namespace {
 constexpr size_t MAX_HASH_CHARS = 64;
 }  // namespace
 
-void LcpPassphraseStore::toJson(JsonDocument& doc) const {
-  JsonArray arr = doc["passphrases"].to<JsonArray>();
-  for (const auto& entry : entries) {
-    JsonObject obj = arr.add<JsonObject>();
-    obj["provider"] = entry.provider;
-    obj["key_obf"] = obfuscation::obfuscateToBase64(entry.userKeyHex);
+void LcpPassphraseStore::toJson(const XpStoreJsonOps& doc) const {
+  const auto array = store_bridge::rootKey("passphrases");
+  doc.put(doc.ctx, &array, XP_JSONWRITE_ARRAY, 0, {});
+  for (size_t i = 0; i < entries.size(); ++i) {
+    store_bridge::put(doc, store_bridge::rowField("passphrases", i, "provider"), entries[i].provider);
+    const String encoded = obfuscation::obfuscateToBase64(entries[i].userKeyHex);
+    store_bridge::putEncoded(doc, store_bridge::rowField("passphrases", i, "key_obf"), entries[i].userKeyHex.size(),
+                             encoded);
   }
 }
 
-bool LcpPassphraseStore::fromJson(JsonVariantConst doc) {
+bool LcpPassphraseStore::fromJson(const XpStoreJsonOps& doc) {
   entries.clear();
-  JsonArrayConst arr = doc["passphrases"].as<JsonArrayConst>();
-  entries.reserve(std::min(arr.size(), MAX_PROVIDERS));
-  for (JsonObjectConst obj : arr) {
-    if (entries.size() >= MAX_PROVIDERS) break;
+  const auto array = store_bridge::rootKey("passphrases");
+  const auto count = static_cast<size_t>(doc.number(doc.ctx, &array, XP_JSONQUERY_ARRAYSIZE, 0));
+  entries.reserve(std::min(count, MAX_PROVIDERS));
+  for (size_t i = 0; i < count && entries.size() < MAX_PROVIDERS; ++i) {
     Entry entry;
-    entry.provider = obj["provider"] | "";
+    entry.provider = store_bridge::text(doc, store_bridge::rowField("passphrases", i, "provider"));
     if (entry.provider.empty()) continue;
-    bool ok = false;
-    bool tooLong = false;
-    entry.userKeyHex = obfuscation::deobfuscateFromBase64(obj["key_obf"] | "", MAX_HASH_CHARS, &ok, &tooLong);
-    if (entry.userKeyHex.empty()) continue;
-    entries.push_back(std::move(entry));
+    bool ok = false, tooLong = false;
+    entry.userKeyHex = obfuscation::deobfuscateFromBase64(
+        store_bridge::text(doc, store_bridge::rowField("passphrases", i, "key_obf")), MAX_HASH_CHARS, &ok, &tooLong);
+    if (!entry.userKeyHex.empty()) entries.push_back(std::move(entry));
   }
   LOG_DBG("LCPPASS", "Loaded %zu LCP passphrase entries", entries.size());
   return true;

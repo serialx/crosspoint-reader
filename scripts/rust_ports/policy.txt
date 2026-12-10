@@ -267,7 +267,7 @@ import xp_native_page_jpeg_log # One-way synchronous diagnostic formatting from 
 callback xp_native_page_jpeg_log # The diagnostic reads JPEG facts only. It does not dereference the optional readback or invoke its callbacks.
 # EPUB.document_io is a one-way HAL file/SDK MD5 primitive in caller storage; no sampling, string sink or Rust callback.
 
-callback EPUB.event_codec # Rust events::emit borrows native ArduinoJson/line storage and the sequence/nonce shared with pluginevents::emit; native-only callbacks, no Rust pointer accepted or retained.
+callback EPUB.event_codec # Rust events::emit borrows native event line storage and the sequence/nonce shared with pluginevents::emit; native-only callbacks, no Rust pointer accepted or retained.
 callback EPUB.event_append # Rust events::append obtains native HalFile operations over the codec-owned line; Rust calls its append owner directly; destruction ends all event/subscriber borrows.
 
 # THEME-CHROME: provisional R8b exception, owner UI-SCENE CP3 (all-screens theme migration).
@@ -1079,3 +1079,53 @@ owned XP_WIFI_PHYSICAL xp_plugin_saved_document json # Validate a token or outbo
 owned XP_WIFI_PHYSICAL xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
 owned Legacy.create xp_json_license_document json # Validate the raw license embedded in the new unlock request.
 owned Legacy.create xp_json_write_string json # Quote device and user identifiers in the OPDS unlock request.
+owned App.recent_update xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned App.recent_update xp_store_output json # Initialize the store writer with the native append sink.
+owned App.recent_update xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.child_text_settings xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.child_text_settings xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.child_text_settings xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.child_text_settings xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.fonts_ensure_loaded xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.fonts_ensure_loaded xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.fonts_ensure_loaded xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.fonts_ensure_loaded xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.settings_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.settings_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.settings_save xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.settings_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Legacy.create xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned Legacy.create xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Legacy.create xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned Legacy.create xp_store_output json # Initialize the store writer with the native append sink.
+owned Legacy.create xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Runtime.settings_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned Runtime.settings_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Runtime.settings_save xp_store_output json # Initialize the store writer with the native append sink.
+owned Runtime.settings_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Runtime.sleep_enter xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Runtime.sleep_enter xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned Runtime.sleep_enter xp_store_output json # Initialize the store writer with the native append sink.
+owned Runtime.sleep_enter xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.clock_mark_and_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned WiFi.clock_mark_and_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.clock_mark_and_save xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.clock_mark_and_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_last xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_last xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_last xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_load xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_load xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned WiFi.store_load xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_load xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_remove xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_remove xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_remove xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_save xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned XP_WIFI_PHYSICAL xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned XP_WIFI_PHYSICAL xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned XP_WIFI_PHYSICAL xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned XP_WIFI_PHYSICAL xp_store_output json # Initialize the store writer with the native append sink.
+owned XP_WIFI_PHYSICAL xp_store_output_finish json # Close the JSON root and verify the output before saving.

@@ -118,6 +118,7 @@ struct ReaderActionPresentation::Detached {
     if (!self.page.prepare()) return false;
     auto frame = makeUniqueNoThrow<Frame>(self.renderer, XpUiScene{});
     if (!frame) return false;
+    frame->accountUnderlay(self.page.planBytes());
     const auto previous = self.renderer.getOrientation();
     self.renderer.setOrientation(self.orientation);
     bool ready = frame->prepareRaster(
@@ -154,12 +155,25 @@ bool ReaderActionPresentation::replay(GfxRenderer& renderer, PresentationSource 
   if (!item) return false;
   item->page.allowChangedSource = detached->allowChangedSource;
   if (!paintPage(root.owner, nullptr, nullptr, &item->page, repeat) || !Detached::pixels(item.get())) return false;
-  static constexpr DetachedRows::Operations once{Detached::band, [](void* p) { delete static_cast<Detached*>(p); }};
-  static constexpr DetachedRows::Operations twice{Detached::band, once.release, Detached::pixels, [](void* p) {
+  static constexpr DetachedRows::Operations once{Detached::band,
+                                                 [](void* p) { delete static_cast<Detached*>(p); },
+                                                 nullptr,
+                                                 nullptr,
+                                                 nullptr,
+                                                 [](void* p) -> size_t {
+                                                   const auto& frame = static_cast<Detached*>(p)->frame;
+                                                   return frame ? frame->planBytes() : 0;
+                                                 }};
+  static constexpr DetachedRows::Operations twice{Detached::band,
+                                                  once.release,
+                                                  Detached::pixels,
+                                                  [](void* p) {
                                                     auto& self = *static_cast<Detached*>(p);
                                                     self.frame.reset();
                                                     self.page.releasePixels();
-                                                  }};
+                                                  },
+                                                  nullptr,
+                                                  once.planBytes};
   // A page that owns only frozen pixels cannot be kept across two sleep updates.
   const bool canRepeat = repeat && item->page.canReleasePixels();
   detached->adopt(item.release(), canRepeat ? twice : once);

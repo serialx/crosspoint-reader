@@ -43,6 +43,8 @@ mod pkg;
 #[cfg(feature = "display-uc8253")]
 mod placement;
 mod png;
+#[cfg(feature = "display-uc8253")]
+mod ui_plan;
 
 mod book_cache;
 mod book_css;

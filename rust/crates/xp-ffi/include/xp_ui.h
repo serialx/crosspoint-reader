@@ -40,6 +40,31 @@ typedef struct {
   uint8_t kind, paint, radius, width;
   uint8_t style, align, max_lines, corners;
 } XpUiCommand;
+typedef struct XpUiPlan XpUiPlan;
+typedef struct {
+  const uint8_t* bits;
+  XpUiRect rect;
+  uint16_t width, height;
+  uint8_t mode, rotation, flags;
+} XpPlanImage;
+typedef struct {
+  int16_t xy[6];
+} XpPlanTriangle;
+void xp_ui_plan_image(XpUiPlan*, const XpPlanImage*, XpGlyphClip, uint8_t, bool);
+uint8_t* xp_ui_plan_stage_mask(XpUiPlan*, XpUiRect visible, uint8_t orientation, bool white);
+bool xp_ui_plan_workspace(XpUiPlan*, size_t temporaryBytes);
+void xp_ui_plan_refuse(XpUiPlan*);
+void xp_ui_plan_triangle(XpUiPlan*, XpPlanTriangle, XpGlyphClip, uint8_t, uint8_t);
+XpUiPlan* xp_ui_plan_create(uint16_t width, uint16_t height, size_t budget);
+void xp_ui_plan_drop(XpUiPlan*);
+void xp_ui_plan_clear(XpUiPlan*, uint8_t byte);
+bool xp_ui_plan_ready(const XpUiPlan*);
+size_t xp_ui_plan_bytes(const XpUiPlan*);
+bool xp_ui_plan_shape(XpUiPlan*, const XpUiCommand*, XpGlyphClip, uint8_t orientation);
+bool xp_ui_plan_replay(const XpUiPlan*, const XpGlyphTarget*);
+void xp_ui_plan_text(XpUiPlan*, const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int8_t, int32_t,
+                     uint8_t, void*, const void* const* (*)(void*, const uint8_t*, size_t), XpGlyphPaint*, XpGlyphMiss,
+                     bool (*)(const uint8_t*));
 typedef struct {
   XpUiRect rect;
   uint32_t action;
@@ -55,6 +80,12 @@ typedef struct {
   uint16_t command_count, text_len, interaction_count;
   uint8_t refresh, reserved;
 } XpUiScene;
+typedef struct {
+  void* context;
+  bool (*valid)(void*, uint32_t, uint32_t);
+  bool (*resource)(void*, XpUiPlan*, const XpUiCommand*, XpUiRect, const uint8_t*, size_t);
+} XpUiRecorder;
+bool xp_ui_plan_scene(XpUiPlan*, const XpUiScene*, uint8_t orientation, XpGlyphClip clip, const XpUiRecorder*);
 // Named bits cover every MappedInputManager button, including independent axes.
 typedef enum {
   XP_UI_BACK = 1u << 0,

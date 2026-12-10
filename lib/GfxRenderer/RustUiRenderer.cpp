@@ -52,13 +52,46 @@ XpUiPaint GfxRenderer::uiPaint() const {
           nullptr, nullptr};
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool GfxRenderer::RecordScope::scene(const XpUiScene& source) const {
+  const XpUiRecorder paint{
+      const_cast<RecordScope*>(this),
+      [](void* p, uint32_t handle, uint32_t generation) {
+        const auto* bindings = static_cast<const RecordScope*>(p)->resources;
+        return bindings && bindings->resource && bindings->valid &&
+               bindings->valid(bindings->context, handle, generation);
+      },
+      [](void* p, XpUiPlan* plan, const XpUiCommand* command, XpUiRect clip, const uint8_t* text, size_t length) {
+        const auto& scope = *static_cast<const RecordScope*>(p);
+        if (command->kind == XP_UI_TEXT) {
+          scope.renderer.drawUiText(*command, clip, reinterpret_cast<const char*>(text));
+          return true;
+        }
+        const auto* bindings = scope.resources;
+        return bindings && bindings->resource &&
+               bindings->resource(bindings->context, plan, command, clip, text, length);
+      }};
+  return xp_ui_plan_scene(&plan, &source, renderer.orientation,
+                          {renderer.clipLeft_, renderer.clipTop_, renderer.clipRight_, renderer.clipBottom_}, &paint);
+}
+#endif
+
 bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpUiPaint* resources) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (recordingPlan()) return recorder_->scene(scene);
+#endif
   const auto paint = uiPaint();
   const auto target = glyphTarget();
   return xp_ui_render(&scene, &target, &paint, resources) != 0;
 }
 
 bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpGlyphTarget& target, const XpUiPaint* resources) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (recordingPlan()) {
+    xp_ui_plan_refuse(&recorder_->plan);
+    return false;
+  }
+#endif
   // Font and legacy resource services use the same borrowed band as geometry.
   if (target.width != panelWidth || target.height != panelHeight || target.stride != panelWidthBytes ||
       target.orientation != static_cast<uint8_t>(orientation) || target.plane != static_cast<uint8_t>(renderMode) ||

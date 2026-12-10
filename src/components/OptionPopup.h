@@ -9,6 +9,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
+#include "RecordingUiTarget.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 
@@ -237,7 +238,14 @@ class OptionPopup {
     // this table mid-rebuild — see publish() below and
     // InteractionBuffer::beginPublishCycle().
     interactions.beginPublishCycle();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    RecordingUiTarget recordingTarget(target, renderer);
+    fui::Frame<capacity> frame(frozen && renderer.recordingPlan() ? static_cast<fui::DrawTarget&>(recordingTarget)
+                                                                  : static_cast<fui::DrawTarget&>(target),
+                               device, noInput, interactions);
+#else
     fui::Frame<capacity> frame(target, device, noInput, interactions);
+#endif
 
     const auto& metrics = UITheme::getInstance().getMetrics();
     const int totalOptions = static_cast<int>(content.optionCount());

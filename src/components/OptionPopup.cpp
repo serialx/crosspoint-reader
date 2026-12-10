@@ -23,8 +23,9 @@ struct DialogRows {
   bool prepare(const OptionPopup* live) {
     if (frame) return true;
     if (page && !page.prepare()) return false;
-    auto mask = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
-    if (!mask) return false;
+    auto next = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
+    if (!next) return false;
+    next->accountUnderlay(page.planBytes());
     ListBandPresentation::Popup option{};
     option.value = selection;
     if (live) {
@@ -43,9 +44,9 @@ struct DialogRows {
     const auto previous = renderer.getOrientation();
     renderer.setOrientation(orientation);
     const bool ready =
-        (page ? mask->prepareRaster(paint, &page, nullptr) : mask->prepareWhite()) && mask->prepareOption(option);
+        (page ? next->prepareRaster(paint, &page, nullptr) : next->prepareWhite()) && next->prepareOption(option);
     renderer.setOrientation(previous);
-    if (ready) frame = std::move(mask);
+    if (ready) frame = std::move(next);
     return ready;
   }
 };
@@ -64,14 +65,24 @@ bool OptionPopup::wrapRows(DetachedRows& page, int selection, bool repeat) const
   if (!dialog->prepare(this)) return false;
   static constexpr DetachedRows::Operations once{
       [](void* p, int y, int n) { return static_cast<DialogRows*>(p)->frame->preparedBand(y, n); },
-      [](void* p) { delete static_cast<DialogRows*>(p); }};
-  static constexpr DetachedRows::Operations twice{once.band, once.release,
+      [](void* p) { delete static_cast<DialogRows*>(p); },
+      nullptr,
+      nullptr,
+      nullptr,
+      [](void* p) -> size_t {
+        const auto& frame = static_cast<DialogRows*>(p)->frame;
+        return frame ? frame->planBytes() : 0;
+      }};
+  static constexpr DetachedRows::Operations twice{once.band,
+                                                  once.release,
                                                   [](void* p) { return static_cast<DialogRows*>(p)->prepare(nullptr); },
                                                   [](void* p) {
                                                     auto& self = *static_cast<DialogRows*>(p);
                                                     self.frame.reset();
                                                     self.page.releasePixels();
-                                                  }};
+                                                  },
+                                                  nullptr,
+                                                  once.planBytes};
   page.adopt(dialog.release(), repeat ? twice : once);
   return true;
 }

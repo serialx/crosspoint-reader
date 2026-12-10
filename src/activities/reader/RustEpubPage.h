@@ -42,6 +42,6 @@ inline void* selection(GfxRenderer& renderer, MappedInputManager& input, XpEpubO
   return child.release();
 }
 
-inline int32_t fontAscent(GfxRenderer& renderer, int32_t font) { return renderer.getFontAscenderSize(font); }
+inline int32_t fontAscent(const GfxRenderer& renderer, int32_t font) { return renderer.getFontAscenderSize(font); }
 
 }  // namespace epubPage

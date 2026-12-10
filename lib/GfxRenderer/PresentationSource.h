@@ -38,6 +38,9 @@ struct DetachedRows {
     void (*releasePixels)(void*) = nullptr;
     // Exclusive writable strip. The next band() call must rebuild every byte.
     uint8_t* (*redrawScratch)(void*) = nullptr;
+#if FREEINK_DEVICE_X3
+    size_t (*planBytes)(void*) = nullptr;
+#endif
   };
   static constexpr int bandHeight = residentpanel::bandRows;
   DetachedRows() = default;
@@ -71,6 +74,9 @@ struct DetachedRows {
   uint8_t* redrawScratch() const {
     return operations && operations->redrawScratch ? operations->redrawScratch(owner) : nullptr;
   }
+#if FREEINK_DEVICE_X3
+  size_t planBytes() const { return operations && operations->planBytes ? operations->planBytes(owner) : 0; }
+#endif
   bool canReleasePixels() const { return operations && operations->releasePixels; }
   bool releasePixels() {
     if (!operations || !operations->releasePixels) return false;

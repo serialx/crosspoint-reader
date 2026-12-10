@@ -171,10 +171,15 @@ bool loadTokenFromFile(const std::string& file, const std::string& path, std::st
   return xp_plugin_load_token(file.empty(), &ops);
 }
 
+bool saveTextFile(const char* path, const char* text) {
+  String bytes;
+  return bytes.concat(text, strlen(text)) && Storage.writeFile(path, bytes);
+}
+
 bool saveTokenToFile(const std::string& file, const std::string& path, const std::string& value) {
   struct Context {
     const std::string& file;
-    std::string out;
+    size_t size = 0;
     HalFile handle;
   } context{file, {}, {}};
   const XpPluginOps ops{&context, [](void* p, uint32_t operation, uint64_t argument) -> uint64_t {
@@ -184,8 +189,6 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
                               return allowedFile(c.file);
                             case XP_PLUGIN_TOKEN_OPEN:
                               return Storage.openFileForWrite("PHTP", c.file, c.handle);
-                            case XP_PLUGIN_TOKEN_WRITE:
-                              return c.handle.write(c.out.data(), c.out.size());
                             case XP_PLUGIN_TOKEN_FLUSH:
                               c.handle.flush();
                               break;
@@ -197,7 +200,7 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
                               break;
                             case XP_PLUGIN_TOKEN_SHORT:
                               LOG_ERR("PHTP", "short token write (%u of %u)", static_cast<unsigned>(argument),
-                                      static_cast<unsigned>(c.out.size()));
+                                      static_cast<unsigned>(c.size));
                               break;
                             default:
                               break;
@@ -205,8 +208,9 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
                           return 0;
                         }};
   return xp_plugin_save_token(file.empty(), span(path), span(value), &ops, [](void* p, XpPluginSpan bytes) {
-    auto& out = static_cast<Context*>(p)->out;
-    out.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
+    auto& c = *static_cast<Context*>(p);
+    c.size = bytes.len;
+    return c.handle.write(bytes.data, bytes.len);
   });
 }
 

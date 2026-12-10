@@ -52,7 +52,7 @@ macro_rules! forward {
 }
 forward!(random() -> u32);
 forward!(time() -> i64);
-forward!(bytes(part: plugin::Span) -> ());
+forward!(bytes(part: plugin::Span) -> bool);
 forward!(oversize(size: usize) -> ());
 unsafe extern "C" fn append(ctx: *mut c_void, subscriber: *const Subscriber, size: usize) {
     let b = &*ctx.cast::<Bridge>();

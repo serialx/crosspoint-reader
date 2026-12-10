@@ -77,8 +77,37 @@ void byteRoundTrip() {
   }
 }
 
+extern "C" void xp_test_fail_allocation_after(size_t count);
+extern "C" size_t xp_test_allocation_attempts();
+void saveFailurePreservesFile() {
+  const std::string path = "/plugins/demo/save.json";
+  const std::string value(180, 'x');
+  const std::string previous = R"({"key":"previous"})";
+  xp_test_fail_allocation_after(SIZE_MAX);
+  assert(pluginhttp::saveTokenToFile(path, "nested.key", value));
+  const auto allocations = xp_test_allocation_attempts();
+  assert(allocations > 0);
+  for (size_t i = 0; i < allocations; ++i) {
+    oracle::files[path] = {previous.begin(), previous.end()};
+    xp_test_fail_allocation_after(i);
+    const bool saved = pluginhttp::saveTokenToFile(path, "nested.key", value);
+    xp_test_fail_allocation_after(SIZE_MAX);
+    const auto& file = oracle::files.at(path);
+    assert(!saved && std::string(file.begin(), file.end()) == previous);
+  }
+}
 int main() {
   oracle::dirs = {"/plugins", "/plugins/demo"};
+  saveFailurePreservesFile();
+  for (const std::string file : {"/generated.epub.meta.json", "/plugins/demo/events.jsonl"}) {
+    const std::string previous = R"({"old":1})";
+    oracle::files[file] = {previous.begin(), previous.end()};
+    oracle::fault = "concat";
+    assert(!pluginhttp::saveTextFile(file.c_str(), R"({"id":00123})"));
+    oracle::fault.clear();
+    const auto& saved = oracle::files.at(file);
+    assert(std::string(saved.begin(), saved.end()) == previous);
+  }
   byteRoundTrip();
   const auto shallow = check("x", "fresh", R"({"x":"fresh"})");
   check("", "fresh", "");

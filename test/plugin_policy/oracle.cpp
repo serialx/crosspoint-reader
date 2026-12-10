@@ -75,6 +75,16 @@ int main(int argc, char** argv) {
     const std::string path = "/a-book-with-a-long-name.epub";
     file(path + ".meta.json", R"({"id":"present"})");
     const pluginevents::Var book = {"book", path.c_str()};
+    const std::string previous = "{\"e\":\"reader.exit\"}\n";
+    file(queue, previous);
+    file(other + "/events.jsonl", previous);
+    oracle::fault = "concat";
+    pluginevents::emit(pluginevents::Event::ReaderExit, &book, 1);
+    oracle::fault.clear();
+    for (const auto& outbox : {queue, other + "/events.jsonl"}) {
+      const auto& old = oracle::files.at(outbox);
+      assert(std::string(old.begin(), old.end()) == previous);
+    }
     for (unsigned fault = 1; fault <= 24; ++fault) {
       oracle::files.erase(queue);
       oracle::files.erase(other + "/events.jsonl");

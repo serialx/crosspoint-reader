@@ -791,7 +791,6 @@ enum TokenOp {
     Read,
     Extract,
     Open,
-    Write,
     Flush,
     Close,
     Remove,
@@ -815,51 +814,25 @@ pub unsafe extern "C" fn xp_plugin_save_token(
     path: Span,
     value: Span,
     ops: *const Ops,
-    append: unsafe extern "C" fn(*mut c_void, Span),
+    write: unsafe extern "C" fn(*mut c_void, Span) -> usize,
 ) -> bool {
     let s = &*ops;
     if empty || s.simple(TokenOp::Allowed as u32) == 0 {
         return false;
     }
-    let mut size = 0;
-    let mut emit = |part: &[u8]| {
-        append(s.ctx, Span::new(part));
-        size += part.len() as u64;
-        Ok::<_, core::convert::Infallible>(())
-    };
-    let mut depth = 0;
-    let mut complete = true;
-    const MAX_KEY_VALUE_PAIRS: usize = (u16::MAX as usize) / 2;
-    use xp_core::json::{reader::MAX_RETAINED_STRING_BYTES, write_string};
-    for key in path.bytes().split(|&b| b == b'.').filter(|p| !p.is_empty()) {
-        if key.len() > MAX_RETAINED_STRING_BYTES || depth == MAX_KEY_VALUE_PAIRS {
-            // The released writer serialized the empty object left at an unsavable key.
-            emit(b"{}").unwrap();
-            complete = false;
-            break;
-        }
-        emit(b"{").unwrap();
-        write_string(key, &mut emit).unwrap();
-        emit(b":").unwrap();
-        depth += 1;
-    }
-    if complete {
-        if depth == 0 {
-            return false;
-        }
-        if value.len > MAX_RETAINED_STRING_BYTES {
-            emit(b"null").unwrap();
-        } else {
-            write_string(value.bytes(), &mut emit).unwrap();
-        }
-    }
-    for _ in 0..depth {
-        emit(b"}").unwrap();
-    }
-    if s.simple(TokenOp::Open as u32) == 0 {
+    let mut bytes = Vec::new();
+    if token_bytes(path.bytes(), value.bytes(), &mut |part| {
+        bytes.try_reserve(part.len()).map_err(|_| ())?;
+        bytes.extend_from_slice(part);
+        Ok(())
+    })
+    .is_err()
+        || s.simple(TokenOp::Open as u32) == 0
+    {
         return false;
     }
-    let written = s.simple(TokenOp::Write as u32);
+    let size = bytes.len() as u64;
+    let written = write(s.ctx, Span::new(&bytes)) as u64;
     s.simple(TokenOp::Flush as u32);
     if written != size {
         (s.call)(s.ctx, TokenOp::Short as u32, written);
@@ -869,6 +842,43 @@ pub unsafe extern "C" fn xp_plugin_save_token(
     }
     true
 }
+fn token_bytes(
+    path: &[u8],
+    value: &[u8],
+    emit: &mut impl FnMut(&[u8]) -> Result<(), ()>,
+) -> Result<(), ()> {
+    let mut depth = 0;
+    let mut complete = true;
+    const MAX_KEY_VALUE_PAIRS: usize = (u16::MAX as usize) / 2;
+    use xp_core::json::{reader::MAX_RETAINED_STRING_BYTES, write_string};
+    for key in path.split(|&b| b == b'.').filter(|p| !p.is_empty()) {
+        if key.len() > MAX_RETAINED_STRING_BYTES || depth == MAX_KEY_VALUE_PAIRS {
+            // The released writer serialized the empty object left at an unsavable key.
+            emit(b"{}")?;
+            complete = false;
+            break;
+        }
+        emit(b"{")?;
+        write_string(key, &mut *emit)?;
+        emit(b":")?;
+        depth += 1;
+    }
+    if complete {
+        if depth == 0 {
+            return Err(());
+        }
+        if value.len() > MAX_RETAINED_STRING_BYTES {
+            emit(b"null")?;
+        } else {
+            write_string(value, &mut *emit)?;
+        }
+    }
+    for _ in 0..depth {
+        emit(b"}")?;
+    }
+    Ok(())
+}
+
 #[repr(C)]
 pub struct Manifest {
     ctx: *mut c_void,
@@ -956,7 +966,7 @@ pub struct Emit {
     pub(crate) ctx: *mut c_void,
     pub(crate) random: unsafe extern "C" fn(*mut c_void) -> u32,
     pub(crate) time: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub(crate) bytes: unsafe extern "C" fn(*mut c_void, Span),
+    pub(crate) bytes: unsafe extern "C" fn(*mut c_void, Span) -> bool,
     pub(crate) append: unsafe extern "C" fn(*mut c_void, *const Subscriber, usize),
     pub(crate) oversize: unsafe extern "C" fn(*mut c_void, usize),
 }
@@ -1092,10 +1102,11 @@ pub unsafe extern "C" fn xp_plugin_emit(
         id[9 + i] = digits[used - 1 - i];
     }
     let mut len = 0usize;
+    let mut saved = true;
     let mut write = |p: &[u8]| {
         len = len.saturating_add(p.len());
-        if len <= MAX_EVENT_LINE {
-            (s.bytes)(s.ctx, Span::new(p));
+        if saved && len <= MAX_EVENT_LINE {
+            saved = (s.bytes)(s.ctx, Span::new(p));
         }
         Ok::<_, core::convert::Infallible>(())
     };
@@ -1169,6 +1180,9 @@ pub unsafe extern "C" fn xp_plugin_emit(
     let book = if book.is_empty() { path } else { book };
     if len > MAX_EVENT_LINE {
         (s.oversize)(s.ctx, len);
+        return;
+    }
+    if !saved {
         return;
     }
     let bit = xp_plugin_event_mask(event);

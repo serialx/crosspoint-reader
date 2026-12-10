@@ -66,6 +66,9 @@ std::string inPluginDir(const std::string& pluginDir, const char* path);
 // An empty `file` means a token-less plugin: returns true with `out` empty.
 bool loadTokenFromFile(const std::string& file, const std::string& path, std::string& out);
 
+// Used by sidecars and outbox rewrites. An incomplete buffer leaves the file untouched.
+bool saveTextFile(const char* path, const char* text);
+
 // Writes `value` at `path` into `file`, building the nesting the read path
 // expects (numeric segments unsupported). Removes the file on a short write so
 // a truncated token is never persisted.

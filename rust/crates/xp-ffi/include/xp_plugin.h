@@ -214,7 +214,6 @@ typedef enum {
   XP_PLUGIN_TOKEN_READ,
   XP_PLUGIN_TOKEN_EXTRACT,
   XP_PLUGIN_TOKEN_OPEN,
-  XP_PLUGIN_TOKEN_WRITE,
   XP_PLUGIN_TOKEN_FLUSH,
   XP_PLUGIN_TOKEN_CLOSE,
   XP_PLUGIN_TOKEN_REMOVE,
@@ -225,7 +224,7 @@ bool xp_plugin_saved_document(const uint8_t*, size_t, bool token, XpJsonView*);
 bool xp_plugin_sidecar_document(uint8_t* data, size_t len);
 bool xp_plugin_load_token(bool empty_file, const XpPluginOps*);
 bool xp_plugin_save_token(bool empty_file, XpPluginSpan path, XpPluginSpan value, const XpPluginOps*,
-                          void (*append)(void*, XpPluginSpan));
+                          size_t (*write)(void*, XpPluginSpan));
 typedef struct {
   void* ctx;
   void (*text)(void*, uint32_t field, XpPluginSpan value);
@@ -247,7 +246,7 @@ typedef struct {
   void* ctx;
   uint32_t (*random)(void*);
   int64_t (*time)(void*);
-  void (*bytes)(void*, XpPluginSpan);
+  bool (*bytes)(void*, XpPluginSpan);
   void (*append)(void*, const XpPluginSubscriber*, size_t);
   void (*oversize)(void*, size_t);
 } XpPluginEmitOps;

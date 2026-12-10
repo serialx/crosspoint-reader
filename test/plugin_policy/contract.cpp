@@ -70,7 +70,7 @@ int main() {
         &state,
         [](void*) -> uint32_t { return 0; },
         [](void*) -> int64_t { return 0; },
-        [](void*, XpPluginSpan) {},
+        [](void*, XpPluginSpan) { return true; },
         [](void* p, const XpPluginSubscriber*, size_t) { static_cast<Emit*>(p)->appended = true; },
         [](void* p, size_t) { static_cast<Emit*>(p)->oversized = true; }};
     const std::string skeleton = R"({"e":"reader.open","id":"00000000-1","ts":0,"vars":{"k":""}})"

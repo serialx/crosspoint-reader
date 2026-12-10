@@ -1472,7 +1472,7 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
     if (!substituted(manifest.sidecarPath, path, &item, plugincatalog::MAX_REQUEST_BYTES, md5, dest) ||
         !protectedpaths::isPluginPath(path) ||
         !substituted(manifest.sidecarBody, body, &item, plugincatalog::MAX_REQUEST_BYTES, md5, dest) ||
-        !Storage.writeFile(path.c_str(), String(body.c_str())))
+        !pluginhttp::saveTextFile(path.c_str(), body.c_str()))
       LOG_ERR("PCAT", "Sidecar write failed: %s", path.c_str());
   }
 

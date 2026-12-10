@@ -55,6 +55,7 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
           [](void*) -> int64_t { return 1000; },
           [](void* raw, XpPluginSpan bytes) {
             static_cast<EventCodec*>(raw)->line.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
+            return true;
           },
           nullptr,
           [](void*, size_t) { std::abort(); }};

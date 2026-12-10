@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
+#include <WString.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <time.h>
@@ -189,12 +190,12 @@ bool wantsConnectAny() {
 
 namespace {
 struct Context {
-  std::string line;
+  String line;
 };
 struct AppendContext {
   const Subscriber& sub;
   const std::string path;
-  const std::string& line;
+  const String& line;
   HalFile file;
 };
 static_assert(sizeof(Context) <= sizeof(XpPluginEventStorage));
@@ -224,7 +225,7 @@ void eventAppend(XpPluginAppendStorage* storage, void* event, const Subscriber* 
               case XP_PLUGIN_FILE_SIZE:
                 return c.file.fileSize64();
               case XP_PLUGIN_FILE_WRITE:
-                return c.file.write(reinterpret_cast<const uint8_t*>(c.line.data()), c.line.size());
+                return c.file.write(reinterpret_cast<const uint8_t*>(c.line.c_str()), c.line.length());
               case XP_PLUGIN_FILE_TRUNCATE:
                 c.file.truncate(argument);
                 break;
@@ -252,7 +253,6 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
   }
   static XpPluginSequence sequence{};
   auto& context = *new (storage) Context;
-  context.line.reserve(160);
   static const XpPluginEmitOps opsCallbacks{
       nullptr,
       [](void*) {
@@ -261,7 +261,7 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
       },
       [](void*) { return static_cast<int64_t>(time(nullptr)); },
       [](void* p, XpPluginSpan bytes) {
-        static_cast<Context*>(p)->line.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
+        return static_cast<Context*>(p)->line.concat(reinterpret_cast<const char*>(bytes.data), bytes.len) != 0;
       },
       nullptr,
       [](void*, size_t size) { LOG_ERR("PEVT", "event line too large (%u); dropped", static_cast<unsigned>(size)); }};
@@ -590,7 +590,7 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
                                      [](void* p) { Storage.remove(static_cast<Context*>(p)->path.c_str()); },
                                      [](void* p, size_t pos) {
                                        auto& c = *static_cast<Context*>(p);
-                                       return Storage.writeFile(c.path.c_str(), String(c.raw.c_str() + pos));
+                                       return pluginhttp::saveTextFile(c.path.c_str(), c.raw.c_str() + pos);
                                      },
                                      [](void* p, uint32_t event, bool stalled) {
                                        const auto& sub = static_cast<Context*>(p)->sub;

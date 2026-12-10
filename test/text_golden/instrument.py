@@ -36,12 +36,13 @@ for name in ('getTextWidth', 'getTextHeight', 'getLineHeight', 'getFontAscenderS
     source, occurrences = re.subn(pattern, lambda m: m[0] + '\n' + compare +
                                   f'  screenHeap::measured("{name}");\n#endif\n', source)
     assert occurrences == (2 if name == 'getLineHeight' else 1), name
-source = source.replace('  xp_native_draw_pixels(\n', '  xp_native_draw_pixels_traced(\n')
-anchor = '\n      &paint, &xp_font_glyph_miss);'
-if source.count(anchor) != 1:
+source, occurrences = re.subn(r'\bxp_native_draw_pixels\(', 'xp_native_draw_pixels_traced(', source)
+assert occurrences == 1
+matches = re.findall(r'xp_native_draw_pixels_traced\([^;]+?&xp_font_glyph_miss\);', source)
+if len(matches) != 1:
     raise SystemExit('Glyph paint observer anchor changed')
-source = source.replace(anchor, '''
-      &paint, &xp_font_glyph_miss, [](void* raw, const XpGlyphPlacement* glyph) {
+anchor = matches[0]
+source = source.replace(anchor, anchor[:-2] + ''', [](void* raw, const XpGlyphPlacement* glyph) {
         const auto& c = *static_cast<GlyphContext*>(raw);
         textGoldenGlyph(EpdFontFamily(reinterpret_cast<const EpdFont*>(c.glyphs.slot)), glyph->codepoint, c.paint->x + glyph->x, c.paint->y + glyph->y, c.style);
       });''')

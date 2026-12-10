@@ -525,6 +525,31 @@ pub(crate) unsafe fn paint_glyph(
     kind: Kind,
     scale: i32,
 ) {
+    resolve_glyph(
+        paint,
+        context,
+        miss,
+        placement,
+        kind,
+        scale,
+        |draw, bitmap| {
+            let target = &(*paint).target;
+            let buffer = core::slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
+            xp_core::glyph::Surface::from_validated(target, buffer).draw(bitmap, draw);
+        },
+    );
+}
+
+#[inline(always)]
+unsafe fn resolve_glyph(
+    paint: *mut GlyphPaint,
+    context: *mut c_void,
+    miss: Miss,
+    placement: textm::draw::Placement,
+    kind: Kind,
+    scale: i32,
+    emit: impl FnOnce(&Draw, &[u8]),
+) {
     let mut draw = Draw {
         glyph: RasterGlyph {
             width: 0,
@@ -611,14 +636,12 @@ pub(crate) unsafe fn paint_glyph(
     if bitmap.data.is_null() && draw.solid == 0 {
         return;
     }
-    let target = &(*paint).target;
-    let buffer = core::slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
-    let bitmap = if bitmap.len == 0 {
+    let bits = if bitmap.len == 0 {
         &[]
     } else {
         core::slice::from_raw_parts(bitmap.data, bitmap.len as usize)
     };
-    xp_core::glyph::Surface::from_validated(target, buffer).draw(bitmap, &draw);
+    emit(&draw, bits);
 }
 
 /// # Safety
@@ -690,6 +713,55 @@ pub(crate) unsafe fn draw_pixels(
         },
     );
 }
+#[cfg(feature = "display-uc8253")]
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_text(
+    plan: &mut crate::ui_plan::Plan,
+    provider: *const Provider,
+    id: i32,
+    data: *const u8,
+    len: usize,
+    style: u8,
+    tracking: i8,
+    direction: i32,
+    rotated: u8,
+    context: *mut c_void,
+    prepare: Prepare,
+    paint: *mut GlyphPaint,
+    miss: Miss,
+    flash: unsafe extern "C" fn(*const u8) -> bool,
+) {
+    native_draw(
+        provider,
+        id,
+        data,
+        len,
+        style,
+        tracking,
+        direction,
+        rotated,
+        context,
+        prepare,
+        |p| {
+            let kind = if rotated != 0 {
+                Kind::Rotated
+            } else if p.scale_num != p.scale_den {
+                Kind::Coverage
+            } else {
+                Kind::Normal
+            };
+            resolve_glyph(paint, context, miss, p, kind, 256, |d, bits| {
+                if plan
+                    .glyph(d, bits, flash(bits.as_ptr()), &(*paint).target)
+                    .is_none()
+                {
+                    plan.refuse()
+                }
+            });
+        },
+    );
+}
+
 /// # Safety
 /// Same as xp_native_draw_pixels; observer must not mutate font owners.
 #[cfg(feature = "chapter-test")]

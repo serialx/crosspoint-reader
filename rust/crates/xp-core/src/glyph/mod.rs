@@ -241,6 +241,39 @@ impl<'a> Surface<'a> {
             true,
         );
     }
+    /// Coverage is continuous across rows. The caller has applied glyph bearings.
+    pub fn placed_ink(
+        &mut self,
+        bytes: &[u8],
+        x: i16,
+        y: i16,
+        w: u8,
+        h: u8,
+        two: bool,
+        black: bool,
+        rotated: bool,
+    ) {
+        let len = (usize::from(w) * usize::from(h) * if two { 2 } else { 1 }).div_ceil(8);
+        if bytes.len() < len {
+            return;
+        }
+        let (dx_x, dx_y, dy_x, dy_y) = if rotated { (0, -1, 1, 0) } else { (1, 0, 0, 1) };
+        self.bitmap::<true>(
+            bytes,
+            i32::from(w),
+            i32::from(h),
+            Frame {
+                x: i32::from(x),
+                y: i32::from(y),
+                dx_x,
+                dx_y,
+                dy_x,
+                dy_y,
+            },
+            two,
+            black,
+        );
+    }
     fn bitmap<const PACKED: bool>(
         &mut self,
         bitmap: &[u8],
@@ -453,6 +486,13 @@ impl<'a> Surface<'a> {
     }
     /// Light-gray CSS background, using the renderer's logical 2x2 pattern.
     pub fn shade(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.patterned_fill::<false>(x, y, width, height);
+    }
+    /// Dark-gray UI fill with its checkerboard anchored in logical coordinates.
+    pub fn checkerboard(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.patterned_fill::<true>(x, y, width, height);
+    }
+    fn patterned_fill<const CHECKER: bool>(&mut self, x: i32, y: i32, width: i32, height: i32) {
         let t = self.target;
         if width <= 0 || height <= 0 || t.scanning != 0 {
             return;
@@ -492,7 +532,12 @@ impl<'a> Surface<'a> {
                     2 => (py, t.width - 1 - px),
                     _ => (px, py),
                 };
-                if lx % 2 == 0 && ly % 2 == 0 {
+                let ink = if CHECKER {
+                    (lx ^ ly) & 1 == 0
+                } else {
+                    lx % 2 == 0 && ly % 2 == 0
+                };
+                if ink {
                     *pattern &= !(0x80 >> bit);
                 }
             }

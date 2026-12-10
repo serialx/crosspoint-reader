@@ -91,6 +91,12 @@ class ListBandPresentation {
   bool deferBaseline(HalDisplay::DeferredBaseline*);
   bool prepareReaderDialog(const OptionPopup& popup);
   bool prepareSavedReaderDialog(const SavedOptionDialog& popup, int selection);
+  void accountUnderlay(size_t bytes) { underlayPlanBytes = bytes < 24 * 1024 ? bytes : 24 * 1024; }
+  size_t planBytes() const;
+  bool prepareOverlay(Raster paint, ListBandPresentation* owner, XpUiPaint bindings, Release release) {
+    accountUnderlay(owner->planBytes());
+    return prepareOverlay(paint, static_cast<void*>(owner), bindings, release);
+  }
   void useDetachedUnderlay(const DetachedRows& page);
   uint8_t* redrawRasterStrip() const { return strip(); }
   bool presentMessage(const char* message);
@@ -142,8 +148,8 @@ class ListBandPresentation {
   uint8_t* borrowedStrip = nullptr;
   uint8_t* strip() const { return borrowedStrip ? borrowedStrip : scratch.get(); }
   std::unique_ptr<uint8_t[]> second;
-  unsigned count = 0, cursor = 0, calls = 0;
-  unsigned completedRows = 0;
+  uint16_t count = 0, completedRows = 0;  // Scene count and native panel height are uint16_t.
+  unsigned cursor = 0, calls = 0;
   std::unique_ptr<StatusLayer> statusLayers;
   Leaf* variant = nullptr;
   bool captureLiveHeader(freeink::ui::HeaderProps&, freeink::ui::Rect, Paint, void*, const XpUiCommand&, XpUiRect,
@@ -159,6 +165,7 @@ class ListBandPresentation {
   const bool invert;
   bool wireInverted = false;
 #ifndef XP_HOME_BAND_TEST
+  uint8_t planCapacity = 0;
   const DetachedRows* detachedUnderlay = nullptr;
   Raster raster = nullptr;
   void* rasterOwner = nullptr;
@@ -167,12 +174,21 @@ class ListBandPresentation {
   const Receipt* original = nullptr;
   bool publishPopup = true;
   bool popupsDeferred = false;
-  std::unique_ptr<Leaf[]> popupMasks;
+  uint16_t underlayPlanBytes = 0;
+  struct DropPlan {
+    void operator()(XpUiPlan* plan) const { xp_ui_plan_drop(plan); }
+  };
+  using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
+  std::unique_ptr<OwnedPlan[]> popupPlans;
   unsigned popupCount = 0;
   const Popup* immediateMessages = nullptr;
   void paintImmediateMessages(const XpGlyphTarget& band);
+  bool reservePopupPlans(unsigned length);
+  bool recordPopups(const Popup* popups, unsigned length, unsigned index);
+  std::unique_ptr<Leaf[]> popupMasks;
   bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
   bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip, bool ownStrip);
+  bool captureLegacyPopup(const Popup& popup, unsigned index, uint8_t* sharedStrip);
   bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);

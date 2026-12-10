@@ -1,0 +1,1158 @@
+//! Records and source views belong to one presentation. Replay never grows storage.
+extern crate alloc;
+use crate::app::stable_owner::allocate;
+use crate::placement::{Bitmap, PaintKind, Position};
+use alloc::{
+    alloc::{alloc, dealloc, Layout},
+    boxed::Box,
+};
+use core::{
+    mem::{align_of, size_of, MaybeUninit},
+    ptr, slice,
+};
+use xp_core::{
+    glyph::{Clip, Draw, GlyphTarget, Surface},
+    strip::Strip,
+};
+use xp_ui::scene::{Command, Kind, Rect};
+
+const BUDGET: usize = 24 * 1024;
+const PAGE: usize = 1024;
+const END: u16 = u16::MAX;
+#[repr(align(8))]
+struct Slab([MaybeUninit<u8>; PAGE]);
+#[derive(Default)]
+struct Tail {
+    next: usize,
+    limit: usize,
+}
+struct Arena {
+    pages: [Option<Box<Slab>>; BUDGET / PAGE],
+    count: usize,
+}
+impl Arena {
+    fn put<T: Copy>(&mut self, tail: &mut Tail, value: T, budget: usize) -> Option<u16> {
+        const {
+            assert!(align_of::<T>() <= align_of::<Slab>() && size_of::<T>() <= PAGE);
+        }
+        let mut at = tail.next.next_multiple_of(align_of::<T>());
+        if at + size_of::<T>() > tail.limit {
+            if size_of::<Plan>() + (self.count + 1) * (PAGE + 8) > budget {
+                return None;
+            }
+            // Slab contains only MaybeUninit bytes, so no payload initialization is required.
+            self.pages[self.count] = Some(unsafe {
+                allocate(|p: *mut Slab| {
+                    p.write(Slab([MaybeUninit::uninit(); PAGE]));
+                })?
+            });
+            at = self.count * PAGE;
+            self.count += 1;
+            tail.limit = self.count * PAGE;
+        }
+        tail.next = at + size_of::<T>();
+        let page = self.pages[at / PAGE].as_mut()?;
+        unsafe {
+            page.0.as_mut_ptr().add(at % PAGE).cast::<T>().write(value);
+        }
+        Some(at as u16)
+    }
+    // All offsets originate in put with the same type. No page can move or be freed during replay.
+    unsafe fn get<T: Copy>(&self, offset: u16) -> T {
+        let at = usize::from(offset);
+        self.pages[at / PAGE]
+            .as_ref()
+            .unwrap_unchecked()
+            .0
+            .as_ptr()
+            .add(at % PAGE)
+            .cast::<T>()
+            .read()
+    }
+    unsafe fn change<T: Copy>(&mut self, offset: u16, value: T) {
+        let at = usize::from(offset);
+        self.pages[at / PAGE]
+            .as_mut()
+            .unwrap_unchecked()
+            .0
+            .as_mut_ptr()
+            .add(at % PAGE)
+            .cast::<T>()
+            .write(value)
+    }
+}
+#[derive(Copy, Clone)]
+#[repr(C)]
+struct Header {
+    native: Rect,
+    next: u16,
+    payload: u16,
+    clip: u16,
+    kind: u8,
+    style: u8,
+}
+const _: () = assert!(size_of::<Header>() == 16);
+#[derive(Copy, Clone)]
+struct StoredClip {
+    rect: Rect,
+    previous: u16,
+}
+impl Header {
+    fn paint(self) -> u8 {
+        self.style >> 2
+    }
+    fn orientation(self) -> u8 {
+        self.style & 3
+    }
+}
+#[derive(Copy, Clone)]
+#[repr(C)]
+struct Shape {
+    rect: Rect,
+    radius: u8,
+    width: u8,
+    corners: u8,
+    reserved: u8,
+}
+const _: () = assert!(size_of::<Shape>() == 12);
+
+const TEXT: u8 = 16;
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Descriptor {
+    bitmap: Bitmap,
+    previous: u16,
+    owned: bool,
+}
+#[derive(Clone, Copy)]
+struct Run {
+    positions: u16,
+    count: u16,
+}
+
+pub struct Plan {
+    positions: Tail,
+    image_owner: u16,
+    descriptor: u16,
+    owned_overhead: usize,
+    arena: Arena,
+    records: Tail,
+    first: u16,
+    last: u16,
+    last_clip: u16,
+    width: i32,
+    height: i32,
+    budget: usize,
+    failed: bool,
+}
+
+fn clipped(r: Clip, viewport: Rect) -> Option<Rect> {
+    let x = r.left.max(i32::from(viewport.x));
+    let y = r.top.max(i32::from(viewport.y));
+    let right = r.right.min(i32::from(viewport.x) + i32::from(viewport.w));
+    let bottom = r.bottom.min(i32::from(viewport.y) + i32::from(viewport.h));
+    (x < right && y < bottom).then(|| Rect {
+        x: x as i16,
+        y: y as i16,
+        w: (right - x) as i16,
+        h: (bottom - y) as i16,
+    })
+}
+fn as_clip(r: Rect) -> Clip {
+    Clip {
+        left: i32::from(r.x),
+        top: i32::from(r.y),
+        right: i32::from(r.x) + i32::from(r.w),
+        bottom: i32::from(r.y) + i32::from(r.h),
+    }
+}
+impl Plan {
+    fn reserve_resource_header(&mut self) -> bool {
+        if size_of::<Plan>() + self.arena.count * (PAGE + 8) + 8 > self.budget {
+            return false;
+        }
+        self.budget -= 8;
+        self.owned_overhead += 8;
+        true
+    }
+    fn clip_index(&mut self, rect: Rect) -> Option<u16> {
+        let mut id = self.last_clip;
+        while id != END {
+            let clip = unsafe { self.arena.get::<StoredClip>(id) };
+            if clip.rect == rect {
+                return Some(id);
+            }
+            id = clip.previous;
+        }
+        self.last_clip = self.arena.put(
+            &mut self.records,
+            StoredClip {
+                rect,
+                previous: self.last_clip,
+            },
+            self.budget,
+        )?;
+        Some(self.last_clip)
+    }
+    fn append(&mut self, header: Header) -> Option<()> {
+        let at = self.arena.put(&mut self.records, header, self.budget)?;
+        if self.last == END {
+            self.first = at;
+        } else {
+            let mut prev = unsafe { self.arena.get::<Header>(self.last) };
+            prev.next = at;
+            unsafe {
+                self.arena.change(self.last, prev);
+            }
+        }
+        self.last = at;
+        Some(())
+    }
+    fn native(&self, r: Rect, orientation: u8) -> Rect {
+        let c = as_clip(r);
+        match orientation {
+            0 => Rect {
+                x: r.y,
+                y: (self.height - c.right) as i16,
+                w: r.h,
+                h: r.w,
+            },
+            1 => Rect {
+                x: (self.width - c.right) as i16,
+                y: (self.height - c.bottom) as i16,
+                ..r
+            },
+            2 => Rect {
+                x: (self.width - c.bottom) as i16,
+                y: r.x,
+                w: r.h,
+                h: r.w,
+            },
+            _ => r,
+        }
+    }
+    fn shape(&mut self, cmd: &Command, clip: Clip, orientation: u8) -> Option<()> {
+        if orientation > 3 || cmd.paint > 3 || cmd.corners > 16 {
+            return None;
+        }
+        let Some(clip) = clipped(clip, viewport(self, orientation)) else {
+            return Some(());
+        };
+        let mut ink = as_clip(cmd.rect);
+        match Kind::from_byte(cmd.kind)? {
+            Kind::Line => {
+                let (x, y) = (ink.left, ink.top);
+                ink.left = x.min(ink.right);
+                ink.top = y.min(ink.bottom);
+                ink.right = x.max(ink.right) + 1;
+                ink.bottom = y.max(ink.bottom) + i32::from(cmd.width.max(1));
+            }
+            Kind::Triangle => {
+                ink.bottom += 1;
+                ink.right += 1;
+            }
+            Kind::Stroke
+                if cmd.radius == 0
+                    && i32::from(cmd.width) * 2 > i32::from(cmd.rect.w.min(cmd.rect.h)) =>
+            {
+                // Crossed legacy insets can extend outside the original rectangle.
+                let width = i32::from(cmd.width);
+                let original = ink;
+                ink.left = original.left.min(original.right - width);
+                ink.right = original.right.max(original.left + width);
+                ink.top = original.top.min(original.bottom - width);
+                ink.bottom = original.bottom.max(original.top + width);
+            }
+            Kind::Fill
+                if cmd.corners != 0 && cmd.corners != 15 && i16::from(cmd.radius) >= cmd.rect.w =>
+            {
+                // The native partial-corner side blocks include both radius endpoints.
+                ink.left -= 1;
+                ink.right += 1;
+            }
+            Kind::Fill | Kind::Stroke => {}
+            _ => return None,
+        }
+        let Some(ink) = clipped(ink, clip) else {
+            return Some(());
+        };
+        let payload = self.arena.put(
+            &mut self.records,
+            Shape {
+                rect: cmd.rect,
+                radius: cmd.radius,
+                width: cmd.width,
+                corners: cmd.corners,
+                reserved: 0,
+            },
+            self.budget,
+        )?;
+        let clip = self.clip_index(clip)?;
+        self.append(Header {
+            native: self.native(ink, orientation),
+            next: END,
+            payload,
+            kind: cmd.kind,
+            style: (cmd.paint << 2) | orientation,
+            clip,
+        })
+    }
+}
+fn extent(bitmap: Bitmap) -> usize {
+    (usize::from(bitmap.width) * usize::from(bitmap.height) * if bitmap.two_bit { 2 } else { 1 })
+        .div_ceil(8)
+}
+
+impl Drop for Plan {
+    fn drop(&mut self) {
+        let mut image = self.image_owner;
+        while image != END {
+            unsafe {
+                let r = self.arena.get::<ImageRecord>(image);
+                if r.owned {
+                    let n = usize::from(r.image.width).div_ceil(8) * usize::from(r.image.height);
+                    dealloc(r.image.bits.cast_mut(), Layout::array::<u8>(n).unwrap());
+                }
+                image = r.previous;
+            }
+        }
+        let mut id = self.descriptor;
+        while id != END {
+            unsafe {
+                let d = self.arena.get::<Descriptor>(id);
+                if d.owned {
+                    dealloc(
+                        d.bitmap.bits.cast_mut(),
+                        Layout::array::<u8>(extent(d.bitmap)).unwrap(),
+                    )
+                }
+                id = d.previous;
+            }
+        }
+    }
+}
+impl Plan {
+    unsafe fn descriptor(&mut self, mut bitmap: Bitmap, borrow: bool) -> Option<u16> {
+        let n = extent(bitmap);
+        let mut id = self.descriptor;
+        while id != END {
+            let d = self.arena.get::<Descriptor>(id);
+            let same_format = Bitmap {
+                bits: bitmap.bits,
+                ..d.bitmap
+            } == bitmap;
+            if same_format
+                && ((borrow && !d.owned && d.bitmap.bits == bitmap.bits)
+                    || (!borrow
+                        && d.owned
+                        && slice::from_raw_parts(d.bitmap.bits, n)
+                            == slice::from_raw_parts(bitmap.bits, n)))
+            {
+                return Some(id);
+            }
+            id = d.previous;
+        }
+
+        let id = self.arena.put(
+            &mut self.records,
+            Descriptor {
+                bitmap,
+                previous: self.descriptor,
+                owned: false,
+            },
+            self.budget,
+        )?;
+        if !borrow {
+            if !self.reserve_resource_header() {
+                return None;
+            }
+            let copy = alloc(Layout::array::<u8>(n).ok()?);
+            if copy.is_null() {
+                return None;
+            }
+            ptr::copy_nonoverlapping(bitmap.bits, copy, n);
+            bitmap.bits = copy;
+            self.arena.change(
+                id,
+                Descriptor {
+                    bitmap,
+                    previous: self.descriptor,
+                    owned: true,
+                },
+            );
+        }
+        self.descriptor = id;
+        Some(id)
+    }
+    pub(crate) unsafe fn glyph(
+        &mut self,
+        d: &Draw,
+        bits: &[u8],
+        borrow: bool,
+        target: &GlyphTarget,
+    ) -> Option<()> {
+        let g = d.glyph;
+        let (n, den) = if d.kind == 2 {
+            (d.scale_num, d.scale_den)
+        } else {
+            (1, 1)
+        };
+        if n <= 0 || den <= 0 {
+            return None;
+        }
+        let rotated = d.kind == 1;
+        let x = d.x
+            + if rotated {
+                d.ascender - i32::from(g.top)
+            } else {
+                i32::from(g.left) * n / den
+            };
+        let y = d.y
+            - if rotated {
+                i32::from(g.left)
+            } else {
+                i32::from(g.top) * n / den
+            };
+        let w = (i32::from(g.width) * n + den - 1) / den;
+        let h = (i32::from(g.height) * n + den - 1) / den;
+        if w == 0 || h == 0 {
+            return Some(());
+        }
+        let bounds = if rotated {
+            Clip {
+                left: x,
+                top: y - w + 1,
+                right: x + h,
+                bottom: y + 1,
+            }
+        } else {
+            Clip {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            }
+        };
+        let Some(clip) = clipped(target.clip, viewport(self, target.orientation)) else {
+            return Some(());
+        };
+        let Some(ink) = clipped(bounds, clip) else {
+            return Some(());
+        };
+        if d.solid != 0 {
+            return self.shape(
+                &Command {
+                    rect: ink,
+                    kind: Kind::Fill as u8,
+                    paint: u8::from(d.state == 0),
+                    ..Command::default()
+                },
+                target.clip,
+                target.orientation,
+            );
+        }
+        let kind = if n == den {
+            PaintKind::Bitmap
+        } else if n * 2 == den {
+            PaintKind::Half
+        } else if n * 4 == den * 3 {
+            PaintKind::SmallCaps
+        } else {
+            return None;
+        };
+        let bitmap = Bitmap {
+            bits: bits.as_ptr(),
+            width: g.width,
+            height: g.height,
+            two_bit: d.two_bit != 0,
+            kind,
+        };
+        if bits.len() < extent(bitmap) {
+            return None;
+        }
+        let glyph = self.descriptor(bitmap, borrow)?;
+        let pos = Position {
+            left: x.try_into().ok()?,
+            top: y.try_into().ok()?,
+            glyph,
+        };
+        let at = self.arena.put(&mut self.positions, pos, self.budget)?;
+        let native = self.native(ink, target.orientation);
+        let clip = self.clip_index(clip)?;
+        let paint = d.state | (u8::from(rotated) << 1);
+        if self.last != END {
+            let mut head = self.arena.get::<Header>(self.last);
+            if head.kind == TEXT
+                && head.clip == clip
+                && head.orientation() == target.orientation
+                && head.paint() == paint
+            {
+                let mut run = self.arena.get::<Run>(head.payload);
+                if run.count < 32
+                    && run.positions as usize / PAGE == at as usize / PAGE
+                    && usize::from(run.positions) + usize::from(run.count) * size_of::<Position>()
+                        == usize::from(at)
+                {
+                    run.count += 1;
+                    self.arena.change(head.payload, run);
+                    let a = as_clip(head.native);
+                    let b = as_clip(native);
+                    let x = a.left.min(b.left);
+                    let y = a.top.min(b.top);
+                    head.native = Rect {
+                        x: x as i16,
+                        y: y as i16,
+                        w: (a.right.max(b.right) - x) as i16,
+                        h: (a.bottom.max(b.bottom) - y) as i16,
+                    };
+                    self.arena.change(self.last, head);
+                    return Some(());
+                }
+            }
+        }
+        let payload = self.arena.put(
+            &mut self.records,
+            Run {
+                positions: at,
+                count: 1,
+            },
+            self.budget,
+        )?;
+        self.append(Header {
+            native,
+            next: END,
+            payload,
+            kind: TEXT,
+            style: (paint << 2) | target.orientation,
+            clip,
+        })
+    }
+    unsafe fn draw_run(&self, h: Header, t: &GlyphTarget, bytes: &mut [u8]) {
+        let run = self.arena.get::<Run>(h.payload);
+        let mut surface = Surface::from_validated(t, bytes);
+        for i in 0..run.count {
+            let pos = self
+                .arena
+                .get::<Position>(run.positions + i * size_of::<Position>() as u16);
+            let d = self.arena.get::<Descriptor>(pos.glyph).bitmap;
+            let (x, y, w, height) = (
+                i32::from(pos.left),
+                i32::from(pos.top),
+                i32::from(d.width),
+                i32::from(d.height),
+            );
+            let rotated = h.paint() & 2 != 0;
+            let black = h.paint() & 1 != 0;
+            let intersects = if rotated {
+                t.intersects_strip(x, y - w + 1, x + height - 1, y)
+            } else {
+                t.intersects_strip(x, y, x + w - 1, y + height - 1)
+            };
+            if !intersects {
+                continue;
+            }
+            let bits = slice::from_raw_parts(d.bits, extent(d));
+            if d.kind == PaintKind::Bitmap {
+                surface.placed_ink(
+                    bits, pos.left, pos.top, d.width, d.height, d.two_bit, black, rotated,
+                );
+            } else {
+                let (n, den) = if d.kind == PaintKind::Half {
+                    (1, 2)
+                } else {
+                    (3, 4)
+                };
+                let glyph = xp_core::font::raw::Glyph {
+                    width: d.width,
+                    height: d.height,
+                    left: 0,
+                    top: 0,
+                    advance_x: 0,
+                    data_offset: 0,
+                    data_length: bits.len() as u16,
+                };
+                surface.draw(
+                    bits,
+                    &Draw {
+                        glyph,
+                        x,
+                        y,
+                        ascender: 0,
+                        scale_num: n,
+                        scale_den: den,
+                        scale256: 256,
+                        kind: 2,
+                        two_bit: u8::from(d.two_bit),
+                        state: u8::from(black),
+                        solid: 0,
+                    },
+                );
+            }
+        }
+    }
+    pub(crate) fn refuse(&mut self) {
+        self.failed = true;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_create(width: u16, height: u16, budget: usize) -> *mut Plan {
+    if width == 0
+        || height == 0
+        || width > i16::MAX as u16
+        || height > i16::MAX as u16
+        || budget < size_of::<Plan>() + 8
+    {
+        return ptr::null_mut();
+    }
+    allocate(|p: *mut Plan| {
+        ptr::addr_of_mut!((*p).arena.pages).write(core::array::from_fn(|_| None));
+        ptr::addr_of_mut!((*p).arena.count).write(0);
+        ptr::addr_of_mut!((*p).records).write(Tail::default());
+        ptr::addr_of_mut!((*p).last_clip).write(END);
+        ptr::addr_of_mut!((*p).first).write(END);
+        ptr::addr_of_mut!((*p).positions).write(Tail::default());
+        ptr::addr_of_mut!((*p).descriptor).write(END);
+        ptr::addr_of_mut!((*p).image_owner).write(END);
+        ptr::addr_of_mut!((*p).owned_overhead).write(0);
+        ptr::addr_of_mut!((*p).last).write(END);
+        ptr::addr_of_mut!((*p).width).write(i32::from(width));
+        ptr::addr_of_mut!((*p).height).write(i32::from(height));
+        ptr::addr_of_mut!((*p).budget).write(budget.min(BUDGET) - 8);
+        ptr::addr_of_mut!((*p).failed).write(false);
+    })
+    .map_or(ptr::null_mut(), Box::into_raw)
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_drop(plan: *mut Plan) {
+    if !plan.is_null() {
+        drop(Box::from_raw(plan))
+    }
+}
+#[no_mangle]
+pub extern "C" fn xp_ui_plan_clear(plan: &mut Plan, byte: u8) {
+    if !plan.failed {
+        plan.failed = plan.clear(byte).is_none();
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_shape(
+    plan: &mut Plan,
+    cmd: &Command,
+    clip: Clip,
+    orientation: u8,
+) -> bool {
+    if !plan.failed {
+        plan.failed = plan.shape(cmd, clip, orientation).is_none();
+    }
+    !plan.failed
+}
+#[no_mangle]
+pub extern "C" fn xp_ui_plan_ready(plan: &Plan) -> bool {
+    !plan.failed
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_bytes(plan: &Plan) -> usize {
+    size_of::<Plan>() + 8 + plan.owned_overhead + plan.arena.count * (PAGE + 8)
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> bool {
+    if plan.failed
+        || band.buffer.is_null()
+        || !band.valid()
+        || band.width != plan.width
+        || band.height != plan.height
+    {
+        return false;
+    }
+    let bytes = slice::from_raw_parts_mut(band.buffer, band.buffer_len as usize);
+    let mut cursor = plan.first;
+    while cursor != END {
+        let h = plan.arena.get::<Header>(cursor);
+        cursor = h.next;
+        let top = i32::from(h.native.y);
+        if top >= band.origin_y + band.rows || top + i32::from(h.native.h) <= band.origin_y {
+            continue;
+        }
+        if h.kind == CLEAR {
+            bytes[..(band.rows * band.stride) as usize].fill(h.payload as u8);
+            continue;
+        }
+        let mut t = ptr::read(band);
+        t.orientation = h.orientation();
+        t.clip = as_clip(plan.arena.get::<StoredClip>(h.clip).rect);
+        if h.kind == IMAGE {
+            draw_image(plan.arena.get::<ImageRecord>(h.payload).image, &t, bytes);
+            continue;
+        }
+        if h.kind == POLYGON {
+            draw_triangle(plan.arena.get(h.payload), h.paint(), &t, bytes);
+            continue;
+        }
+        if h.kind == TEXT {
+            plan.draw_run(h, &t, bytes);
+            continue;
+        }
+        let shape = plan.arena.get::<Shape>(h.payload);
+        let cmd = Command {
+            kind: h.kind,
+            paint: h.paint(),
+            rect: shape.rect,
+            radius: shape.radius,
+            width: shape.width,
+            corners: shape.corners,
+            ..Command::default()
+        };
+        let Some(mut strip) = Strip::new(t, bytes) else {
+            return false;
+        };
+        xp_ui::draw::replay_geometry(&mut strip, &cmd);
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Image {
+    pub(crate) bits: *const u8,
+    pub(crate) rect: Rect,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    pub(crate) mode: u8,
+    pub(crate) rotation: u8,
+    pub(crate) flags: u8,
+}
+#[derive(Clone, Copy)]
+struct ImageRecord {
+    image: Image,
+    previous: u16,
+    owned: bool,
+}
+#[derive(PartialEq, Eq)]
+enum ImageStorage {
+    Borrow,
+    Copy,
+    Stage,
+}
+const IMAGE: u8 = 17;
+const POLYGON: u8 = 18;
+const CLEAR: u8 = 19;
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Triangle {
+    pub(crate) coordinates: [i16; 6],
+}
+
+fn viewport(plan: &Plan, orientation: u8) -> Rect {
+    let (w, h) = if orientation & 1 == 0 {
+        (plan.height, plan.width)
+    } else {
+        (plan.width, plan.height)
+    };
+    Rect {
+        x: 0,
+        y: 0,
+        w: w as i16,
+        h: h as i16,
+    }
+}
+impl Plan {
+    fn clear(&mut self, byte: u8) -> Option<()> {
+        self.append(Header {
+            native: viewport(self, 3),
+            next: END,
+            payload: u16::from(byte),
+            clip: END,
+            kind: CLEAR,
+            style: 3,
+        })
+    }
+
+    fn header(
+        &mut self,
+        bounds: Clip,
+        clip: Clip,
+        orientation: u8,
+        kind: u8,
+        paint: u8,
+    ) -> Option<Option<Header>> {
+        if orientation > 3 {
+            return None;
+        }
+        let Some(clip) = clipped(clip, viewport(self, orientation)) else {
+            return Some(None);
+        };
+        let Some(ink) = clipped(bounds, clip) else {
+            return Some(None);
+        };
+        Some(Some(Header {
+            native: self.native(ink, orientation),
+            next: END,
+            payload: END,
+            kind,
+            style: (paint << 2) | orientation,
+            clip: self.clip_index(clip)?,
+        }))
+    }
+    unsafe fn image(
+        &mut self,
+        mut image: Image,
+        clip: Clip,
+        orientation: u8,
+        storage: ImageStorage,
+    ) -> Option<*mut u8> {
+        let Some(mut h) = self.header(as_clip(image.rect), clip, orientation, IMAGE, 0)? else {
+            return Some(ptr::null_mut());
+        };
+        if (image.bits.is_null() && storage != ImageStorage::Stage)
+            || image.width == 0
+            || image.height == 0
+            || image.flags & !7 != 0
+            || image.mode > 6
+            || image.rotation > 3
+        {
+            return None;
+        }
+        let n = usize::from(image.width).div_ceil(8) * usize::from(image.height);
+        let id = self.arena.put(
+            &mut self.records,
+            ImageRecord {
+                image,
+                previous: self.image_owner,
+                owned: false,
+            },
+            self.budget,
+        )?;
+        if storage != ImageStorage::Borrow {
+            if n >= (self.width as usize).div_ceil(8) * self.height as usize
+                || !self.reserve_resource_header()
+            {
+                return None;
+            }
+            let copy = alloc(Layout::array::<u8>(n).ok()?);
+            if copy.is_null() {
+                return None;
+            }
+            if storage == ImageStorage::Stage {
+                ptr::write_bytes(copy, 0, n);
+            } else {
+                ptr::copy_nonoverlapping(image.bits, copy, n);
+            }
+            image.bits = copy;
+
+            self.arena.change(
+                id,
+                ImageRecord {
+                    image,
+                    previous: self.image_owner,
+                    owned: true,
+                },
+            );
+            self.image_owner = id;
+        }
+        h.payload = id;
+        self.append(h)?;
+        Some(image.bits.cast_mut())
+    }
+    fn triangle(&mut self, tri: Triangle, clip: Clip, orientation: u8, paint: u8) -> Option<()> {
+        if paint > 1 {
+            return None;
+        }
+        let [ax, ay, bx, by, cx, cy] = tri.coordinates;
+        let b = Clip {
+            left: i32::from(ax.min(bx).min(cx)),
+            right: i32::from(ax.max(bx).max(cx)) + 1,
+            top: i32::from(ay.min(by).min(cy)) + 1,
+            bottom: i32::from(ay.max(by).max(cy)) + 1,
+        };
+        let Some(mut h) = self.header(b, clip, orientation, POLYGON, paint)? else {
+            return Some(());
+        };
+        h.payload = self.arena.put(&mut self.records, tri, self.budget)?;
+        self.append(h)
+    }
+}
+fn visible(t: &GlyphTarget) -> Option<Rect> {
+    let r = match t.orientation {
+        0 => Rect {
+            x: (t.height - t.origin_y - t.rows) as i16,
+            y: 0,
+            w: t.rows as i16,
+            h: t.width as i16,
+        },
+        1 => Rect {
+            x: 0,
+            y: (t.height - t.origin_y - t.rows) as i16,
+            w: t.width as i16,
+            h: t.rows as i16,
+        },
+        2 => Rect {
+            x: t.origin_y as i16,
+            y: 0,
+            w: t.rows as i16,
+            h: t.width as i16,
+        },
+        _ => Rect {
+            x: 0,
+            y: t.origin_y as i16,
+            w: t.width as i16,
+            h: t.rows as i16,
+        },
+    };
+    clipped(t.clip, r)
+}
+unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8]) {
+    let Some(v) = visible(t).and_then(|r| clipped(as_clip(image.rect), r)) else {
+        return;
+    };
+    let mut surface = Surface::from_validated(t, bytes);
+    let (sw, sh) = (i32::from(image.width), i32::from(image.height));
+    let (w, h) = if image.rotation & 1 == 0 {
+        (sw, sh)
+    } else {
+        (sh, sw)
+    };
+    let rect = as_clip(image.rect);
+    let (rw, rh) = (i32::from(image.rect.w), i32::from(image.rect.h));
+    let (dw, dh) = match image.mode {
+        1 => (rw, rh),
+        2 | 3 => {
+            let a = rw * 256 / w;
+            let b = rh * 256 / h;
+            let scale = if image.mode == 2 { a.min(b) } else { a.max(b) };
+            (
+                ((i64::from(w) * i64::from(scale)) >> 8) as i32,
+                ((i64::from(h) * i64::from(scale)) >> 8) as i32,
+            )
+        }
+        4 => (rw, rh),
+        5 => (rw, rh.min(h)),
+        6 => (rw.min(w), rh),
+        _ => (w, h),
+    };
+    if dw <= 0 || dh <= 0 {
+        return;
+    }
+    let (x0, y0) = if image.mode >= 4 {
+        (rect.left, rect.top)
+    } else {
+        (rect.left + (rw - dw) / 2, rect.top + (rh - dh) / 2)
+    };
+    let bounds = as_clip(v);
+    for y in bounds.top.max(y0)..bounds.bottom.min(y0 + dh) {
+        let sy = if image.mode >= 4 {
+            (y - y0) % h
+        } else {
+            ((i64::from(y - y0) * i64::from(h)) / i64::from(dh)) as i32
+        };
+        let first_x = bounds.left.max(x0);
+        let last_x = bounds.right.min(x0 + dw);
+        let mut start = first_x;
+        let mut ink = None;
+        for x in first_x..last_x {
+            let sx = if image.mode >= 4 {
+                (x - x0) % w
+            } else {
+                ((i64::from(x - x0) * i64::from(w)) / i64::from(dw)) as i32
+            };
+            let (sx, sy) = match image.rotation {
+                1 => (sy, sh - 1 - sx),
+                2 => (sw - 1 - sx, sh - 1 - sy),
+                3 => (sw - 1 - sy, sx),
+                _ => (sx, sy),
+            };
+            let bit = (*image.bits.add((sy * ((sw + 7) / 8) + sx / 8) as usize)
+                & (0x80 >> (sx & 7)))
+                != 0;
+            let next = if image.flags & 4 != 0 {
+                Some(!bit)
+            } else {
+                (bit != (image.flags & 1 != 0)).then_some(image.flags & 2 == 0)
+            };
+            if ink != next {
+                if let Some(black) = ink {
+                    surface.fill(start, y, x - start, 1, black);
+                }
+                start = x;
+                ink = next;
+            }
+        }
+        if let Some(black) = ink {
+            surface.fill(start, y, last_x - start, 1, black);
+        }
+    }
+}
+fn draw_triangle(tri: Triangle, paint: u8, t: &GlyphTarget, bytes: &mut [u8]) {
+    let Some(r) = visible(t) else { return };
+    let mut surface = unsafe { Surface::from_validated(t, bytes) };
+    let c = tri.coordinates.map(i32::from);
+    let v = as_clip(r);
+    for y in v.top.max(c[1].min(c[3]).min(c[5]) + 1)..v.bottom.min(c[1].max(c[3]).max(c[5]) + 1) {
+        let mut hits = [0i32; 2];
+        let mut used = 0;
+        for (i, j) in [(0, 4), (2, 0), (4, 2)] {
+            if (c[i + 1] < y && c[j + 1] >= y) || (c[j + 1] < y && c[i + 1] >= y) {
+                hits[used] = c[i]
+                    + ((i64::from(y - c[i + 1]) * i64::from(c[j] - c[i]))
+                        / i64::from(c[j + 1] - c[i + 1])) as i32;
+                used += 1;
+            }
+        }
+        if used == 2 {
+            let left = hits[0].min(hits[1]);
+            surface.fill(left, y, (hits[0] - hits[1]).abs() + 1, 1, paint == 0);
+        }
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_image(
+    plan: &mut Plan,
+    image: &Image,
+    clip: Clip,
+    orientation: u8,
+    borrow: bool,
+) {
+    if !plan.failed {
+        let storage = if borrow {
+            ImageStorage::Borrow
+        } else {
+            ImageStorage::Copy
+        };
+        plan.failed = plan.image(*image, clip, orientation, storage).is_none();
+    }
+}
+/// Returns zeroed MSB-first coverage for the visible, decoded source. The caller
+/// finishes writing before publication. The plan owns the allocation on every exit.
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_stage_mask(
+    plan: &mut Plan,
+    rect: Rect,
+    orientation: u8,
+    white: bool,
+) -> *mut u8 {
+    if plan.failed || rect.w <= 0 || rect.h <= 0 {
+        return ptr::null_mut();
+    }
+    let image = Image {
+        bits: ptr::null(),
+        rect,
+        width: rect.w as u16,
+        height: rect.h as u16,
+        mode: 0,
+        rotation: 0,
+        flags: u8::from(white) << 1,
+    };
+    if let Some(data) = plan.image(image, as_clip(rect), orientation, ImageStorage::Stage) {
+        data
+    } else {
+        plan.refuse();
+        ptr::null_mut()
+    }
+}
+/// The caller's scratch is live only after it has emitted all its records.
+#[no_mangle]
+pub extern "C" fn xp_ui_plan_workspace(plan: &mut Plan, bytes: usize) -> bool {
+    let metadata = size_of::<Plan>() + plan.arena.count * (PAGE + 8);
+    if bytes > plan.budget.saturating_sub(metadata) {
+        plan.refuse();
+    }
+    !plan.failed
+}
+#[no_mangle]
+pub extern "C" fn xp_ui_plan_refuse(plan: &mut Plan) {
+    plan.refuse();
+}
+#[no_mangle]
+pub extern "C" fn xp_ui_plan_triangle(
+    plan: &mut Plan,
+    tri: Triangle,
+    clip: Clip,
+    orientation: u8,
+    paint: u8,
+) {
+    if !plan.failed {
+        plan.failed = plan.triangle(tri, clip, orientation, paint).is_none();
+    }
+}
+
+#[repr(C)]
+pub struct Recorder {
+    pub(crate) context: *mut core::ffi::c_void,
+    pub(crate) valid: Option<unsafe extern "C" fn(*mut core::ffi::c_void, u32, u32) -> bool>,
+    pub(crate) resource: Option<
+        unsafe extern "C" fn(
+            *mut core::ffi::c_void,
+            *mut Plan,
+            &Command,
+            Rect,
+            *const u8,
+            usize,
+        ) -> bool,
+    >,
+}
+struct RecordScene<'a> {
+    plan: *mut Plan,
+    callbacks: &'a Recorder,
+    orientation: u8,
+}
+impl xp_ui::draw::Sink for RecordScene<'_> {
+    fn resource_valid(&mut self, id: u32, generation: u32) -> bool {
+        self.callbacks
+            .valid
+            .is_some_and(|f| unsafe { f(self.callbacks.context, id, generation) })
+    }
+    fn paint(&mut self, cmd: &Command, clip: Rect, text: &[u8]) {
+        unsafe {
+            if (*self.plan).failed
+                || ((clip.w <= 0 || clip.h <= 0) && cmd.kind != Kind::Clear as u8)
+            {
+                return;
+            }
+            let ok = match Kind::from_byte(cmd.kind) {
+                Some(Kind::Fill | Kind::Line | Kind::Triangle | Kind::Stroke) => (*self.plan)
+                    .shape(cmd, as_clip(clip), self.orientation)
+                    .is_some(),
+                Some(Kind::Clear) => (*self.plan).clear(0xff).is_some(),
+                _ => self.callbacks.resource.is_some_and(|f| {
+                    f(
+                        self.callbacks.context,
+                        self.plan,
+                        cmd,
+                        clip,
+                        text.as_ptr(),
+                        text.len(),
+                    )
+                }),
+            };
+            if !ok {
+                (*self.plan).refuse();
+            }
+        }
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_scene(
+    plan: *mut Plan,
+    view: &xp_ui::ffi::SceneView,
+    orientation: u8,
+    clip: Clip,
+    callbacks: &Recorder,
+) -> bool {
+    let Some(owner) = plan.as_ref() else {
+        return false;
+    };
+    if orientation > 3 || owner.failed {
+        (*plan).refuse();
+        return false;
+    }
+    let viewport = clipped(clip, viewport(owner, orientation)).unwrap_or_default();
+    let mut sink = RecordScene {
+        plan,
+        callbacks,
+        orientation,
+    };
+    if xp_ui::ffi::record(view, viewport, &mut sink).is_err() {
+        (*plan).refuse();
+    }
+    !(*plan).failed
+}

@@ -978,3 +978,52 @@ fn frozen_cpp_wide_line_pixels() {
         }
     }
 }
+
+#[test]
+fn recorded_geometry_matches_scalar_for_each_band() {
+    let mut seed = 19837u32;
+    let initial: [u8; 96] = core::array::from_fn(|_| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 24) as u8
+    });
+    for orientation in 0..4 {
+        for top in 0..24 {
+            for rows in 1..=24 - top {
+                let start = top as usize * 4;
+                let end = start + rows as usize * 4;
+                for (kind, x, y, w, h, width) in [
+                    (Kind::Line, 19, 15, -23, 0, 2),
+                    (Kind::Line, 9, 17, 0, -20, 3),
+                    (Kind::Stroke, -3, 7, 18, 13, 3),
+                    (Kind::Stroke, 4, 5, 8, 3, 4),
+                    (Kind::Fill, 3, -2, 21, 25, 1),
+                ] {
+                    for paint in 0..4 {
+                        let command = Command {
+                            kind: kind as u8,
+                            rect: Rect { x, y, w, h },
+                            paint,
+                            width,
+                            ..Command::default()
+                        };
+                        let mut expected = initial;
+                        let mut actual = initial;
+                        for (bytes, replay) in [(&mut expected, false), (&mut actual, true)] {
+                            let bytes = &mut bytes[start..end];
+                            let mut t = target(bytes, orientation, top, rows);
+                            t.clip.left = 5;
+                            t.clip.bottom -= 2;
+                            let mut strip = Strip::new(t, bytes).unwrap();
+                            if replay {
+                                draw::replay_geometry(&mut strip, &command);
+                            } else {
+                                draw::geometry(&mut strip, &command);
+                            }
+                        }
+                        assert_eq!(actual, expected);
+                    }
+                }
+            }
+        }
+    }
+}

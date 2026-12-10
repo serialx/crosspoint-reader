@@ -477,7 +477,7 @@ def audit(out, reference, mode):
                 ns = names(row)
                 if run in ns and "xp_native_draw_pixels" in ns:
                     assert ns[ns.index(run) + 1] == positioned, ("missing positioned glyph frame", label)
-        prepare = image.one(positioned + "::{lambda")
+        prepare = image.one(positioned + "::{lambda(void*, unsigned char const*,")
         ensure = "GfxRenderer::ensureSdGlyphsResident(int, char const*, EpdFontFamily::Style, bool) const"
         for parent, path, callback, ending in (
             (positioned, [positioned, "xp_native_draw_pixels", draw], prepare, [prepare, ensure, "xp_sd_font_prewarm", OBSERVE]),

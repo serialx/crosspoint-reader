@@ -24,7 +24,7 @@ int locks = 0;
 
 // Physical fakes observe the actual Rust formatter/emit/append owners.
 struct EventCodec {
-  std::vector<std::pair<std::string, std::string>> vars;
+  std::string line;
 };
 struct EventFile {
   EventCodec* codec;
@@ -53,27 +53,8 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
   *ops = {c,
           [](void*) -> uint32_t { return 1; },
           [](void*) -> int64_t { return 1000; },
-          [](void* raw, const char* key, const char* value, bool envelope) {
-            if (!envelope) static_cast<EventCodec*>(raw)->vars.emplace_back(key, value);
-          },
-          [](void*, const char* key, int64_t value) { assert(std::string(key) == "ts" && value == 1000); },
-          [](void*, const char* key) { assert(std::string(key) == "vars"); },
-          [](void* raw, const char**) -> size_t {
-            const auto& vars = static_cast<EventCodec*>(raw)->vars;
-            const char* keys[] = {"book",
-                                  "document",
-                                  "start_time",
-                                  "end_time",
-                                  "duration_seconds",
-                                  "start_progress_bp",
-                                  "end_progress_bp",
-                                  "progress_scale"};
-            const char* values[] = {"100", "110", "10", "123", "456", "10000"};
-            assert(vars.size() == 8 && locks == 0);
-            for (size_t i = 0; i < vars.size(); ++i) assert(vars[i].first == keys[i]);
-            assert(vars[0].second == "/session.epub" && vars[1].second.size() == 32);
-            for (size_t i = 2; i < vars.size(); ++i) assert(vars[i].second == values[i - 2]);
-            return 1;  // The separate plugin fixture checks actual JSON/outbox bytes.
+          [](void* raw, XpPluginSpan bytes) {
+            static_cast<EventCodec*>(raw)->line.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
           },
           nullptr,
           [](void*, size_t) { std::abort(); }};
@@ -91,27 +72,37 @@ void eventAppend(XpPluginAppendStorage* storage, void* event, const XpPluginSubs
   assert(liveCodecs == 1 && liveEventFiles == 0);
   new (storage) EventFile{static_cast<EventCodec*>(event)};
   ++liveEventFiles;
-  *ops = {file, [](void* raw, uint32_t operation, uint64_t) -> uint64_t {
-            auto& f = *static_cast<EventFile*>(raw);
-            switch (operation) {
-              case XP_PLUGIN_FILE_OPEN:
-                f.open = true;
-                return 1;
-              case XP_PLUGIN_FILE_SIZE:
-                assert(f.open);
-                return 0;
-              case XP_PLUGIN_FILE_WRITE:
-                assert(f.open && locks == 0);
-                emitted = f.codec->vars[1].second;
-                document_test::event("emit " + emitted);
-                return 1;
-              case XP_PLUGIN_FILE_FLUSH:
-                assert(f.open);
-                return 0;
-              default:
-                std::abort();
-            }
-          }};
+  *ops = {
+      file, [](void* raw, uint32_t operation, uint64_t) -> uint64_t {
+        auto& f = *static_cast<EventFile*>(raw);
+        switch (operation) {
+          case XP_PLUGIN_FILE_OPEN:
+            f.open = true;
+            return 1;
+          case XP_PLUGIN_FILE_SIZE:
+            assert(f.open);
+            return 0;
+          case XP_PLUGIN_FILE_WRITE: {
+            assert(f.open && locks == 0);
+            const std::string prefix = R"("ts":1000,"vars":{"book":"/session.epub","document":")";
+            const auto& line = f.codec->line;
+            const size_t start = line.find(prefix);
+            assert(start != std::string::npos);
+            emitted = line.substr(start + prefix.size(), 32);
+            assert(
+                line.substr(start + prefix.size() + 32) ==
+                R"(","start_time":"100","end_time":"110","duration_seconds":"10","start_progress_bp":"123","end_progress_bp":"456","progress_scale":"10000"}})"
+                "\n");
+            document_test::event("emit " + emitted);
+            return line.size();
+          }
+          case XP_PLUGIN_FILE_FLUSH:
+            assert(f.open);
+            return 0;
+          default:
+            std::abort();
+        }
+      }};
 }
 std::string owned(XpAppText text) { return {reinterpret_cast<const char*>(text.data), text.len}; }
 struct Result {

@@ -1,11 +1,15 @@
 //! Plugin policy. Containers, JSON conversions and I/O remain synchronous leaves.
 extern crate alloc;
+mod legacy;
+mod sidecar;
 use crate::web_jobs::paths::{xp_plugin_path_candidate, xp_sensitive_path};
-use alloc::vec::Vec;
+use crate::{json::Value, json_slice::View};
+use alloc::{borrow::Cow, vec::Vec};
 use core::{
     ffi::{c_char, c_void, CStr},
     mem::MaybeUninit,
 };
+use xp_core::json::reader::{Error, Kind};
 
 #[repr(u32)]
 enum SubscriptionDiagnostic {
@@ -18,12 +22,6 @@ enum SubscriptionDiagnostic {
 enum DrainDiagnostic {
     Rewrite,
     Finished,
-}
-#[repr(u32)]
-enum ValueKind {
-    Empty,
-    String,
-    Integer,
 }
 #[repr(u32)]
 enum ManifestField {
@@ -613,59 +611,43 @@ pub unsafe extern "C" fn xp_plugin_deliver(
     true
 }
 
-#[repr(C)]
-pub struct JsonVtable {
-    select: unsafe extern "C" fn(*mut c_void, u32, u32, Span, usize),
-    text: unsafe extern "C" fn(*mut c_void, u32) -> Span,
-    integer: unsafe extern "C" fn(*mut c_void, u32) -> bool,
-    null: unsafe extern "C" fn(*mut c_void, u32) -> bool,
-    pair: unsafe extern "C" fn(*mut c_void, u32, u32, usize, *mut Span) -> bool,
-    index: unsafe extern "C" fn(*mut c_void, Span) -> usize,
+fn c_prefix(s: &[u8]) -> &[u8] {
+    s.split(|&b| b == 0).next().unwrap_or_default()
 }
-#[repr(C)]
-pub struct Json {
-    ctx: *mut c_void,
-    vtable: *const JsonVtable,
-}
-impl Json {
-    unsafe fn field(&self, from: u32, to: u32, key: &[u8]) {
-        ((*self.vtable).select)(self.ctx, from, to, Span::new(key), 0);
+
+fn text_or<'a>(value: Value<'a>, fallback: &'a [u8]) -> Result<Cow<'a, [u8]>, Error> {
+    if value.kind == Kind::String {
+        value.decoded()
+    } else {
+        Ok(Cow::Borrowed(fallback))
     }
-    unsafe fn text(&self, slot: u32, default: &[u8]) -> Span {
-        let value = ((*self.vtable).text)(self.ctx, slot);
-        if value.data.is_null() {
-            Span::new(default)
+}
+
+fn resolve<'a>(mut node: Value<'a>, path: &[u8]) -> Value<'a> {
+    for part in path.split(|&b| b == b'.').filter(|p| !p.is_empty()) {
+        node = if part[0].is_ascii_digit() {
+            let n = part
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .fold(0usize, |n, b| {
+                    n.saturating_mul(10).saturating_add((b - b'0') as usize)
+                });
+            let index = n.min(core::ffi::c_long::MAX as usize) as i32 as usize;
+            node.elements().nth(index).unwrap_or(Value {
+                kind: Kind::Null,
+                bytes: &[],
+                legacy_strings: false,
+            })
         } else {
-            value
-        }
+            node.member(c_prefix(part))
+        };
     }
+    node
 }
-/// # Safety
-/// The JSON adapter owns slot zero and accepts synchronous reads/selections.
+
 #[no_mangle]
-pub unsafe extern "C" fn xp_plugin_resolve(json: *const Json, path: Span) {
-    let j = &*json;
-    let v = &*j.vtable;
-    for part in path.bytes().split(|&b| b == b'.').filter(|p| !p.is_empty()) {
-        if (v.null)(j.ctx, 0) {
-            break;
-        }
-        if part[0].is_ascii_digit() {
-            let n = (v.index)(j.ctx, Span::new(part));
-            (v.select)(
-                j.ctx,
-                0,
-                0,
-                Span {
-                    data: core::ptr::null(),
-                    len: 0,
-                },
-                n,
-            );
-        } else {
-            j.field(0, 0, part);
-        }
-    }
+pub unsafe extern "C" fn xp_plugin_resolve(view: View, path: Span) -> View {
+    View::new(resolve(view.value(), path.bytes()))
 }
 #[repr(C)]
 pub struct Request {
@@ -674,61 +656,44 @@ pub struct Request {
     header: unsafe extern "C" fn(*mut c_void, Span, Span),
     reserve: unsafe extern "C" fn(*mut c_void, usize),
 }
-unsafe fn read_headers(j: &Json, slot: u32, out: &Request) {
-    let v = &*j.vtable;
-    let mut key = Span::new(&[]);
+unsafe fn read_headers(obj: Value<'_>, out: &Request) -> Result<(), Error> {
     let mut count = 0;
-    while (v.pair)(j.ctx, slot, 3, count, &mut key) {
+    obj.unique_members(|_, _| {
         count += 1;
-    }
+        Ok(())
+    })?;
     (out.reserve)(out.ctx, count);
-    for i in 0..count {
-        (v.pair)(j.ctx, slot, 3, i, &mut key);
-        (out.header)(out.ctx, key, j.text(3, b""));
-    }
+    obj.unique_members(|key, value| {
+        let key = key.decoded()?;
+        let value = text_or(value, b"")?;
+        (out.header)(
+            out.ctx,
+            Span::new(c_prefix(&key)),
+            Span::new(c_prefix(&value)),
+        );
+        Ok(())
+    })
 }
-/// # Safety
-/// JSON slot zero is the request object; callbacks copy borrowed fields.
-#[no_mangle]
-pub unsafe extern "C" fn xp_plugin_read_request(
-    json: *const Json,
-    default: Span,
-    out: *const Request,
-) {
-    let j = &*json;
-    let out = &*out;
-    let Some(text) = out.text else { return };
-    for (i, key) in [b"url".as_slice(), b"method", b"body"].iter().enumerate() {
-        j.field(0, 1, key);
-        let value = j.text(1, if i == 1 { default.bytes() } else { b"" });
-        text(out.ctx, i as u32, value);
+
+unsafe fn read_request(node: Value<'_>, default: &[u8], out: &Request) -> Result<(), Error> {
+    let Some(text) = out.text else { return Ok(()) };
+    for (i, key) in [b"url".as_slice(), b"method", b"body"]
+        .into_iter()
+        .enumerate()
+    {
+        let value = text_or(node.member(key), if i == 1 { default } else { b"" })?;
+        text(out.ctx, i as u32, Span::new(c_prefix(&value)));
     }
-    j.field(0, 1, b"headers");
-    read_headers(j, 1, out);
+    read_headers(node.member(b"headers"), out)
 }
-/// # Safety
-/// JSON slot zero is the headers object; callbacks copy borrowed fields.
+
 #[no_mangle]
-pub unsafe extern "C" fn xp_plugin_read_headers(json: *const Json, out: *const Request) {
-    read_headers(&*json, 0, &*out);
+pub unsafe extern "C" fn xp_plugin_read_request(view: View, default: Span, out: &Request) -> bool {
+    read_request(view.value(), default.bytes(), out).is_ok()
 }
-/// # Safety
-/// JSON slot zero is readable. Result: empty, string, integral.
 #[no_mangle]
-pub unsafe extern "C" fn xp_plugin_value_kind(json: *const Json) -> u32 {
-    let j = &*json;
-    let v = &*j.vtable;
-    if (v.null)(j.ctx, 0) {
-        return ValueKind::Empty as u32;
-    }
-    if !(v.text)(j.ctx, 0).data.is_null() {
-        return ValueKind::String as u32;
-    }
-    if (v.integer)(j.ctx, 0) {
-        ValueKind::Integer as u32
-    } else {
-        ValueKind::Empty as u32
-    }
+pub unsafe extern "C" fn xp_plugin_read_headers(view: View, out: &Request) -> bool {
+    read_headers(view.value(), out).is_ok()
 }
 /// # Safety
 /// Input spans are readable for their lengths.
@@ -825,7 +790,6 @@ enum TokenOp {
     Allowed,
     Read,
     Extract,
-    Serialize,
     Open,
     Write,
     Flush,
@@ -844,30 +808,54 @@ pub unsafe extern "C" fn xp_plugin_load_token(empty: bool, ops: *const Ops) -> b
             && s.simple(TokenOp::Extract as u32) != 0)
 }
 /// # Safety
-/// The operations and segment callback borrow the token document and serialized bytes.
+/// The input spans and output callback are valid throughout this call.
 #[no_mangle]
 pub unsafe extern "C" fn xp_plugin_save_token(
     empty: bool,
     path: Span,
+    value: Span,
     ops: *const Ops,
-    segment: unsafe extern "C" fn(*mut c_void, Span, bool),
+    append: unsafe extern "C" fn(*mut c_void, Span),
 ) -> bool {
     let s = &*ops;
     if empty || s.simple(TokenOp::Allowed as u32) == 0 {
         return false;
     }
-    let mut parts = path
-        .bytes()
-        .split(|&b| b == b'.')
-        .filter(|p| !p.is_empty())
-        .peekable();
-    if parts.peek().is_none() {
-        return false;
+    let mut size = 0;
+    let mut emit = |part: &[u8]| {
+        append(s.ctx, Span::new(part));
+        size += part.len() as u64;
+        Ok::<_, core::convert::Infallible>(())
+    };
+    let mut depth = 0;
+    let mut complete = true;
+    const MAX_KEY_VALUE_PAIRS: usize = (u16::MAX as usize) / 2;
+    use xp_core::json::{reader::MAX_RETAINED_STRING_BYTES, write_string};
+    for key in path.bytes().split(|&b| b == b'.').filter(|p| !p.is_empty()) {
+        if key.len() > MAX_RETAINED_STRING_BYTES || depth == MAX_KEY_VALUE_PAIRS {
+            // The released writer serialized the empty object left at an unsavable key.
+            emit(b"{}").unwrap();
+            complete = false;
+            break;
+        }
+        emit(b"{").unwrap();
+        write_string(key, &mut emit).unwrap();
+        emit(b":").unwrap();
+        depth += 1;
     }
-    while let Some(part) = parts.next() {
-        segment(s.ctx, Span::new(part), parts.peek().is_none());
+    if complete {
+        if depth == 0 {
+            return false;
+        }
+        if value.len > MAX_RETAINED_STRING_BYTES {
+            emit(b"null").unwrap();
+        } else {
+            write_string(value.bytes(), &mut emit).unwrap();
+        }
     }
-    let size = s.simple(TokenOp::Serialize as u32);
+    for _ in 0..depth {
+        emit(b"}").unwrap();
+    }
     if s.simple(TokenOp::Open as u32) == 0 {
         return false;
     }
@@ -885,77 +873,74 @@ pub unsafe extern "C" fn xp_plugin_save_token(
 pub struct Manifest {
     ctx: *mut c_void,
     text: unsafe extern "C" fn(*mut c_void, u32, Span),
-    request: unsafe extern "C" fn(*mut c_void, u32, u32, *const c_char),
+    request: unsafe extern "C" fn(*mut c_void, u32, *mut Request),
     reserve: unsafe extern "C" fn(*mut c_void, usize),
     begin_handler: unsafe extern "C" fn(*mut c_void, i32),
     end_handler: unsafe extern "C" fn(*mut c_void),
 }
-/// # Safety
-/// JSON slots borrow the manifest; callbacks copy fields before slot reuse.
-/// Fields: token file/path, config file, auth type/token path, toast, destination.
-#[no_mangle]
-pub unsafe extern "C" fn xp_plugin_manifest(json: *const Json, ops: *const Manifest) {
-    let j = &*json;
-    let s = &*ops;
-    let v = &*j.vtable;
-    j.field(0, 1, b"token");
-    j.field(1, 2, b"file");
-    (s.text)(s.ctx, ManifestField::TokenFile as u32, j.text(2, b""));
-    j.field(1, 2, b"path");
-    (s.text)(s.ctx, ManifestField::TokenPath as u32, j.text(2, b"token"));
-    j.field(0, 1, b"config");
-    j.field(1, 2, b"file");
-    (s.text)(s.ctx, ManifestField::ConfigFile as u32, j.text(2, b""));
-    j.field(0, 1, b"auth");
-    j.field(1, 2, b"type");
-    (s.text)(
-        s.ctx,
-        ManifestField::AuthType as u32,
-        j.text(2, b"device_code"),
-    );
-    j.field(1, 2, b"request");
-    (s.request)(s.ctx, 0, 2, c"POST".as_ptr());
-    j.field(1, 2, b"token_path");
-    (s.text)(
-        s.ctx,
-        ManifestField::AuthTokenPath as u32,
-        j.text(2, b"access_token"),
-    );
+/// The callbacks initialize a borrowed output descriptor and copy strings synchronously.
+unsafe fn manifest(root: Value<'_>, s: &Manifest) -> Result<(), Error> {
+    let set = |field: ManifestField, value: Value<'_>, fallback: &[u8]| -> Result<bool, Error> {
+        let text = text_or(value, fallback)?;
+        let text = c_prefix(&text);
+        (s.text)(s.ctx, field as u32, Span::new(text));
+        Ok(!text.is_empty())
+    };
+    let req = |field, node, default: &[u8]| {
+        let mut out = MaybeUninit::uninit();
+        (s.request)(s.ctx, field, out.as_mut_ptr());
+        read_request(node, default, &out.assume_init())
+    };
+    let token = root.member(b"token");
+    set(ManifestField::TokenFile, token.member(b"file"), b"")?;
+    set(ManifestField::TokenPath, token.member(b"path"), b"token")?;
+    set(
+        ManifestField::ConfigFile,
+        root.member(b"config").member(b"file"),
+        b"",
+    )?;
+    let auth = root.member(b"auth");
+    set(
+        ManifestField::AuthType,
+        auth.member(b"type"),
+        b"device_code",
+    )?;
+    req(0, auth.member(b"request"), b"POST")?;
+    set(
+        ManifestField::AuthTokenPath,
+        auth.member(b"token_path"),
+        b"access_token",
+    )?;
     (s.reserve)(s.ctx, 2);
-    j.field(0, 1, b"events");
-    let mut i = 0;
-    let mut key = Span::new(&[]);
-    while (v.pair)(j.ctx, 1, 2, i, &mut key) {
-        i += 1;
-        let e = xp_plugin_event(key);
-        if e < 0 {
-            continue;
+    root.member(b"events").unique_members(|key, event| {
+        let key = key.decoded()?;
+        let id = xp_plugin_event(Span::new(c_prefix(&key)));
+        if id < 0 {
+            return Ok(());
         }
-        (s.begin_handler)(s.ctx, e);
-        j.field(2, 3, b"download");
-        // Use slot zero for the transient field: root is no longer needed.
-        j.field(3, 0, b"url");
-        let download = !(v.text)(j.ctx, 0).data.is_null();
-        if download {
-            (s.request)(s.ctx, 1, 3, c"GET".as_ptr());
-            j.field(3, 0, b"dest");
-            let dest = j.text(0, b"");
-            (s.text)(s.ctx, ManifestField::Dest as u32, dest);
-            if dest.len == 0 {
-                continue;
+        (s.begin_handler)(s.ctx, id);
+        let dl = event.member(b"download");
+        let node = if dl.member(b"url").kind == Kind::String {
+            req(1, dl, b"GET")?;
+            if !set(ManifestField::Dest, dl.member(b"dest"), b"")? {
+                return Ok(());
             }
+            dl
         } else {
-            j.field(2, 3, b"request");
-            (s.request)(s.ctx, 1, 3, c"POST".as_ptr());
+            let req_node = event.member(b"request");
+            req(1, req_node, b"POST")?;
+            req_node
+        };
+        set(ManifestField::Toast, event.member(b"toast"), b"")?;
+        if !c_prefix(&text_or(node.member(b"url"), b"")?).is_empty() {
+            (s.end_handler)(s.ctx)
         }
-        j.field(2, 0, b"toast");
-        (s.text)(s.ctx, ManifestField::Toast as u32, j.text(0, b""));
-        // Re-select URL after reading toast; request's source node stays in slot 3.
-        j.field(3, 0, b"url");
-        if j.text(0, b"").len != 0 {
-            (s.end_handler)(s.ctx);
-        }
-    }
+        Ok(())
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn xp_plugin_manifest(view: View, ops: &Manifest) -> bool {
+    manifest(view.value(), ops).is_ok()
 }
 #[repr(C)]
 pub struct Var {
@@ -971,10 +956,7 @@ pub struct Emit {
     pub(crate) ctx: *mut c_void,
     pub(crate) random: unsafe extern "C" fn(*mut c_void) -> u32,
     pub(crate) time: unsafe extern "C" fn(*mut c_void) -> i64,
-    pub(crate) text: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, bool),
-    pub(crate) number: unsafe extern "C" fn(*mut c_void, *const c_char, i64),
-    pub(crate) object: unsafe extern "C" fn(*mut c_void, *const c_char),
-    pub(crate) serialize: unsafe extern "C" fn(*mut c_void, *mut *const c_char) -> usize,
+    pub(crate) bytes: unsafe extern "C" fn(*mut c_void, Span),
     pub(crate) append: unsafe extern "C" fn(*mut c_void, *const Subscriber, usize),
     pub(crate) oversize: unsafe extern "C" fn(*mut c_void, usize),
 }
@@ -994,12 +976,18 @@ struct MetadataStorage {
     words: [MaybeUninit<usize>; 30],
 }
 
+#[repr(C)]
+struct Buffer {
+    data: *mut u8,
+    len: usize,
+}
+
 extern "C" {
     // A null path drops the document created by a successful read.
     fn xp_native_plugin_metadata(
         storage: *mut MetadataStorage,
         path: *const c_char,
-        json: *mut Json,
+        bytes: *mut Buffer,
     ) -> bool;
 }
 
@@ -1028,26 +1016,37 @@ unsafe fn metadata_mask(table: &[Subscriber; MAX_EVENT_PLUGINS], event: usize, b
     let mut storage = MetadataStorage {
         words: [MaybeUninit::uninit(); 30],
     };
-    let mut json = MaybeUninit::uninit();
-    if !xp_native_plugin_metadata(&mut storage, path.as_ptr().cast(), json.as_mut_ptr()) {
+    let mut contents = MaybeUninit::uninit();
+    if !xp_native_plugin_metadata(&mut storage, path.as_ptr().cast(), contents.as_mut_ptr()) {
         return 0;
     }
     drop(bytes);
-    let json = json.assume_init();
-    let v = &*json.vtable;
-    let mut key = Span::new(&[]);
+    let contents: Buffer = contents.assume_init();
+    let raw = core::slice::from_raw_parts_mut(contents.data, contents.len);
     let mut matches = 0;
-    let mut index = 0;
-    while (v.pair)(json.ctx, 0, 1, index, &mut key) {
-        if json.text(1, b"").len != 0 || (v.integer)(json.ctx, 1) {
-            let hash = meta_key_hash_of(key.bytes());
-            for (i, sub) in table.iter().enumerate() {
-                if sub.meta_key_hash[event] == hash {
-                    matches |= 1 << i;
+    if let Ok(root) = sidecar::parse(raw) {
+        let result = root.unique_members(|key, value| {
+            let nonempty = value.kind == xp_core::json::reader::Kind::String
+                && !value
+                    .decoded()?
+                    .split(|&b| b == 0)
+                    .next()
+                    .unwrap_or_default()
+                    .is_empty();
+            if nonempty || value.integer().is_some() {
+                let key = key.decoded()?;
+                let hash = meta_key_hash_of(key.split(|&b| b == 0).next().unwrap_or_default());
+                for (i, sub) in table.iter().enumerate() {
+                    if sub.meta_key_hash[event] == hash {
+                        matches |= 1 << i;
+                    }
                 }
             }
+            Ok(())
+        });
+        if result.is_err() {
+            matches = 0;
         }
-        index += 1;
     }
     xp_native_plugin_metadata(&mut storage, core::ptr::null(), core::ptr::null_mut());
     matches
@@ -1069,7 +1068,6 @@ pub unsafe extern "C" fn xp_plugin_emit(
         return;
     }
     let s = &*ops;
-    (s.text)(s.ctx, c"e".as_ptr(), xp_plugin_event_name(event), true);
     let seq = &mut *sequence;
     let nonce = (s.random)(s.ctx);
     seq.sequence = seq.sequence.wrapping_add(1);
@@ -1093,15 +1091,82 @@ pub unsafe extern "C" fn xp_plugin_emit(
     for i in 0..used {
         id[9 + i] = digits[used - 1 - i];
     }
-    (s.text)(s.ctx, c"id".as_ptr(), id.as_ptr().cast(), true);
-    (s.number)(s.ctx, c"ts".as_ptr(), (s.time)(s.ctx));
-    (s.object)(s.ctx, c"vars".as_ptr());
-    for i in 0..count {
-        let v = &*vars.add(i);
-        (s.text)(s.ctx, v.key, v.value, false);
+    let mut len = 0usize;
+    let mut write = |p: &[u8]| {
+        len = len.saturating_add(p.len());
+        if len <= MAX_EVENT_LINE {
+            (s.bytes)(s.ctx, Span::new(p));
+        }
+        Ok::<_, core::convert::Infallible>(())
+    };
+    use xp_core::json::{number, write_string};
+    write(b"{\"e\":").unwrap();
+    write_string(
+        CStr::from_ptr(xp_plugin_event_name(event)).to_bytes(),
+        &mut write,
+    )
+    .unwrap();
+    write(b",\"id\":").unwrap();
+    write_string(&id[..9 + used], &mut write).unwrap();
+    write(b",\"ts\":").unwrap();
+    let timestamp = (s.time)(s.ctx);
+    if timestamp < 0 {
+        write(b"-").unwrap();
     }
-    let mut book = c"".as_ptr();
-    let len = (s.serialize)(s.ctx, &mut book);
+    let mut decimal = [0; 32];
+    write(number::integer(timestamp.unsigned_abs(), &mut decimal)).unwrap();
+    write(b",\"vars\":{").unwrap();
+    let vars = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(vars, count)
+    };
+    let mut first = true;
+    let mut book: &[u8] = b"";
+    let mut path: &[u8] = b"";
+    for (i, var) in vars.iter().enumerate() {
+        if var.key.is_null() {
+            continue;
+        }
+        let key = CStr::from_ptr(var.key);
+        if key.to_bytes().len() > xp_core::json::reader::MAX_RETAINED_STRING_BYTES {
+            continue;
+        }
+        if vars[..i]
+            .iter()
+            .any(|v| !v.key.is_null() && CStr::from_ptr(v.key) == key)
+        {
+            continue;
+        }
+        let last = vars[i..]
+            .iter()
+            .rev()
+            .find(|v| !v.key.is_null() && CStr::from_ptr(v.key) == key)
+            .unwrap();
+        if !first {
+            write(b",").unwrap();
+        }
+        first = false;
+        write_string(key.to_bytes(), &mut write).unwrap();
+        write(b":").unwrap();
+        if last.value.is_null() {
+            write(b"null").unwrap();
+        } else {
+            let text = CStr::from_ptr(last.value).to_bytes();
+            if text.len() > xp_core::json::reader::MAX_RETAINED_STRING_BYTES {
+                write(b"null").unwrap();
+                continue;
+            }
+            write_string(text, &mut write).unwrap();
+            match key.to_bytes() {
+                b"book" => book = text,
+                b"path" => path = text,
+                _ => {}
+            }
+        }
+    }
+    write(b"}}\n").unwrap();
+    let book = if book.is_empty() { path } else { book };
     if len > MAX_EVENT_LINE {
         (s.oversize)(s.ctx, len);
         return;
@@ -1113,9 +1178,8 @@ pub unsafe extern "C" fn xp_plugin_emit(
             continue;
         }
         if sub.meta_key_hash[event as usize] != 0 {
-            let matches = *metadata_matches.get_or_insert_with(|| {
-                metadata_mask(&*table, event as usize, CStr::from_ptr(book).to_bytes())
-            });
+            let matches = *metadata_matches
+                .get_or_insert_with(|| metadata_mask(&*table, event as usize, book));
             if matches & (1 << index) == 0 {
                 continue;
             }
@@ -1217,31 +1281,6 @@ pub unsafe extern "C" fn xp_plugin_pick_handler(
         .find(|&i| event_at(ctx, i) == event)
         .unwrap_or(usize::MAX)
 }
-#[repr(C)]
-pub struct Config {
-    ctx: *mut c_void,
-    reserve: unsafe extern "C" fn(*mut c_void, usize),
-    append: unsafe extern "C" fn(*mut c_void, Span, u32),
-}
-/// # Safety
-/// JSON slots and the output container remain valid during the call.
-#[no_mangle]
-pub unsafe extern "C" fn xp_plugin_config_fields(json: *const Json, ops: *const Config) {
-    let j = &*json;
-    let s = &*ops;
-    let v = &*j.vtable;
-    let mut key = Span::new(&[]);
-    let mut count = 0;
-    while (v.pair)(j.ctx, 0, 1, count, &mut key) {
-        count += 1;
-    }
-    (s.reserve)(s.ctx, count);
-    for i in 0..count {
-        (v.pair)(j.ctx, 0, 1, i, &mut key);
-        (s.append)(s.ctx, key, 1);
-    }
-}
-
 impl Subscriptions {
     unsafe fn diagnostic(&self, event: u32, index: usize, value: usize) {
         if let Some(callback) = self.diagnostic {

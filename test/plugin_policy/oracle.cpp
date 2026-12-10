@@ -1,3 +1,4 @@
+#include <ArduinoJson.h>
 #include <CrossPointSettings.h>
 #include <HalStorage.h>
 #include <SecureHttpClient.h>
@@ -74,8 +75,6 @@ int main(int argc, char** argv) {
     const std::string path = "/a-book-with-a-long-name.epub";
     file(path + ".meta.json", R"({"id":"present"})");
     const pluginevents::Var book = {"book", path.c_str()};
-    bool sawMissingBook = false;
-    bool sawStoredBook = false;
     for (unsigned fault = 1; fault <= 24; ++fault) {
       oracle::files.erase(queue);
       oracle::files.erase(other + "/events.jsonl");
@@ -83,17 +82,10 @@ int main(int argc, char** argv) {
       pluginevents::emit(pluginevents::Event::ReaderExit, &book, 1);
       json_fault::failAt = 0;
       const auto& bytes = oracle::files.at(other + "/events.jsonl");
-      const std::string line(bytes.begin(), bytes.end());
-      if (line.find(path) == std::string::npos) {
-        sawMissingBook = true;
-        assert(!oracle::files.contains(queue));
-        assert(!pluginevents::wantsConnectAny());
-      } else if (line.find(R"("e":"reader.exit")") != std::string::npos && oracle::files.contains(queue)) {
-        sawStoredBook = true;
-        assert(pluginevents::wantsConnectAny());
-      }
+      assert(std::string(bytes.begin(), bytes.end()).find(path) != std::string::npos);
+      assert(oracle::files.contains(queue) && pluginevents::wantsConnectAny());
     }
-    assert(sawMissingBook && sawStoredBook);
+    assert(json_fault::attempts == 0);
     return 0;
   }
 #endif
@@ -119,6 +111,21 @@ int main(int argc, char** argv) {
     file("/book.epub.meta.json", R"({"id":42})" + std::string(2048, ' '));
     pluginevents::emit(pluginevents::Event::SleepEnter, &book, 1);
     assert(!oracle::files.contains(queue));
+    // Released catalog templates interpolate an unquoted ID such as 00123.
+    file("/book.epub.meta.json", R"({"id":00123})");
+    pluginhttp::Headers fields;
+    pluginhttp::loadConfigFile("/book.epub.meta.json", fields);
+    assert(fields.empty());
+    pluginevents::emit(pluginevents::Event::BookDownloaded, &path, 1);
+    assert(oracle::files.contains(queue));
+    response(204);
+    pluginevents::drain(nullptr);
+    assert(std::find(oracle::trace.begin(), oracle::trace.end(), "begin https://send/123") != oracle::trace.end());
+    for (const char* bad : {"{id:00123}", "{'id':1}", R"({"id":+1})", R"({"id":001.2})", R"({"id":1}tail)"}) {
+      file("/book.epub.meta.json", bad);
+      pluginevents::emit(pluginevents::Event::BookDownloaded, &path, 1);
+      assert(!oracle::files.contains(queue));
+    }
     file("/book.epub.meta.json", R"({"id":42})");
     pluginevents::emit(pluginevents::Event::BookDownloaded, &path, 1);
     assert(oracle::files.contains(queue));
@@ -270,8 +277,8 @@ int main(int argc, char** argv) {
   GfxRenderer renderer;
   pluginevents::drain(&renderer, (c == 16 || c == 43) ? 1 : c == 28 ? 0 : 4);
   if (c >= 29 && c <= 33) {
-    JsonDocument doc;
-    deserializeJson(doc, R"({"a":[{"n":123}],"s":"x","b":true,"f":1.5,"null":null})");
+    pluginhttp::Value doc;
+    assert(doc.parse(R"({"a":[{"n":123}],"s":"x","b":true,"f":1.5,"null":null})"));
     for (const auto* path :
          {"a.0.n", "..a..0x.n.", "a.42949672960.n", "a.184467440737095516160.n", "b", "f", "null", "missing", "s"})
       printf("VALUE %s %s\n", path, pluginhttp::variantToString(pluginhttp::resolvePath(doc, path)).c_str());

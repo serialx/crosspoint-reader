@@ -11,7 +11,6 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "PluginJson.h"
 #include "network/ProtectedPaths.h"
 #include "network/WifiPowerSaveGuard.h"
 
@@ -19,32 +18,6 @@ namespace {
 XpPluginSpan span(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 XpPluginSpan span(const char* s) { return {reinterpret_cast<const uint8_t*>(s), s ? strlen(s) : 0}; }
 constexpr size_t MAX_TOKEN_FILE_SIZE = 2 * 1024;
-
-// Token construction makes a single-member object chain, possibly cut short by OOM.
-// Keep traversal scratch out of the shared token-operation callback.
-__attribute__((noinline)) void serializeToken(JsonVariantConst node, std::string& out) {
-  using Writer = ArduinoJson::detail::Writer<std::string>;
-  ArduinoJson::detail::TextFormatter<Writer> formatter{Writer(out)};
-  size_t depth = 0;
-  while (node.is<JsonObjectConst>() && node.size() != 0) {
-    const auto pair = *node.as<JsonObjectConst>().begin();
-    formatter.writeRaw('{');
-    formatter.writeString(pair.key().c_str(), pair.key().size());
-    formatter.writeRaw(':');
-    node = pair.value();
-    ++depth;
-  }
-  if (node.is<JsonObjectConst>()) {
-    formatter.writeRaw('{');
-    formatter.writeRaw('}');
-  } else if (node.isNull())
-    formatter.writeRaw("null");
-  else {
-    const auto value = node.as<JsonString>();
-    formatter.writeString(value.c_str(), value.size());
-  }
-  for (; depth > 0; --depth) formatter.writeRaw('}');
-}
 
 // Resolves the caller's reused TLS session (or `tmp`) into a configured,
 // connected client, or nullptr on failure.
@@ -69,28 +42,12 @@ freeink::SecureHttpClient* openClient(freeink::SecureHttpClient* session, freein
 
 namespace pluginhttp {
 
-JsonVariantConst resolvePath(JsonVariantConst node, const std::string& dotted) {
-  PluginJson json(node);
-  const auto api = json.api();
-  xp_plugin_resolve(&api, span(dotted));
-  return json.slots[0];
-}
+Value resolvePath(Value node, const std::string& dotted) { return {xp_plugin_resolve(node.view, span(dotted))}; }
 
-std::string variantToString(JsonVariantConst v) {
-  PluginJson json(v);
-  const auto api = json.api();
-  switch (static_cast<XpPluginValueKind>(xp_plugin_value_kind(&api))) {
-    case XP_PLUGIN_VALUE_STRING:
-      return v.as<const char*>();
-    case XP_PLUGIN_VALUE_INTEGER: {
-      char buf[24];
-      snprintf(buf, sizeof(buf), "%lld", v.as<long long>());
-      return buf;
-    }
-    case XP_PLUGIN_VALUE_EMPTY:
-      return {};
-  }
-  return {};
+std::string variantToString(Value value) {
+  if (value.kind() == XP_JSON_STRING) return value.text();
+  int64_t n;
+  return xp_json_slice_integer(value.view, &n) ? std::to_string(n) : std::string{};
 }
 
 void substituteAll(std::string& s, const char* key, const std::string& value) {
@@ -102,9 +59,7 @@ void substituteAll(std::string& s, const char* key, const std::string& value) {
   xp_plugin_substitute(&text, span(key), span(value), &s == &value);
 }
 
-void readRequest(JsonVariantConst node, const char* defaultMethod, RequestSpec& out) {
-  PluginJson json(node);
-  const auto api = json.api();
+XpPluginRequest requestOutput(RequestSpec& out) {
   static const XpPluginRequest targetCallbacks{nullptr,
                                                [](void* p, uint32_t field, XpPluginSpan s) {
                                                  auto& r = *static_cast<RequestSpec*>(p);
@@ -123,12 +78,15 @@ void readRequest(JsonVariantConst node, const char* defaultMethod, RequestSpec& 
                                                }};
   auto target = targetCallbacks;
   target.ctx = &out;
-  xp_plugin_read_request(&api, span(defaultMethod), &target);
+  return target;
 }
 
-void readHeaders(JsonVariantConst node, Headers& out) {
-  PluginJson json(node);
-  const auto api = json.api();
+void readRequest(Value node, const char* defaultMethod, RequestSpec& out) {
+  auto target = requestOutput(out);
+  xp_plugin_read_request(node.view, span(defaultMethod), &target);
+}
+
+void readHeaders(Value node, Headers& out) {
   static const XpPluginRequest targetCallbacks{nullptr, nullptr,
                                                [](void* p, XpPluginSpan key, XpPluginSpan value) {
                                                  static_cast<Headers*>(p)->emplace_back(
@@ -142,7 +100,7 @@ void readHeaders(JsonVariantConst node, Headers& out) {
                                                }};
   auto target = targetCallbacks;
   target.ctx = &out;
-  xp_plugin_read_headers(&api, &target);
+  xp_plugin_read_headers(node.view, &target);
 }
 
 std::string urlEncodeQuery(const std::string& s) {
@@ -192,8 +150,8 @@ bool loadTokenFromFile(const std::string& file, const std::string& path, std::st
     const std::string& path;
     std::string& out;
     std::string raw;
-    JsonDocument doc;
-  } context{file, path, out, {}, JsonDocument{}};
+    Value doc;
+  } context{file, path, out, {}, {}};
   const XpPluginOps ops{&context, [](void* p, uint32_t operation, uint64_t) -> uint64_t {
                           auto& c = *static_cast<Context*>(p);
                           switch (static_cast<XpPluginTokenOp>(operation)) {
@@ -201,9 +159,10 @@ bool loadTokenFromFile(const std::string& file, const std::string& path, std::st
                               return allowedFile(c.file);
                             case XP_PLUGIN_TOKEN_READ:
                               return Storage.readFileToString("PHTP", c.file, MAX_TOKEN_FILE_SIZE, c.raw) &&
-                                     deserializeJson(c.doc, c.raw) == DeserializationError::Ok;
+                                     xp_plugin_saved_document(reinterpret_cast<const uint8_t*>(c.raw.data()),
+                                                              c.raw.size(), true, &c.doc.view);
                             case XP_PLUGIN_TOKEN_EXTRACT:
-                              c.out = variantToString(resolvePath(c.doc.as<JsonVariantConst>(), c.path));
+                              c.out = variantToString(resolvePath(c.doc, c.path));
                               return !c.out.empty();
                             default:
                               return 0;
@@ -215,21 +174,14 @@ bool loadTokenFromFile(const std::string& file, const std::string& path, std::st
 bool saveTokenToFile(const std::string& file, const std::string& path, const std::string& value) {
   struct Context {
     const std::string& file;
-    const std::string& value;
-    JsonDocument doc;
-    JsonVariant node;
     std::string out;
     HalFile handle;
-  } context{file, value, JsonDocument{}, {}, {}, {}};
-  context.node = context.doc.to<JsonObject>();
+  } context{file, {}, {}};
   const XpPluginOps ops{&context, [](void* p, uint32_t operation, uint64_t argument) -> uint64_t {
                           auto& c = *static_cast<Context*>(p);
                           switch (static_cast<XpPluginTokenOp>(operation)) {
                             case XP_PLUGIN_TOKEN_ALLOWED:
                               return allowedFile(c.file);
-                            case XP_PLUGIN_TOKEN_SERIALIZE:
-                              serializeToken(c.doc, c.out);
-                              return c.out.size();
                             case XP_PLUGIN_TOKEN_OPEN:
                               return Storage.openFileForWrite("PHTP", c.file, c.handle);
                             case XP_PLUGIN_TOKEN_WRITE:
@@ -252,41 +204,30 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
                           }
                           return 0;
                         }};
-  return xp_plugin_save_token(file.empty(), span(path), &ops, [](void* p, XpPluginSpan key, bool last) {
-    auto& c = *static_cast<Context*>(p);
-    const std::string name(reinterpret_cast<const char*>(key.data), key.len);
-    if (last)
-      c.node[name] = c.value;
-    else
-      c.node = c.node[name].to<JsonObject>();
+  return xp_plugin_save_token(file.empty(), span(path), span(value), &ops, [](void* p, XpPluginSpan bytes) {
+    auto& out = static_cast<Context*>(p)->out;
+    out.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
   });
 }
 
-void loadConfigFile(const std::string& file, Headers& out) {
+static void loadFields(const std::string& file, Headers& out, bool bookMetadata) {
   out.clear();
   if (file.empty()) return;
   if (!allowedFile(file)) return;
   std::string raw;
   if (!Storage.readFileToString("PHTP", file, MAX_TOKEN_FILE_SIZE, raw)) return;
-  JsonDocument doc;
-  if (deserializeJson(doc, raw) != DeserializationError::Ok) return;
-  PluginJson json(doc.as<JsonVariantConst>());
-  const auto api = json.api();
-  struct Context {
-    Headers& out;
-    PluginJson& json;
-  } context{out, json};
-  static const XpPluginConfigOps opsCallbacks{
-      nullptr, [](void* p, size_t count) { static_cast<Context*>(p)->out.reserve(count); },
-      [](void* p, XpPluginSpan key, uint32_t slot) {
-        auto& c = *static_cast<Context*>(p);
-        c.out.emplace_back(std::string(reinterpret_cast<const char*>(key.data), key.len),
-                           variantToString(c.json.slots[slot]));
-      }};
-  auto ops = opsCallbacks;
-  ops.ctx = &context;
-  xp_plugin_config_fields(&api, &ops);
+  if (bookMetadata && !xp_plugin_sidecar_document(reinterpret_cast<uint8_t*>(raw.data()), raw.size())) return;
+  Value doc;
+  if (!doc.parse(raw)) return;
+  out.reserve(doc.size());
+  Value key, value;
+  size_t cursor = 0;
+  while (doc.pair(cursor, key, value)) out.emplace_back(key.text(), variantToString(value));
 }
+
+void loadConfigFile(const std::string& file, Headers& out) { loadFields(file, out, false); }
+
+void loadBookMetadata(const std::string& file, Headers& out) { loadFields(file, out, true); }
 
 int request(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
             const std::string& body, const Headers& headers, String& out, const size_t maxResponse,
@@ -372,9 +313,9 @@ bool mintPasswordToken(freeink::SecureHttpClient* session, const std::string& ur
   constexpr size_t MAX_AUTH_RESPONSE = 8 * 1024;
   const int status = request(session, url, method, body, headers, response, MAX_AUTH_RESPONSE);
   if (!xp_plugin_mint_status(status)) return false;
-  JsonDocument doc;
-  if (deserializeJson(doc, response) != DeserializationError::Ok) return false;
-  outToken = variantToString(resolvePath(doc.as<JsonVariantConst>(), tokenPath));
+  Value doc;
+  if (!doc.parse({response.c_str(), response.length()})) return false;
+  outToken = variantToString(resolvePath(doc, tokenPath));
   return !outToken.empty();
 }
 

@@ -86,6 +86,14 @@ elif a.record:
     golden.write_bytes(gzip.compress(actual,mtime=0))
 else:
     expected = gzip.decompress(golden.read_bytes())
+    if a.json_faults:
+        # Each removed DOM fault has the original fault-free transcript for that case.
+        # Keep the old allocator-fault golden available for the differential.
+        normal = gzip.decompress((HERE/'golden.txt.gz').read_bytes())
+        pattern = rb'^CASE (\d+) FAULT 0\n(.*?)(?=^CASE |\Z)'
+        baseline = {int(i): body for i,body in re.findall(pattern, normal, re.M | re.S)}
+        expected = b''.join(f"CASE {i} FAULT {fault}\n".encode() + baseline[i] for i, fault in cases)
+        assert all(b'json_attempts=0 ' in row for row in metrics)
     if expected != actual:
         print(''.join(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True)))[:16000])
         raise SystemExit('plugin oracle differs')

@@ -26,6 +26,20 @@ typedef struct {
   uint32_t kind;
 } XpJsonSpan;
 
+// A view borrows validated JSON bytes from its caller.
+typedef struct {
+  const uint8_t* data;
+  size_t len;
+  uint32_t kind;
+} XpJsonView;
+bool xp_json_slice_document(const uint8_t*, size_t, XpJsonView*);
+XpJsonView xp_json_slice_member(XpJsonView, const uint8_t*, size_t);
+bool xp_json_slice_next(XpJsonView, size_t* cursor, XpJsonView*);
+size_t xp_json_slice_count(XpJsonView);
+bool xp_json_slice_pair(XpJsonView, size_t* cursor, XpJsonView* key, XpJsonView* value);
+bool xp_json_slice_integer(XpJsonView, int64_t*);
+void xp_json_slice_text(XpJsonView, void*, void (*append)(void*, const uint8_t*, size_t));
+
 bool xp_json_document(const XpJsonInput*, uint32_t depth, XpJsonSpan* root);
 bool xp_json_member(const XpJsonInput*, XpJsonSpan, const uint8_t* key, size_t keyLen, XpJsonSpan* member);
 bool xp_json_element(const XpJsonInput*, XpJsonSpan array, size_t* cursor, XpJsonSpan* element);

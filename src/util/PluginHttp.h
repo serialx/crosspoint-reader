@@ -1,12 +1,14 @@
 #pragma once
 
-#include <ArduinoJson.h>
 #include <WString.h>
+#include <xp_plugin.h>
 
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "PluginValue.h"
 
 namespace freeink {
 class SecureHttpClient;
@@ -25,16 +27,16 @@ using Headers = std::vector<std::pair<std::string, std::string>>;
 // --- JSON / template helpers ---
 
 // Resolves a dotted path against a parsed document.
-JsonVariantConst resolvePath(JsonVariantConst node, const std::string& dotted);
+Value resolvePath(Value node, const std::string& dotted);
 
 // String or integral variant as text; "" for anything else.
-std::string variantToString(JsonVariantConst v);
+std::string variantToString(Value v);
 
 // Replaces every occurrence of `key` in `s` with `value`.
 void substituteAll(std::string& s, const char* key, const std::string& value);
 
 // Reads a manifest "headers" object into name/value pairs.
-void readHeaders(JsonVariantConst node, Headers& out);
+void readHeaders(Value node, Headers& out);
 
 // One declarative HTTP request as manifests express it. Shared by the catalog
 // auth/poll groups and the event handlers so the {url, method, body, headers}
@@ -45,7 +47,8 @@ struct RequestSpec {
 };
 
 // Fills `out` from a manifest request node ({url, method, body, headers}).
-void readRequest(JsonVariantConst node, const char* defaultMethod, RequestSpec& out);
+XpPluginRequest requestOutput(RequestSpec& out);
+void readRequest(Value node, const char* defaultMethod, RequestSpec& out);
 
 // Percent-encodes a query value ('/' included).
 std::string urlEncodeQuery(const std::string& s);
@@ -70,6 +73,7 @@ bool saveTokenToFile(const std::string& file, const std::string& path, const std
 
 // Loads a flat JSON config file into {cfg.KEY} pairs. Missing file = empty.
 void loadConfigFile(const std::string& file, Headers& out);
+void loadBookMetadata(const std::string& file, Headers& out);
 
 // --- bounded transport ---
 // `session` is an optional caller-owned TLS session reused across requests

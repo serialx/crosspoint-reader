@@ -1,3 +1,4 @@
+#include <ArduinoJson.h>
 #include <HalStorage.h>
 
 #include <cassert>
@@ -40,8 +41,45 @@ size_t check(const std::string& path, const std::string& value, const std::strin
   return maximum;
 }
 
+void byteRoundTrip() {
+  const std::string file = "/plugins/demo/generated.json";
+  for (unsigned byte = 0; byte <= 255; ++byte) {
+    const std::string text = {'a', static_cast<char>(byte), 'z'};
+    JsonDocument old;
+    old["nested"]["value"] = text;
+    std::string released;
+    serializeJson(old, released);
+    oracle::files[file] = {released.begin(), released.end()};
+    std::string loaded;
+    assert(pluginhttp::loadTokenFromFile(file, "nested.value", loaded));
+    assert(loaded == text.c_str());
+    assert(pluginhttp::saveTokenToFile(file, "nested.value", text));
+    const auto& current = oracle::files[file];
+    JsonDocument downgrade;
+    assert(!deserializeJson(downgrade, current.data(), current.size()));
+    const auto saved = downgrade["nested"]["value"].as<JsonString>();
+    assert(std::string(saved.c_str(), saved.size()) == text);
+    assert(pluginhttp::loadTokenFromFile(file, "nested.value", loaded) && loaded == text.c_str());
+  }
+  for (const std::string bad :
+       {std::string("{'nested':{'value':'x'}}"), std::string("{\"nested\":{\"value\":\"x\"},\"unknown\":\"\xff\"}")}) {
+    oracle::files[file] = {bad.begin(), bad.end()};
+    std::string value = "previous";
+    assert(!pluginhttp::loadTokenFromFile(file, "nested.value", value) && value.empty());
+  }
+  for (const size_t n : {340, 341}) {
+    const std::string input(n, '\x01');
+    assert(pluginhttp::saveTokenToFile(file, "v", input));
+    assert(oracle::files[file].size() == 8 + n * 6);
+    std::string loaded;
+    assert(pluginhttp::loadTokenFromFile(file, "v", loaded) == (n == 340));
+    assert(loaded == (n == 340 ? input : ""));
+  }
+}
+
 int main() {
   oracle::dirs = {"/plugins", "/plugins/demo"};
+  byteRoundTrip();
   const auto shallow = check("x", "fresh", R"({"x":"fresh"})");
   check("", "fresh", "");
   check("...", "fresh", "");

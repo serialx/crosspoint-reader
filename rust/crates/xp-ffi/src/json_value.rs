@@ -27,19 +27,19 @@ impl<'a> Value<'a> {
         Ok(Cow::Owned(bytes))
     }
 
-    fn take_value(input: &mut &'a [u8]) -> Option<Self> {
+    pub(super) fn take_value(self, input: &mut &'a [u8]) -> Option<Self> {
         let start = input
             .iter()
             .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b',' | b':'))?;
         *input = &input[start..];
-        let mut visitor = super::json::Select::default();
+        let mut visitor = super::json::Select::for_borrowed_value(self.legacy_strings);
         let n = reader::value(
             reader::SliceLexer::new(input),
             reader::MAX_DEPTH,
             &mut visitor,
         )
         .ok()?;
-        let v = Self::from_span(input, visitor.result);
+        let v = self.subvalue(input, visitor.result);
         *input = &input[n..];
         Some(v)
     }
@@ -50,13 +50,17 @@ impl<'a> Value<'a> {
             &[]
         };
         core::iter::from_fn(move || {
-            Some((Self::take_value(&mut rest)?, Self::take_value(&mut rest)?))
+            Some((self.take_value(&mut rest)?, self.take_value(&mut rest)?))
         })
     }
 
-    fn same_key(self, other: Self) -> Result<bool, Error> {
+    pub(super) fn same_key(self, other: Self) -> Result<bool, Error> {
         if self.bytes == other.bytes {
             return Ok(true);
+        }
+        if self.legacy_strings || other.legacy_strings {
+            // A raw UTF-8 byte sequence and the equivalent Unicode escape can compare equal.
+            return Ok(self.decoded()? == other.decoded()?);
         }
         let (mut a, mut b) = (
             reader::SliceLexer::new(&self.bytes[1..]),

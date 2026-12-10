@@ -88,6 +88,13 @@ metadata = read(out / "metadata/RESULT.json")
 prefix = read(out / "SLEEP-STACK.json")["candidate"]
 assert metadata["elf_sha256"] == prefix["elf_sha256"] == identity
 spec = read(here / "x3-default-sleep-event.json")
+if "sidecar parser" in prefix["branches"]:
+    routes_spec = spec["routes"]
+    base = routes_spec["metadata document"][:-1]
+    for name in ("JSON adapter text", "JSON adapter integer", "JSON adapter pair"):
+        del routes_spec[name]
+    routes_spec["sidecar parser"] = base + ["xp_ffi::plugin::sidecar::parse"]
+    routes_spec["sidecar fields"] = base + ["<xp_ffi::json::Value>::unique_members::<xp_ffi::plugin::metadata_mask::{closure#0}>"]
 for name, chain in spec["routes"].items():
     assert [frame["name"] for frame in prefix["branches"][name]["frames"]] == chain
 fatal = metadata["roots"][spec["metadata_continuation"]]["fatal"]["bytes"]

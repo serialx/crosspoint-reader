@@ -93,6 +93,14 @@ g["tlsf_walk_pool"] -= {"default_walker"}
 mask = None
 if a.metadata:
     mask = next(n for n in f if n.startswith("xp_ffi::plugin::metadata_mask"))
+    if "xp_ffi::plugin::sidecar::parse" in g[mask]:
+        # readMetadataDocument rejects sidecars above 2048 bytes. The slot count
+        # pass is reachable only on source buffers larger than 65535 bytes.
+        pool = "<xp_ffi::json::Value>::pool_end"
+        for owner in g:
+            if pool in g[owner] and owner != pool:
+                g[owner].remove(pool)
+                notes.append(dict(function=owner, excluded=pool, reason="2048-byte metadata file cap"))
     g[mask].update(n for n in roots if n.startswith("PluginJson"))
     roots += (
         [mask]
@@ -311,6 +319,10 @@ for n in sorted(reached):
                     "esp_timer_get_time",
                     "_svfprintf_r",
                     "get_arg.isra.0",
+                    "xp_core::json::reader::string_unit::<hifijson::SliceLexer>",
+                    "xp_core::json::reader::string_unit::<xp_core::json::reader::Input<hifijson::SliceLexer>>",
+                    "xp_core::json::reader::parse::<hifijson::SliceLexer, xp_ffi::json::Select>",
+                    "<xp_ffi::json::Select as xp_core::json::reader::Visitor>::begin",
                 }
             ), (n, line)
             why = (

@@ -52,10 +52,7 @@ macro_rules! forward {
 }
 forward!(random() -> u32);
 forward!(time() -> i64);
-forward!(text(key: *const c_char, value: *const c_char, envelope: bool) -> ());
-forward!(number(key: *const c_char, value: i64) -> ());
-forward!(object(key: *const c_char) -> ());
-forward!(serialize(book: *mut *const c_char) -> usize);
+forward!(bytes(part: plugin::Span) -> ());
 forward!(oversize(size: usize) -> ());
 unsafe extern "C" fn append(ctx: *mut c_void, subscriber: *const Subscriber, size: usize) {
     let b = &*ctx.cast::<Bridge>();
@@ -89,10 +86,7 @@ unsafe fn emit(ports: &Ports, event: Event, vars: &[Var]) {
         ctx: (&mut bridge as *mut Bridge).cast(),
         random,
         time,
-        text,
-        number,
-        object,
-        serialize,
+        bytes,
         append,
         oversize,
     };

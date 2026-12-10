@@ -18,7 +18,7 @@ pub struct Span {
 }
 
 impl Span {
-    fn kind(k: Kind) -> u32 {
+    pub(super) fn kind(k: Kind) -> u32 {
         match k {
             Kind::Object => 1,
             Kind::Array => 2,
@@ -93,6 +93,16 @@ pub(super) struct Select<'a> {
     matched: bool,
     capture: bool,
     retained_strings: bool,
+    pub(super) legacy_strings: bool,
+}
+
+impl Select<'_> {
+    pub(super) fn for_borrowed_value(legacy_strings: bool) -> Self {
+        Self {
+            legacy_strings,
+            ..Self::default()
+        }
+    }
 }
 
 impl Visitor for Select<'_> {
@@ -114,7 +124,8 @@ impl Visitor for Select<'_> {
         }
         Ok(StringPolicy {
             retained: self.retained_strings,
-            ..StringPolicy::default()
+            raw_controls: self.legacy_strings,
+            non_utf8: self.legacy_strings,
         })
     }
     fn text(&mut self, bytes: &[u8]) -> Result<(), Error> {
@@ -361,6 +372,7 @@ pub extern "C" fn xp_json_text_equal(source: &Source, a: Span, b: Span, equal: &
 /// A validated in-memory value. Lookup keeps the last duplicate and borrows its wire bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct Value<'a> {
+    pub legacy_strings: bool,
     pub kind: Kind,
     pub bytes: &'a [u8],
 }
@@ -377,8 +389,22 @@ impl<'a> Value<'a> {
             _ => Kind::Null,
         };
         Self {
+            legacy_strings: false,
             kind,
             bytes: &input[span.begin..span.end],
+        }
+    }
+    pub(super) fn subvalue(self, bytes: &'a [u8], span: Span) -> Self {
+        Self {
+            legacy_strings: self.legacy_strings,
+            ..Self::from_span(bytes, span)
+        }
+    }
+    pub(super) fn string_policy(self) -> StringPolicy {
+        StringPolicy {
+            non_utf8: self.legacy_strings,
+            raw_controls: self.legacy_strings,
+            retained: false,
         }
     }
     pub fn parse(input: &'a [u8], depth: usize) -> Result<Self, Error> {
@@ -395,6 +421,7 @@ impl<'a> Value<'a> {
         if self.kind == Kind::Object {
             let mut query = Select {
                 key: Some(key),
+                legacy_strings: self.legacy_strings,
                 ..Select::default()
             };
             if reader::document(
@@ -404,10 +431,11 @@ impl<'a> Value<'a> {
             )
             .is_ok()
             {
-                return Self::from_span(self.bytes, query.result);
+                return self.subvalue(self.bytes, query.result);
             }
         }
         Self {
+            legacy_strings: false,
             kind: Kind::Null,
             bytes: b"",
         }
@@ -423,10 +451,13 @@ impl<'a> Value<'a> {
                 .iter()
                 .position(|b| !matches!(b, b',' | b' ' | b'\n' | b'\t' | b'\r'))?;
             rest = &rest[idx..];
-            let mut query = Select::default();
+            let mut query = Select {
+                legacy_strings: self.legacy_strings,
+                ..Select::default()
+            };
             let used =
                 reader::value(reader::SliceLexer::new(rest), reader::MAX_DEPTH, &mut query).ok()?;
-            let item = Self::from_span(rest, query.result);
+            let item = self.subvalue(rest, query.result);
             rest = &rest[used..];
             Some(item)
         })
@@ -457,7 +488,7 @@ impl<'a> Value<'a> {
                             &mut input,
                             &mut high,
                             &mut buf,
-                            StringPolicy::default(),
+                            self.string_policy(),
                         )
                         .ok()?;
                         if n == 0 || buf[0] == 0 {
@@ -480,7 +511,7 @@ impl<'a> Value<'a> {
         let mut buf = [0; 4];
         let mut high = 0;
         loop {
-            let n = reader::string_unit(&mut input, &mut high, &mut buf, StringPolicy::default())?;
+            let n = reader::string_unit(&mut input, &mut high, &mut buf, self.string_policy())?;
             if n == 0 {
                 return Ok(());
             }

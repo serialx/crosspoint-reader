@@ -6,6 +6,7 @@
 #include <PresentationSource.h>
 #include <xp_display.h>
 
+#include <climits>
 #include <memory>
 #ifndef XP_HOME_BAND_TEST
 #include "MappedInputManager.h"
@@ -66,10 +67,10 @@ class ListBandPresentation {
   struct Receipt {
     PresentationSource source;
     HeaderSample status;
-    uint32_t pixelCrc;
+    uint32_t pixelDigest;
     uint16_t commands;
     mutable Popup popups[2]{};
-    mutable uint32_t popupCrc = 0;
+    mutable uint32_t popupDigest = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
@@ -176,6 +177,8 @@ class ListBandPresentation {
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);
+  // Popup count of the last checkPixels() that painted and matched every band; UINT_MAX if none.
+  unsigned checkedPopups = UINT_MAX;
 #endif
   static uint8_t valid(void*, uint32_t, uint32_t);
   static void resource(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);

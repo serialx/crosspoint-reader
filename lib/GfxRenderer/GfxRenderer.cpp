@@ -747,10 +747,11 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   // Clip in logical space.
   const int screenW = getScreenWidth();
   const int screenH = getScreenHeight();
-  const int lx0 = std::max({0, x, clipLeft_});
-  const int ly0 = std::max({0, y, clipTop_});
-  const int lx1 = std::min({screenW, x + width, clipRight_});
-  const int ly1 = std::min({screenH, y + height, clipBottom_});
+  // Nested pairs inline; the initializer-list forms are calls at -Os.
+  const int lx0 = std::max(std::max(0, x), clipLeft_);
+  const int ly0 = std::max(std::max(0, y), clipTop_);
+  const int lx1 = std::min(std::min(screenW, x + width), clipRight_);
+  const int ly1 = std::min(std::min(screenH, y + height), clipBottom_);
   if (lx0 >= lx1 || ly0 >= ly1) return;
 
   // Rotate the two opposing logical corners into physical-framebuffer space.
@@ -1107,11 +1108,32 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
   // only called by the UI themes, which all render in forced Portrait.
   const int rowBytes = (size + 7) / 8;
   for (int row = 0; row < size; row++) {
+    const int px = x + (size - 1 - row);
+    if (px < clipLeft_ || px >= clipRight_) continue;
+    // The row's two ends bound its physical pixels: rotation is rigid.
+    int ax, ay, bx, by;
+    rotateCoordinates(orientation, px, y, &ax, &ay, panelWidth, panelHeight);
+    rotateCoordinates(orientation, px, y + size - 1, &bx, &by, panelWidth, panelHeight);
+    const bool inPanel = std::min(ax, bx) >= 0 && std::max(ax, bx) < panelWidth && std::min(ay, by) >= 0 &&
+                         std::max(ay, by) < panelHeight;
+    // A band covers few icon rows. Skip a row when drawPixel would drop all of it at the strip check.
+    if (inPanel && _stripActive && (std::max(ay, by) < _stripY0 || std::min(ay, by) >= _stripY0 + _stripRows)) continue;
+    // A row on one physical row, fully inside clip, panel and strip: write the bits drawPixel would write.
+    if (inPanel && ay == by && y >= clipTop_ && y + size <= clipBottom_) {
+      uint8_t* target = _stripActive ? _stripBuf + static_cast<uint32_t>(ay - _stripY0) * panelWidthBytes
+                                     : frameBuffer + static_cast<uint32_t>(ay) * panelWidthBytes;
+      const int step = bx < ax ? -1 : 1;
+      for (int col = 0, phyX = ax; col < size; col++, phyX += step) {
+        if (((bitmap[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0)
+          target[phyX >> 3] &= static_cast<uint8_t>(~(0x80u >> (phyX & 7)));
+      }
+      continue;
+    }
     for (int col = 0; col < size; col++) {
       const uint8_t byte = bitmap[row * rowBytes + (col >> 3)];
       const bool ink = ((byte >> (7 - (col & 7))) & 1) == 0;
       if (ink) {
-        drawPixel(x + (size - 1 - row), y + col, true);
+        drawPixel(px, y + col, true);
       }
     }
   }

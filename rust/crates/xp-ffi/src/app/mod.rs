@@ -9,6 +9,8 @@ pub(crate) mod ble_ports;
 mod clippings;
 #[path = "clippings/facade.rs"]
 mod clippings_facade;
+#[path = "clippings/wire.rs"]
+mod clippings_wire;
 #[allow(dead_code)]
 #[path = "clippings/native.rs"]
 mod clippings_native;

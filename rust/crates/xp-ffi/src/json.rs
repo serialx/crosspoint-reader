@@ -350,3 +350,129 @@ pub extern "C" fn xp_json_text_equal(source: &Source, a: Span, b: Span, equal: &
         }
     }
 }
+
+/// A validated in-memory value. Lookup keeps the last duplicate and borrows its wire bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Value<'a> {
+    pub kind: Kind,
+    pub bytes: &'a [u8],
+}
+
+impl<'a> Value<'a> {
+    fn from_span(input: &'a [u8], span: Span) -> Self {
+        let kind = match span.kind {
+            1 => Kind::Object,
+            2 => Kind::Array,
+            3 => Kind::String,
+            4 => Kind::Number,
+            5 => Kind::Bool(true),
+            6 => Kind::Bool(false),
+            _ => Kind::Null,
+        };
+        Self {
+            kind,
+            bytes: &input[span.begin..span.end],
+        }
+    }
+    pub fn parse(input: &'a [u8], depth: usize) -> Result<Self, Error> {
+        let mut select = Select::default();
+        reader::document(reader::SliceLexer::new(input), depth, &mut select)?;
+        Ok(Self::from_span(input, select.result))
+    }
+    pub fn member(self, key: &[u8]) -> Self {
+        if self.kind == Kind::Object {
+            let mut query = Select {
+                key: Some(key),
+                ..Select::default()
+            };
+            if reader::document(
+                reader::SliceLexer::new(self.bytes),
+                reader::MAX_DEPTH,
+                &mut query,
+            )
+            .is_ok()
+            {
+                return Self::from_span(self.bytes, query.result);
+            }
+        }
+        Self {
+            kind: Kind::Null,
+            bytes: b"",
+        }
+    }
+    pub fn elements(self) -> impl Iterator<Item = Self> {
+        let mut rest = if self.kind == Kind::Array {
+            &self.bytes[1..]
+        } else {
+            &[]
+        };
+        core::iter::from_fn(move || {
+            let idx = rest
+                .iter()
+                .position(|b| !matches!(b, b',' | b' ' | b'\n' | b'\t' | b'\r'))?;
+            rest = &rest[idx..];
+            let mut query = Select::default();
+            let used =
+                reader::value(reader::SliceLexer::new(rest), reader::MAX_DEPTH, &mut query).ok()?;
+            let item = Self::from_span(rest, query.result);
+            rest = &rest[used..];
+            Some(item)
+        })
+    }
+    pub fn uint(self) -> Option<u64> {
+        if self.kind != Kind::Number {
+            return None;
+        }
+        if self.bytes == b"-0" {
+            return Some(0);
+        }
+        let text = core::str::from_utf8(self.bytes).ok()?;
+        text.parse().ok()
+    }
+    pub fn coerced_number(self) -> Option<xp_core::json::parse_number::Number> {
+        use xp_core::json::parse_number::{parse, Number};
+        match self.kind {
+            Kind::Number => parse(self.bytes.iter().copied()),
+            Kind::Bool(value) => Some(Number::Unsigned(value.into())),
+            Kind::String => {
+                let mut input = reader::SliceLexer::new(&self.bytes[1..]);
+                let mut high = 0;
+                let mut buf = [0; 4];
+                // The document is validated. A non-ASCII code point cannot be a numeric digit.
+                parse(
+                    core::iter::from_fn(|| {
+                        let n = reader::string_unit(
+                            &mut input,
+                            &mut high,
+                            &mut buf,
+                            StringPolicy::default(),
+                        )
+                        .ok()?;
+                        if n == 0 || buf[0] == 0 {
+                            None
+                        } else {
+                            Some(buf[0])
+                        }
+                    })
+                    .fuse(),
+                )
+            }
+            _ => None,
+        }
+    }
+    pub fn text(self, mut emit: impl FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error> {
+        if self.kind != Kind::String {
+            return Err(Error::Syntax);
+        }
+        let mut input = reader::SliceLexer::new(&self.bytes[1..]);
+        let mut buf = [0; 4];
+        let mut high = 0;
+        loop {
+            let n = reader::string_unit(&mut input, &mut high, &mut buf, StringPolicy::default())?;
+            if n == 0 {
+                return Ok(());
+            }
+            emit(&buf[..n])?;
+        }
+    }
+}

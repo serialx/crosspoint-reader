@@ -5,8 +5,28 @@ pub fn write_string<E>(
     bytes: &[u8],
     mut emit: impl FnMut(&[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     emit(b"\"")?;
+    write_content(bytes, &mut emit)?;
+    emit(b"\"")
+}
+
+/// Quote display text while replacing each malformed UTF-8 sequence.
+pub fn write_display<E>(
+    bytes: &[u8],
+    mut emit: impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    emit(b"\"")?;
+    for chunk in bytes.utf8_chunks() {
+        write_content(chunk.valid().as_bytes(), &mut emit)?;
+        if !chunk.invalid().is_empty() {
+            emit("�".as_bytes())?;
+        }
+    }
+    emit(b"\"")
+}
+
+fn write_content<E>(bytes: &[u8], emit: &mut impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut start = 0;
     for (index, &byte) in bytes.iter().enumerate() {
         let unicode;
@@ -40,7 +60,7 @@ pub fn write_string<E>(
     if start < bytes.len() {
         emit(&bytes[start..])?;
     }
-    emit(b"\"")
+    Ok(())
 }
 
 #[cfg(test)]
@@ -62,4 +82,5 @@ mod tests {
 }
 
 pub mod number;
+pub mod parse_number;
 pub mod reader;

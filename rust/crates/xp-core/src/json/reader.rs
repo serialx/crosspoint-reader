@@ -1,6 +1,6 @@
 //! Streaming JSON events. Stage application updates until the whole document succeeds.
-pub use hifijson::Read;
 use hifijson::{escape::Lex as _, num::Lex as _, token::Lex as _};
+pub use hifijson::{Read, SliceLexer};
 
 pub const MAX_DEPTH: usize = 10;
 
@@ -240,7 +240,7 @@ fn parse<R: Read>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hifijson::{IterLexer, SliceLexer};
+    use hifijson::IterLexer;
 
     #[derive(Default)]
     struct Probe {

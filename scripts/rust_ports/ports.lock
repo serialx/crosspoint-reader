@@ -711,7 +711,9 @@ EPUB.child_sync xp_book_zip_details
 EPUB.child_sync xp_book_zip_index
 EPUB.child_sync xp_book_zip_memory
 EPUB.child_sync xp_book_zip_stream
-EPUB.child_sync xp_clippings_p18_apply_remote
+EPUB.child_sync xp_clipping_json_ack
+EPUB.child_sync xp_clipping_json_page
+EPUB.child_sync xp_clipping_json_upload
 EPUB.child_sync xp_clippings_p18_copy_row
 EPUB.child_sync xp_clippings_p18_count
 EPUB.child_sync xp_clippings_p18_finish_deletions
@@ -841,7 +843,6 @@ EPUB.child_sync xp_ui_status_glyphs_drop
 EPUB.child_sync xp_ui_status_ink
 EPUB.child_sync xp_utf8_compose
 EPUB.child_sync xp_utf8_may_compose
-EPUB.child_sync xp_utf8_safe_truncate
 EPUB.child_sync xp_wifi_guard_enter_retire_n7_s1_s2_w3b
 EPUB.child_sync xp_wifi_guard_exit_retire_n7_s1_s2_w3b
 EPUB.child_sync xp_xtc_owner_drop

@@ -4,6 +4,7 @@
 #include <Serialization.h>
 #include <StoreTestSettings.h>
 
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -21,7 +22,8 @@
 #include "network/LcpDeviceStore.h"
 
 extern "C" {
-volatile unsigned char mbedtls_ct_zero = 0;
+// The host base64 object reads a full 64-bit mbedtls_ct_uint_t.
+volatile uint64_t mbedtls_ct_zero = 0;
 }
 
 namespace PluginLocations {

@@ -392,18 +392,22 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     if (!second) return false;
   }
   const auto previous = renderer.getClipRect();
+  const bool bounded = clip.w > 0 && clip.h > 0;
   for (int y = 0; y < residentpanel::height(); y += bandRows) {
     const int rows = std::min(bandRows, residentpanel::height() - y);
+    auto band = target;
+    band.originY = y;
+    band.rows = rows;
+    band.strip = 1;
+    if (bounded && !xp_glyph_intersects_strip(&band, clip.x, clip.y, clip.x + clip.w - 1, clip.y + clip.h - 1))
+      continue;
     auto paintOn = [&](uint8_t* background, uint8_t initial) {
       if (text && !text->beginBand()) return false;
       memset(background, initial, rows * residentpanel::stride());
       renderer.beginStripTarget(background, y, rows);
-      auto layer = target;
+      auto layer = band;
       layer.buffer = background;
       layer.bufferLen = rows * residentpanel::stride();
-      layer.originY = y;
-      layer.rows = rows;
-      layer.strip = 1;
       paint(owner, &layer, &command, clip);
       renderer.endStripTarget();
       renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
@@ -454,6 +458,15 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     }
   }
   return true;
+}
+
+XpUiRect ListBandPresentation::inside(XpUiRect clip, XpUiRect rect) {
+  if (clip.w <= 0 || clip.h <= 0) return rect;
+  const int left = std::max(clip.x, rect.x), top = std::max(clip.y, rect.y);
+  const int right = std::min(clip.x + clip.w, rect.x + rect.w), bottom = std::min(clip.y + clip.h, rect.y + rect.h);
+  if (rect.w <= 0 || rect.h <= 0 || right <= left || bottom <= top) return clip;
+  return {static_cast<int16_t>(left), static_cast<int16_t>(top), static_cast<int16_t>(right - left),
+          static_cast<int16_t>(bottom - top)};
 }
 
 bool ListBandPresentation::text(const XpUiCommand& command, XpUiRect clip, const char* value) {

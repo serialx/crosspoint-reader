@@ -22,6 +22,7 @@ struct Leaf {
     labels: [*const c_char; 4],
     owner: *mut c_void,
     paint: Option<Draw>,
+    inside: u8,
 }
 
 extern "C" {
@@ -211,6 +212,7 @@ unsafe extern "C" fn xp_app_home_band_resource(
             };
             out.owner = ptr::from_mut(bindings.covers[i].insert(cover)).cast();
             out.paint = Some(paint_cover);
+            out.inside = 1;
             3
         }
         Some(Resource::Footer) => {
@@ -236,6 +238,7 @@ unsafe extern "C" fn xp_app_home_band_resource(
             {
                 Some(PaintContext::paint)
             } else {
+                out.inside = 1;
                 Some(bounded_resource)
             };
             3

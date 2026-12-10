@@ -23,6 +23,7 @@ typedef struct {
   const char* labels[4];
   void* owner;
   void (*paint)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
+  uint8_t inside;  // paint never leaves the command rectangle
 } XpAppHomeBandLeaf;
 // Home's static service table and logical artwork operands survive activity exit.
 typedef struct {

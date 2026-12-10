@@ -50,7 +50,7 @@ impl<'a> Frame<'a> {
 }
 
 /// Keep CS asserted across the seven bottom-to-top bands of a resident X3 plane.
-#[cfg(feature = "uc8253")]
+#[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
 pub(crate) fn x3_resident_plane<B: crate::Bus>(
     bus: &mut B,
     command: u8,

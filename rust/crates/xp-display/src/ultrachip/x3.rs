@@ -1,6 +1,6 @@
 use super::tags::*;
 use super::{fill, flipped, wait_start, x3_luts::*};
-use crate::{constants::*, frame::Frame, Bus};
+use crate::{constants::*, frame::Source, Bus};
 
 // Tags 30..40 preserve the SDK's UC8279-X3 wait messages.
 const PON: u32 = TAG_UC8279_X3_PON;
@@ -78,29 +78,24 @@ impl Uc8279X3 {
         &self,
         bus: &mut impl Bus,
         cmd: u8,
-        frame: &mut Frame<'_>,
+        source: &mut dyn Source,
         invert: bool,
     ) -> Result<(), u32> {
-        #[cfg(feature = "band-uc8279d")]
-        if let Some(source) = frame.source() {
-            crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
-                if invert {
-                    let mut row = [0; 99];
-                    for input in band.rchunks_exact(99) {
-                        for (dst, src) in row.iter_mut().zip(input) {
-                            *dst = !*src;
-                        }
-                        bus.txn_write(&row);
+        crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
+            if invert {
+                let mut row = [0; 99];
+                for input in band.rchunks_exact(99) {
+                    for (dst, src) in row.iter_mut().zip(input) {
+                        *dst = !*src;
                     }
-                    Ok(())
-                } else {
-                    bus.reverse_band(band)
+                    bus.txn_write(&row);
                 }
-            })?;
-            bus.cmd(0x11);
-            return Ok(());
-        }
-        flipped(bus, cmd, frame.bytes(), self.width / 8, invert);
+                Ok(())
+            } else {
+                bus.reverse_band(band)
+            }
+        })?;
+
         bus.cmd(0x11);
         Ok(())
     }
@@ -132,7 +127,7 @@ impl Uc8279X3 {
     pub fn display(
         &mut self,
         bus: &mut impl Bus,
-        data: &mut Frame<'_>,
+        data: &mut dyn Source,
         mode: u32,
         off: bool,
     ) -> Result<(), u32> {
@@ -143,7 +138,7 @@ impl Uc8279X3 {
     pub fn start(
         &mut self,
         bus: &mut impl Bus,
-        data: &mut Frame<'_>,
+        data: &mut dyn Source,
         mode: u32,
         off: bool,
     ) -> Result<(), u32> {
@@ -193,7 +188,7 @@ impl Uc8279X3 {
         Self::wait(bus, tag);
         self.set(STATE_SCREEN_ON, false);
     }
-    pub fn finish(&mut self, bus: &mut impl Bus, data: &mut Frame<'_>) -> Result<(), u32> {
+    pub fn finish(&mut self, bus: &mut impl Bus, data: &mut dyn Source) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
             return Ok(());
         }
@@ -248,7 +243,7 @@ impl Uc8279X3 {
             self.power_off(bus, GRAY_POF);
         }
     }
-    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
+    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut dyn Source>) -> Result<(), u32> {
         self.set(STATE_LSB_VALID, false);
         let Some(data) = data else {
             return Ok(());
@@ -259,7 +254,7 @@ impl Uc8279X3 {
         self.set(STATE_LSB_VALID, true);
         Ok(())
     }
-    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
+    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut dyn Source>) -> Result<(), u32> {
         let Some(data) = data else {
             return Ok(());
         };
@@ -308,7 +303,6 @@ impl Uc8279X3 {
             if plane == 0 { 0x10 } else { 0x13 },
             data,
             self.width / 8,
-            false,
         );
         bus.cmd(0x92);
         if plane == 0 {
@@ -347,7 +341,7 @@ impl Uc8279X3 {
     pub fn gray_begin(
         &mut self,
         bus: &mut impl Bus,
-        data: &mut Frame<'_>,
+        data: Option<&mut dyn Source>,
         mode: u32,
         fallback: u32,
         off: bool,
@@ -360,7 +354,7 @@ impl Uc8279X3 {
             self.set(STATE_FORCE_FULL, true);
             return Ok(());
         }
-        self.gray_base(bus, data, fallback, off)?;
+        self.gray_base(bus, data.ok_or(INVALID)?, fallback, off)?;
         Ok(())
     }
     fn pre_lut(bus: &mut impl Bus) {
@@ -373,7 +367,7 @@ impl Uc8279X3 {
     pub fn gray_base(
         &mut self,
         bus: &mut impl Bus,
-        data: &mut Frame<'_>,
+        data: &mut dyn Source,
         fallback: u32,
         off: bool,
     ) -> Result<(), u32> {
@@ -440,7 +434,11 @@ impl Uc8279X3 {
         self.gray_refresh(bus, false);
         bus.cmd(0x92);
     }
-    pub fn cleanup(&mut self, bus: &mut impl Bus, data: Option<&mut Frame<'_>>) -> Result<(), u32> {
+    pub fn cleanup(
+        &mut self,
+        bus: &mut impl Bus,
+        data: Option<&mut dyn Source>,
+    ) -> Result<(), u32> {
         self.set(STATE_DIRECT_PASS, false);
         let Some(data) = data else {
             self.set(STATE_LSB_VALID, false);

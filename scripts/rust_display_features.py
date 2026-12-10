@@ -22,8 +22,6 @@ def display_features(defines, compiler, header):
     for macro, feature in DRIVERS.items():
         source += ["#if " + macro, "display-" + feature, "#endif"]
     source += ["#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4", "ssd1677-resident", "#endif"]
-    source += ["#if FREEINK_DRIVER_UC8279 && FREEINK_DRIVER_UC8253_X3 && XP_BAND_PATH_UC8279D",
-               "band-uc8279d", "#endif"]
     command = [str(compiler), "-E", "-P", "-x", "c++", "-include", str(header), "-"]
     command += ["-D" + key + "=" + value for key, value in values.items()]
     result = subprocess.run(command, input="\n".join(source) + "\n", text=True,

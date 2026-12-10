@@ -1,6 +1,6 @@
 use super::ultrachip::data;
 use super::*;
-use xp_display::frame::Frame;
+use xp_display::frame::Source;
 use xp_display::ultrachip::x3::Uc8279X3;
 #[repr(C)]
 struct State {
@@ -44,16 +44,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             result,
         } => {
             let p = &mut (*storage.cast::<State>()).panel;
-            let expected = if r.operation == OP_GRAY_STRIP {
-                r.height as usize * 99
-            } else {
-                52272
-            };
-            let d = match data(r, expected) {
-                Ok(d) => d,
-                Err(e) => return e,
-            };
-            let value = match execute(p, bus, r, d.map(Frame::buffered)) {
+            let value = match execute(p, bus, r, None) {
                 Ok(value) => value,
                 Err(error) => return error,
             };
@@ -70,7 +61,7 @@ fn execute(
     p: &mut Uc8279X3,
     bus: &mut impl xp_display::Bus,
     r: &DisplayRequest,
-    mut frame: Option<Frame<'_>>,
+    source: Option<&mut dyn Source>,
 ) -> Result<u32, u32> {
     let off = r.flags & FLAG_TURN_OFF != 0;
     let factory = r.flags & FLAG_FACTORY != 0;
@@ -79,7 +70,7 @@ fn execute(
         OP_BEGIN => p.begin(bus),
         OP_SLEEP => p.sleep(bus),
         OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START => {
-            let Some(d) = frame.as_mut() else {
+            let Some(d) = source else {
                 return Err(INVALID);
             };
             if r.mode > 2 {
@@ -102,7 +93,7 @@ fn execute(
             }
         }
         OP_DISPLAY_FINISH => {
-            let Some(d) = frame.as_mut() else {
+            let Some(d) = source else {
                 return Err(INVALID);
             };
             p.finish(bus, d)?;
@@ -111,19 +102,13 @@ fn execute(
             if r.mode > 2 || r.arg > 2 {
                 return Err(INVALID);
             }
-            if r.mode != 2 && frame.is_none() {
+            if r.mode != 2 && source.is_none() {
                 return Err(INVALID);
             }
-            p.gray_begin(
-                bus,
-                frame.as_mut().unwrap_or(&mut Frame::buffered(&[])),
-                r.mode,
-                r.arg,
-                off,
-            )?;
+            p.gray_begin(bus, source, r.mode, r.arg, off)?;
         }
         OP_GRAY_BASE => {
-            let Some(d) = frame.as_mut() else {
+            let Some(d) = source else {
                 return Err(INVALID);
             };
             if r.mode > 2 {
@@ -132,17 +117,23 @@ fn execute(
             p.gray_base(bus, d, r.mode, off)?;
         }
         OP_GRAY_PRECONDITION => p.precondition(bus, r.x, r.y, r.width, r.height),
-        OP_GRAY_LSB => p.lsb(bus, frame.as_mut())?,
-        OP_GRAY_MSB => p.msb(bus, frame.as_mut())?,
+        OP_GRAY_LSB => p.lsb(bus, source)?,
+        OP_GRAY_MSB => p.msb(bus, source)?,
         OP_GRAY_STRIP => {
             if r.mode > 1 {
                 return Err(INVALID);
             }
-            p.strip(bus, frame.as_ref().map(Frame::bytes), r.mode, r.y, r.height);
+            p.strip(
+                bus,
+                unsafe { data(r, r.height as usize * 99)? },
+                r.mode,
+                r.y,
+                r.height,
+            );
         }
         OP_GRAY_DISPLAY => p.gray(bus, off, factory),
         OP_GRAY_CALIBRATE => p.gray(bus, false, true),
-        OP_GRAY_CLEANUP => p.cleanup(bus, frame.as_mut())?,
+        OP_GRAY_CLEANUP => p.cleanup(bus, source)?,
         OP_GRAY_REVERT => p.revert(bus),
         OP_RESYNC => p.resync(),
         OP_SKIP_INITIAL_RESYNC => p.skip_initial(),
@@ -154,7 +145,6 @@ fn execute(
     Ok(value)
 }
 
-#[cfg(feature = "band-uc8279d")]
 pub(super) unsafe fn execute_source(
     storage: *mut c_void,
     bus: &mut &DisplayBus,
@@ -182,6 +172,6 @@ pub(super) unsafe fn execute_source(
         &mut (*storage.cast::<State>()).panel,
         bus,
         request,
-        Some(Frame::streamed(source)?),
+        Some(source),
     )
 }

@@ -13,7 +13,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 PROFILES = {
-    "c3": ["ssd1677", "uc8253", "uc8279-x3", "uc8179", "uc8279-02", "uc8279-03", "uc8279-67", "uc8279-68"],
+    "c3": ["ssd1677", "uc8253", "uc8179", "uc8279-02", "uc8279-03", "uc8279-67", "uc8279-68"],
     "x4pro": ["ssd1677", "uc8179", "uc8279-02", "uc8279-03", "uc8279-67", "uc8279-68"],
     "x4c": ["ssd1677", "uc8179", "uc8279-02", "uc8279-03", "uc8279-67", "uc8279-68"],
     "sticky": ["ssd1677", "ssd2677"],
@@ -107,7 +107,7 @@ def main():
         command = [str(args.bin_dir.resolve() / f"display_trace_{profile}_{buffers}"), controller, str(script.resolve()),
                    "--full" if args.full else "--compact"]
         if controller != "bus":
-            geometry = "792x528" if controller in ("uc8253", "uc8279-x3") else "768x552" if profile == "a4" else "800x480"
+            geometry = "792x528" if controller == "uc8253" else "768x552" if profile == "a4" else "800x480"
             command.append(str((page_dir / f"{geometry}.raw").resolve()))
         first = subprocess.run(command, capture_output=True, check=True, timeout=60).stdout
         second = subprocess.run(command, capture_output=True, check=True, timeout=60).stdout

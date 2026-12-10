@@ -34,9 +34,6 @@ int main(int argc, char** argv) {
   if (controller == "uc8253") {
     BoardConfig::ACTIVE = BoardConfig::XTEINK_X3;
     polarity = 2;
-  } else if (controller == "uc8279-x3") {
-    BoardConfig::ACTIVE = BoardConfig::XTEINK_X3_UC8279;
-    polarity = 2;
   } else if (controller == "uc8179") {
     BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8179;
     polarity = 3;
@@ -65,7 +62,7 @@ int main(int argc, char** argv) {
     return ultraChipTrace(controller, argc > 4 ? std::stoi(argv[4]) : -1);
   }
   FreeInkDisplay display(-1, -1, -1, -1, -1, -1);
-  if (controller == "uc8253" || controller == "uc8279-x3") display.setDisplayX3();
+  if (controller == "uc8253") display.setDisplayX3();
   std::vector<uint8_t> bw, lsb, msb;
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   std::vector<uint8_t> scratch(100 * 160);

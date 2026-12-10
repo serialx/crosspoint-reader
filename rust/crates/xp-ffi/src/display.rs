@@ -559,9 +559,17 @@ pub unsafe extern "C" fn xp_display_x3_default_config(
     config.write(value);
 }
 
-#[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
+#[cfg(any(
+    feature = "reader-strips",
+    feature = "display-uc8253",
+    feature = "display-uc8279-x3"
+))]
 use crate::display_source::DisplaySource;
-#[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
+#[cfg(any(
+    feature = "reader-strips",
+    feature = "display-uc8253",
+    feature = "display-uc8279-x3"
+))]
 impl xp_display::frame::Source for DisplaySource {
     fn rows(&self) -> u16 {
         self.rows
@@ -583,7 +591,11 @@ impl xp_display::frame::Source for DisplaySource {
 /// Same initialized storage/bus contract as xp_display_execute. Source owns exclusive
 /// scratch and a frozen scene through this call. Paint may use disjoint raster state,
 /// but must not reenter this display controller, retain scratch or unwind.
-#[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
+#[cfg(any(
+    feature = "reader-strips",
+    feature = "display-uc8253",
+    feature = "display-uc8279-x3"
+))]
 #[no_mangle]
 pub unsafe extern "C" fn xp_display_execute_source(
     storage: *mut c_void,
@@ -616,7 +628,7 @@ pub unsafe extern "C" fn xp_display_execute_source(
     let status = match (*storage.cast::<Header>()).controller {
         #[cfg(feature = "display-uc8253")]
         UC8253_X3 => uc8253::execute_source(storage, &mut bus, request, source),
-        #[cfg(feature = "band-uc8279d")]
+        #[cfg(feature = "display-uc8279-x3")]
         UC8279_X3 => uc8279_x3::execute_source(storage, &mut bus, request, source),
         #[cfg(all(
             any(feature = "reader-strips", feature = "ssd1677-resident"),

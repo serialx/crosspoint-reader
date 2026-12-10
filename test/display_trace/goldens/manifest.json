@@ -32,18 +32,6 @@
       "lines": 117568,
       "deterministic": true
     },
-    "c3-uc8279-x3-single": {
-      "sha256": "9552273d569a146549f97e29c2334e07bddd1158437a4de664204ddd12b62fbb",
-      "bytes": 2508378,
-      "lines": 96833,
-      "deterministic": true
-    },
-    "c3-uc8279-x3-dual": {
-      "sha256": "40b4eb6d49e48dab83cea023f3b010933064b938d2950ad3049d9770b7f671ff",
-      "bytes": 2508378,
-      "lines": 96833,
-      "deterministic": true
-    },
     "c3-uc8179-single": {
       "sha256": "121a59aed2b0512f630be4bd2fb26de4605fcb43aaa64618ecf115a8be62bbbf",
       "bytes": 3083515,

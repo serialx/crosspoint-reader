@@ -562,13 +562,15 @@ pub unsafe extern "C" fn xp_display_x3_default_config(
 #[cfg(any(
     feature = "reader-strips",
     feature = "display-uc8253",
-    feature = "display-uc8279-x3"
+    feature = "display-uc8279-x3",
+    feature = "ssd1677-resident"
 ))]
 use crate::display_source::DisplaySource;
 #[cfg(any(
     feature = "reader-strips",
     feature = "display-uc8253",
-    feature = "display-uc8279-x3"
+    feature = "display-uc8279-x3",
+    feature = "ssd1677-resident"
 ))]
 impl xp_display::frame::Source for DisplaySource {
     fn rows(&self) -> u16 {
@@ -594,7 +596,8 @@ impl xp_display::frame::Source for DisplaySource {
 #[cfg(any(
     feature = "reader-strips",
     feature = "display-uc8253",
-    feature = "display-uc8279-x3"
+    feature = "display-uc8279-x3",
+    feature = "ssd1677-resident"
 ))]
 #[no_mangle]
 pub unsafe extern "C" fn xp_display_execute_source(

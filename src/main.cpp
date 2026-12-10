@@ -308,7 +308,7 @@ static bool loadSleepFrameBuffer() {
     return true;
   }
 #endif
-#if XP_BAND_PATH_SSD1677 && FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
+#if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
   if (BoardConfig::usesSsd1677BandPath()) {
     // The C3 X4 retains the glass on wake and never seeds the SSD1677 RAM here.
     uint8_t chunk[128];

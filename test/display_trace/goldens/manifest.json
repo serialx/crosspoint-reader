@@ -8,18 +8,6 @@
       "lines": 129107,
       "deterministic": true
     },
-    "c3-ssd1677-single": {
-      "sha256": "fbea259f4526f2132c1da721c0ed26b1d913777d6bfb1022f2bafc7448b28cd5",
-      "bytes": 564530,
-      "lines": 27317,
-      "deterministic": true
-    },
-    "c3-ssd1677-dual": {
-      "sha256": "9b1502687b1257d436d406d60b159d14904953a39b21a165568b16158dd77ff4",
-      "bytes": 537298,
-      "lines": 25949,
-      "deterministic": true
-    },
     "c3-uc8253-single": {
       "sha256": "b9e1bd87b736f163dbc9435accbe748c786d9578633b2aa526f47857dcbdae5b",
       "bytes": 3078625,

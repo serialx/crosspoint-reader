@@ -24,9 +24,8 @@ class DisplayFeaturesTest(unittest.TestCase):
         self.assertEqual(self.features(["FREEINK_DEVICE_X3"]),
                          ["display-uc8253", "display-uc8279-x3"])
 
-    def test_shared_image_can_enable_both_band_drivers(self):
-        flags = [("XP_BAND_PATH_SSD1677", 1)]
-        features = self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4", extra=flags)
+    def test_shared_image_enables_both_band_drivers(self):
+        features = self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4")
         self.assertIn("ssd1677-resident", features)
         self.assertIn("display-uc8279-x3", features)
 
@@ -59,7 +58,7 @@ class DisplayFeaturesTest(unittest.TestCase):
     def test_c3(self):
         self.assertEqual(self.select("FREEINK_DEVICE_X3", "FREEINK_DEVICE_X4"), [
             "display-ssd1677", "display-uc8179", "display-uc8253",
-            "display-uc8279-x3", "display-uc8279-x4"])
+            "display-uc8279-x3", "display-uc8279-x4", "ssd1677-resident"])
 
     def test_s3_boards(self):
         for board in ("X4PRO", "X4CLASSIC"):

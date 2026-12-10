@@ -2,6 +2,7 @@
 #include <xp_settings_shell.h>
 
 #include "activities/ActivityManager.h"
+#include "components/RecordingUiTarget.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -59,8 +60,15 @@ namespace {
   const auto old = renderer.getClipRect();
   renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
   auto target = makeUiTarget(renderer);
-  target.bitmap({r.x, r.y, r.w, r.h}, freeink::ui::bitmapFromIcon(*icons[icon - 1]), freeink::ui::BitmapMode::Contain,
-                freeink::ui::Paint::solid(command.paint == 1 ? freeink::ui::Color::White : freeink::ui::Color::Black));
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  RecordingUiTarget recording(target, renderer);
+  freeink::ui::DrawTarget& sink = renderer.recordingPlan() ? static_cast<freeink::ui::DrawTarget&>(recording) : target;
+#else
+  auto& sink = target;
+#endif
+  sink.bitmap({r.x, r.y, r.w, r.h}, freeink::ui::bitmapFromIcon(*icons[icon - 1]), freeink::ui::BitmapMode::Contain,
+              freeink::ui::Paint::solid(command.paint == 1 ? freeink::ui::Color::White : freeink::ui::Color::Black),
+              freeink::ui::Rotation::None);
   renderer.setClipRect(old[0], old[1], old[2], old[3]);
 }
 }  // namespace

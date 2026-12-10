@@ -74,8 +74,24 @@ pub(crate) unsafe fn paint_target(
     }
     title(&run, f, &layout, v.title, v.y_offset)
 }
+trait StatusOutput {
+    fn metrics(&self) -> &Run<'_>;
+    unsafe fn text(&self, font: i32, x: i32, y: i32, value: &[u8]);
+    unsafe fn rect(&self, x: i32, y: i32, w: i32, h: i32);
+}
+impl StatusOutput for Run<'_> {
+    fn metrics(&self) -> &Run<'_> {
+        self
+    }
+    unsafe fn text(&self, font: i32, x: i32, y: i32, value: &[u8]) {
+        self.draw(font, x, y, value)
+    }
+    unsafe fn rect(&self, x: i32, y: i32, w: i32, h: i32) {
+        shapes(&self.target.glyphs, |s| s.fill(x, y, w, h, true));
+    }
+}
 #[inline(always)]
-unsafe fn progress(run: &Run<'_>, f: &Facts, v: &XpEpubStatus, layout: &mut Layout) {
+unsafe fn progress(run: &impl StatusOutput, f: &Facts, v: &XpEpubStatus, layout: &mut Layout) {
     let show_percent = f.show_percent != 0 && v.book_progress >= 0.0;
     if f.show_count != 0 || show_percent {
         let progress = status::progress_text(
@@ -85,23 +101,24 @@ unsafe fn progress(run: &Run<'_>, f: &Facts, v: &XpEpubStatus, layout: &mut Layo
             f.show_count != 0,
             show_percent,
         );
-        let width = run.width(f.font, progress.as_z());
+        let width = run.metrics().width(f.font, progress.as_z());
         let estimate = v.building != 0 && f.show_count != 0;
         let estimate_width = if estimate {
-            run.width(f.estimate_font, b"~\0")
+            run.metrics().width(f.estimate_font, b"~\0")
         } else {
             0
         };
         let x = layout.progress(width, estimate_width, estimate);
         if estimate {
-            run.draw(
+            run.text(
                 f.estimate_font,
                 x,
-                layout.text_y + (run.height(f.font) - run.height(f.estimate_font)) / 2,
+                layout.text_y
+                    + (run.metrics().height(f.font) - run.metrics().height(f.estimate_font)) / 2,
                 b"~\0",
             );
         }
-        run.draw(
+        run.text(
             f.font,
             x + estimate_width + if estimate { 2 } else { 0 },
             layout.text_y,
@@ -109,7 +126,7 @@ unsafe fn progress(run: &Run<'_>, f: &Facts, v: &XpEpubStatus, layout: &mut Layo
         );
     }
     if let Some((x, y, w, h)) = status::bar(f, v.page, v.pages, v.book_progress) {
-        shapes(&run.target.glyphs, |s| s.fill(x, y, w, h, true));
+        run.rect(x, y, w, h);
     }
 }
 #[inline(always)]
@@ -126,7 +143,13 @@ unsafe fn bookmark(s: &mut Surface<'_>, f: &Facts, x: i32, text_y: i32) {
         }
     }
 }
-unsafe fn title(run: &Run<'_>, f: &Facts, layout: &Layout, text: Text, y_offset: i32) -> bool {
+unsafe fn title(
+    run: &impl StatusOutput,
+    f: &Facts,
+    layout: &Layout,
+    text: Text,
+    y_offset: i32,
+) -> bool {
     let text = text.bytes().unwrap_or_default();
     let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())];
     if text.is_empty() {
@@ -143,7 +166,7 @@ unsafe fn title(run: &Run<'_>, f: &Facts, layout: &Layout, text: Text, y_offset:
     {
         return false;
     }
-    let mut width = run.width(f.font, scratch.as_z());
+    let mut width = run.metrics().width(f.font, scratch.as_z());
     let (margin, available) = layout.title_space(f, width);
     if width > available {
         let Some(capacity) = text.len().checked_add(3) else {
@@ -153,16 +176,16 @@ unsafe fn title(run: &Run<'_>, f: &Facts, layout: &Layout, text: Text, y_offset:
             .try_reserve(if available > 0 { capacity } else { 0 })
             .and_then(|_| {
                 truncate_joined(&mut scratch, &[], text, available, |bytes| {
-                    run.width(f.font, bytes)
+                    run.metrics().width(f.font, bytes)
                 })
             })
             .is_err()
         {
             return false;
         }
-        width = run.width(f.font, scratch.as_z());
+        width = run.metrics().width(f.font, scratch.as_z());
     }
-    run.draw(
+    run.text(
         f.font,
         margin + f.horizontal_margin + f.margin_left + (available - width) / 2,
         layout.text_y - y_offset,
@@ -171,6 +194,9 @@ unsafe fn title(run: &Run<'_>, f: &Facts, layout: &Layout, text: Text, y_offset:
     true
 }
 fn battery(s: &mut Surface<'_>, f: &Facts, x: i32, y: i32) {
+    battery_spans(f, x, y, |x, y, w, h, black| s.fill(x, y, w, h, black));
+}
+fn battery_spans(f: &Facts, x: i32, y: i32, mut fill: impl FnMut(i32, i32, i32, i32, bool)) {
     let (w, h) = (f.battery_width, f.battery_height);
     for (dx, dy, width, height) in [
         (1, 0, w - 3, 1),
@@ -179,17 +205,17 @@ fn battery(s: &mut Surface<'_>, f: &Facts, x: i32, y: i32) {
         (w - 2, 1, 1, h - 2),
         (w, 4, 1, h - 8),
     ] {
-        s.fill(x + dx, y + dy, width, height, true);
+        fill(x + dx, y + dy, width, height, true);
     }
-    s.pixel(x + w - 1, y + 3, true);
-    s.pixel(x + w - 1, y + h - 4, true);
+    fill(x + w - 1, y + 3, 1, 1, true);
+    fill(x + w - 1, y + h - 4, 1, 1, true);
     if f.battery_style != 0 {
         if f.charging != 0 {
-            s.fill(x + 2, y + 2, w - 5, h - 4, true);
+            fill(x + 2, y + 2, w - 5, h - 4, true);
         } else {
             for (threshold, dx) in [(10, 2), (40, 6), (70, 10)] {
                 if f.battery_percent > threshold {
-                    s.fill(x + dx, y + 2, 3, h - 4, true);
+                    fill(x + dx, y + 2, 3, h - 4, true);
                 }
             }
         }
@@ -201,7 +227,7 @@ fn battery(s: &mut Surface<'_>, f: &Facts, x: i32, y: i32) {
         if f.charging != 0 {
             width = width.max(8.min(w - 5));
         }
-        s.fill(x + 2, y + 2, width, h - 4, true);
+        fill(x + 2, y + 2, width, h - 4, true);
     }
     if f.charging != 0 {
         for (dy, (dx, width)) in [
@@ -217,7 +243,7 @@ fn battery(s: &mut Surface<'_>, f: &Facts, x: i32, y: i32) {
         .into_iter()
         .enumerate()
         {
-            s.fill(x + 4 + dx, y + 2 + dy as i32, width, 1, false);
+            fill(x + 4 + dx, y + 2 + dy as i32, width, 1, false);
         }
     }
 }

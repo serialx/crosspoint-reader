@@ -543,3 +543,102 @@ fn staged_bitmap_owns_only_visible_source_coverage() {
         }
     }
 }
+
+#[test]
+fn signature_tracks_reopened_image_content_across_owners() {
+    unsafe fn signature(bits: &[u8], borrow: bool) -> u32 {
+        let plan = xp_ui_plan_create(31, 19, 24576);
+        let t = target(&mut [], 0, 19, 3);
+        let image = Image {
+            bits: bits.as_ptr(),
+            rect: Rect {
+                x: 2,
+                y: 3,
+                w: 9,
+                h: 2,
+            },
+            width: 9,
+            height: 2,
+            mode: 0,
+            rotation: 0,
+            flags: 0,
+        };
+        xp_ui_plan_image(&mut *plan, &image, t.clip, 3, borrow);
+        assert!(xp_ui_plan_ready(&*plan));
+        let value = xp_ui_plan_signature(&*plan, 2166136261);
+        xp_ui_plan_drop(plan);
+        value
+    }
+    let first = vec![0xca, 0x80, 0xcc, 0x00];
+    let mut reopened = first.clone();
+    unsafe {
+        let value = signature(&first, true);
+        assert_eq!(value, signature(&reopened, false));
+        reopened[1] ^= 0x7f;
+        assert_eq!(value, signature(&reopened, true));
+        reopened[2] ^= 0x10;
+        assert_ne!(value, signature(&reopened, false));
+    }
+}
+
+#[test]
+fn committed_sample_selects_the_same_header_on_every_replay() {
+    unsafe {
+        let plan = xp_ui_plan_create(31, 19, 24576);
+        let owner = &mut *plan;
+        let mut page = [0; 95];
+        let full = target(&mut page, 0, 19, 3);
+        let clip = full.clip;
+        xp_ui_plan_clear(owner, 0xff);
+        let sample = owner
+            .layer(
+                Box::new(u32::MAX),
+                0,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 31,
+                    h: 5,
+                },
+                clip,
+                3,
+                |_, _, _| {},
+                |p, hash| hash.bytes(&(*p.cast::<u32>()).to_le_bytes()),
+            )
+            .unwrap();
+        let header = owner.last_header();
+        for (value, x) in [(7, 2), (42, 13)] {
+            let start = owner.begin_group(sample, value).unwrap();
+            assert!(xp_ui_plan_shape(
+                owner,
+                &Command {
+                    rect: Rect {
+                        x,
+                        y: 4,
+                        w: 2,
+                        h: 2
+                    },
+                    ..Default::default()
+                },
+                clip,
+                3
+            ));
+            owner.end_group(start).unwrap();
+        }
+        owner.move_to_end(header).unwrap();
+        let mut sensor = 42;
+        *sample = sensor;
+        let digest = xp_ui_plan_signature(owner, 1);
+        assert!(xp_ui_plan_replay(owner, &full));
+        let first = page;
+        sensor = 7;
+        page.fill(0);
+        assert!(xp_ui_plan_replay(owner, &full));
+        assert_eq!(page, first);
+        assert_eq!(xp_ui_plan_signature(owner, 1), digest);
+        assert_eq!(first[20], 0xff);
+        assert_ne!(first[21], 0xff);
+        assert_ne!(sensor, *sample);
+        xp_ui_plan_drop(plan);
+    }
+}

@@ -121,6 +121,91 @@ impl<'a> Run<'a> {
         style: u8,
         black: bool,
     ) {
+        self.with_glyph_context(
+            font,
+            x,
+            y,
+            text,
+            style,
+            black,
+            |provider, resolved, len, context, paint| {
+                textm::draw_pixels(
+                    provider,
+                    resolved,
+                    text.as_ptr(),
+                    len,
+                    style,
+                    0,
+                    -1,
+                    0,
+                    context,
+                    prepare,
+                    paint,
+                    miss,
+                    None,
+                );
+            },
+        );
+    }
+
+    #[cfg(feature = "display-uc8253")]
+    pub(crate) unsafe fn record(
+        &self,
+        plan: &mut crate::ui_plan::Plan,
+        font: i32,
+        x: i32,
+        y: i32,
+        text: &[u8],
+    ) {
+        // The status title may use a mutable fallback. Copy its resolved coverage.
+        unsafe extern "C" fn copy_pixels(_: *const u8) -> bool {
+            false
+        }
+        self.with_glyph_context(
+            font,
+            x,
+            y,
+            text,
+            0,
+            true,
+            |provider, resolved, len, context, paint| {
+                textm::xp_ui_plan_text(
+                    plan,
+                    provider,
+                    resolved,
+                    text.as_ptr(),
+                    len,
+                    0,
+                    0,
+                    -1,
+                    0,
+                    context,
+                    prepare,
+                    paint,
+                    miss,
+                    copy_pixels,
+                );
+            },
+        );
+    }
+
+    #[inline(always)]
+    unsafe fn with_glyph_context(
+        &self,
+        font: i32,
+        x: i32,
+        y: i32,
+        text: &[u8],
+        style: u8,
+        black: bool,
+        paint_run: impl FnOnce(
+            &xp_core::textm::native::Provider,
+            i32,
+            usize,
+            *mut c_void,
+            &mut textm::GlyphPaint,
+        ),
+    ) {
         let len = text.iter().position(|&x| x == 0).unwrap_or(text.len());
         if len == 0 {
             return;
@@ -148,20 +233,12 @@ impl<'a> Run<'a> {
             style,
         };
         let provider = font_registry::xp_font_registry_provider(self.target.fonts.cast());
-        textm::draw_pixels(
+        paint_run(
             &provider,
             resolved,
-            text.as_ptr(),
             len,
-            style,
-            0,
-            -1,
-            0,
-            (&mut context as *mut Context).cast(),
-            prepare,
+            ptr::from_mut(&mut context).cast(),
             &mut paint,
-            miss,
-            None,
         );
     }
 }

@@ -60,6 +60,7 @@ void xp_ui_plan_drop(XpUiPlan*);
 void xp_ui_plan_clear(XpUiPlan*, uint8_t byte);
 bool xp_ui_plan_ready(const XpUiPlan*);
 size_t xp_ui_plan_bytes(const XpUiPlan*);
+uint32_t xp_ui_plan_signature(const XpUiPlan*, uint32_t seed);
 bool xp_ui_plan_shape(XpUiPlan*, const XpUiCommand*, XpGlyphClip, uint8_t orientation);
 bool xp_ui_plan_replay(const XpUiPlan*, const XpGlyphTarget*);
 void xp_ui_plan_text(XpUiPlan*, const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int8_t, int32_t,

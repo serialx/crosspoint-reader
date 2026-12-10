@@ -1,0 +1,110 @@
+//! Values that identify a committed painter stream independently of its arena.
+use super::*;
+
+pub(crate) struct Signature(u32);
+impl Signature {
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u32::from(byte)).wrapping_mul(16777619);
+        }
+    }
+    pub(crate) fn rect(&mut self, r: Rect) {
+        for v in [r.x, r.y, r.w, r.h] {
+            self.bytes(&v.to_le_bytes());
+        }
+    }
+    pub(crate) unsafe fn coverage(&mut self, bits: *const u8, count: usize) {
+        let whole = count / 8;
+        self.bytes(slice::from_raw_parts(bits, whole));
+        let rem = count % 8;
+        if rem != 0 {
+            self.bytes(&[bits.add(whole).read() & (0xff << (8 - rem))]);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
+    let mut hash = Signature(seed);
+    hash.bytes(&plan.width.to_le_bytes());
+    hash.bytes(&plan.height.to_le_bytes());
+    let mut cursor = plan.first;
+    while cursor != END {
+        let h = plan.arena.get::<Header>(cursor);
+        cursor = h.next;
+        if h.kind == GROUP {
+            let group = plan.arena.get::<Group>(h.payload);
+            if group.selected.read() != group.value {
+                cursor = plan.arena.get::<Header>(group.last).next;
+            }
+            continue;
+        }
+        if h.native.h == 0 {
+            continue;
+        }
+        if h.kind == CLEAR {
+            hash.bytes(&[CLEAR, h.payload as u8]);
+            continue;
+        }
+        let clip = plan.arena.get::<StoredClip>(h.clip).rect;
+        if h.kind == TEXT {
+            let run = plan.arena.get::<Run>(h.payload);
+            for i in 0..run.count {
+                let pos = plan
+                    .arena
+                    .get::<RunPosition>(run.positions + i * size_of::<RunPosition>() as u16);
+                let bitmap = plan
+                    .arena
+                    .get::<Descriptor>(run.descriptor_page + u16::from(pos.descriptor_word) * 4)
+                    .bitmap;
+                hash.bytes(&[TEXT, h.style]);
+                hash.rect(clip);
+                hash.bytes(&(run.left + i16::from(pos.dx)).to_le_bytes());
+                hash.bytes(&(run.top + i16::from(pos.dy)).to_le_bytes());
+                hash.bytes(&[
+                    bitmap.width,
+                    bitmap.height,
+                    bitmap.two_bit as u8,
+                    bitmap.kind as u8,
+                ]);
+                hash.coverage(
+                    bitmap.bits,
+                    usize::from(bitmap.width)
+                        * usize::from(bitmap.height)
+                        * (1 + usize::from(bitmap.two_bit)),
+                );
+            }
+            continue;
+        }
+        hash.bytes(&[h.kind, h.style]);
+        hash.rect(clip);
+        match h.kind {
+            LAYER => {
+                let layer = plan.arena.get::<Layer>(h.payload);
+                (layer.signature)(layer.owner, &mut hash);
+            }
+            IMAGE => {
+                let image = plan.arena.get::<ImageRecord>(h.payload).image;
+                hash.rect(image.rect);
+                hash.bytes(&image.width.to_le_bytes());
+                hash.bytes(&image.height.to_le_bytes());
+                hash.bytes(&[image.mode, image.rotation, image.flags]);
+                let w = usize::from(image.width);
+                for row in 0..usize::from(image.height) {
+                    hash.coverage(image.bits.add(row * w.div_ceil(8)), w);
+                }
+            }
+            POLYGON => {
+                for v in plan.arena.get::<Triangle>(h.payload).coordinates {
+                    hash.bytes(&v.to_le_bytes());
+                }
+            }
+            _ => {
+                let shape = plan.arena.get::<Shape>(h.payload);
+                hash.rect(shape.rect);
+                hash.bytes(&[shape.radius, shape.width, shape.corners]);
+            }
+        }
+    }
+    hash.0
+}

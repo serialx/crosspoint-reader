@@ -100,7 +100,7 @@ class SettingsUiActivity : public RustActivityAdapter {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   static bool describeSleepRow(void*, const XpUiCommand&, SleepListLeaf&);
   void renderBandList(ListBandPresentation::Freeze freeze) {
-    RustActivityAdapter::renderBandList(freeze, nullptr, nullptr, &commands, &commandCapacity, describeSleepRow);
+    RustActivityAdapter::renderBandList(freeze, nullptr, nullptr, &commands, &commandCapacity, describeSleepRow, true);
   }
 #endif
   bool reserveCommands(uint16_t);

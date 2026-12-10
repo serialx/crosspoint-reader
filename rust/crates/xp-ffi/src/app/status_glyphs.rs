@@ -110,6 +110,10 @@ impl Alphabet {
         let (_, top, bottom) = self.ink_bounds(text);
         (top, bottom.max(0) - top)
     }
+    pub(crate) fn vertical_bounds(&self) -> (i32, i32) {
+        let (_, top, bottom) = self.ink_bounds(CHARS);
+        (top, bottom)
+    }
     pub(crate) fn tallest_ink(&self) -> i32 {
         self.ink(CHARS).1
     }
@@ -126,6 +130,26 @@ impl Alphabet {
         step * (len - 1) + right - left
     }
 
+    pub(crate) fn placements(
+        &self,
+        x: i32,
+        y: i32,
+        text: &[u8],
+        mut place: impl FnMut(i32, i32, *const u8, u8, u8, bool),
+    ) {
+        self.label(text, |digit, g, left| {
+            if g.width != 0 && g.height != 0 {
+                place(
+                    x + left,
+                    y + self.ascender - i32::from(g.top),
+                    digit.pixels,
+                    g.width,
+                    g.height,
+                    self.two_bit,
+                );
+            }
+        });
+    }
     pub(crate) fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
         self.label(text, |digit, g, left| {
             let bytes = unsafe { slice::from_raw_parts(digit.pixels, usize::from(g.data_length)) };
@@ -181,5 +205,179 @@ unsafe extern "C" fn xp_ui_status_draw(
     let pixels = slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
     if let Some(mut surface) = Surface::new(target, pixels) {
         alphabet.draw(&mut surface, x, y, CStr::from_ptr(value).to_bytes());
+    }
+}
+
+// The SDK's icon-style header emits a box, nub, fill, optional flash bolt and two sensor labels.
+#[cfg(feature = "display-uc8253")]
+mod header {
+    use super::*;
+    use crate::ui_plan::{Image, Plan, Signature};
+    use core::mem::size_of;
+    use xp_core::{glyph::Clip, strip::Strip};
+    use xp_ui::scene::{Command, Rect};
+
+    #[derive(Clone, Copy)]
+    struct Placement {
+        x: i16,
+        y: i16,
+        width: u8,
+        height: u8,
+        two_bit: bool,
+        bits: *const u8,
+    }
+    struct Slots {
+        shapes: [Command; 3],
+        shapes_used: usize,
+        image: Option<Image>,
+        digits: [Placement; 14],
+        digits_used: usize,
+        selected: u32,
+        header: u16,
+    }
+    impl Slots {
+        unsafe fn paint(owner: *mut (), target: &GlyphTarget, bytes: &mut [u8]) {
+            let s = &*owner.cast::<Self>();
+            for shape in &s.shapes[..s.shapes_used] {
+                let mut strip = Strip::new(ptr::read(target), bytes).unwrap();
+                xp_ui::draw::replay_geometry(&mut strip, shape);
+            }
+            if let Some(image) = s.image {
+                crate::ui_plan::draw_image(image, target, bytes);
+            }
+            let mut surface = Surface::from_validated(target, bytes);
+            for d in &s.digits[..s.digits_used] {
+                let bits =
+                    usize::from(d.width) * usize::from(d.height) * (1 + usize::from(d.two_bit));
+                surface.draw_bitmap_at(
+                    slice::from_raw_parts(d.bits, bits.div_ceil(8)),
+                    d.x,
+                    d.y,
+                    d.width,
+                    d.height,
+                    d.two_bit,
+                );
+            }
+        }
+        unsafe fn signature(owner: *const (), hash: &mut Signature) {
+            let s = &*owner.cast::<Self>();
+            hash.bytes(&[
+                s.shapes_used as u8,
+                s.image.is_some() as u8,
+                s.digits_used as u8,
+            ]);
+            for c in &s.shapes[..s.shapes_used] {
+                hash.rect(c.rect);
+                hash.bytes(&[c.kind, c.paint, c.width, c.radius, c.corners]);
+            }
+            if let Some(image) = s.image {
+                hash.rect(image.rect);
+                hash.bytes(&image.width.to_le_bytes());
+                hash.bytes(&image.height.to_le_bytes());
+                hash.bytes(&[image.mode, image.rotation, image.flags]);
+                for row in 0..usize::from(image.height) {
+                    hash.coverage(
+                        image.bits.add(row * usize::from(image.width).div_ceil(8)),
+                        usize::from(image.width),
+                    );
+                }
+            }
+            for d in &s.digits[..s.digits_used] {
+                hash.bytes(&d.x.to_le_bytes());
+                hash.bytes(&d.y.to_le_bytes());
+                hash.bytes(&[d.width, d.height, d.two_bit as u8]);
+                hash.coverage(
+                    d.bits,
+                    usize::from(d.width) * usize::from(d.height) * (1 + usize::from(d.two_bit)),
+                );
+            }
+        }
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_slots(
+        plan: &mut Plan,
+        bounds: Rect,
+        clip: Clip,
+        orientation: u8,
+        workspace: usize,
+    ) -> *mut Slots {
+        let mut create = || {
+            let owner = stable_owner::allocate(|p: *mut Slots| {
+                ptr::addr_of_mut!((*p).shapes).write([Command::default(); 3]);
+                ptr::addr_of_mut!((*p).digits).write_bytes(0, 1);
+                ptr::addr_of_mut!((*p).image).write(None);
+                ptr::addr_of_mut!((*p).shapes_used).write(0);
+                ptr::addr_of_mut!((*p).digits_used).write(0);
+                ptr::addr_of_mut!((*p).selected).write(u32::MAX);
+                ptr::addr_of_mut!((*p).header).write(0);
+            })?;
+            let charge = workspace.checked_add(size_of::<Alphabet>() + 8)?;
+            let p = plan.layer(
+                owner,
+                charge,
+                bounds,
+                clip,
+                orientation,
+                Slots::paint,
+                Slots::signature,
+            )?;
+            (*p).header = plan.last_header();
+            Some(p)
+        };
+        create().unwrap_or(ptr::null_mut())
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_begin(plan: &mut Plan, slots: *mut Slots, key: u32) -> u16 {
+        if plan.has_group(ptr::addr_of!((*slots).selected), key) {
+            return u16::MAX - 1;
+        }
+        plan.begin_group(ptr::addr_of!((*slots).selected), key)
+            .unwrap_or(u16::MAX)
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_end(plan: &mut Plan, start: u16) -> bool {
+        plan.end_group(start).is_some()
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_finish(plan: &mut Plan, slots: &Slots) -> bool {
+        plan.move_to_end(slots.header).is_some()
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_select(slots: &mut Slots, key: u32) {
+        slots.selected = key;
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_shape(slots: &mut Slots, c: &Command) {
+        slots.shapes[slots.shapes_used] = *c;
+        slots.shapes_used += 1;
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_image(slots: &mut Slots, image: &Image) {
+        slots.image = Some(*image);
+    }
+    #[no_mangle]
+    unsafe extern "C" fn xp_ui_header_label(
+        slots: &mut Slots,
+        a: &Alphabet,
+        x: i32,
+        y: i32,
+        value: *const c_char,
+    ) {
+        a.placements(
+            x,
+            y,
+            CStr::from_ptr(value).to_bytes(),
+            |x, y, bits, width, height, two_bit| {
+                slots.digits[slots.digits_used] = Placement {
+                    x: x as i16,
+                    y: y as i16,
+                    bits,
+                    width,
+                    height,
+                    two_bit,
+                };
+                slots.digits_used += 1;
+            },
+        );
     }
 }

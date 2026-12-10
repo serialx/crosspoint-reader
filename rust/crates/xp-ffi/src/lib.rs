@@ -37,6 +37,8 @@ mod page;
 mod page_render;
 mod para;
 mod pkg;
+#[cfg(feature = "display-uc8253")]
+mod placement;
 mod png;
 
 mod book_cache;

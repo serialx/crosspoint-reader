@@ -307,3 +307,54 @@ fn page_shade_matches_pixels_at_byte_clip_and_strip_edges() {
         }
     }
 }
+
+#[test]
+fn packed_glyph_matches_scalar_on_clipped_strips() {
+    let mut seed = 0x643d123fu32;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as u8
+    };
+    let background: [u8; 256] = core::array::from_fn(|_| random());
+    let bits: [u8; 256] = core::array::from_fn(|_| random());
+    for width in [1, 7, 8, 9, 12, 16, 24, 31] {
+        for two in [true, false] {
+            let src = &bits[..((width * 19 * (1 + i32::from(two)) + 7) / 8) as usize];
+            for rotation in 0..4 {
+                for off in 0..8 {
+                    for plane in 0..3 {
+                        for (origin, rows) in [(0, 24), (6, 11), (12, 1)] {
+                            let mut a = background;
+                            let mut b = background;
+                            let mut t = target(&mut a);
+                            t.stride = 7;
+                            t.orientation = rotation;
+                            t.plane = plane;
+                            t.origin_y = origin;
+                            t.rows = rows;
+                            t.clip.left = 2;
+                            t.clip.bottom = 23;
+                            let frame = Frame {
+                                x: off - 2,
+                                y: off - 1,
+                                dx_x: 1,
+                                dx_y: 0,
+                                dy_x: 0,
+                                dy_y: 1,
+                            };
+                            Surface::new(&t, &mut a)
+                                .unwrap()
+                                .bitmap::<true>(src, width, 19, frame, two, true);
+                            Surface::new(&t, &mut b)
+                                .unwrap()
+                                .bitmap::<false>(src, width, 19, frame, two, true);
+                            assert_eq!(a,b,"width {width}, rotation {rotation}, plane {plane}, offset {off}, band {origin}/{rows}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -362,6 +362,16 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 steps.pop(i)
                 i -= 1
             proof.setdefault("shared option content", {})[name] = instruction_edge(helper, steps[i + 2])
+    front_labels = "MappedInputManager::mapFrontLabels(char const*, char const*, char const*, char const*)"
+    instance_labels = front_labels + " const"
+    if instance_labels not in by_name and front_labels in by_name:
+        steps = spec["routes"]["b1-footnote-hints-front-mapping"]["segments"]
+        pos = steps.index(instance_labels)
+        callback = steps[pos + 1].replace(instance_labels + "::", front_labels + "::", 1)
+        chain = [steps[pos - 1], front_labels, callback, steps[pos + 2]]
+        proof["static front labels"] = [instruction_edge(a, b) for a, b in zip(chain, chain[1:])]
+        steps[pos : pos + 2] = chain[1:-1]
+
     footnote = "<xp_ffi::app::epub::children::selection_owned::Footnote>::highlight"
     inst = footnote + "::<true>"
     log = "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"

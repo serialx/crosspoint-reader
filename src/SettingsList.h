@@ -105,10 +105,9 @@ inline SettingInfo buildFontFamilySetting(const ReaderFontCatalog* registry
   s.valueGetter = [sdFamilyNames]() -> uint8_t {
     // If an SD card font is selected, find its index
     if (SETTINGS.sdFontFamilyName[0] != '\0') {
-      for (int i = 0; i < static_cast<int>(sdFamilyNames.size()); i++) {
-        if (sdFamilyNames[i] == SETTINGS.sdFontFamilyName) {
-          return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i);
-        }
+      const auto match = std::find(sdFamilyNames.begin(), sdFamilyNames.end(), SETTINGS.sdFontFamilyName);
+      if (match != sdFamilyNames.end()) {
+        return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + (match - sdFamilyNames.begin()));
       }
       // SD font name not found in registry — fall through to built-in
     }
@@ -155,9 +154,8 @@ inline SettingInfo buildFontSizeSetting(const ReaderFontCatalog* registry
   // TextSettingsActivity::rebuildSizeList().
   std::vector<std::string> labels;
   labels.reserve(sizes.size());
-  for (const uint8_t pt : sizes) {
-    labels.push_back(std::to_string(pt) + " pt");
-  }
+  std::transform(sizes.begin(), sizes.end(), std::back_inserter(labels),
+                 [](uint8_t pt) { return std::to_string(pt) + " pt"; });
 
   SettingInfo s;
   s.nameId = StrId::STR_FONT_SIZE;
@@ -169,10 +167,8 @@ inline SettingInfo buildFontSizeSetting(const ReaderFontCatalog* registry
 
   s.valueGetter = [sizes]() -> uint8_t {
     const uint8_t pt = snapToNearestPointSize(sizes, SETTINGS.fontPointSize);
-    for (int i = 0; i < static_cast<int>(sizes.size()); i++) {
-      if (sizes[i] == pt) return static_cast<uint8_t>(i);
-    }
-    return 0;
+    const auto match = std::find(sizes.begin(), sizes.end(), pt);
+    return match == sizes.end() ? 0 : static_cast<uint8_t>(match - sizes.begin());
   };
 
   s.valueSetter = [sizes](uint8_t v) {
@@ -202,14 +198,11 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
   s.category = StrId::STR_CAT_READER;
 
   s.valueGetter = [folderNames]() -> uint8_t {
-    for (size_t i = 0; i < folderNames.size(); i++) {
-      // Compare within the settings field capacity: an over-long folder name is
-      // stored truncated, and must still match its list entry.
-      if (strncmp(folderNames[i].c_str(), SETTINGS.dictionaryName, sizeof(SETTINGS.dictionaryName) - 1) == 0) {
-        return static_cast<uint8_t>(i + 1);
-      }
-    }
-    return 0;  // "None", also when the stored folder no longer exists
+    // A folder stored truncated must still match its list entry.
+    const auto match = std::find_if(folderNames.begin(), folderNames.end(), [](const std::string& folder) {
+      return strncmp(folder.c_str(), SETTINGS.dictionaryName, sizeof(SETTINGS.dictionaryName) - 1) == 0;
+    });
+    return match == folderNames.end() ? 0 : static_cast<uint8_t>(match - folderNames.begin() + 1);
   };
 
   s.valueSetter = [folderNames](uint8_t v) {
@@ -286,16 +279,19 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
 
 inline std::vector<StrId> buildShortPowerButtonValues() {
   std::vector<StrId> values;
-  for (const auto& option : shortPowerButtonOptions()) values.push_back(option.label);
+  const auto options = shortPowerButtonOptions();
+  values.reserve(options.size());
+  std::transform(options.begin(), options.end(), std::back_inserter(values),
+                 [](const ShortPowerButtonOption& option) { return option.label; });
   return values;
 }
 
 inline uint8_t shortPowerButtonDisplayValue() {
   const auto options = shortPowerButtonOptions();
-  for (size_t i = 0; i < options.size(); i++) {
-    if (options[i].value == SETTINGS.shortPwrBtn) return static_cast<uint8_t>(i);
-  }
-  return CrossPointSettings::IGNORE;
+  const auto match = std::find_if(options.begin(), options.end(), [](const ShortPowerButtonOption& option) {
+    return option.value == SETTINGS.shortPwrBtn;
+  });
+  return match == options.end() ? CrossPointSettings::IGNORE : static_cast<uint8_t>(match - options.begin());
 }
 
 inline void setShortPowerButtonFromDisplayValue(const uint8_t displayValue) {

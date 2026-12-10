@@ -237,6 +237,7 @@ impl Engine {
             Some(f(&mut FlashFace(&font)))
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn gap(&self, id: i32, left: u32, right: u32, style: u8) -> i32 {
         // SD layout with a nonzero table entry: space_advance's result from one family lookup.
         let table = self.family_value(id, |family| {
@@ -367,22 +368,27 @@ impl FontFace for Face<'_> {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.ligature(left, right)))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn has_advance_table(&self) -> bool {
         self.engine.family_value(self.id, |f| f.advance_table != 0)
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn resolve_style(&self, style: u8) -> u8 {
         self.engine
             .family_value(self.id, |f| f.resolved[usize::from(style & 3)])
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn advance(&self, cp: u32, style: u8) -> u16 {
         self.engine.loan(self.id, style, |f| {
             f.and_then(|f| f.advance(cp)).unwrap_or(0)
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn ascender(&self, style: u8) -> i32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.data().ascender))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn size_in_pixels(&self) -> f32 {
         let points = self.engine.family_value(self.id, |f| f.points);
         if points == 0 {
@@ -391,6 +397,7 @@ impl FontFace for Face<'_> {
             f32::from(points) * super::FONT_RASTER_DPI as f32 / 72.0
         }
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn line_height(&self) -> u8 {
         self.engine
             .loan(self.id, 0, |f| f.map_or(0, |f| f.data().advance_y))

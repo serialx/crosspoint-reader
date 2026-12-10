@@ -109,6 +109,7 @@ impl Kind {
         })
     }
 
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn widths(self) -> &'static [u8] {
         match self {
             Self::U8 | Self::ElementTag | Self::WordFontFlag => &[1],
@@ -150,6 +151,7 @@ pub enum Error {
 }
 
 /// Encode atomically: insufficient output never changes its bytes.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
     let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
     let size = kind.size();
@@ -166,6 +168,7 @@ pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
 }
 
 /// Accepts exactly what `decode` accepts after `encode`: each value truncated to its field width.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub fn validate_encoded(record: &Record) -> Result<(), Error> {
     let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
     let mut stored = Record {
@@ -258,6 +261,7 @@ pub fn decode_detailed(
     Ok((record, size))
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn validate(record: &Record, detail: &mut Diagnostic) -> Result<(), Error> {
     use DiagnosticEvent as D;
     let v = &record.values;

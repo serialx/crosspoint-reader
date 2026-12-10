@@ -89,6 +89,7 @@ impl Metrics {
         unsafe { (self.space.unwrap())(self.context, font, style) }
     }
     #[allow(clippy::too_many_arguments)] // Preserves the existing token/metric operation.
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn gap(
         &self,
         font: i32,
@@ -221,6 +222,7 @@ impl Paragraph {
         }
         scaled(m.space(font, 0), self.spacing) * i32::from(self.indent)
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn ruby_start(&self, start: usize, end: usize, m: &Metrics, font: i32) -> Option<i32> {
         if self.ruby_text(start).is_empty()
             || self.tokens.get(start).unwrap_or_default().style & 64 != 0
@@ -233,6 +235,7 @@ impl Paragraph {
         }
         Some(self.ruby_excess(start, finish, m, font)? / (2 * (finish - start) as i32))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn ruby_end(&self, start: usize, end: usize, m: &Metrics, font: i32) -> Option<i32> {
         if self.ruby.is_empty() || end == 0 || start >= end {
             return Some(0);
@@ -420,6 +423,7 @@ unsafe extern "C" fn gap(raw: *mut c_void, i: usize) -> i32 {
         p.spacing,
     )
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 unsafe extern "C" fn ruby_start(raw: *mut c_void, start: usize, end: usize) -> i32 {
     let c = &*raw.cast::<Breaking>();
     (*c.paragraph)
@@ -429,6 +433,7 @@ unsafe extern "C" fn ruby_start(raw: *mut c_void, start: usize, end: usize) -> i
             0
         })
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 unsafe extern "C" fn ruby_end(raw: *mut c_void, start: usize, end: usize) -> i32 {
     let c = &*raw.cast::<Breaking>();
     (*c.paragraph)

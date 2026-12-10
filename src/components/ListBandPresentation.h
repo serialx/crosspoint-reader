@@ -168,7 +168,7 @@ class ListBandPresentation {
   const Popup* immediateMessages = nullptr;
   void paintImmediateMessages(const XpGlyphTarget& band);
   bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
-  bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip);
+  bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip, bool ownStrip);
   bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);

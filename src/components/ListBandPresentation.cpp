@@ -884,7 +884,8 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
   return true;
 }
 
-bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip) {
+bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip,
+                                              bool ownStrip) {
   if (popup.kind == Popup::Kind::Message && captureFlashMessage(mask, popup.message, bounds)) return true;
   auto draw = [&] {
     if (popup.kind == Popup::Kind::ReaderDialog) {
@@ -903,15 +904,19 @@ bool ListBandPresentation::capturePackedPopup(Mask& mask, const Popup& popup, co
   renderer.endStripTarget();
   if (!text.finishPass()) return false;
 
-  // Every probe draws the whole dialog, so each half of the band strip takes one probe.
+  // Every probe draws the whole dialog. A transient second band strip (7,920 B on X3, freed on return)
+  // halves the probes; without it each half of the band strip takes one probe.
   // Each immutable block still describes at most eight rows.
   static_assert(2 * residentpanel::maxStride + (residentpanel::maxStride + 1) / 2 + 2 <= UINT8_MAX);
   const int stride = residentpanel::stride();
   const int height = residentpanel::height();
-  constexpr int chunk = 8, slice = bandRows / 2;
-  static_assert(slice % chunk == 0);
+  constexpr int chunk = 8;
+  static_assert(bandRows % (2 * chunk) == 0);
+  std::unique_ptr<uint8_t[]> blackStrip;
+  if (ownStrip) blackStrip = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
+  const int slice = blackStrip ? bandRows : bandRows / 2;
   auto* white = strip;
-  auto* black = white + stride * slice;
+  auto* black = blackStrip ? blackStrip.get() : white + stride * slice;
   for (int top = 0; top < height; top += slice) {
     const int sliceRows = std::min(slice, height - top);
     const auto paint = [&](uint8_t* pixels, uint8_t background) {

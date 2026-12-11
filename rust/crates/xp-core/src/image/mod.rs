@@ -455,6 +455,16 @@ impl Pipeline {
             self.render_line(first, end, sink);
             return true;
         }
+        // 8-bit RGB and RGBA rows without retained alpha: the generic loop below, over whole pixels.
+        if row.depth == 8 && !retain && matches!(row.pixel_type, 2 | 6) {
+            let channels = if row.pixel_type == 2 { 3 } else { 4 };
+            if let Some(pixels) = row.pixels.get(..width * channels) {
+                let transparent = row.has_alpha.then_some(row.transparent);
+                color_to_gray(&mut self.line[..width], pixels, transparent);
+                self.render_line(first, end, sink);
+                return true;
+            }
+        }
         for x in 0..width {
             let sample = |x: usize| -> Option<u8> {
                 if row.depth == 8 {
@@ -808,6 +818,32 @@ impl Pipeline {
     }
 }
 
+/// 8-bit RGB (`pixels` 3 bytes a pixel) or RGBA rows to gray with the generic PNG loop's
+/// formulas: RGB equal to `transparent` is white, RGBA blends over white.
+#[inline(never)]
+fn color_to_gray(line: &mut [u8], pixels: &[u8], transparent: Option<u32>) {
+    let luma = |p: &[u8]| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
+    if pixels.len() == line.len() * 3 {
+        for (gray, p) in line.iter_mut().zip(pixels.as_chunks::<3>().0) {
+            let color = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+            *gray = if transparent == Some(color) {
+                255
+            } else {
+                luma(p)
+            };
+        }
+    } else {
+        for (gray, p) in line.iter_mut().zip(pixels.as_chunks::<4>().0) {
+            let (value, alpha) = (luma(p) as u32, p[3] as u32);
+            *gray = if alpha == 255 {
+                value as u8
+            } else {
+                ((value * alpha + 255 * (255 - alpha)) / 255) as u8
+            };
+        }
+    }
+}
+
 /// `frame::dither` with a row offset from `dither_deltas`, or the plain JPEG/GIF levels.
 #[inline(always)]
 fn quantize(gray: u8, delta: i32, dither: bool) -> u8 {
@@ -1045,6 +1081,74 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    fn color_row(y: i32, w: i32, pixels: &[u8], pixel_type: u8, has_alpha: bool) -> Row<'_> {
+        Row {
+            x: 0,
+            y,
+            width: w,
+            height: 1,
+            stride: w,
+            pixels,
+            palette: &[],
+            pixel_type,
+            depth: 8,
+            has_alpha,
+            transparent: 0x010203,
+        }
+    }
+
+    // RGB and RGBA rows give the .px2 of gray rows made with the generic loop's formulas.
+    #[test]
+    fn color_rows_match_their_gray_conversion() {
+        let mut rng = Rng(5);
+        for (pixel_type, has_alpha) in [(2u8, false), (2, true), (6, false)] {
+            let c = config(0, 8, 14, (512, 682), 1, 1);
+            let (w, h) = (97, 61);
+            let mut color = Recorder {
+                bytes: Vec::new(),
+                live: None,
+            };
+            let mut gray = Recorder {
+                bytes: Vec::new(),
+                live: None,
+            };
+            let mut a = Pipeline::new(c, w, h, false, &mut color).unwrap();
+            let mut b = Pipeline::new(c, w, h, false, &mut gray).unwrap();
+            assert!(a.prepare(&mut color) && a.start_cache(&mut color));
+            assert!(b.prepare(&mut gray) && b.start_cache(&mut gray));
+            let channels = if pixel_type == 2 { 3 } else { 4 };
+            for y in 0..h {
+                let mut pixels: Vec<u8> = (0..w * channels).map(|_| rng.next() as u8).collect();
+                if has_alpha {
+                    pixels[..3].copy_from_slice(&[1, 2, 3]);
+                }
+                let levels: Vec<u8> = pixels
+                    .chunks(channels as usize)
+                    .map(|p| {
+                        let luma =
+                            ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
+                        let alpha = if channels == 4 {
+                            p[3]
+                        } else if has_alpha && p[..3] == [1, 2, 3] {
+                            0
+                        } else {
+                            255
+                        };
+                        if alpha == 255 {
+                            luma
+                        } else {
+                            ((luma as u32 * alpha as u32 + 255 * (255 - alpha as u32)) / 255) as u8
+                        }
+                    })
+                    .collect();
+                assert!(a.row(color_row(y, w, &pixels, pixel_type, has_alpha), &mut color));
+                assert!(b.row(color_row(y, w, &levels, 0, false), &mut gray));
+            }
+            assert!(a.finish(&mut color) && b.finish(&mut gray));
+            assert!(color.bytes == gray.bytes, "{pixel_type} {has_alpha}");
         }
     }
 

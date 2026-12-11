@@ -52,6 +52,7 @@ class ViewerImagePresentation {
   GfxRenderer& renderer;
   int x, y, width, height, stride, rowsPerChunk;
   bool gray;
+  bool absolute;
   Packing packing;
   bool invertPixels = false;
   int written = 0, headerBytes = 0;

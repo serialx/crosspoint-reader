@@ -56,17 +56,18 @@ bool SleepOverlayPixels::readPng(const std::string& path, const RenderConfig& co
 
 bool SleepOverlayPixels::paint(void* context, const XpGlyphTarget& band, uint8_t plane) {
   auto& art = *static_cast<SleepOverlayPixels*>(context);
-  const auto* src = art.background ? art.background.band(band.originY, band.rows) : nullptr;
-  if (art.background && !src) return false;
+  const bool mask = art.relative && plane != 0;
+  const auto* src = !mask && art.background ? art.background.band(band.originY, band.rows) : nullptr;
+  if (!mask && art.background && !src) return false;
   if (!src)
-    memset(band.buffer, 0xff, band.bufferLen);
+    memset(band.buffer, mask ? 0 : 0xff, band.bufferLen);
   else if (art.invert) {
     for (size_t i = 0; i < band.bufferLen; ++i) band.buffer[i] = ~src[i];
   } else
     memcpy(band.buffer, src, band.bufferLen);
   const XpImageTarget target{
       band.buffer, band.bufferLen, band.stride, band.originY,     band.rows,
-      band.width,  band.height,    plane,       band.orientation, static_cast<uint8_t>(plane != 0)};
+      band.width,  band.height,    plane,       band.orientation, static_cast<uint8_t>(plane != 0 && !mask)};
   for (int y = 0; y < art.height; y += lines) {
     const auto* block = art.blocks[y / lines].get();
     if (block)
@@ -75,16 +76,21 @@ bool SleepOverlayPixels::paint(void* context, const XpGlyphTarget& band, uint8_t
   return true;
 }
 bool SleepOverlayPixels::show(bool gray) {
-  const auto mode = residentpanel::forward() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
-  if (!ready || (gray && !renderer.grayscaleCapabilities(mode).supported()) || (background && !background.prepare()))
-    return false;
+  const auto mode =
+      BoardConfig::usesSsd1677BandPath() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
+  const bool supported = gray && renderer.grayscaleCapabilities(mode).supported();
+  relative = gray && !supported && BoardConfig::usesUltraChipX4BandPath() && !display.isInverted();
+  if (!ready || (gray && !supported && !relative) || (background && !background.prepare())) return false;
   ResidentImageFrame frame(renderer, paint, this);
-  if (gray) frame.setPass(1);
+  if (gray && !relative) frame.setPass(1);
   if (!frame.install()) {
     return false;
   }
   if (gray) {
-    if (!renderer.displayGrayscaleBase(mode)) {
+    if (relative) {
+      renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+      frame.setPass(1);
+    } else if (!renderer.displayGrayscaleBase(mode)) {
       background.reset();
       return false;
     }

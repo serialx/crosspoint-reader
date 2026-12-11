@@ -37,6 +37,7 @@ ViewerImagePresentation::ViewerImagePresentation(GfxRenderer& renderer, int x, i
       stride(packedStride(width, packing)),
       rowsPerChunk(stride > 0 ? CHUNK / stride : 0),
       gray(gray),
+      absolute(gray && renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported()),
       packing(packing) {}
 
 bool ViewerImagePresentation::allocate(bool allowOutputInversion) {
@@ -50,9 +51,7 @@ bool ViewerImagePresentation::allocateRows(const int begin, const int end, bool 
       renderer.grayPlanesAreAbsolute() || renderer.getDisplayWidth() != residentpanel::width() ||
       renderer.getDisplayHeight() != residentpanel::height() || width <= 0 || height <= 0 || x < 0 || y < 0 ||
       width > renderer.getScreenWidth() - x || height > renderer.getScreenHeight() - y || !rowsPerChunk ||
-      (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS ||
-      (gray && !display.isInverted() &&
-       !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported()))
+      (height + rowsPerChunk - 1) / rowsPerChunk > CHUNKS)
     return false;
   for (int first = begin / rowsPerChunk * rowsPerChunk; first < end; first += rowsPerChunk) {
     auto& chunk = pixels[first / rowsPerChunk];
@@ -304,7 +303,7 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity, uint8_t f
   for (unsigned pass = 0; pass < (gray && !monoOnly ? 3u : 1u); ++pass) {
     auto drawHints = [&](int first, int count) {
       GfxRenderer::PreparedPlane target(renderer, scratch.get(), first, count,
-                                        static_cast<GfxRenderer::RenderMode>(pass), pass != 0);
+                                        static_cast<GfxRenderer::RenderMode>(pass), absolute && pass != 0);
       renderer.setClipRect(0, 0, renderer.getScreenWidth(), renderer.getScreenHeight());
       activity.drawImageHints(flags);
       renderer.setClipRect(clip[0], clip[1], clip[2], clip[3]);
@@ -340,10 +339,10 @@ bool ViewerImagePresentation::rasterHints(BmpViewerActivity& activity, uint8_t f
 }
 
 void ViewerImagePresentation::paintImage(const XpGlyphTarget& target, uint8_t pass) const {
-  memset(target.buffer, 0xff, target.bufferLen);
+  memset(target.buffer, !pass || absolute ? 0xff : 0x00, target.bufferLen);
   const XpImageTarget t{
       target.buffer, target.bufferLen, target.stride, target.originY,     target.rows,
-      target.width,  target.height,    pass,          target.orientation, static_cast<uint8_t>(pass != 0)};
+      target.width,  target.height,    pass,          target.orientation, static_cast<uint8_t>(absolute && pass != 0)};
   for (int first = 0; first < height; first += rowsPerChunk) {
     xp_viewer_packed_rows(&t, x, y + first, width, std::min(rowsPerChunk, height - first), row(first),
                           static_cast<uint8_t>(packing));
@@ -364,15 +363,22 @@ bool ViewerImagePresentation::paint(void* raw, const XpGlyphTarget& target, uint
 }
 
 bool ViewerImagePresentation::showSleep(const bool invert) {
-  const auto mode = residentpanel::forward() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
-  if (!complete || (gray && !renderer.grayscaleCapabilities(mode).supported())) return false;
+  const auto mode =
+      BoardConfig::usesSsd1677BandPath() ? HalDisplay::GrayscaleMode::Absolute : HalDisplay::GrayscaleMode::Direct;
+  const bool relative = gray && !absolute && BoardConfig::usesUltraChipX4BandPath() && !display.isInverted();
+  if (!complete || (gray && !relative && !renderer.grayscaleCapabilities(mode).supported())) return false;
   invertPixels = invert;
   ResidentImageFrame frame(renderer, paint, this);
   // Non-Quick sleep has no frame-file writer after this update.
-  if (gray) frame.setPass(1);
+  if (gray && !relative) frame.setPass(1);
   if (!frame.install()) return false;
   if (gray) {
-    if (!renderer.displayGrayscaleBase(mode)) return false;
+    if (relative) {
+      renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+      frame.setPass(1);
+    } else if (!renderer.displayGrayscaleBase(mode)) {
+      return false;
+    }
     renderer.copyGrayscaleLsbBuffers();
     frame.setPass(2);
     renderer.copyGrayscaleMsbBuffers();
@@ -406,7 +412,11 @@ bool ViewerImagePresentation::show() {
     renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
     return true;
   }
-  renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute);
+  if (absolute) {
+    renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute);
+  } else {
+    renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+  }
   frame.setPass(1);
   renderer.copyGrayscaleLsbBuffers();
   frame.setPass(2);

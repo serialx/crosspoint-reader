@@ -38,9 +38,20 @@ impl EpubSession {
         if !self.model(|state| state.ready) {
             return false;
         }
-        let access = self.borrowed_resources();
-        if !self.render_load_failure(&access) {
+        let load_failed = self.render_load_failure(&self.borrowed_resources());
+        if !load_failed {
             self.render_with(|access| self.render_base(access, || self.render_book(access)));
+        }
+        // Prewarm normally consumes the records. An earlier exit also ends the loan.
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self.preserve_page_on_shortage() {
+            unsafe {
+                crate::font_sd::end_first_page_records(self.resources.font_owner.get().cast())
+            };
         }
         self.complete_render();
         true

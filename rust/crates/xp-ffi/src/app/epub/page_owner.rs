@@ -125,6 +125,21 @@ impl Page {
         if bytes < 6 || start > file.size() || bytes > file.size() - start {
             return Err(LoadError::Source);
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        {
+            use super::render_resources::physical::{Physical, Query};
+            if bytes <= 4096 && leaves.query(Query::UsesBandPath) != 0 {
+                if let Some(result) =
+                    Self::load_wire(resources, leaves, file, start, bytes, visible)
+                {
+                    return result;
+                }
+            }
+        }
         let mut detail = Diagnostic::default();
         let sized = page::probe::probe_detailed(
             bytes as usize,
@@ -160,6 +175,48 @@ impl Page {
             return Err(LoadError::Source);
         }
         Ok(owner)
+    }
+
+    // A short wire record lives only until its exact decoded arena is ready.
+    // On allocation pressure the caller retries with the bounded file probe.
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    #[inline(never)]
+    fn load_wire(
+        resources: &'static app_abi::Resources,
+        leaves: &XpEpubLeaves,
+        file: &mut FileSlot,
+        start: u32,
+        bytes: u32,
+        visible: u32,
+    ) -> Option<Result<Self, LoadError>> {
+        let wire = crate::app::resources::Buffer::allocate(
+            resources,
+            app_abi::MEMORY_DEFAULT,
+            bytes as usize,
+        )?;
+        let mut detail = Diagnostic::default();
+        if unsafe { file.read(wire.as_ptr(), wire.len()) } != bytes as i32 {
+            diagnostics::decode(leaves, detail);
+            return Some(Err(LoadError::Source));
+        }
+        let input = unsafe { slice::from_raw_parts(wire.as_ptr(), wire.len()) };
+        let Ok(info) = page::inspect_detailed(input, &mut detail) else {
+            diagnostics::decode(leaves, detail);
+            return Some(Err(LoadError::Source));
+        };
+        let mut owner = Self::allocate(resources, info.arena_size)?;
+        if (info.consumed < input.len() && !file.seek(start + info.consumed as u32))
+            || page::decode_detailed(input, visible, owner.arena_mut(), &mut detail).is_err()
+            || owner.validate().is_err()
+        {
+            diagnostics::decode(leaves, detail);
+            return Some(Err(LoadError::Source));
+        }
+        Some(Ok(owner))
     }
 
     #[cfg(feature = "app-test")]

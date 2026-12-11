@@ -1,8 +1,10 @@
-//! One resident UC8253 presentation, borrowed by the SDK until synchronous detach.
+//! Resident presentation borrowed by the SDK until synchronous detach.
 extern crate alloc;
 use super::*;
 use crate::{
-    app::resources::Buffer as Allocation, display_source::DisplaySource, page_render::gray,
+    app::resources::Buffer as Allocation,
+    display_source::{DisplayPlaneSource, DisplaySource},
+    page_render::gray,
 };
 use core::{
     cell::{Cell, RefCell, UnsafeCell},
@@ -247,7 +249,8 @@ struct BandTurn<'a, 'b, P, C> {
     highlights: super::super::Highlights,
     dither: bool,
     mixed: bool,
-    source: UnsafeCell<MaybeUninit<DisplaySource>>,
+    absolute: bool,
+    source: UnsafeCell<MaybeUninit<DisplayPlaneSource>>,
     status: RefCell<Option<Status>>,
     fonts: RefCell<Option<crate::font_runtime::PresentationFonts>>,
     upload: Cell<Upload>,
@@ -361,6 +364,7 @@ fn present<P: physical::Physical, C: Context>(
             out.write(BandTurn {
                 call,
                 body,
+                absolute: render::absolute_image_planes(call, call.replay.context.has_images()),
                 highlights,
                 mixed: !matches!(body, Body::Text) && call.replay.context.elements() > 1,
                 dither: matches!(body, Body::Pixels(_)) && !call.replay.context.has_images(),
@@ -440,6 +444,52 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
         }
     }
     0
+}
+
+unsafe extern "C" fn paint_plane<P: physical::Physical, C: Context>(
+    ctx: *mut c_void,
+    dest: *mut u8,
+    y: u16,
+    rows: u16,
+    plane: u8,
+) -> u32 {
+    let turn = &*ctx.cast::<BandTurn<'_, '_, P, C>>();
+    turn.upload.set(Upload::Bw);
+    let Some(mut target) = gray::snapshot() else {
+        return 1;
+    };
+    let absolute = plane != 0 && turn.absolute;
+    let g = &mut target.glyphs;
+    g.buffer = dest;
+    g.origin_y = i32::from(y);
+    g.rows = i32::from(rows);
+    g.buffer_len = (g.rows * g.stride) as u32;
+    g.strip = 1;
+    g.plane = plane;
+    g.absolute = u8::from(absolute);
+    let count = g.buffer_len as usize;
+    dest.write_bytes(if plane == 0 || absolute { 255 } else { 0 }, count);
+    if plane == 0 {
+        turn.highlights.paint(g);
+    }
+    let ok = turn.paint_into(
+        &target,
+        plane != 0 && !absolute && !turn.call.replay.context.text_aa(),
+    );
+    let strip = slice::from_raw_parts_mut(dest, count);
+    if plane == 0 || absolute {
+        turn.status
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .overlay(strip, y.into(), rows.into());
+    }
+    if plane == 0 && turn.call.frame.owner.frame.page().inverted {
+        for byte in strip {
+            *byte = !*byte;
+        }
+    }
+    u32::from(!ok)
 }
 
 impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
@@ -541,25 +591,33 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
         ok
     }
     unsafe fn paint_body(&self, images_only: bool) -> bool {
+        let Some(target) = gray::snapshot() else {
+            return false;
+        };
+        self.paint_into(&target, images_only)
+    }
+
+    unsafe fn paint_into(
+        &self,
+        target: &crate::page_render::direct::Target,
+        images_only: bool,
+    ) -> bool {
         if matches!(self.body, Body::Text) {
             return self
                 .call
                 .gray
                 .borrow_mut()
                 .as_mut()
-                .is_some_and(|plan| plan.replay());
+                .is_some_and(|plan| plan.replay_to(target));
         }
-        let Some(target) = gray::snapshot() else {
-            return false;
-        };
         let count = match self.body {
             Body::Pixels(images) => images.len(),
             Body::Placeholder(placements) => placements.len(),
             Body::Text => unreachable!(),
         };
         let paint = |i: usize| match self.body {
-            Body::Pixels(images) => images[i].paint(&target, self.dither),
-            Body::Placeholder(placements) => placements[i].placeholder(&target),
+            Body::Pixels(images) => images[i].paint(target, self.dither),
+            Body::Placeholder(placements) => placements[i].placeholder(target),
             Body::Text => unreachable!(),
         };
         if self.mixed && !images_only {
@@ -567,7 +625,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
                 .gray
                 .borrow()
                 .as_ref()
-                .is_some_and(|plan| plan.replay_images(&target, count, paint))
+                .is_some_and(|plan| plan.replay_images(target, count, paint))
         } else {
             for i in 0..count {
                 paint(i);
@@ -633,19 +691,22 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
         } {
             return Err(Refusal::FirstBand);
         }
-        let source = self.source.get().cast::<DisplaySource>();
+        let source = self.source.get().cast::<DisplayPlaneSource>();
         unsafe {
-            source.write(DisplaySource {
-                struct_size: core::mem::size_of::<DisplaySource>() as u32,
-                ctx: ptr::from_ref(self).cast_mut().cast(),
-                scratch,
-                capacity: (panel_geometry.stride * ROWS) as u32,
-                rows: ROWS as u16,
-                width: panel_geometry.width as u16,
-                paint: Some(paint::<P, C>),
+            source.write(DisplayPlaneSource {
+                source: DisplaySource {
+                    struct_size: core::mem::size_of::<DisplayPlaneSource>() as u32,
+                    ctx: ptr::from_ref(self).cast_mut().cast(),
+                    scratch,
+                    capacity: (panel_geometry.stride * ROWS) as u32,
+                    rows: ROWS as u16,
+                    width: panel_geometry.width as u16,
+                    paint: Some(paint::<P, C>),
+                },
+                paint_plane: Some(paint_plane::<P, C>),
             });
         }
-        if !call.replay.physical.source(source) {
+        if !call.replay.physical.source(source.cast()) {
             return Err(Refusal::Install);
         }
         let pin = lease.into_presentation();
@@ -683,6 +744,19 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     }
     fn execute(&self, cmd: Command) -> u32 {
         match cmd {
+            Command::StoreBw => return 1,
+            Command::RestoreBw => {
+                return self
+                    .call
+                    .replay
+                    .physical
+                    .operation(&physical::Op::new(physical::Kind::Cleanup))
+            }
+            Command::Clear(_) | Command::Page | Command::Images
+                if self.call.query(Query::OverlayCaps) & 1 == 0 =>
+            {
+                return 0
+            }
             #[cfg(feature = "ssd1677-resident")]
             Command::CopyLsb | Command::CopyMsb if self.has_whole_gray_source() => {
                 self.upload.set(Upload::Gray);
@@ -743,6 +817,7 @@ impl StagedPlane {
         y: i32,
         mode: u8,
         images_only: bool,
+        absolute: bool,
         dither: bool,
         write_cache: bool,
         highlights: &super::super::Highlights,
@@ -758,7 +833,7 @@ impl StagedPlane {
             let rows = ROWS.min(panel_geometry.height - first);
             let bytes =
                 slice::from_raw_parts_mut(self.scratch.as_ptr(), rows * panel_geometry.stride);
-            bytes.fill(if mode == 0 { 255 } else { 0 });
+            bytes.fill(if mode == 0 || absolute { 255 } else { 0 });
             let g = &mut paint.target.glyphs;
             g.buffer = bytes.as_mut_ptr();
             g.buffer_len = bytes.len() as u32;
@@ -766,7 +841,7 @@ impl StagedPlane {
             g.rows = rows as i32;
             g.strip = 1;
             g.plane = mode;
-            g.absolute = 0;
+            g.absolute = u8::from(absolute);
             if mode == 0 {
                 highlights.paint(g);
             }
@@ -820,11 +895,43 @@ impl StagedPlane {
 
 struct StagedUpload<'a> {
     plane: &'a StagedPlane,
+    gray: &'a [GrayStrip],
+    absolute: bool,
     status: Cell<Option<&'a Status>>,
     inverted: bool,
 }
 
 impl StagedUpload<'_> {
+    unsafe extern "C" fn feed_plane(
+        ctx: *mut c_void,
+        dest: *mut u8,
+        y: u16,
+        rows: u16,
+        plane: u8,
+    ) -> u32 {
+        if plane == 0 {
+            return Self::feed(ctx, dest, y, rows);
+        }
+        let upload = &*ctx.cast::<Self>();
+        let count = crate::app::epub::band_geometry::BandGeometry::current()
+            .height
+            .div_ceil(ROWS);
+        let offset = usize::from(plane - 1) * count;
+        let Some(strips) = upload.gray.get(offset..offset + count) else {
+            return 1;
+        };
+        u32::from(!StagedPlane::paint_rows(
+            strips,
+            if upload.absolute {
+                upload.status.get()
+            } else {
+                None
+            },
+            dest,
+            y.into(),
+            rows.into(),
+        ))
+    }
     unsafe extern "C" fn feed(ctx: *mut c_void, scratch: *mut u8, y: u16, rows: u16) -> u32 {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let upload = &*ctx.cast::<Self>();
@@ -1002,6 +1109,12 @@ impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
     fn execute(&self, cmd: Command) -> u32 {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         match cmd {
+            Command::StoreBw => 1,
+            Command::RestoreBw => self
+                .call
+                .replay
+                .physical
+                .operation(&physical::Op::new(physical::Kind::Cleanup)),
             Command::BorrowScratch => 1,
             Command::StripBegin { .. }
             | Command::StripEnd
@@ -1046,6 +1159,7 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
     let geometry = call.frame.owner.frame.page();
     let highlights = context.freeze_highlights()?;
     let dither = !context.has_images();
+    let absolute = render::absolute_image_planes(call, context.has_images());
     let compose = |plane: &mut StagedPlane, mode, cache| unsafe {
         plane.compose(
             call.resources,
@@ -1054,7 +1168,8 @@ fn prepare_staged_pixels<P: physical::Physical, C: Context>(
             geometry.left,
             geometry.top,
             mode,
-            mode != 0 && !context.text_aa(),
+            mode != 0 && !context.text_aa() && !absolute,
+            mode != 0 && absolute,
             dither,
             cache,
             &highlights,
@@ -1121,19 +1236,24 @@ fn submit_staged_pixels<P: physical::Physical, C: Context>(
     let turn = StagedTurn { call, plane, gray };
     let upload = StagedUpload {
         plane,
+        gray,
+        absolute: render::absolute_image_planes(call, call.replay.context.has_images()),
         status: Cell::new(None),
         inverted: geometry.inverted,
     };
-    let mut source = DisplaySource {
-        struct_size: core::mem::size_of::<DisplaySource>() as u32,
-        ctx: ptr::from_ref(&upload).cast_mut().cast(),
-        scratch: turn.plane.scratch.as_ptr(),
-        capacity: (panel_geometry.stride * ROWS) as u32,
-        rows: ROWS as u16,
-        width: panel_geometry.width as u16,
-        paint: Some(StagedUpload::feed),
+    let mut source = DisplayPlaneSource {
+        source: DisplaySource {
+            struct_size: core::mem::size_of::<DisplayPlaneSource>() as u32,
+            ctx: ptr::from_ref(&upload).cast_mut().cast(),
+            scratch: turn.plane.scratch.as_ptr(),
+            capacity: (panel_geometry.stride * ROWS) as u32,
+            rows: ROWS as u16,
+            width: panel_geometry.width as u16,
+            paint: Some(StagedUpload::feed),
+        },
+        paint_plane: Some(StagedUpload::feed_plane),
     };
-    if !call.replay.physical.source(&mut source) {
+    if !call.replay.physical.source(&mut source.source) {
         return None;
     }
     context.sample(sample);
@@ -1191,6 +1311,24 @@ pub(in crate::app::epub) struct FrozenBands {
 }
 
 impl FrozenPage {
+    pub(in crate::app::epub) fn toolbar_image_state(&self) -> u32 {
+        let FrozenPixels::Bands(bands) = &self.pixels else {
+            return 0;
+        };
+        // The page receipt already validates each healthy illustration. Record which positions painted a placeholder.
+        bands
+            .images
+            .iter()
+            .enumerate()
+            .fold(0, |state, (index, image)| {
+                if image.is_placeholder() {
+                    (state ^ (index as u32 + 1)).wrapping_mul(16_777_619)
+                } else {
+                    state
+                }
+            })
+    }
+
     #[inline(never)]
     pub(in crate::app::epub) unsafe fn prepare(
         resources: &'static abi::Resources,
@@ -1231,6 +1369,7 @@ impl FrozenPage {
             receipt.left.into(),
             receipt.top.into(),
             0,
+            false,
             false,
             image.dither,
             false,
@@ -1424,7 +1563,7 @@ impl FrozenBands {
             Some(body) if self.images.is_empty() => body.paint(t),
             Some(body) => {
                 if !body.paint_images(&target, self.images.len(), |i| {
-                    self.images[i].paint(&target, self.dither)
+                    self.images[i].paint(target, self.dither)
                 }) {
                     return false;
                 }

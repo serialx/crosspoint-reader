@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <PersistableStore.h>
 
 #include <string>
@@ -29,11 +28,11 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
 
  public:
   static const char* getFilePath() { return "/.crosspoint/recent.json"; }
-  void toJson(JsonDocument& doc) const;
+  void toJson(const XpStoreJsonOps& doc) const;
   void readerRows(void* storage, XpStoreRows* out);
   static void releaseReaderRows(void* storage);
   void moveReaderRow(size_t destination, size_t source);
-  bool fromJson(JsonVariantConst doc);
+  bool fromJson(const XpStoreJsonOps& doc);
 
   // Add a book to the recent list (moves to front if already exists)
   void addBook(std::string_view path, std::string_view title, std::string_view author, std::string_view coverBmpPath);

@@ -142,6 +142,18 @@ pub struct Cache {
     pub services: *const Services,
 }
 
+fn sort_unique(values: &mut [u32]) -> usize {
+    sort_by_key(values, |cp| *cp);
+    let mut unique = 0;
+    for index in 0..values.len() {
+        if unique == 0 || values[index] != values[unique - 1] {
+            values[unique] = values[index];
+            unique += 1;
+        }
+    }
+    unique
+}
+
 // Bounded, allocation-free sorting avoids the general sort's firmware footprint.
 fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
     if values.len() <= 16 {
@@ -1348,22 +1360,31 @@ impl Cache {
         }
         let p = buffer.data;
         let mut count = 0;
+        let mut compacted = false;
         for i in 0..text_count {
-            if count >= budget {
-                break;
-            }
             let text = unsafe { input.text(i) };
             let mut at = 0;
             while count < budget {
                 let Some(cp) = crate::utf8::next(text, &mut at) else {
                     break;
                 };
-                if !unsafe { table(p, count) }.contains(&cp) {
+                if !compacted || !unsafe { table(p, count) }.contains(&cp) {
                     unsafe { p.add(count).write(cp) };
                     count += 1;
                 }
+                if count == budget && !compacted {
+                    count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+                    compacted = true;
+                }
+            }
+            if count == budget {
+                break;
             }
         }
+        if !compacted {
+            count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+        }
+        let sorted = count;
         if count < PAGE_LIMIT && !unsafe { table(p, count) }.contains(&0xfffd) {
             unsafe { p.add(count).write(0xfffd) };
             count += 1;
@@ -1394,7 +1415,9 @@ impl Cache {
             }
         }
         let cps = unsafe { slice::from_raw_parts_mut(p, count) };
-        sort_by_key(cps, |cp| *cp);
+        if compacted || count != sorted {
+            sort_by_key(cps, |cp| *cp);
+        }
         let mut missed = 0;
         for style in 0..4 {
             if mask & (1 << style) == 0 || !unsafe { self.has(style) } {

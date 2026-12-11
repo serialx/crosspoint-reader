@@ -21,9 +21,6 @@ pub struct Upload {
 #[repr(C)]
 pub struct Plugins {
     transfers: *const Transfers,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    json_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
-    expires: unsafe extern "C" fn(*mut c_void) -> i64,
     scan: unsafe extern "C" fn(*mut c_void) -> usize,
     entry: unsafe extern "C" fn(*mut c_void, usize, *mut Entry),
     find: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
@@ -66,9 +63,6 @@ impl PluginRequest<'_> {
         self.r().send(403, b"plugin system disabled");
         true
     }
-    fn value(&self, key: &core::ffi::CStr) -> Span {
-        unsafe { (self.p.json_string)(self.r().ctx, key.as_ptr()) }
-    }
     fn list(&self) -> Result<()> {
         let count = unsafe { (self.p.scan)(self.r().ctx) };
         let mut out = Text::new(b"[")?;
@@ -88,24 +82,24 @@ impl PluginRequest<'_> {
             }
             let name = unsafe { entry.name.bytes() };
             let dir = unsafe { entry.dir.bytes() };
-            let mut title = entry.name;
-            let mut mount = Span::new(b"settings");
+            use super::alloc::borrow::Cow;
+            let mut title = Cow::Borrowed(name);
+            let mut mount = Cow::Borrowed(b"settings".as_slice());
             if entry.manifest {
                 let mut path = Text::new(dir)?;
                 path.append(b"/manifest.json")?;
                 let manifest = unsafe { (self.p.read)(self.r().ctx, path.ptr()) };
-                if !manifest.data.is_null()
-                    && unsafe { (self.p.parse)(self.r().ctx, manifest) }
-                        .data
-                        .is_null()
-                {
-                    let value = self.value(c"title");
-                    if !value.data.is_null() {
-                        title = value;
+                if let Ok(root) = crate::json::Value::parse(
+                    unsafe { manifest.bytes() },
+                    xp_core::json::reader::MAX_DEPTH,
+                ) {
+                    let value = root.member(b"title");
+                    if value.kind == xp_core::json::reader::Kind::String {
+                        title = value.string_or_empty()?;
                     }
-                    let value = self.value(c"mount");
-                    if !value.data.is_null() {
-                        mount = value;
+                    let value = root.member(b"mount");
+                    if value.kind == xp_core::json::reader::Kind::String {
+                        mount = value.string_or_empty()?;
                     }
                 }
             }
@@ -118,9 +112,9 @@ impl PluginRequest<'_> {
             out.append(b",\"dir\":")?;
             out.quoted(dir)?;
             out.append(b",\"title\":")?;
-            out.quoted(unsafe { title.bytes() })?;
+            out.quoted(&title)?;
             out.append(b",\"mount\":")?;
-            out.quoted(unsafe { mount.bytes() })?;
+            out.quoted(&mount)?;
             out.append(b"}")?;
             unsafe {
                 (self.p.read)(self.r().ctx, core::ptr::null());
@@ -192,20 +186,18 @@ impl PluginRequest<'_> {
             self.json(400, b"{\"error\":\"missing body\"}");
             return Ok(());
         };
-        if !unsafe { (self.p.parse)(self.r().ctx, Span::new(body.bytes())) }
-            .data
-            .is_null()
-        {
+        let Ok(root) = crate::json::Value::parse(body.bytes(), xp_core::json::reader::MAX_DEPTH)
+        else {
             self.json(400, b"{\"error\":\"bad json\"}");
             return Ok(());
-        }
-        drop(body);
-        let path = Text::new(c_bytes(unsafe { self.value(c"path").bytes() }))?;
-        let key = self.value(c"key");
-        let key = Span::new(c_bytes(unsafe { key.bytes() }));
-        let expires = unsafe { (self.p.expires)(self.r().ctx) };
+        };
+        let path = Text::new(c_bytes(&root.member(b"path").string_or_empty()?))?;
+        let key = root.member(b"key").string_or_empty()?;
+        let key = Span::new(c_bytes(&key));
+        let expires = root.member(b"expires").integer().unwrap_or(0);
         let mut decoded = [0; 32];
         let len = unsafe { (self.p.decode)(key, decoded.as_mut_ptr(), decoded.len()) };
+        drop(body);
         if !self.r().plugin_path(path.bytes()) || !matches!(len, 16 | 32) || expires < 0 {
             self.json(400, b"{\"error\":\"bad path/key\"}");
         } else if !unsafe { (self.p.store)(path.ptr(), decoded.as_ptr(), len as usize, expires) } {

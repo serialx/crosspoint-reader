@@ -24,13 +24,47 @@ struct Face<'a> {
     advance_capacities: [u32; 4],
     stats: pool::Stats,
     file_size: u32,
-    loaded: bool,
+    records: Option<NonNull<FirstPageRecords>>,
     free_owner: MaybeUninit<unsafe extern "C" fn(*mut u8, usize)>,
     generation: *const core::sync::atomic::AtomicU32,
+    loaded: bool,
     corrupt_logged: u8,
     screen_replay: bool,
     screen_missed: bool,
 }
+#[repr(C)]
+struct Record {
+    offset: u32,
+    bytes: [u8; 16],
+}
+
+// Absolute offsets distinguish records from all styles in the same face.
+#[repr(C)]
+pub struct FirstPageRecords {
+    entries: [MaybeUninit<Record>; 160],
+    len: u16,
+    pub seek_after_hit: bool,
+}
+
+const _: () = assert!(mem::size_of::<FirstPageRecords>() == 3204);
+
+impl FirstPageRecords {
+    pub fn remember(&mut self, offset: u32, bytes: [u8; 16]) {
+        if let Some(slot) = self.entries.get_mut(usize::from(self.len)) {
+            slot.write(Record { offset, bytes });
+            self.len += 1;
+        }
+    }
+
+    pub fn get(&self, offset: u32) -> Option<[u8; 16]> {
+        self.entries[..usize::from(self.len)]
+            .iter()
+            .map(|slot| unsafe { slot.assume_init_ref() })
+            .find(|record| record.offset == offset)
+            .map(|record| record.bytes)
+    }
+}
+
 // Keep the native allocation request until the switch separately measures shrinkage.
 const OWNER_BYTES: usize = if mem::size_of::<Face<'_>>() > 484 {
     mem::size_of::<Face<'_>>()
@@ -85,6 +119,36 @@ impl<'a> FaceOwner<'a> {
     pub fn parsed(&self) -> &ParsedFont<'a> {
         unsafe { self.face.as_ref().parsed.assume_init_ref() }
     }
+    pub fn begin_first_page_records(&mut self) {
+        if self.records().is_some() {
+            return;
+        }
+        unsafe {
+            let bytes = (self.parsed().allocator.styles)(mem::size_of::<FirstPageRecords>());
+            let Some(records) = NonNull::new(bytes.cast::<FirstPageRecords>()) else {
+                return;
+            };
+            ptr::addr_of_mut!((*records.as_ptr()).len).write(0);
+            ptr::addr_of_mut!((*records.as_ptr()).seek_after_hit).write(false);
+            self.face.as_mut().records = Some(records);
+        }
+    }
+
+    pub fn records(&self) -> Option<NonNull<FirstPageRecords>> {
+        unsafe { self.face.as_ref().records }
+    }
+
+    pub fn end_first_page_records(&mut self) {
+        if let Some(records) = unsafe { self.face.as_mut() }.records.take() {
+            unsafe {
+                (self.parsed().allocator.free_styles)(
+                    records.as_ptr().cast(),
+                    mem::size_of::<FirstPageRecords>(),
+                )
+            };
+        }
+    }
+
     pub fn path(&self) -> &CStr {
         unsafe { CStr::from_ptr(self.face.as_ref().path.as_ptr().cast()) }
     }
@@ -409,6 +473,7 @@ impl Drop for FaceOwner<'_> {
         unsafe {
             let free_owner = self.face.as_ref().free_owner.assume_init();
             if self.face.as_ref().loaded {
+                self.end_first_page_records();
                 let free_resident = self
                     .face
                     .as_ref()

@@ -1,6 +1,5 @@
 // ArduinoJson 7.4.2 parseNumber/FloatTraits algorithm, adapted to Rust.
 // Copyright (c) 2014-2025, Benoit BLANCHON. See ARDUINOJSON-LICENSE.txt.
-use super::Error;
 
 pub enum Number {
     Unsigned(u64),
@@ -31,20 +30,22 @@ impl Number {
     }
 }
 
-pub fn parse(bytes: &[u8]) -> Result<Number, Error> {
-    let mut index = 0;
-    let at = |i| bytes.get(i).copied().unwrap_or(0);
-    let negative = at(0) == b'-';
-    if matches!(at(0), b'-' | b'+') {
-        index += 1;
+pub fn parse(bytes: impl Iterator<Item = u8>) -> Option<Number> {
+    let mut bytes = bytes.peekable();
+    let negative = bytes.peek() == Some(&b'-');
+    if matches!(bytes.peek(), Some(b'-' | b'+')) {
+        bytes.next();
     }
-    if !at(index).is_ascii_digit() && at(index) != b'.' {
-        return Err(Error::InvalidInput);
+    if !bytes
+        .peek()
+        .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
+    {
+        return None;
     }
     let mut mantissa = 0u64;
-    let mut offset = 0i16;
-    while at(index).is_ascii_digit() {
-        let digit = u64::from(at(index) - b'0');
+    let mut offset = 0i64;
+    while bytes.peek().is_some_and(u8::is_ascii_digit) {
+        let digit = u64::from(*bytes.peek()? - b'0');
         if mantissa > u64::MAX / 10 {
             break;
         }
@@ -53,14 +54,14 @@ pub fn parse(bytes: &[u8]) -> Result<Number, Error> {
             break;
         }
         mantissa += digit;
-        index += 1;
+        bytes.next();
     }
-    if index == bytes.len() {
+    if bytes.peek().is_none() {
         if !negative {
-            return Ok(Number::Unsigned(mantissa));
+            return Some(Number::Unsigned(mantissa));
         }
         if mantissa <= 1 << 63 {
-            return Ok(Number::Signed((mantissa as i64).wrapping_neg()));
+            return Some(Number::Signed((mantissa as i64).wrapping_neg()));
         }
     }
     const MAX_MANTISSA: u64 = (1 << 52) - 1;
@@ -68,46 +69,55 @@ pub fn parse(bytes: &[u8]) -> Result<Number, Error> {
         mantissa /= 10;
         offset += 1;
     }
-    while at(index).is_ascii_digit() {
+    while bytes.peek().is_some_and(u8::is_ascii_digit) {
         offset += 1;
-        index += 1;
+        bytes.next();
     }
-    if at(index) == b'.' {
-        index += 1;
-        while at(index).is_ascii_digit() {
+    if bytes.peek() == Some(&b'.') {
+        bytes.next();
+        while bytes.peek().is_some_and(u8::is_ascii_digit) {
             if mantissa < MAX_MANTISSA / 10 {
-                mantissa = mantissa * 10 + u64::from(at(index) - b'0');
+                mantissa = mantissa * 10 + u64::from(*bytes.peek()? - b'0');
                 offset -= 1;
             }
-            index += 1;
+            bytes.next();
         }
     }
-    let mut exponent = 0i16;
-    if matches!(at(index), b'e' | b'E') {
-        index += 1;
-        let negative_exponent = at(index) == b'-';
-        if matches!(at(index), b'-' | b'+') {
-            index += 1;
+    let mut exponent = 0i64;
+    if matches!(bytes.peek(), Some(b'e' | b'E')) {
+        bytes.next();
+        let negative_exponent = bytes.peek() == Some(&b'-');
+        if matches!(bytes.peek(), Some(b'-' | b'+')) {
+            bytes.next();
         }
-        while at(index).is_ascii_digit() {
-            exponent = exponent * 10 + i16::from(at(index) - b'0');
+        while bytes.peek().is_some_and(u8::is_ascii_digit) {
+            exponent = exponent * 10 + i64::from(*bytes.peek()? - b'0');
             if exponent + offset > 308 {
                 let n = if negative_exponent {
                     0.0
                 } else {
                     f64::INFINITY
                 };
-                return Ok(Number::Double(if negative { -n } else { n }));
+                return Some(Number::Double(if negative { -n } else { n }));
             }
-            index += 1;
+            bytes.next();
         }
         if negative_exponent {
             exponent = -exponent;
         }
     }
     exponent += offset;
-    if index != bytes.len() {
-        return Err(Error::InvalidInput);
+    if bytes.peek().is_some() {
+        return None;
+    }
+    // A valid long token may exceed the range of either power table.
+    if exponent > 308 || exponent < -340 {
+        let value = if exponent > 308 && mantissa != 0 {
+            f64::INFINITY
+        } else {
+            0.0
+        };
+        return Some(Number::Double(if negative { -value } else { value }));
     }
     if !(-38..=38).contains(&exponent) || mantissa > (1 << 23) - 1 {
         const POSITIVE: [f64; 9] = [1e1, 1e2, 1e4, 1e8, 1e16, 1e32, 1e64, 1e128, 1e256];
@@ -121,7 +131,7 @@ pub fn parse(bytes: &[u8]) -> Result<Number, Error> {
             }
             power >>= 1;
         }
-        Ok(Number::Double(if negative { -value } else { value }))
+        Some(Number::Double(if negative { -value } else { value }))
     } else {
         const POSITIVE: [f32; 6] = [1e1, 1e2, 1e4, 1e8, 1e16, 1e32];
         const NEGATIVE: [f32; 6] = [1e-1, 1e-2, 1e-4, 1e-8, 1e-16, 1e-32];
@@ -134,6 +144,6 @@ pub fn parse(bytes: &[u8]) -> Result<Number, Error> {
             }
             power >>= 1;
         }
-        Ok(Number::Float(if negative { -value } else { value }))
+        Some(Number::Float(if negative { -value } else { value }))
     }
 }

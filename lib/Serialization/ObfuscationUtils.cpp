@@ -1,11 +1,11 @@
 #include "ObfuscationUtils.h"
 
 #include <Logging.h>
-#include <base64.h>
 #include <esp_mac.h>
 #include <mbedtls/base64.h>
 #include <xp_settings.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -32,11 +32,25 @@ void xorTransform(std::string& data) {
   xp_store_xor(reinterpret_cast<uint8_t*>(data.data()), data.size(), getHwKey(), HW_KEY_LEN);
 }
 
-String obfuscateToBase64(const std::string& plaintext) {
-  if (plaintext.empty()) return "";
-  std::string temp = plaintext;
-  xorTransform(temp);
-  return base64::encode(reinterpret_cast<const uint8_t*>(temp.data()), temp.size());
+String obfuscateToBase64(std::string_view plaintext) {
+  String encoded;
+  if (plaintext.empty()) return encoded;
+  const size_t groups = plaintext.size() / 3 + (plaintext.size() % 3 != 0);
+  if (groups > std::numeric_limits<unsigned>::max() / 4 || !encoded.reserve(4 * groups)) return {};
+  // Multiples of both the hardware key and a base64 quantum keep chunks independent.
+  uint8_t plain[48];
+  unsigned char output[65];
+  while (!plaintext.empty()) {
+    const size_t count = std::min(plaintext.size(), sizeof(plain));
+    memcpy(plain, plaintext.data(), count);
+    xp_store_xor(plain, count, getHwKey(), HW_KEY_LEN);
+    size_t size = 0;
+    if (mbedtls_base64_encode(output, sizeof(output), &size, plain, count) != 0 ||
+        !encoded.concat(reinterpret_cast<const char*>(output), size))
+      return {};
+    plaintext.remove_prefix(count);
+  }
+  return encoded;
 }
 
 std::string deobfuscateFromBase64(const char* encoded, bool* ok) {

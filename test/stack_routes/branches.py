@@ -288,19 +288,27 @@ for label, r in [
 report("boot/decode state fields", boot + [match("CrossPointState::fromJson("), "xp_store_state_load"])
 rootnum = match("<xp_ffi::settings::JsonOps>::root_num")
 rootput = match("<xp_ffi::settings::JsonOps>::root_put")
-jsonget = match(
-    "store_bridge::JsonInput::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long)#1}"
-)
-jsonput = match(
-    "store_bridge::Json::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long, XpStoreBytes)"
-)
-binding(rootnum, jsonget, "root_num -> JsonInput::ops.query for U32 / prior scalar fields")
-binding(rootput, jsonput, "root_put -> Json::ops.put for numbers")
+if "xp_store_input" in f:
+    jsonget = match("xp_ffi::settings::wire::get_number")
+    jsonput = match("xp_ffi::settings::wire::put")
+    parse = match("xp_store_input")
+    serialize = match("xp_store_output_finish")
+    binding(rootnum, jsonget, "xp_store_input installs wire::get_number in JsonOps.number")
+    binding(rootput, jsonput, "xp_store_output installs wire::put in JsonOps.put")
+else:
+    jsonget = match(
+        "store_bridge::JsonInput::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long)#1}"
+    )
+    jsonput = match(
+        "store_bridge::Json::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long, XpStoreBytes)"
+    )
+    binding(rootnum, jsonget, "root_num -> JsonInput::ops.query for U32 / prior scalar fields")
+    binding(rootput, jsonput, "root_put -> Json::ops.put for numbers")
+    parse = next(n for n in g[ops] if "::parseVariant<" in n)
+    serialize = next(n for n in g[ops] if "::JsonSerializer<" in n)
 load = boot + [match("CrossPointState::fromJson("), "xp_store_state_load"]
 report("boot/JSON scalar or missing field", load + [rootnum, jsonget])
-parse = next(n for n in g[ops] if "::parseVariant<" in n)
 report("boot/parse state document", boot + [get, "xp_store_document", ops, parse])
-serialize = next(n for n in g[ops] if "::JsonSerializer<" in n)
 log = "logPrintf(char const*, char const*, char const*, ...)"
 save = match("PersistableStore<CrossPointState>::saveToFile() const")
 pre = entry[: entry.index("enterDeepSleep(bool)") + 1] + [save]

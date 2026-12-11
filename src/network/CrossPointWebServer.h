@@ -1,6 +1,5 @@
 #pragma once
 
-#include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <NetworkUdp.h>
 #include <WebServer.h>
@@ -136,7 +135,6 @@ class CrossPointWebServer : private XpWebLifecycle {
   void handlePostWifiNetwork();
   void handleDeleteWifiNetwork();
 
-  void sendJson(const JsonDocument& doc) const;
   void handlePluginList() const;  // GET  /api/plugins   -> discovered plugins
   void handlePluginFile() const;  // GET  /plugin?name&file -> serve SD file
   void handleRelay();             // POST /api/relay     -> device makes an HTTP(S) call

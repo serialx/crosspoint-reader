@@ -1,6 +1,7 @@
 #pragma once
-#include <ArduinoJson.h>
+#include <StoreJson.h>
 
+#include "../../support/StoreWire.h"
 #include "Oracle.h"
 namespace oracle {
 inline std::string deviceId, privHex;
@@ -17,11 +18,11 @@ class PersistableStore {
     JsonDocument doc;
     doc["device_id"] = oracle::deviceId;
     doc["priv_obf"] = oracle::privHex;
-    return static_cast<T*>(this)->fromJson(doc.as<JsonVariantConst>());
+    return wire_test::load(*static_cast<T*>(this), doc.as<JsonVariantConst>());
   }
   bool saveToFile() {
     JsonDocument doc;
-    static_cast<T*>(this)->toJson(doc);
+    wire_test::save(*static_cast<T*>(this), doc);
     std::string json;
     serializeJson(doc, json);
     oracle::record("save %s %s", T::getFilePath(), json.c_str());

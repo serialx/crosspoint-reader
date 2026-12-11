@@ -1,7 +1,8 @@
 //! Endpoint policy over the SDK resumable transport; no downloader or retained state.
-use super::rpc::{Rpc, RpcRequest};
+use super::rpc::{Header, Rpc, RpcRequest};
 use super::{Io, Request, Services, Span};
 use core::ffi::{c_char, c_void, CStr};
+use xp_core::json::reader::Kind;
 
 #[repr(C)]
 pub struct Result {
@@ -20,8 +21,8 @@ pub struct Sink {
 #[repr(C)]
 pub struct Fetch {
     request: *const Rpc,
-    integer: unsafe extern "C" fn(*mut c_void, *const c_char) -> i32,
-    prepare: unsafe extern "C" fn(*mut c_void, *const c_char),
+    prepare: unsafe extern "C" fn(*mut c_void, u32, Span),
+    request_header: unsafe extern "C" fn(*mut c_void, Header),
     path: unsafe extern "C" fn(*mut c_void, u32) -> Span,
     directory: unsafe extern "C" fn(*mut c_void, Span),
     suspend: unsafe extern "C" fn(*mut c_void, bool),
@@ -35,25 +36,7 @@ pub struct Fetch {
     ) -> Result,
     configure: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char, u32, bool),
     time: unsafe extern "C" fn(*mut c_void) -> u32,
-    response: unsafe extern "C" fn(
-        *mut c_void,
-        u32,
-        *const c_char,
-        i32,
-        usize,
-        bool,
-        usize,
-        Span,
-    ) -> Span,
-    send: unsafe extern "C" fn(*mut c_void, u16),
     diagnostic: Option<unsafe extern "C" fn(*mut c_void, u32, usize, u32, *const c_char, bool)>,
-    field: unsafe extern "C" fn(*mut c_void, *const c_char, *mut Span) -> bool,
-}
-#[repr(u32)]
-enum Response {
-    Offset,
-    Truncated,
-    Result,
 }
 #[repr(u32)]
 enum Diagnostic {
@@ -107,7 +90,7 @@ impl Transfer<'_> {
         unsafe {
             if !self.response_started {
                 (self.files.length)(self.ctx, usize::MAX);
-                (self.s.send)(self.ctx, 200);
+                (self.files.send)(self.ctx, 200, c"application/json".as_ptr(), Span::new(b""));
                 self.response_started = true;
             }
             (self.files.chunk)(self.ctx, Span::new(b" \n"));
@@ -116,7 +99,7 @@ impl Transfer<'_> {
     fn send(&self, status: u16, body: Span) {
         unsafe {
             if !self.response_started {
-                (self.s.send)(self.ctx, status);
+                (self.files.send)(self.ctx, status, c"application/json".as_ptr(), body);
             } else if self.connected() {
                 (self.files.chunk)(self.ctx, body);
                 (self.files.chunk)(self.ctx, Span::new(b""));
@@ -235,61 +218,101 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
         },
         s: rpc,
     };
-    if !r.begin() {
-        return;
-    }
-    let offset = unsafe { (s.integer)(ctx, c"offset".as_ptr()) } as isize as usize;
-    let limit =
-        (unsafe { (s.integer)(ctx, c"maxBytes".as_ptr()) } as isize as usize).min(4 * 1024 * 1024);
-    if r.string(c"url").is_empty() || !r.r.plugin_path(r.string(c"dest")) {
-        r.send(400, c"{\"error\":\"bad url/dest\"}");
-        return;
-    }
-    let mut method_input = Span::new(b"");
-    if !unsafe { (s.field)(ctx, c"method".as_ptr(), &mut method_input) } {
-        r.send(400, c"{\"error\":\"method must be a string\"}");
-        return;
-    }
-    let method = if method_input.data.is_null() {
-        c"GET"
-    } else {
-        let value = super::c_bytes(unsafe { method_input.bytes() });
-        let Some(method) = [c"GET", c"POST", c"PUT", c"PATCH", c"DELETE"]
-            .into_iter()
-            .find(|m| m.to_bytes().eq_ignore_ascii_case(value))
-        else {
-            r.send(400, c"{\"error\":\"unsupported method\"}");
+    let (offset, limit, method, body) = {
+        let Some(root) = r.begin() else {
             return;
         };
-        method
+        let integer = |key: &[u8]| {
+            root.member(key)
+                .integer()
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0) as isize as usize
+        };
+        let offset = integer(b"offset");
+        let limit = integer(b"maxBytes").min(4 * 1024 * 1024);
+        for (slot, key) in [b"url".as_slice(), b"dest"].into_iter().enumerate() {
+            if root
+                .member(key)
+                .cstring(|p| unsafe { (s.prepare)(ctx, slot as u32, Span::new(p)) })
+                .is_err()
+            {
+                r.send(400, c"{\"error\":\"bad url/dest\"}");
+                return;
+            }
+        }
+        let url = unsafe { (s.path)(ctx, 0).bytes() };
+        let dest = unsafe { (s.path)(ctx, 1).bytes() };
+        if url.is_empty() || !r.r.plugin_path(dest) {
+            r.send(400, c"{\"error\":\"bad url/dest\"}");
+            return;
+        }
+        let input = root.member(b"method");
+        let method = match input.kind {
+            Kind::Null => c"GET",
+            Kind::String => {
+                let Ok(text) = input.decoded() else {
+                    r.send(503, c"{\"error\":\"out of memory\"}");
+                    return;
+                };
+                let Some(method) = [c"GET", c"POST", c"PUT", c"PATCH", c"DELETE"]
+                    .into_iter()
+                    .find(|m| m.to_bytes().eq_ignore_ascii_case(super::c_bytes(&text)))
+                else {
+                    r.send(400, c"{\"error\":\"unsupported method\"}");
+                    return;
+                };
+                method
+            }
+            _ => {
+                r.send(400, c"{\"error\":\"method must be a string\"}");
+                return;
+            }
+        };
+        let input = root.member(b"body");
+        if !matches!(input.kind, Kind::Null | Kind::String) {
+            r.send(400, c"{\"error\":\"body must be a string\"}");
+            return;
+        }
+        let mut body = super::Vec::new();
+        if input.kind == Kind::String {
+            let mut too_long = false;
+            if input
+                .text(|part| {
+                    if body.len() + part.len() > 4096 {
+                        too_long = true;
+                        return Err(xp_core::json::reader::Error::Sink);
+                    }
+                    body.try_reserve(part.len())
+                        .map_err(|_| xp_core::json::reader::Error::Sink)?;
+                    body.extend_from_slice(part);
+                    Ok(())
+                })
+                .is_err()
+            {
+                if too_long {
+                    r.send(400, c"{\"error\":\"body over 4KB\"}");
+                } else {
+                    r.send(503, c"{\"error\":\"out of memory\"}");
+                }
+                return;
+            }
+        }
+        if (method != c"GET" || !body.is_empty()) && (offset != 0 || limit != 0) {
+            r.send(
+                400,
+                c"{\"error\":\"offset and maxBytes need a GET without a body\"}",
+            );
+            return;
+        }
+        if !r.headers(root, s.request_header) {
+            r.send(503, c"{\"error\":\"out of memory\"}");
+            return;
+        }
+        (offset, limit, method, body)
     };
-    let mut input = Span::new(b"");
-    if !unsafe { (s.field)(ctx, c"body".as_ptr(), &mut input) } {
-        r.send(400, c"{\"error\":\"body must be a string\"}");
-        return;
-    }
-    if input.len > 4096 {
-        r.send(400, c"{\"error\":\"body over 4KB\"}");
-        return;
-    }
-    if (method != c"GET" || input.len != 0) && (offset != 0 || limit != 0) {
-        r.send(
-            400,
-            c"{\"error\":\"offset and maxBytes need a GET without a body\"}",
-        );
-        return;
-    }
-    // The JSON document is released before TLS. Empty bodies allocate nothing.
-    let mut body = super::Vec::new();
-    if body.try_reserve_exact(input.len).is_err() {
-        r.send(503, c"{\"error\":\"out of memory\"}");
-        return;
-    }
-    body.extend_from_slice(unsafe { input.bytes() });
     unsafe {
-        (s.prepare)(ctx, core::ptr::null());
         (rpc.release)(ctx, true);
-        (s.prepare)(ctx, c".part".as_ptr());
+        (s.prepare)(ctx, 2, Span::new(b".part"));
     }
     let mut t = Transfer {
         ctx,
@@ -323,18 +346,12 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
             if open {
                 t.io(Io::Close, 2);
             }
-            let body = unsafe {
-                (s.response)(
-                    ctx,
-                    Response::Offset as u32,
-                    c"".as_ptr(),
-                    0,
-                    size,
-                    false,
-                    0,
-                    Span::new(b""),
-                )
-            };
+            let mut out = super::json_output::Object::default();
+            let body = out
+                .text(b"error", b"offset mismatch")
+                .and_then(|_| out.integer(b"bytes", size as i64))
+                .and_then(|_| out.finish());
+            let body = Span::new(body.unwrap_or(b"{\"error\":\"out of memory\"}"));
             t.send(409, body);
             return;
         }
@@ -372,18 +389,13 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
         } else {
             c"download truncated"
         };
-        let body = unsafe {
-            (s.response)(
-                ctx,
-                Response::Truncated as u32,
-                error.as_ptr(),
-                0,
-                t.written,
-                false,
-                0,
-                Span::new(b""),
-            )
-        };
+        let mut out = super::json_output::Object::default();
+        let body = out
+            .text(b"error", error.to_bytes())
+            .and_then(|_| out.integer(b"bytes", t.written as i64))
+            .and_then(|_| out.boolean(b"complete", false))
+            .and_then(|_| out.finish());
+        let body = Span::new(body.unwrap_or(b"{\"error\":\"out of memory\"}"));
         t.diagnostic(Diagnostic::Failed, c"", false);
         t.send(502, body);
     } else {
@@ -417,21 +429,29 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
                 }
             }
         }
-        let body = unsafe {
-            (s.response)(
-                ctx,
-                Response::Result as u32,
-                error,
-                result.status,
-                t.written,
-                complete,
-                result.total,
-                {
-                    let bytes = result.error_body.bytes();
-                    Span::new(&bytes[..xp_core::utf8::safe_truncate(bytes)])
-                },
-            )
-        };
+        let mut out = super::json_output::Object::default();
+        let write = (|| {
+            if !error.is_null() {
+                out.text(b"error", unsafe { CStr::from_ptr(error).to_bytes() })?;
+            }
+            let detail = unsafe { result.error_body.bytes() };
+            let detail = &detail[..xp_core::utf8::safe_truncate(detail)];
+            if !detail.is_empty() {
+                out.text(b"body", detail)?;
+            }
+            out.integer(b"status", i64::from(result.status))?;
+            out.integer(b"bytes", t.written as i64)?;
+            out.boolean(b"complete", complete)?;
+            if result.total > 0 {
+                out.integer(b"total", result.total as i64)?;
+            }
+            Ok::<_, ()>(())
+        })();
+        let body = Span::new(
+            write
+                .and_then(|_| out.finish())
+                .unwrap_or(b"{\"error\":\"out of memory\"}"),
+        );
         t.diagnostic(
             Diagnostic::Done,
             if mid_segment {

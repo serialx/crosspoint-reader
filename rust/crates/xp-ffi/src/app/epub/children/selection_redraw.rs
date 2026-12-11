@@ -227,12 +227,7 @@ unsafe fn present(page: &SelectionPage, presentation: &Presentation) -> Option<(
     rows.prepare(Some(slice::from_raw_parts(page.bytes, page.len)))?;
     let scratch = rows.pixels.as_ref()?.scratch.as_ptr();
     let last = panel_geometry.first();
-    if xp_dictionary_rows_band(
-        &mut rows,
-        last as i32,
-        (panel_geometry.height - last) as i32,
-    )
-    .is_null()
+    if xp_dictionary_rows_band(&mut rows, last as i32, panel_geometry.first_rows() as i32).is_null()
     {
         return refused(leaves, b"Band refusal: lookup band");
     }

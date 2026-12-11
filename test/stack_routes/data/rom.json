@@ -21,5 +21,12 @@
   "__truncdfsf2": 0,
   "__floatundisf": 32,
   "__extendsfdf2": 16,
-  "__eqdf2": 0
+  "__eqdf2": 0,
+  "__gedf2": 0,
+  "__gesf2": 0,
+  "__gtdf2": 0,
+  "__ledf2": 0,
+  "__ltdf2": 0,
+  "__nedf2": 0,
+  "__unorddf2": 0
 }

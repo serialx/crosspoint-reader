@@ -1,5 +1,5 @@
 use super::{abi::XpEpubLeaves, app_abi, book_owner::log, Text};
-use crate::settings::{self as records, Bytes, JsonOps, PersistOps, Rows, State};
+use crate::settings::{self as records, wire::OutputSink, Bytes, PersistOps, Rows, State};
 use core::{mem::MaybeUninit, ptr};
 
 fn bytes(value: app_abi::Text) -> Bytes {
@@ -26,27 +26,29 @@ unsafe fn with_rows<T>(leaves: &XpEpubLeaves, action: impl FnOnce(&Rows) -> T) -
 
 #[inline(never)]
 unsafe fn save(leaves: &XpEpubLeaves, rows: Option<&Rows>) -> bool {
-    let mut storage = MaybeUninit::<[usize; 48]>::uninit();
-    let mut json = MaybeUninit::<JsonOps>::uninit();
+    let mut storage = MaybeUninit::<[usize; 12]>::uninit();
+    let mut sink = MaybeUninit::<OutputSink>::uninit();
     let mut file = MaybeUninit::<PersistOps>::uninit();
     let mut state = MaybeUninit::<State>::uninit();
     unsafe {
         (leaves.store_document)(
             u8::from(rows.is_some()),
             storage.as_mut_ptr().cast(),
-            json.as_mut_ptr(),
+            sink.as_mut_ptr(),
             file.as_mut_ptr(),
             state.as_mut_ptr(),
         )
     };
-    unsafe {
-        if let Some(rows) = rows {
-            records::xp_store_rows_save(0, json.as_ptr(), rows);
-        } else {
-            records::xp_store_state_save(state.as_ptr(), json.as_ptr());
-        }
-    }
-    let ok = unsafe { records::xp_store_document(file.as_ptr(), true) == 0 };
+    let ok = unsafe {
+        let finished = sink.assume_init_ref().write(|json| {
+            if let Some(rows) = rows {
+                records::xp_store_rows_save(0, json, rows);
+            } else {
+                records::xp_store_state_save(state.as_ptr(), json);
+            }
+        });
+        file.assume_init_ref().save(|| finished)
+    };
     if !ok {
         log::with_tail(
             leaves,

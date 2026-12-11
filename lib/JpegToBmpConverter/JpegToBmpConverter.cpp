@@ -1,5 +1,6 @@
 #include "JpegToBmpConverter.h"
 
+#include <Arduino.h>
 #include <HalDisplay.h>
 #include <HalStorage.h>
 #include <JPEGDEC.h>
@@ -13,19 +14,20 @@ constexpr size_t MIN_FREE_HEAP = 52 * 1024;
 // Static file pointer for JPEGDEC open callback.
 // Safe in single-threaded embedded context; never accessed concurrently.
 static HalFile* s_jpegFile = nullptr;
-static uint8_t s_jpegIoSinceYield = 0;
+static uint32_t s_lastYieldMs = 0;
 
-static void yieldToIdle() { vTaskDelay(1); }
-
-static void yieldDuringJpegIo() {
-  if (++s_jpegIoSinceYield < 4) return;
-  s_jpegIoSinceYield = 0;
-  yieldToIdle();
+// Let other tasks run once 250 ms have passed, the page decoder's cadence.
+static void yieldToIdle() {
+  const uint32_t now = millis();
+  if (now - s_lastYieldMs < 250) return;
+  s_lastYieldMs = now;
+  vTaskDelay(1);
 }
+
+static void yieldDuringJpegIo() { yieldToIdle(); }
 
 void* bmpJpegOpen(const char* /*filename*/, int32_t* size) {
   if (!s_jpegFile || !*s_jpegFile) return nullptr;
-  s_jpegIoSinceYield = 0;
   s_jpegFile->seek(0);
   *size = static_cast<int32_t>(s_jpegFile->size());
   yieldDuringJpegIo();

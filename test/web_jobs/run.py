@@ -41,7 +41,7 @@ cmd.append('-I' + str(a.source / 'lib/HttpHeader'))
 if a.dav_allocation:
     cmd.append('-DORACLE_FALLIBLE_STRING')
 if a.lcp:
-    cmd += ['-I'+str(a.json_include), '-I'+str(ROOT/'freeink-sdk/libs/network/JsonSax/include')]
+    cmd += ['-I'+str(ROOT/'lib/Serialization'), '-I'+str(a.json_include), '-I'+str(ROOT/'freeink-sdk/libs/network/JsonSax/include')]
     if not a.no_enroll_key:
         cmd += ['-DFREEINK_LCP_RELEASE_KEY="release"']
 if a.archive:

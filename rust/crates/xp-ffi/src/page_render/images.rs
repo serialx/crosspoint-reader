@@ -266,7 +266,7 @@ unsafe impl Services for Physical<'_> {
     fn seek(&mut self, offset: usize) {
         self.scalar(FileOp::Seek, offset);
     }
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn seek_rows(&mut self, offset: usize) -> bool {
         self.scalar(FileOp::Seek, offset) != 0
     }

@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-from run import corpus
+from run import corpus, current_expectation
 
 HERE = Path(__file__).resolve().parent
 
@@ -22,6 +22,7 @@ def main():
         subprocess.run([command[0], 'test', *command[1:], '--features', 'app-test', '--lib'], check=True)
         args.binary = args.build / 'debug/bookmark-codec'
     golden = json.loads((HERE / 'golden.json').read_text())
+    current_expectation(golden)
     cases, wire, expected = [], [], []
     for case in corpus():
         if case['action'] != 'save' or any(key in case for key in
@@ -45,7 +46,7 @@ def main():
     assert len(actual) == len(expected), (len(actual), len(expected))
     for name, want, got in zip(cases, expected, actual):
         assert want == got, f'{name}: expected {want}, got {got}'
-    print(f'{len(cases)} raw D0 encodings match; no JSON normalization')
+    print(f'{len(cases)} encodings match the byte oracle with RFC control escapes')
 
     cases, wire, expected = [], [], []
     for case in corpus():

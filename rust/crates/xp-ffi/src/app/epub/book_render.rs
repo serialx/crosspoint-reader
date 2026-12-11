@@ -15,6 +15,8 @@ use xp_ui::{
     scene::{Command, Rect, Refresh},
 };
 
+const FOREGROUND_BUILD_PAGES: i32 = 8;
+
 struct Viewport {
     margins: [i32; 4],
     spec: abi::XpEpubRenderSpec,
@@ -209,6 +211,8 @@ impl EpubSession {
         }
     }
 
+    // Initial build locals end before drawing or decoding the first page.
+    #[inline(never)]
     fn book_initial_section(
         &self,
         access: &ResourceAccess<'_>,
@@ -429,6 +433,24 @@ impl EpubSession {
                         self.model(|state| state.build_popup = false);
                         self.chapter_failed(access, None);
                         return false;
+                    }
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        not(feature = "reader-strips"),
+                        not(feature = "app-test")
+                    ))]
+                    if !cached
+                        && target == 0
+                        && !anchor
+                        && offset.unwrap_or(0) == 0
+                        && self.preserve_page_on_shortage()
+                    {
+                        unsafe {
+                            crate::font_sd::begin_first_page_records(
+                                self.resources.font_owner.get().cast(),
+                                spec.font,
+                            )
+                        };
                     }
                     while !self.book_complete(access)
                         && if anchor {
@@ -807,7 +829,11 @@ impl EpubSession {
 
     fn book_build_more(&self, access: &ResourceAccess<'_>) -> bool {
         let result = unsafe {
-            ReaderSection::advance(self.section(access).expect("book section"), 8, false)
+            ReaderSection::advance(
+                self.section(access).expect("book section"),
+                FOREGROUND_BUILD_PAGES,
+                false,
+            )
         };
         self.publish_section(access);
         result

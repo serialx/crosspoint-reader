@@ -5,20 +5,18 @@
 #include <SecureHttpClient.h>
 #include <base64.h>
 
+#include <optional>
+
 #include "KOReaderCredentialStore.h"
 #include "SyncBridge.h"
-#include "SyncJson.h"
 int KOReaderSyncClient::lastHttpCode = 0;
 namespace {
 struct Session {
   const KOReaderProgress* input = nullptr;
   KOReaderProgress* output = nullptr;
   const std::string* document = nullptr;
-  SyncJson json;
-  std::optional<JsonDocument> doc, extra;
   std::optional<freeink::SecureHttpClient> http;
   std::string url, body, temporary;
-  const char* error = "";
   size_t free = 0, block = 0;
 };
 XpSyncValue text(const std::string& s) { return {0, 0, 0, syncSpan(s), 1}; }
@@ -181,31 +179,11 @@ XpSyncValue call(void* raw, uint32_t op, XpSyncSpan key, XpSyncValue v) {
     case XP_SYNC_HTTP_END:
       c.http->end();
       break;
-    case XP_SYNC_HTTP_JSON_RESET:
-      c.doc.emplace();
-      c.json.output[0] = c.doc->as<JsonVariant>();
-      c.json.input[0] = c.json.output[0];
+    case XP_SYNC_HTTP_APPEND_BODY:
+      c.body.append(reinterpret_cast<const char*>(key.data), key.len);
       break;
-    case XP_SYNC_HTTP_PARSE_RESPONSE: {
-      const auto error = deserializeJson(*c.doc, c.http->getString().c_str());
-      c.error = error.c_str();
-      c.json.input[0] = c.doc->as<JsonVariantConst>();
-      return number(2, !error);
-    }
-    case XP_SYNC_HTTP_PARSE_EXTRA: {
-      c.extra.emplace();
-      const auto error = deserializeJson(*c.extra, string(v.text));
-      c.json.input[3] = c.extra->as<JsonVariantConst>();
-      return number(2, !error);
-    }
-    case XP_SYNC_HTTP_SERIALIZE:
-      serializeJson(*c.doc, c.body);
-      std::string{}.swap(c.temporary);
-      break;
-    case XP_SYNC_HTTP_RELEASE_EXTRA:
-      c.json.input[3] = JsonVariantConst{};
-      c.extra.reset();
-      break;
+    case XP_SYNC_HTTP_RESPONSE:
+      return text(c.http->getString());
   }
   return number(0, 0);
 }
@@ -246,9 +224,11 @@ void diagnostic(void* raw, uint32_t event, int32_t value) {
     case XP_SYNC_HTTP_DIAG_GET_RESPONSE:
       LOG_DBG("KOSync", "Get progress response: %d", value);
       break;
-    case XP_SYNC_HTTP_DIAG_JSON_ERROR:
-      LOG_ERR("KOSync", "JSON parse failed: %s", c.error);
+    case XP_SYNC_HTTP_DIAG_JSON_ERROR: {
+      constexpr const char* names[] = {"Ok", "EmptyInput", "IncompleteInput", "InvalidInput", "NoMemory", "TooDeep"};
+      LOG_ERR("KOSync", "JSON parse failed: %s", names[value]);
       break;
+    }
     case XP_SYNC_HTTP_DIAG_RICH_POSITION:
       LOG_DBG("KOSync", "Got rich position: spine=%u page=%u/%u para=%u", c.output->position->spineIndex,
               c.output->position->pageNumber, c.output->position->totalPages, static_cast<unsigned>(value));
@@ -265,10 +245,9 @@ void diagnostic(void* raw, uint32_t event, int32_t value) {
   }
 }
 KOReaderSyncClient::Error run(uint32_t method, Session& session) {
-  const auto json = session.json.api();
   const XpSyncModel model{&session, get, set};
   const XpSyncTransport transport{&session, call, diagnostic};
-  return static_cast<KOReaderSyncClient::Error>(xp_sync_request(method, &json, &model, &transport));
+  return static_cast<KOReaderSyncClient::Error>(xp_sync_request(method, &model, &transport));
 }
 }  // namespace
 KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {

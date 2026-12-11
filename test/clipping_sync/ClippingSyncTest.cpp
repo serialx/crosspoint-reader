@@ -6,6 +6,7 @@ static void* clippingReader;
 #include <atomic>
 static std::atomic<unsigned> clippingRenderDepth{0};
 #include <ArduinoJson.h>
+#include <xp_clippings.h>
 #if FREEINK_DEVICE_X3
 #include <BoardConfig.h>
 #endif
@@ -29,6 +30,49 @@ namespace {
 bool syncInProgress = false;
 constexpr const char* book = "/book.epub";
 std::vector<uint8_t> framebuffer(52272);
+
+XpAppText wireSpan(const std::string& wire) { return {reinterpret_cast<const uint8_t*>(wire.data()), wire.size()}; }
+
+void jsonTransportOracle() {
+  for (bool upload : {true, false}) {
+    const char* key = upload ? "accepted" : "sync_version";
+    for (const auto& value :
+         std::vector<std::string>{"null", "false", "true", "{}", "[]", "1", "2", "1.999999999", "1.999999", "2.5", "-1",
+                                  "2e0", R"("+2")", R"("2e")", R"("2\u0000trailing")", R"("1.5")", R"("01")",
+                                  R"("\u0032")", "\"" + std::string(300, '0') + "2\""}) {
+      std::string wire = std::string("{\"") + key + "\":0,\"" + key + "\":" + value + "}";
+      JsonDocument oracle;
+      assert(!deserializeJson(oracle, wire));
+      const bool matches = upload ? oracle[key].as<int>() == 1 : oracle[key].as<unsigned>() == 2;
+      assert(xp_clipping_json_ack(wireSpan(wire), upload) == matches);
+    }
+  }
+  std::string page = R"({"more":true,"more":false,"unknown":{"a":[1]},"items":[],"cursor":18446744073709551615})";
+  uint64_t cursor = 3;
+  bool more = true;
+  for (size_t i = 0; i < page.size(); ++i) {
+    assert(!xp_clipping_json_page(wireSpan(page.substr(0, i)), &cursor, &more));
+    assert(cursor == 3 && more);
+  }
+  assert(!xp_clipping_json_page(wireSpan(page + "!"), &cursor, &more));
+  assert(xp_clipping_json_page(wireSpan(page), &cursor, &more));
+  assert(cursor == UINT64_MAX && !more);
+  XpClippingRecord row{};
+  row.start_offset = row.end_offset = UINT32_MAX;
+  row.paragraph = UINT16_MAX;
+  row.page_count = 1;
+  std::copy_n("id", 2, row.id);
+  std::vector<uint8_t> wire(32768);
+  for (unsigned b = 0; b < 256; ++b) {
+    std::string text{'a', char(b), 'z'};
+    const size_t n = xp_clipping_json_upload(wire.data(), wire.size(), &row, wireSpan(text), false);
+    JsonDocument check;
+    assert(n && !deserializeJson(check, wire.data(), n));
+    std::string expected = b == 0 ? "a" : b >= 128 ? "a�z" : text;
+    assert(check["items"][0]["text"].as<std::string>() == expected);
+    if (b && b < 32) assert(!std::memchr(wire.data(), b, n));
+  }
+}
 
 void reset() {
   ClippingStoreFacade::unload();
@@ -186,6 +230,7 @@ void maximumTextRoundTrip() {
 }  // namespace
 
 int main() {
+  jsonTransportOracle();
   auto leaves = retirement_fixture::leavesDefaults();
   auto runtime = retirement_fixture::modelRuntime();
   auto resources = retirement_fixture::resourcesDefaults();

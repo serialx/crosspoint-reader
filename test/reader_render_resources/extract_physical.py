@@ -13,8 +13,8 @@ out = Path(sys.argv[1])
 subprocess.run([sys.executable, str(root / 'test/reader_page_owner/extract_frame.py'), str(out)], check=True)
 renderer = out / 'physical/GfxRenderer.h'
 renderer_text = replace_once(renderer.read_text(),
-    '  uint8_t* getFrameBuffer() { return framePixels; }',
-    '  uint8_t* getFrameBuffer() { return framePixels; }\n'
+    '  uint8_t* getFrameBuffer() const { return framePixels; }',
+    '  uint8_t* getFrameBuffer() const { return framePixels; }\n'
     '  size_t getBufferSize() const { return frameStride * 800; }\n'
     '  uint16_t physicalWidthOverride = 0;\n'
     '  bool asyncRefresh = false;\n'

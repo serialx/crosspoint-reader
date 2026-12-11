@@ -1,20 +1,20 @@
 //! Relay/crypto validation and response policy over synchronous platform leaves.
 use super::{c_bytes, component, Output, Request, Services, Span};
+use crate::json::Value;
 use core::ffi::{c_char, c_void, CStr};
+use xp_core::json::reader::{Error, Kind};
 
 #[repr(C)]
 pub struct Rpc {
     pub(super) files: *const Services,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
     send: unsafe extern "C" fn(*mut c_void, u16, *const c_char),
     pub(super) release: unsafe extern "C" fn(*mut c_void, bool),
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Header {
-    name: Span,
-    value: Span,
+pub(super) struct Header {
+    pub(super) name: Span,
+    pub(super) value: Span,
 }
 #[repr(C)]
 pub struct Relay {
@@ -24,24 +24,59 @@ pub struct Relay {
     request_tls: unsafe extern "C" fn(*mut c_void, usize) -> i32,
     header_count: unsafe extern "C" fn(*mut c_void) -> usize,
     header: unsafe extern "C" fn(*mut c_void, usize) -> Header,
-    append_header: unsafe extern "C" fn(*mut c_void, Header),
-    respond:
-        unsafe extern "C" fn(*mut c_void, i32, *const c_char, *const c_char, u16, *const c_char),
+    request_header: unsafe extern "C" fn(*mut c_void, Header),
+    respond: unsafe extern "C" fn(
+        *mut c_void,
+        i32,
+        *const c_char,
+        *const c_char,
+        u16,
+        *const c_char,
+        Span,
+    ),
 }
 pub(super) struct RpcRequest<'a> {
     pub(super) r: Request<'a>,
     pub(super) s: &'a Rpc,
 }
 impl RpcRequest<'_> {
-    pub(super) fn begin(&self) -> bool {
+    pub(super) fn begin(&self) -> Option<Value<'_>> {
         if self.r.flags() & 32 == 0 {
             self.r.send(403, b"plugin system disabled");
-            return false;
+            return None;
         }
-        self.r.json_body(self.s.parse, self.s.send)
+        let body = unsafe { (self.r.services.argument)(self.r.ctx, c"plain".as_ptr()) };
+        if body.data.is_null() {
+            self.send(400, c"{\"error\":\"missing body\"}");
+            return None;
+        }
+        let root = Value::parse(unsafe { body.bytes() }, xp_core::json::reader::MAX_DEPTH).ok();
+        if root.is_none() {
+            self.send(400, c"{\"error\":\"bad json\"}");
+        }
+        root
     }
-    pub(super) fn string(&self, name: &CStr) -> &[u8] {
-        unsafe { (self.s.string)(self.r.ctx, name.as_ptr()).bytes() }
+    pub(super) fn headers(
+        &self,
+        root: Value<'_>,
+        sink: unsafe extern "C" fn(*mut c_void, Header),
+    ) -> bool {
+        root.member(b"headers")
+            .unique_members(|k, v| {
+                let name = k.decoded()?;
+                let value = v.string_or_empty().map_err(|_| Error::Sink)?;
+                unsafe {
+                    sink(
+                        self.r.ctx,
+                        Header {
+                            name: Span::new(c_bytes(&name)),
+                            value: Span::new(c_bytes(&value)),
+                        },
+                    )
+                };
+                Ok(())
+            })
+            .is_ok()
     }
     pub(super) fn send(&self, code: u16, body: &CStr) {
         unsafe { (self.s.send)(self.r.ctx, code, body.as_ptr()) }
@@ -67,24 +102,40 @@ pub unsafe extern "C" fn xp_web_relay(ctx: *mut c_void, services: *const Relay) 
         },
         s: rpc,
     };
-    if !r.begin() {
-        return;
+    {
+        let Some(root) = r.begin() else {
+            return;
+        };
+        let [Ok(plugin), Ok(url), Ok(method), Ok(body)] =
+            [b"plugin".as_slice(), b"url", b"method", b"body"]
+                .map(|k| root.member(k).string_or_empty())
+        else {
+            r.send(503, c"{\"error\":\"out of memory\"}");
+            return;
+        };
+        if !component(c_bytes(&plugin)) || c_bytes(&url).is_empty() {
+            r.send(400, c"{\"error\":\"missing plugin/url\"}");
+            return;
+        }
+        if !r.headers(root, s.request_header) {
+            r.send(503, c"{\"error\":\"out of memory\"}");
+            return;
+        }
+        let method = if root.member(b"method").kind == Kind::String {
+            c_bytes(&method)
+        } else {
+            b"GET"
+        };
+        unsafe {
+            (s.prepare)(
+                ctx,
+                Span::new(c_bytes(&url)),
+                Span::new(method),
+                Span::new(c_bytes(&body)),
+            );
+        }
     }
-    let plugin = r.string(c"plugin");
-    let url = r.string(c"url");
-    if !component(plugin) || url.is_empty() {
-        r.send(400, c"{\"error\":\"missing plugin/url\"}");
-        return;
-    }
-    let method = unsafe { (rpc.string)(ctx, c"method".as_ptr()) };
-    let method = if method.data.is_null() {
-        Span::new(b"GET")
-    } else {
-        method
-    };
     unsafe {
-        (s.prepare)(ctx, Span::new(url), method, Span::new(r.string(c"body")));
-        // No parsed JSON, argument scratch or transport-owned body survives into TLS.
         (rpc.release)(ctx, true);
         (s.suspend)(ctx, true);
     }
@@ -95,10 +146,35 @@ pub unsafe extern "C" fn xp_web_relay(ctx: *mut c_void, services: *const Relay) 
             c"{\"error\":\"relay failed; large bodies need /api/fetch\"}",
         );
     } else {
-        for index in 0..unsafe { (s.header_count)(ctx) } {
-            unsafe {
-                (s.append_header)(ctx, (s.header)(ctx, index));
+        let mut headers = super::Text::new(b"[");
+        let count = unsafe { (s.header_count)(ctx) };
+        for index in 0..count {
+            headers = headers.and_then(|mut out| {
+                let h = unsafe { (s.header)(ctx, index) };
+                out.append(if index == 0 { b"[" } else { b",[" })?;
+                out.quoted(unsafe { h.name.bytes() })?;
+                out.append(b",")?;
+                out.quoted(unsafe { h.value.bytes() })?;
+                out.append(b"]")?;
+                Ok(out)
+            });
+        }
+        let mut headers = match headers {
+            Ok(h) => h,
+            Err(()) => {
+                r.send(503, c"{\"error\":\"out of memory\"}");
+                unsafe {
+                    (s.suspend)(ctx, false);
+                }
+                return;
             }
+        };
+        if headers.append(b"]").is_err() {
+            r.send(503, c"{\"error\":\"out of memory\"}");
+            unsafe {
+                (s.suspend)(ctx, false);
+            }
+            return;
         }
         unsafe {
             (s.respond)(
@@ -108,6 +184,7 @@ pub unsafe extern "C" fn xp_web_relay(ctx: *mut c_void, services: *const Relay) 
                 c"X-Relay-Headers".as_ptr(),
                 200,
                 c"application/octet-stream".as_ptr(),
+                Span::new(headers.bytes()),
             );
         }
     }
@@ -134,18 +211,14 @@ enum Op {
 pub struct Crypto {
     request: *const Rpc,
     initialize: unsafe extern "C" fn(*mut c_void),
-    integer: unsafe extern "C" fn(*mut c_void, *const c_char, i32) -> i32,
     allocate: unsafe extern "C" fn(*mut c_void, u32, usize) -> *mut u8,
     decode: unsafe extern "C" fn(Span, *mut u8, usize) -> i32,
     call: unsafe extern "C" fn(*mut c_void, u32, Span, Span, Span, *mut u8, usize) -> isize,
     output: unsafe extern "C" fn(*mut c_void, u32) -> Span,
     last_error: unsafe extern "C" fn(*mut c_void) -> Span,
     password: unsafe extern "C" fn(*mut c_void, Span),
-    encode: unsafe extern "C" fn(*mut c_void, *const c_char, Span) -> bool,
-    error: unsafe extern "C" fn(*mut c_void, *const Span, usize, bool),
+    encode: unsafe extern "C" fn(*mut c_void, Span, *mut Span) -> bool,
     clear: unsafe extern "C" fn(*mut c_void),
-    overflowed: unsafe extern "C" fn(*mut c_void) -> bool,
-    send_response: unsafe extern "C" fn(*mut c_void),
     oom: unsafe extern "C" fn(*mut c_void, *const c_char),
 }
 const EMPTY: Span = Span {
@@ -156,6 +229,7 @@ struct CryptoRequest<'a> {
     r: RpcRequest<'a>,
     s: &'a Crypto,
     encode_failed: bool,
+    output: super::json_output::Object,
 }
 type CryptoResult = core::result::Result<(), &'static CStr>;
 impl CryptoRequest<'_> {
@@ -166,8 +240,12 @@ impl CryptoRequest<'_> {
         self.r.send(503, c"{\"error\":\"out of memory\"}");
     }
 
-    fn decode(&self, field: &CStr, slot: u32, oom: &mut bool) -> Span {
-        let bytes = c_bytes(self.r.string(field));
+    fn decode(&self, root: Value, field: &CStr, slot: u32, oom: &mut bool) -> Span {
+        let Ok(bytes) = root.member(field.to_bytes()).string_or_empty() else {
+            *oom = true;
+            return EMPTY;
+        };
+        let bytes = c_bytes(&bytes);
         if bytes.is_empty() || bytes.len() > 64 * 1024 {
             return EMPTY;
         }
@@ -199,19 +277,22 @@ impl CryptoRequest<'_> {
         unsafe { (self.s.call)(self.r.r.ctx, op as u32, a, b, data, out, capacity) }
     }
     fn encoded(&mut self, key: &CStr, bytes: Span) {
-        self.encode_failed |= !unsafe { (self.s.encode)(self.r.r.ctx, key.as_ptr(), bytes) };
+        let mut encoded = EMPTY;
+        self.encode_failed |= !unsafe { (self.s.encode)(self.r.r.ctx, bytes, &mut encoded) }
+            || self
+                .output
+                .text(key.to_bytes(), unsafe { encoded.bytes() })
+                .is_err();
     }
-    fn error(&self, text: &'static CStr) {
-        let parts = [Span::new(text.to_bytes())];
-        unsafe { (self.s.error)(self.r.r.ctx, parts.as_ptr(), parts.len(), true) }
+    fn error(&mut self, text: &CStr) {
+        self.encode_failed |= self.output.text(b"error", text.to_bytes()).is_err();
     }
-    fn detail(&self, prefix: &'static [u8], suffix: &[u8]) {
-        let parts = [
-            Span::new(prefix),
-            unsafe { (self.s.last_error)(self.r.r.ctx) },
-            Span::new(suffix),
-        ];
-        unsafe { (self.s.error)(self.r.r.ctx, parts.as_ptr(), parts.len(), false) }
+    fn detail(&mut self, prefix: &[u8], suffix: &[u8]) {
+        let detail = unsafe { (self.s.last_error)(self.r.r.ctx).bytes() };
+        self.encode_failed |= self
+            .output
+            .parts(b"error", &[prefix, detail, suffix])
+            .is_err();
     }
     fn outputs(&mut self, first: &CStr, second: &CStr) {
         for (i, key) in [first, second].iter().enumerate() {
@@ -219,13 +300,19 @@ impl CryptoRequest<'_> {
         }
     }
     #[inline(never)]
-    fn execute(&mut self) -> CryptoResult {
-        let op = self.r.string(c"op");
+    fn execute(&mut self, root: Value) -> CryptoResult {
+        let op = root.member(b"op").string_or_empty().map_err(|_| c"input")?;
+        let op = c_bytes(&op);
         let mut oom = false;
         match op {
             b"random" => {
-                let n = unsafe { (self.s.integer)(self.r.r.ctx, c"len".as_ptr(), 16) }
-                    .clamp(0, 4096) as usize;
+                let n = {
+                    root.member(b"len")
+                        .integer()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .unwrap_or(16)
+                }
+                .clamp(0, 4096) as usize;
                 let out = self.allocate(n, c"random output")?;
                 if n != 0 {
                     self.call(Op::Random, EMPTY, EMPTY, EMPTY, out, n);
@@ -235,7 +322,7 @@ impl CryptoRequest<'_> {
             b"sha1" | b"sha256" => {
                 let operation = if op == b"sha1" { Op::Sha1 } else { Op::Sha256 };
                 let n = if op == b"sha1" { 20 } else { 32 };
-                let data = self.decode(c"data", 0, &mut oom);
+                let data = self.decode(root, c"data", 0, &mut oom);
                 if oom {
                     return Err(c"input");
                 }
@@ -245,9 +332,9 @@ impl CryptoRequest<'_> {
             }
             b"aesenc" | b"aesdec" => {
                 let encrypt = op == b"aesenc";
-                let key = self.decode(c"key", 0, &mut oom);
-                let iv = self.decode(c"iv", 1, &mut oom);
-                let data = self.decode(c"data", 2, &mut oom);
+                let key = self.decode(root, c"key", 0, &mut oom);
+                let iv = self.decode(root, c"iv", 1, &mut oom);
+                let data = self.decode(root, c"data", 2, &mut oom);
                 if oom {
                     return Err(c"input");
                 }
@@ -297,8 +384,13 @@ impl CryptoRequest<'_> {
             }
             b"rsadec" | b"pubencrypt" => {
                 let private = op == b"rsadec";
-                let key = self.decode(if private { c"private" } else { c"cert" }, 0, &mut oom);
-                let data = self.decode(c"data", 1, &mut oom);
+                let key = self.decode(
+                    root,
+                    if private { c"private" } else { c"cert" },
+                    0,
+                    &mut oom,
+                );
+                let data = self.decode(root, c"data", 1, &mut oom);
                 if oom {
                     return Err(c"input");
                 }
@@ -352,8 +444,8 @@ impl CryptoRequest<'_> {
                 }
             }
             b"sign" => {
-                let key = self.decode(c"private", 0, &mut oom);
-                let hash = self.decode(c"hash", 1, &mut oom);
+                let key = self.decode(root, c"private", 0, &mut oom);
+                let hash = self.decode(root, c"hash", 1, &mut oom);
                 if oom {
                     return Err(c"input");
                 }
@@ -364,12 +456,16 @@ impl CryptoRequest<'_> {
                 }
             }
             b"pkcs12" => {
-                let data = self.decode(c"data", 0, &mut oom);
+                let data = self.decode(root, c"data", 0, &mut oom);
                 if oom {
                     return Err(c"input");
                 }
                 unsafe {
-                    (self.s.password)(self.r.r.ctx, Span::new(self.r.string(c"password")));
+                    let password = root
+                        .member(b"password")
+                        .string_or_empty()
+                        .map_err(|_| c"input")?;
+                    (self.s.password)(self.r.r.ctx, Span::new(c_bytes(&password)));
                     (self.r.s.release)(self.r.r.ctx, false);
                 }
                 if data.len == 0 {
@@ -425,25 +521,36 @@ pub unsafe extern "C" fn xp_web_crypto(ctx: *mut c_void, services: *const Crypto
         },
         s,
         encode_failed: false,
+        output: super::json_output::Object::default(),
     };
-    if !c.r.begin() {
+    let r = RpcRequest {
+        r: Request {
+            ctx,
+            services: files,
+        },
+        s: rpc,
+    };
+    let Some(root) = r.begin() else {
         return;
-    }
+    };
     unsafe {
         (s.initialize)(ctx);
     }
-    if let Err(reason) = c.execute() {
+    if let Err(reason) = c.execute(root) {
         c.oom(reason);
         return;
     }
     unsafe {
         (s.clear)(ctx);
     }
-    if c.encode_failed || unsafe { (s.overflowed)(ctx) } {
+    if c.encode_failed {
         c.oom(c"response");
-    } else {
-        unsafe {
-            (s.send_response)(ctx);
-        }
+        return;
+    }
+    match c.output.finish() {
+        Ok(bytes) => unsafe {
+            (files.send)(ctx, 200, c"application/json".as_ptr(), Span::new(bytes))
+        },
+        Err(()) => c.oom(c"response"),
     }
 }

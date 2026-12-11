@@ -1,5 +1,13 @@
 #![allow(dead_code)]
 use core::ffi::c_void;
+#[path = "../../../rust/crates/xp-ffi/src/ble.rs"]
+mod ble;
+#[path = "../../../rust/crates/xp-ffi/src/json.rs"]
+mod json;
+#[path = "../../../rust/crates/xp-ffi/src/json_value.rs"]
+mod json_value;
+#[path = "../../../rust/crates/xp-ffi/src/saved_json.rs"]
+mod saved_json;
 #[path = "../../../rust/crates/xp-ffi/src/settings.rs"]
 mod settings;
 #[no_mangle]
@@ -68,7 +76,7 @@ mod abi {
         pub store_document: unsafe extern "C" fn(
             u8,
             *mut c_void,
-            *mut settings::JsonOps,
+            *mut settings::wire::OutputSink,
             *mut settings::PersistOps,
             *mut settings::State,
         ),

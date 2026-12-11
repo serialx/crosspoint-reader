@@ -6,6 +6,8 @@ mod fetch;
 mod fonts;
 #[path = "web/jobs.rs"]
 mod jobs;
+#[path = "web/json_output.rs"]
+mod json_output;
 #[path = "web/lifecycle.rs"]
 mod lifecycle;
 #[path = "web/plugins.rs"]
@@ -58,8 +60,6 @@ pub struct Services {
     watchdog: unsafe extern "C" fn(*mut c_void),
     yield_task: unsafe extern "C" fn(*mut c_void),
     flags: unsafe extern "C" fn(*mut c_void) -> u32,
-    paths: unsafe extern "C" fn(*mut c_void, bool) -> isize,
-    path: unsafe extern "C" fn(*mut c_void, usize) -> Span,
     diagnostic: unsafe extern "C" fn(*mut c_void, u32, Span, Span),
     memory_error: unsafe extern "C" fn(*mut c_void) -> *const c_char,
 }
@@ -134,20 +134,7 @@ impl Text {
 }
 impl Text {
     fn quoted(&mut self, bytes: &[u8]) -> Result<()> {
-        self.append(b"\"")?;
-        // Reuse the shared escaping rules with a bounded scratch loan.
-        for part in bytes.chunks(16) {
-            let mut scratch = [0; 98];
-            let mut out = Output::new(&mut scratch);
-            out.quoted(part);
-            let encoded = out.bytes();
-            self.append(
-                encoded
-                    .get(1..encoded.len().saturating_sub(1))
-                    .unwrap_or(&[]),
-            )?;
-        }
-        self.append(b"\"")
+        xp_core::json::write_string(bytes, |part| self.append(part))
     }
 }
 #[repr(u32)]
@@ -241,35 +228,6 @@ impl Request<'_> {
     fn plugin_path(&self, path: &[u8]) -> bool {
         (unsafe { xp_plugin_path_candidate(path.as_ptr(), path.len()) })
             && !unsafe { (self.services.sensitive)(self.ctx, path.as_ptr().cast()) }
-    }
-    #[inline(never)]
-    fn json_body(
-        &self,
-        parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-        send: unsafe extern "C" fn(*mut c_void, u16, *const c_char),
-    ) -> bool {
-        let body = unsafe { (self.services.argument)(self.ctx, c"plain".as_ptr()) };
-        let error = if body.data.is_null() {
-            Some(c"{\"error\":\"missing body\"}")
-        } else {
-            let error = unsafe { parse(self.ctx, body) };
-            unsafe {
-                (self.services.argument)(self.ctx, core::ptr::null());
-            }
-            if error.data.is_null() {
-                None
-            } else {
-                Some(c"{\"error\":\"bad json\"}")
-            }
-        };
-        if let Some(error) = error {
-            unsafe {
-                send(self.ctx, 400, error.as_ptr());
-            }
-            false
-        } else {
-            true
-        }
     }
     #[inline(never)]
     fn send(&self, status: u16, body: &[u8]) {
@@ -574,61 +532,33 @@ impl Request<'_> {
         Ok(())
     }
     fn delete(&self) -> Result<()> {
-        let single = self.arg(b"path\0")?.is_some();
-        let multiple = self.arg(b"paths\0")?.is_some();
-        if !single && !multiple {
-            self.send(400, b"Missing `path` or `paths` argument");
-            return Ok(());
-        }
-        if single && multiple {
-            self.send(400, b"Provide either 'path' or 'paths', not both");
-            return Ok(());
-        }
-        let count = unsafe { (self.services.paths)(self.ctx, multiple) };
-        if count < 0 {
-            self.send(
-                400,
-                if count == -1 {
-                    b"Invalid paths format"
-                } else {
-                    b"No paths provided"
-                },
-            );
-            return Ok(());
-        }
+        let single = self.arg(b"path\0")?;
+        let multiple = self.arg(b"paths\0")?;
         let mut failures = Text::new(b"")?;
-        for index in 0..count as usize {
-            let raw = unsafe { (self.services.path)(self.ctx, index) };
-            let path = Text::new(unsafe { raw.bytes() })?.normalized()?;
-            let failure: Option<&[u8]> = if path.bytes() == b"/" {
-                Some(b" (cannot delete root); ")
-            } else if self.sensitive(&path) || hidden(path.name()) {
-                Some(b" (protected file); ")
-            } else if self.fs(Io::Exists, 0, &path) == 0 {
-                Some(b" (not found); ")
-            } else {
-                let directory = self.fs(Io::Open, 0, &path) != 0 && self.file(Io::IsDir, 0) != 0;
-                if directory && self.file(Io::Next, 0) != 0 {
-                    self.file(Io::Close, 2);
-                    self.file(Io::Close, 0);
-                    Some(b" (folder not empty); ")
-                } else {
-                    self.file(Io::Close, 0);
-                    let ok = if directory {
-                        self.fs(Io::Rmdir, 0, &path) != 0
-                    } else {
-                        self.book(1, &path, None)
-                    };
-                    if ok {
-                        None
-                    } else {
-                        Some(b" (deletion failed); ")
-                    }
+        match (single, multiple) {
+            (None, None) => {
+                self.send(400, b"Missing `path` or `paths` argument");
+                return Ok(());
+            }
+            (Some(_), Some(_)) => {
+                self.send(400, b"Provide either 'path' or 'paths', not both");
+                return Ok(());
+            }
+            (Some(path), None) => self.delete_item(path.normalized()?, &mut failures)?,
+            (None, Some(paths)) => {
+                let Ok(root) = crate::json::Value::parse(paths.bytes(), 10) else {
+                    self.send(400, b"Invalid paths format");
+                    return Ok(());
+                };
+                let mut items = root.elements().peekable();
+                if items.peek().is_none() {
+                    self.send(400, b"No paths provided");
+                    return Ok(());
                 }
-            };
-            if let Some(failure) = failure {
-                failures.append(path.bytes())?;
-                failures.append(failure)?;
+                for item in items {
+                    let path = Text::new(&item.converted_text()?)?.normalized()?;
+                    self.delete_item(path, &mut failures)?;
+                }
             }
         }
         if failures.bytes().is_empty() {
@@ -637,6 +567,39 @@ impl Request<'_> {
             let mut body = Text::new(b"Failed to delete some items: ")?;
             body.append(failures.bytes())?;
             self.send(500, body.bytes());
+        }
+        Ok(())
+    }
+    fn delete_item(&self, path: Text, failures: &mut Text) -> Result<()> {
+        let failure: Option<&[u8]> = if path.bytes() == b"/" {
+            Some(b" (cannot delete root); ")
+        } else if self.sensitive(&path) || hidden(path.name()) {
+            Some(b" (protected file); ")
+        } else if self.fs(Io::Exists, 0, &path) == 0 {
+            Some(b" (not found); ")
+        } else {
+            let directory = self.fs(Io::Open, 0, &path) != 0 && self.file(Io::IsDir, 0) != 0;
+            if directory && self.file(Io::Next, 0) != 0 {
+                self.file(Io::Close, 2);
+                self.file(Io::Close, 0);
+                Some(b" (folder not empty); ")
+            } else {
+                self.file(Io::Close, 0);
+                let ok = if directory {
+                    self.fs(Io::Rmdir, 0, &path) != 0
+                } else {
+                    self.book(1, &path, None)
+                };
+                if ok {
+                    None
+                } else {
+                    Some(b" (deletion failed); ")
+                }
+            }
+        };
+        if let Some(failure) = failure {
+            failures.append(path.bytes())?;
+            failures.append(failure)?;
         }
         Ok(())
     }
@@ -804,21 +767,10 @@ impl<'a> Output<'a> {
         self.add(buf.get(pos..).unwrap_or(&[]));
     }
     fn quoted(&mut self, bytes: &[u8]) {
-        self.add(b"\"");
-        for &b in bytes {
-            match b {
-                b'"' => self.add(b"\\\""),
-                b'\\' => self.add(b"\\\\"),
-                b'\n' => self.add(b"\\n"),
-                b'\r' => self.add(b"\\r"),
-                b'\t' => self.add(b"\\t"),
-                8 => self.add(b"\\b"),
-                12 => self.add(b"\\f"),
-                0 => self.add(b"\\u0000"),
-                _ => self.add(&[b]),
-            }
-        }
-        self.add(b"\"");
+        let Ok(()) = xp_core::json::write_string(bytes, |part| {
+            self.add(part);
+            Ok::<_, core::convert::Infallible>(())
+        });
     }
 }
 /// # Safety

@@ -526,20 +526,21 @@ impl GrayPlan {
 
     #[inline(never)]
     pub(crate) unsafe fn replay(&mut self) -> bool {
+        snapshot().is_some_and(|target| self.replay_to(&target))
+    }
+
+    pub(crate) unsafe fn replay_to(&mut self, target: &direct::Target) -> bool {
         if !self.index().valid.get() {
             return false;
         }
-        let Some(target) = snapshot() else {
-            return false;
-        };
         let t = &target.glyphs;
+        // Each linked list indexes an 80-row band. A transfer can request a slice within it.
         if t.buffer.is_null()
             || t.strip == 0
-            || t.absolute != 0
             || t.plane > 2
-            || t.origin_y % 80 != 0
             || !(0..t.height).contains(&t.origin_y)
-            || t.rows != (t.height - t.origin_y).min(80)
+            || t.rows <= 0
+            || t.rows > (t.height - t.origin_y).min(80 - t.origin_y % 80)
             || !(t.height == 528 || (cfg!(feature = "ssd1677-resident") && t.height == 480))
         {
             return false;

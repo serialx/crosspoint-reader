@@ -1,4 +1,4 @@
-// The module depends only on the SDK's BleKeyboardHost, ArduinoJson and the C++ library; the
+// The module depends only on the SDK's BleKeyboardHost, the Rust settings ABI and the C++ library; the
 // chip's headers only in SdkRadio.cpp. Any other include (a host's settings, activities,
 // renderer, HAL) would tie the module to one host and break its extraction.
 
@@ -38,7 +38,7 @@ TEST(BlePageTurnerSourceContractTest, IncludesStayInsideTheAllowList) {
         const std::string file = entry.path().filename().string();
         if (kOwn.count(name) || kStd.count(name)) continue;
         if (name == "BleRemoteProfiles.h" && file == "BleKeyBinding.h") continue;
-        if (name == "ArduinoJson.h" && file == "BlePageTurnerJson.h") continue;
+        if (name == "xp_settings.h" && file == "BlePageTurnerJson.h") continue;
         if (kSdkRadioOnly.count(name) && file == "SdkRadio.cpp") continue;
         outside += file + ": " + name + "\n";
       }

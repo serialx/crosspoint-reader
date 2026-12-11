@@ -53,6 +53,11 @@ impl Writer {
         }
     }
 
+    /// True when `pixel` can store nothing: cache-only decodes lend a target without rows.
+    pub fn inert(&self) -> bool {
+        self.target.rows <= 0 || self.target.data.is_null()
+    }
+
     pub fn begin_row(&mut self, y: i32) {
         self.logical_y = y;
         self.row_x = self.x_base + y * self.xy;

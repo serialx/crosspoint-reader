@@ -1,4 +1,12 @@
 #[allow(dead_code)]
+#[path = "../../../rust/crates/xp-ffi/src/json.rs"]
+mod json;
+#[allow(dead_code)]
+#[path = "../../../rust/crates/xp-ffi/src/json_value.rs"]
+mod json_value;
+#[path = "../../../rust/crates/xp-ffi/src/saved_json.rs"]
+mod saved_json;
+#[allow(dead_code)]
 #[path = "../../../rust/crates/xp-ffi/src/app/abi.rs"]
 mod abi;
 #[allow(dead_code)]
@@ -79,6 +87,13 @@ mod tests {
         }
     }
 
+    pub(super) fn deny_next_allocation<T>(f: impl FnOnce() -> T) -> T {
+        FAIL_AT.with(|n| n.set(Some(0)));
+        let result = f();
+        FAIL_AT.with(|n| n.set(None));
+        result
+    }
+
     pub(super) fn allocation_failures(mut operation: impl FnMut()) {
         ATTEMPTS.with(|value| value.set(0));
         operation();
@@ -108,6 +123,17 @@ mod tests {
         assert_eq!(unsafe { *text.wire().data.add(text.wire().len) }, 0);
         text.append(b" plus").unwrap();
         assert_eq!(text.bytes(), b"existing plus");
+    }
+
+    #[test]
+    fn korean_name_at_byte_cap_and_already_split_tail() {
+        let name = "한".repeat(43);
+        for wire_name in [name.as_bytes(), &name.as_bytes()[..128]] {
+            let wire = [br#"{"bookmarks":[{"name":""#.as_slice(), wire_name, br#""}]}"#].concat();
+            let rows = decode::<Vec<u8>>(&wire).unwrap();
+            assert_eq!(rows[0].name, "한".repeat(42).as_bytes());
+            assert!(core::str::from_utf8(&encode(&rows).unwrap()).is_ok());
+        }
     }
 
     const TWO: &[u8] = br#"{"bookmarks":[{"xpath":"first","summary":"summary","name":"name","vo":0},{"xpath":"second","name":"last","vo":null}]}"#;

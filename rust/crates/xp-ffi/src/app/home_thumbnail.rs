@@ -77,6 +77,40 @@ impl Crop {
     }
 }
 
+pub(super) fn mask_bytes(
+    info: xp_ui::home::view::Cover,
+    slot: Rect,
+    screen: Rect,
+    orientation: Option<u8>,
+) -> usize {
+    let Some(c) = Crop::new(
+        BitmapInfo {
+            width: info.width,
+            height: info.height,
+            valid: u8::from(info.status == 2),
+        },
+        slot,
+        screen,
+        screen,
+    ) else {
+        return 0;
+    };
+    if c.size == 0 {
+        return 0;
+    }
+    let Some(orientation) = orientation else {
+        return c.size;
+    };
+    let h = c.size / c.stride;
+    let (x, width, rows) = match orientation {
+        0 => (c.top, h, c.width),
+        1 => (i32::from(screen.w) - c.left - c.width as i32, c.width, h),
+        2 => (i32::from(screen.h) - c.top - h as i32, h, c.width),
+        _ => (c.left, c.width, h),
+    };
+    (width + (x & 7) as usize).div_ceil(8) * rows
+}
+
 #[cfg(feature = "display-uc8253")]
 pub(super) unsafe fn record(
     plan: &mut crate::ui_plan::Plan,
@@ -85,6 +119,7 @@ pub(super) unsafe fn record(
     screen: Rect,
     clip: Rect,
     orientation: u8,
+    save: impl FnOnce(Rect, &[u8]),
 ) -> bool {
     let info = bitmap.info();
     let Some(c) = Crop::new(info, slot, screen, clip) else {
@@ -127,13 +162,17 @@ pub(super) unsafe fn record(
         orientation,
         source_width: width,
     };
-    xp_native_home_thumbnail_rows(
+    let ok = xp_native_home_thumbnail_rows(
         bitmap.handle(),
         decode.crop.y,
         i32::from(screen.h),
         core::ptr::from_mut(&mut decode).cast(),
         decode_cover_row,
-    )
+    );
+    if ok {
+        save(native, decode.ink);
+    }
+    ok
 }
 
 #[cfg(feature = "display-uc8253")]
@@ -219,6 +258,29 @@ impl Thumbnail {
             }
         }
         Some(thumb)
+    }
+
+    pub(super) fn mask(&self) -> (Rect, &[u8]) {
+        let rect = Rect {
+            x: self.left as i16,
+            y: self.top as i16,
+            w: self.width as i16,
+            h: self.ink.len().checked_div(self.stride).unwrap_or(0) as i16,
+        };
+        (rect, &self.ink)
+    }
+
+    pub(super) fn copy_mask(rect: Rect, bits: &[u8]) -> Option<Self> {
+        let mut ink = Vec::new();
+        ink.try_reserve_exact(bits.len()).ok()?;
+        ink.extend_from_slice(bits);
+        Some(Self {
+            left: rect.x.into(),
+            top: rect.y.into(),
+            width: rect.w as usize,
+            stride: (rect.w as usize).div_ceil(8),
+            ink,
+        })
     }
 
     /// The current target is exclusively lent for one synchronous resource draw.

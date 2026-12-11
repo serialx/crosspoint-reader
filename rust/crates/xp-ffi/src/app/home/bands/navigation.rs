@@ -112,7 +112,7 @@ impl Navigation {
         if !redraw {
             return None;
         }
-        Some(unsafe { xp_app_home_band_replay(&*home, count, replay) })
+        Some(unsafe { xp_app_home_band_replay(&*home, count, replay, true) })
     }
 }
 

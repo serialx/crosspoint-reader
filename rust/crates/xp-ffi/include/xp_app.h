@@ -37,7 +37,7 @@ bool xp_app_home_sleep_stamp(const XpHomeSleepArt*, const char* base, XpUiRect s
                              XpHomeSleepStamp);
 uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*);
 void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history);
-uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay);
+uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay, bool detached);
 uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
 void xp_native_home_band_handoff(const void* home, const void* widths);
 void* xp_app_home_navigation_take(const void* home, const void* widths);

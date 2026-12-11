@@ -55,6 +55,7 @@ pub trait Services<A: Activity> {
     fn clear_header(&self);
     fn enter(&self, target: A::Target);
     fn exit(&self, target: A::Target);
+    fn suspend(&self, _target: A::Target) {}
     fn with_result(&self, target: A::Target, consume: impl FnOnce(Self::Result));
     fn deliver_result(&self, parent: A::Target, result: Self::Result);
     fn failed_push_dropped(&self) {}
@@ -213,6 +214,9 @@ impl<A: Activity> Application<A> {
                 drop(activity);
                 services.failed_push_dropped();
                 return;
+            }
+            if let Some(parent) = self.current() {
+                services.suspend(parent);
             }
             {
                 let mut navigation = self.navigation.borrow_mut();

@@ -132,6 +132,9 @@ impl Band<'_> {
                     }
                 }
                 for (offset, &tile) in active.iter().enumerate() {
+                    if tile == 0 && !matches!(self.op, Write::Replace) {
+                        continue;
+                    }
                     let group = first_group + offset;
                     let a = (group * 4).max(left);
                     let b = (group * 4 + 4).min(right);
@@ -178,6 +181,27 @@ impl Band<'_> {
             let dest =
                 &mut self.bytes[(sy - self.first) * self.pitch..(sy - self.first + 1) * self.pitch];
             let mut col = 0;
+            let native_edge = if REVERSE { self.width - x } else { x };
+            if !src.mono && native_edge & 7 == 0 {
+                let table = src.tables[r & 1];
+                let base = r * src.stride;
+                // The multiplier gathers four one-bit lanes in native bit order.
+                let factor = if REVERSE { 0x0102_0408 } else { 0x0804_0201 };
+                let four = |b: u8| (table[b as usize].wrapping_mul(factor) >> 24) as u8 & 15;
+                for (i, pair) in src.data[base..base + (w / 8) * 2]
+                    .chunks_exact(2)
+                    .enumerate()
+                {
+                    let (a, b) = (four(pair[0]), four(pair[1]));
+                    let (index, bits) = if REVERSE {
+                        (native_edge / 8 - 1 - i, a | b << 4)
+                    } else {
+                        (native_edge / 8 + i, a << 4 | b)
+                    };
+                    self.op.apply(&mut dest[index], bits, 255);
+                }
+                col = w / 8 * 8;
+            }
             while col < w {
                 let px = if REVERSE {
                     self.width - 1 - x - col
@@ -306,6 +330,31 @@ pub fn selected_nibble(byte: u8, mode: u8, absolute: bool, x: i32, y: i32) -> u8
         _ => &BLACK,
     };
     (table[byte as usize].wrapping_mul(0x0804_0201) >> 24) as u8 & 15
+}
+
+/// Convert a two-bit cache row to the one-bit overlay source, with zero padding.
+pub fn pack_monochrome(
+    source: &[u8],
+    output: &mut [u8],
+    x: i32,
+    y: i32,
+    width: usize,
+    dither: bool,
+) {
+    let table = if dither {
+        &DITHER[((y as usize & 1) << 1) | (x as usize & 1)]
+    } else {
+        &BLACK
+    };
+    let nibble = |b: u8| (table[b as usize].wrapping_mul(0x0804_0201) >> 24) as u8 & 15;
+    for (dest, pair) in output.iter_mut().zip(source.chunks(2)) {
+        *dest = (nibble(pair[0]) << 4) | pair.get(1).map_or(0, |&b| nibble(b));
+    }
+    if width & 7 != 0 {
+        if let Some(last) = output.last_mut() {
+            *last &= 0xff << (8 - (width & 7));
+        }
+    }
 }
 
 /// A one-bit image can encode either ink or white paper in its set bits.
@@ -455,6 +504,46 @@ pub fn paint<B: AsRef<[u8]>>(
 mod tests {
     use super::*;
     use crate::image::frame::Writer;
+
+    #[test]
+    fn monochrome_rows_match_scalar() {
+        for width in 1usize..=17 {
+            for byte in 0..=255u8 {
+                let source = [byte, !byte, byte.reverse_bits(), !byte.reverse_bits(), byte];
+                for x in 0..2 {
+                    for y in 0..2 {
+                        for dither in [false, true] {
+                            let mut expected = [0u8; 3];
+                            let mut actual = [0u8; 3];
+                            for col in 0..width {
+                                let level = (source[col / 4] >> (6 - 2 * (col & 3))) & 3;
+                                let threshold = [0, 2, 3, 1][(y & 1) * 2 + ((x + col) & 1)];
+                                let ink = if dither {
+                                    level == 0
+                                        || (level == 1 && threshold < 3)
+                                        || (level == 2 && threshold == 0)
+                                } else {
+                                    level < 3
+                                };
+                                if ink {
+                                    expected[col / 8] |= 128 >> (col & 7);
+                                }
+                            }
+                            pack_monochrome(
+                                &source[..width.div_ceil(4)],
+                                &mut actual[..width.div_ceil(8)],
+                                x as i32,
+                                y as i32,
+                                width,
+                                dither,
+                            );
+                            assert_eq!(expected, actual);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn packed_chunks_match_individual_writes() {

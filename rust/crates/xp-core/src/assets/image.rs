@@ -20,7 +20,7 @@ pub unsafe trait Services {
     fn open_cache(&mut self, path: &[u8]) -> bool;
     fn read(&mut self, bytes: &mut [u8]) -> usize;
     fn seek(&mut self, offset: usize);
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(test, feature = "reader-strips", feature = "staged-image-spans"))]
     fn seek_rows(&mut self, offset: usize) -> bool {
         self.seek(offset);
         true
@@ -347,6 +347,93 @@ impl State {
             );
         }
     }
+    // A staged band borrows the existing cache read window. Keep any partial row
+    // for the next read so that the middle transfers start and end on SD sectors.
+    #[cfg(all(
+        any(test, feature = "staged-image-spans"),
+        not(feature = "strip-spike")
+    ))]
+    fn paint_cache_band(
+        c: Config,
+        target: &Target,
+        width: usize,
+        height: usize,
+        window: &mut [u8],
+        s: &mut dyn Services,
+    ) -> bool {
+        let stride = width.div_ceil(4);
+        let range = visible_rows(target, c.y, height);
+        if target.rows == 0 {
+            s.diagnostic(5, 0, 0);
+            return true;
+        }
+        if matches!(target.orientation, 0 | 2) {
+            let first = if target.orientation == 0 {
+                i64::from(target.height) - i64::from(target.origin) - i64::from(target.rows)
+            } else {
+                i64::from(target.origin)
+            };
+            if i64::from(c.x) >= first + i64::from(target.rows)
+                || i64::from(c.x) + width as i64 <= first
+            {
+                s.diagnostic(5, 0, 0);
+                return true;
+            }
+        }
+        let mut row = range.start;
+        let mut offset = 4 + row * stride;
+        let last = 4 + range.end * stride;
+        if !range.is_empty() && !s.seek_rows(offset) {
+            return false;
+        }
+        let mut used = 0;
+        while offset < last {
+            let room = (window.len() - used).min(last - offset);
+            let head = offset % 512;
+            let count = if head != 0 {
+                room.min(512 - head)
+            } else if room >= 512 {
+                room / 512 * 512
+            } else {
+                room
+            };
+            if s.read(&mut window[used..used + count]) != count {
+                s.diagnostic(4, row as i32, 0);
+                return false;
+            }
+            offset += count;
+            used += count;
+            let n = used / stride;
+            if n == 0 {
+                continue;
+            }
+            let source = &window[..n * stride];
+            // Services keeps the destination loan valid throughout cache reads.
+            let y = c.y + row as i32;
+            if c.x < 0
+                || y < 0
+                || !crate::image::span::paint(
+                    target,
+                    unsafe { slice::from_raw_parts_mut(target.data, target.len) },
+                    &[source],
+                    c.x as usize,
+                    y as usize,
+                    width,
+                    crate::image::span::Packing::Levels,
+                )
+            {
+                let mut writer = unsafe { Writer::new(*target) };
+                for (i, bytes) in source.chunks_exact(stride).enumerate() {
+                    writer.packed_row(c.x, y + i as i32, width as i32, bytes);
+                }
+            }
+            window.copy_within(n * stride..used, 0);
+            used -= n * stride;
+            row += n;
+        }
+        s.diagnostic(5, 0, 0);
+        true
+    }
     fn cache(&mut self, path_len: usize, c: Config, s: &mut dyn Services) -> bool {
         let path_hash = hash(&self.work.bytes()[..path_len - 1]);
         if self.slot_hash == path_hash && self.slot_width != 0 {
@@ -372,7 +459,6 @@ impl State {
             s.close();
             return true;
         }
-        s.seek(4);
         let desired = (4096 / stride).max(1).min(h) * stride;
         #[cfg(feature = "reader-strips")]
         let borrowed = !self.read_window.0.is_null() && self.read_window.1 >= stride;
@@ -402,6 +488,15 @@ impl State {
         let rows = ((self.work.len - path_len) / stride).min(h);
         // SAFETY: Services preserves the target loan during storage calls.
         let target = s.target();
+        #[cfg(all(feature = "staged-image-spans", not(feature = "strip-spike")))]
+        if target.rows < target.height && !target.data.is_null() {
+            let result =
+                Self::paint_cache_band(c, &target, w, h, &mut self.work.bytes_mut()[path_len..], s);
+            s.close();
+            return result;
+        }
+        #[cfg(not(feature = "reader-strips"))]
+        s.seek(4);
         let mut writer = unsafe { Writer::new(target) };
         #[cfg(feature = "reader-strips")]
         let range = visible_rows(&target, c.y, h);
@@ -519,7 +614,7 @@ impl Drop for State {
 }
 
 // Portrait bands intersect columns; only landscape bands can skip logical rows.
-#[cfg(feature = "reader-strips")]
+#[cfg(any(test, feature = "reader-strips", feature = "staged-image-spans"))]
 fn visible_rows(target: &Target, y: i32, height: usize) -> core::ops::Range<usize> {
     if target.rows >= target.height || !matches!(target.orientation, 1 | 3) {
         return 0..height;
@@ -587,5 +682,208 @@ mod strip_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "strip-spike")))]
+mod staged_tests {
+    use super::*;
+
+    struct Card {
+        data: Vec<u8>,
+        pos: usize,
+        seek_ok: bool,
+        fail_at: usize,
+        reads: Vec<(usize, usize)>,
+    }
+    unsafe impl Services for Card {
+        fn open_cache(&mut self, _: &[u8]) -> bool {
+            unreachable!()
+        }
+        fn read(&mut self, out: &mut [u8]) -> usize {
+            if self.pos >= self.fail_at {
+                return 0;
+            }
+            self.reads.push((self.pos, out.len()));
+            out.copy_from_slice(&self.data[self.pos..self.pos + out.len()]);
+            self.pos += out.len();
+            out.len()
+        }
+        fn seek(&mut self, to: usize) {
+            self.pos = to;
+        }
+        fn seek_rows(&mut self, to: usize) -> bool {
+            self.pos = to;
+            self.seek_ok
+        }
+        fn size(&mut self) -> usize {
+            self.data.len()
+        }
+        fn close(&mut self) {}
+        fn heap(&mut self) -> (usize, usize) {
+            unreachable!()
+        }
+        fn target(&mut self) -> Target {
+            unreachable!()
+        }
+        fn extract(&mut self) {
+            unreachable!()
+        }
+        fn source_size(&mut self) -> Option<usize> {
+            unreachable!()
+        }
+        fn decode(&mut self, _: &[u8]) -> Option<bool> {
+            unreachable!()
+        }
+        fn diagnostic(&mut self, _: u32, _: i32, _: i32) {}
+    }
+
+    #[test]
+    fn staged_windows_read_visible_rows_and_match_the_writer() {
+        let (w, h) = (85usize, 79usize);
+        let stride = w.div_ceil(4);
+        let mut card = Card {
+            data: (0..4 + stride * h)
+                .map(|i| (i * 37 + i / 17) as u8)
+                .collect(),
+            pos: 0,
+            seek_ok: true,
+            fail_at: usize::MAX,
+            reads: Vec::new(),
+        };
+        for orientation in 0..4 {
+            for first in [0, 48, 84, 93] {
+                for mode in 0..=4 {
+                    for absolute in 0..=1 {
+                        for (x, y) in [(5, 7), (16, 8), (-3, 3), (4, -3), (28, 48)] {
+                            for window_size in [stride, 511, 512, 900, 4096] {
+                                let mut actual = alloc::vec![0x5a;13*11];
+                                let mut expected = actual.clone();
+                                let t = Target {
+                                    data: expected.as_mut_ptr(),
+                                    len: actual.len(),
+                                    stride: 13,
+                                    origin: first,
+                                    rows: 11,
+                                    width: 104,
+                                    height: 104,
+                                    mode,
+                                    orientation,
+                                    absolute,
+                                };
+                                let c = Config {
+                                    x,
+                                    y,
+                                    width: w as i32,
+                                    height: h as i32,
+                                    screen_width: 104,
+                                    screen_height: 104,
+                                    scanning: false,
+                                    intersects: true,
+                                };
+                                let mut oracle = unsafe { Writer::new(t) };
+                                for (row, data) in card.data[4..].chunks_exact(stride).enumerate() {
+                                    oracle.packed_row(c.x, c.y + row as i32, w as i32, data);
+                                }
+                                let target = Target {
+                                    data: actual.as_mut_ptr(),
+                                    ..t
+                                };
+                                card.reads.clear();
+                                assert!(State::paint_cache_band(
+                                    c,
+                                    &target,
+                                    w,
+                                    h,
+                                    &mut alloc::vec![0;window_size],
+                                    &mut card
+                                ));
+                                assert_eq!(actual, expected);
+                                let range = visible_rows(&target, c.y, h);
+                                let native_first = if orientation == 0 {
+                                    104 - first - 11
+                                } else {
+                                    first
+                                };
+                                let outside = matches!(orientation, 0 | 2)
+                                    && (x >= native_first + 11 || x + w as i32 <= native_first);
+                                if outside {
+                                    assert!(card.reads.is_empty());
+                                    continue;
+                                }
+                                let mut next = 4 + range.start * stride;
+                                for &(offset, len) in &card.reads {
+                                    assert_eq!(offset, next);
+                                    if offset % 512 != 0 {
+                                        assert!(len <= 512 - offset % 512);
+                                    }
+                                    if len >= 512 {
+                                        assert!(
+                                            offset.is_multiple_of(512) && len.is_multiple_of(512)
+                                        );
+                                    }
+                                    next += len;
+                                }
+                                assert_eq!(next, 4 + range.end * stride);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn staged_cache_reports_seek_and_read_failure() {
+        let mut out = [0x69; 12];
+        let t = Target {
+            data: out.as_mut_ptr(),
+            len: 12,
+            stride: 3,
+            origin: 1,
+            rows: 4,
+            width: 24,
+            height: 24,
+            mode: 0,
+            orientation: 3,
+            absolute: 0,
+        };
+        let c = Config {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 12,
+            screen_width: 24,
+            screen_height: 24,
+            scanning: false,
+            intersects: true,
+        };
+        let mut card = Card {
+            data: alloc::vec![0;52],
+            pos: 0,
+            seek_ok: false,
+            fail_at: usize::MAX,
+            reads: Vec::new(),
+        };
+        assert!(!State::paint_cache_band(
+            c,
+            &t,
+            16,
+            12,
+            &mut [0; 24],
+            &mut card
+        ));
+        assert!(card.reads.is_empty());
+        assert_eq!(out, [0x69; 12]);
+        card.seek_ok = true;
+        card.fail_at = 8;
+        assert!(!State::paint_cache_band(
+            c,
+            &t,
+            16,
+            12,
+            &mut [0; 24],
+            &mut card
+        ));
+        assert_eq!(out, [0x69; 12]);
     }
 }

@@ -10,6 +10,7 @@ vector-owner-test = ["vector-owner"]
 sd-font-catalog = []
 package-trace = []
 chapter-test = []
+staged-image-spans = []
 strip-spike = []
 reader-strips = ["strip-spike"]
 

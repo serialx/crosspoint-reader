@@ -15,6 +15,8 @@ use xp_ui::{
     scene::{Command, Rect, Refresh},
 };
 
+const FOREGROUND_BUILD_PAGES: i32 = 8;
+
 struct Viewport {
     margins: [i32; 4],
     spec: abi::XpEpubRenderSpec,
@@ -807,7 +809,11 @@ impl EpubSession {
 
     fn book_build_more(&self, access: &ResourceAccess<'_>) -> bool {
         let result = unsafe {
-            ReaderSection::advance(self.section(access).expect("book section"), 8, false)
+            ReaderSection::advance(
+                self.section(access).expect("book section"),
+                FOREGROUND_BUILD_PAGES,
+                false,
+            )
         };
         self.publish_section(access);
         result

@@ -504,6 +504,7 @@ class GfxRenderer {
       renderer._stripRows = 0;
     }
   };
+  XpUiPlan* currentPlan() const { return recordingPlan() ? &recorder_->plan : nullptr; }
   // Inclusive physical pixel bounds of a clipped, logical resource rectangle.
   bool physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const;
   // Bind a private raster target during admission without starting a panel operation.
@@ -515,6 +516,7 @@ class GfxRenderer {
    public:
     PreparedPlane(GfxRenderer& r, uint8_t* buffer, int y, int rows, RenderMode mode, bool gray)
         : owner(r), previous(r.renderMode), absolute(r.absoluteGrayPlanes) {
+      assert(!r._stripActive && !r.recordingPlan());
       r.beginStripTarget(buffer, y, rows);
       r.renderMode = mode;
       r.absoluteGrayPlanes = gray;

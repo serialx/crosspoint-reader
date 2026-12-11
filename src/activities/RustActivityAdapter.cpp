@@ -171,14 +171,6 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-[[gnu::noinline]] std::unique_ptr<ListBandPresentation> RustActivityAdapter::prepareBandScene(
-    const XpUiScene& scene, ListBandPresentation::Freeze freeze) {
-  if (!display.usesBandPath() || scene.refresh == XP_UI_NONE) return nullptr;
-  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->prepare(rustResources(), freeze) || !frame->install()) return nullptr;
-  return frame;
-}
-
 [[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
                                                         bool recordOperations) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);

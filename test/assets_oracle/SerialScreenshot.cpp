@@ -103,11 +103,15 @@ int main() {
   draw.join();
   struct ColorRows {
     uint8_t color;
+    unsigned& calls;
     std::array<uint8_t, residentpanel::maxStride * DetachedRows::bandHeight> scratch;
   };
+  unsigned bandCalls = 0;
+  bool certified = false;
   auto freeze = [&](DetachedRows& rows) {
     static constexpr DetachedRows::Operations ops{[](void* p, int, int) -> const uint8_t* {
                                                     auto& source = *static_cast<ColorRows*>(p);
+                                                    ++source.calls;
                                                     source.scratch.fill(source.color);
                                                     return source.scratch.data();
                                                   },
@@ -117,7 +121,12 @@ int main() {
                                                     Lock::render.unlock();
                                                     return true;
                                                   }};
-    rows.adopt(new ColorRows{display.pixels.front(), {}}, ops);
+    static constexpr auto certifiedOps = [] {
+      auto prepared = ops;
+      prepared.allBandsPrepared = true;
+      return prepared;
+    }();
+    rows.adopt(new ColorRows{display.pixels.front(), bandCalls, {}}, certified ? certifiedOps : ops);
     return true;
   };
   std::thread nextDraw([&] {
@@ -131,6 +140,10 @@ int main() {
   });
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
   nextDraw.join();
+  const unsigned bands = (residentpanel::height() + DetachedRows::bandHeight - 1) / DetachedRows::bandHeight;
+  assert(bandCalls == 2 * bands);
+  certified = true;
+  bandCalls = 0;
   assert(serial.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");
   assert(serial.payload == std::vector<uint8_t>(52272, 0x36));
 
@@ -139,6 +152,7 @@ int main() {
   const auto readCount = display.reads;
   const auto priorWrites = serial.writes;
   assert(writeSerialScreenshot<Lock>(display, serial, freeze) == State::Idle);
+  assert(bandCalls == bands);
   assert(display.reads == readCount && serial.writes > priorWrites + 1);
   assert(serial.payload == std::vector<uint8_t>(52272, 0x93));
   assert(serial.markers == "\nSCREENSHOT_BEGIN:52272:792:528\n\nSCREENSHOT_END\n");

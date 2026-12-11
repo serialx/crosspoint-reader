@@ -220,6 +220,16 @@ fn band<const RECORD: bool>(target: &mut Strip<'_>, x: i32, y: i32, w: i32, h: i
     };
     fill::<RECORD>(target, Rect { x, y, w, h }, paint);
 }
+// Rounded corners are disjoint. Most need no spans in a narrow physical transfer band.
+fn corner_visible(area: &Rectangle, x: i32, y: i32, dx: i32, dy: i32, radius: i32) -> bool {
+    let end_x = x + dx * radius;
+    let end_y = y + dy * radius;
+    x.max(end_x) >= area.top_left.x
+        && x.min(end_x) < area.top_left.x + area.size.width as i32
+        && y.max(end_y) >= area.top_left.y
+        && y.min(end_y) < area.top_left.y + area.size.height as i32
+}
+
 fn rounded<const RECORD: bool>(
     target: &mut Strip<'_>,
     rect: Rect,
@@ -246,13 +256,18 @@ fn rounded<const RECORD: bool>(
         let bottom = y + h - 1 - if mask & bottom_bit != 0 { r + 1 } else { 0 };
         band::<RECORD>(target, left, top, r + 1, bottom - top + 1, paint);
     }
+    let visible = RECORD.then(|| target.visible());
     for (bit, cx, cy, dx, dy) in [
         (1, x + r, y + r, -1, -1),
         (2, x + w - r - 1, y + r, 1, -1),
         (8, x + w - r - 1, y + h - r - 1, 1, 1),
         (4, x + r, y + h - r - 1, -1, 1),
     ] {
-        if mask & bit == 0 {
+        if mask & bit == 0
+            || visible
+                .as_ref()
+                .is_some_and(|area| !corner_visible(area, cx, cy, dx, dy, r))
+        {
             continue;
         }
         let mut extent = r;
@@ -356,13 +371,18 @@ fn stroke<const RECORD: bool>(target: &mut Strip<'_>, command: &Command) {
             command.paint,
         );
     }
+    let visible = RECORD.then(|| target.visible());
     for (bit, cx, cy, dx, dy) in [
         (1, x + radius, y + radius, -1, -1),
         (2, x + w - radius - 1, y + radius, 1, -1),
         (8, x + w - radius - 1, y + h - radius - 1, 1, 1),
         (4, x + radius, y + h - radius - 1, -1, 1),
     ] {
-        if mask & bit == 0 {
+        if mask & bit == 0
+            || visible
+                .as_ref()
+                .is_some_and(|area| !corner_visible(area, cx, cy, dx, dy, radius))
+        {
             continue;
         }
         let mut outer_x = radius;

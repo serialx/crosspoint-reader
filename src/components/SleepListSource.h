@@ -8,13 +8,18 @@
 
 // The activity resolves visible labels and flash icons while its model is still alive.
 struct SleepListLeaf {
-  enum class Kind { Text, Header, Footer, Icon, Bytes, Qr, Custom };
+  enum class Kind { Text, Header, Footer, Icon, Bytes, Qr, Custom, Prepared };
   Kind kind = Kind::Text;
   const char* labels[4]{};
   union {
     freeink::ui::BitmapRef icon{};
     XpHomeSleepArt home;
     uint32_t iconId;
+    struct {
+      void* (*acquire)(GfxRenderer&, const XpUiCommand&, const SleepListLeaf&);
+      void (*release)(void*);
+      void* owner;
+    } prepared;
     struct {
       size_t size;
       uint32_t visibleTextOffset;

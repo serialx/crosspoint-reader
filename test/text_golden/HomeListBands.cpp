@@ -110,8 +110,7 @@ struct Fixture {
     auto& self = *static_cast<Fixture*>(ctx);
     ++self.freezes;
     if (self.boot && c.resource == XP_UI_BOOT_LOGO) {
-      frame.borrow(resource, ctx);
-      return true;
+      return frame.borrow(resource, ctx, c, clip);
     }
     if (header(c.resource))
       return frame.screenHeader(c, clip, self.title(c.resource), self.trailing, c.resource != 0x80000001u);

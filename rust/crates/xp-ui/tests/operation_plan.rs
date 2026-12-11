@@ -181,7 +181,7 @@ fn bitmaps_and_triangles_hold_their_inputs_and_replay_in_order() {
     let untouched = [0xad; 95];
     for orientation in 0..4 {
         for rotation in 0..4 {
-            for (mode, (rw, rh)) in (0..=6).flat_map(|m| [(m, (7, 5)), (m, (2, 2))]) {
+            for (mode, (rw, rh)) in (0..=6).flat_map(|m| [(m, (7, 5)), (m, (2, 2)), (m, (12, 6))]) {
                 for flags in [0, 1, 2, 3, 4] {
                     let mut bits = [0b1001_0000, 0b0101_0000, 0b1010_0000];
                     let original = bits;

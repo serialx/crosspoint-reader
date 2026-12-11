@@ -327,8 +327,28 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
 
 bool ListBandPresentation::captureHeader(fui::HeaderProps& chrome, fui::Rect band, Paint paint, void* owner,
                                          const XpUiCommand& c, XpUiRect clip, Release release) {
+#ifndef XP_HOME_BAND_TEST
+  if (auto* plan = recordingList()) {
+    auto sample = makeUniqueNoThrow<HeaderStatus>(renderer, *this, cursor);
+    const bool ready =
+        sample && sample->prepare(renderer, chrome, band) &&
+        sample->record(plan, clip, static_cast<uint8_t>(renderer.getOrientation()), [&](int left, int right) {
+          chrome.leftReserve = left;
+          chrome.rightReserve = right;
+          return stamp(Ink::Both, paint, owner, c, clip);
+        });
+    if (ready) {
+      if (const auto* saved = savedHeader())
+        sample->bind(*saved);
+      else
+        status(std::move(sample));
+    }
+    if (release) release(owner);
+    return ready;
+  }
+#endif
   // The root owns the label storage. Alternatives share it until the completed transfer detaches.
-  borrow(nullptr, owner, release);
+  borrow(nullptr, owner, c, clip, release);
 #ifndef XP_HOME_BAND_TEST
   // A replay already owns the sample used when the header was published.
   if (original) return stamp(Ink::Both, paint, owner, c, clip, true);

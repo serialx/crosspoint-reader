@@ -50,6 +50,10 @@ typedef struct {
 typedef struct {
   int16_t xy[6];
 } XpPlanTriangle;
+enum { XP_PLAN_PACKED_BITS = 8 }; /* Continuous MSB-first input, copied into padded plan rows. */
+/* The page layer owns its resolved native placements until the plan is dropped. */
+bool xp_ui_plan_page_source(XpUiPlan*, const uint8_t* data, size_t length, int32_t font, int32_t x, int32_t y,
+                            XpUiRect bounds, XpGlyphClip clip, uint8_t orientation);
 void xp_ui_plan_image(XpUiPlan*, const XpPlanImage*, XpGlyphClip, uint8_t, bool);
 uint8_t* xp_ui_plan_stage_mask(XpUiPlan*, XpUiRect visible, uint8_t orientation, bool white);
 bool xp_ui_plan_workspace(XpUiPlan*, size_t temporaryBytes);

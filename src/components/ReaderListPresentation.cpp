@@ -194,7 +194,6 @@ void recordReaderList(ListBandPresentation& frame, const XpUiScene& scene, const
 
 bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, const XpUiPaint& paint,
                        const XpReaderListResources& args) {
-  frame.useListPlan(args.kind == XP_UI_READER_MENU);
   recordReaderList(frame, scene, args);
   struct Current {
     const XpReaderListResources& args;
@@ -205,6 +204,11 @@ bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, cons
     if (c.resource == XP_UI_READER_HEADER) {
       return frame.screenHeader(headerCommand(c, args.kind), clip, args.text(source.context, c.resource), nullptr, true,
                                 nullptr, args.frozen);
+    }
+    if (frame.recordingList()) {
+      Bindings bindings{*static_cast<const ReaderRecord*>(args.storage), &args, source.context};
+      SleepListLeaf leaf;
+      return describe(&bindings, c, leaf) && freezeListLeaf(renderer, frame, c, clip, leaf);
     }
     if (c.kind == XP_UI_TEXT_HANDLE) return frame.text(c, clip, args.text(source.context, c.resource));
     return source.resource &&

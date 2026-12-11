@@ -996,6 +996,11 @@ impl Plan {
         let Some(mut h) = self.header(as_clip(image.rect), clip, orientation, IMAGE, 0)? else {
             return Some(ptr::null_mut());
         };
+        let packed = image.flags & 8 != 0;
+        if packed && storage != ImageStorage::Copy {
+            return None;
+        }
+        image.flags &= !8;
         if (image.bits.is_null() && storage != ImageStorage::Stage)
             || image.width == 0
             || image.height == 0
@@ -1027,6 +1032,17 @@ impl Plan {
             }
             if storage == ImageStorage::Stage {
                 ptr::write_bytes(copy, 0, n);
+            } else if packed {
+                ptr::write_bytes(copy, 0, n);
+                let width = usize::from(image.width);
+                for y in 0..usize::from(image.height) {
+                    for x in 0..width {
+                        let bit = y * width + x;
+                        if *image.bits.add(bit / 8) & (0x80 >> (bit % 8)) != 0 {
+                            *copy.add(y * width.div_ceil(8) + x / 8) |= 0x80 >> (x % 8);
+                        }
+                    }
+                }
             } else {
                 ptr::copy_nonoverlapping(image.bits, copy, n);
             }
@@ -1168,6 +1184,31 @@ unsafe fn replay_aligned_mask(image: Image, visible: Rect, t: &GlyphTarget, byte
     }
 }
 
+// Integer enlargement repeats each source run across a rectangle. Clip only the visible runs.
+unsafe fn enlarged_mask(image: Image, visible: Rect, sx: i32, sy: i32, surface: &mut Surface<'_>) {
+    let x0 = i32::from(image.rect.x);
+    let y0 = i32::from(image.rect.y);
+    let area = as_clip(visible);
+    let pitch = usize::from(image.width).div_ceil(8);
+    let first = (area.left - x0) / sx;
+    let end = (area.right - x0 + sx - 1) / sx;
+    for y in (area.top - y0) / sy..(area.bottom - y0 + sy - 1) / sy {
+        let row = image.bits.add(y as usize * pitch);
+        let top = area.top.max(y0 + y * sy);
+        let height = area.bottom.min(y0 + (y + 1) * sy) - top;
+        let mut start = None;
+        for x in first..=end {
+            let black = x < end && (*row.add(x as usize / 8) & (0x80 >> (x & 7))) != 0;
+            if black {
+                start.get_or_insert(x);
+            } else if let Some(left) = start.take() {
+                let left = area.left.max(x0 + left * sx);
+                surface.fill(left, top, area.right.min(x0 + x * sx) - left, height, true);
+            }
+        }
+    }
+}
+
 pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8]) {
     let Some(v) = visible(t).and_then(|r| clipped(as_clip(image.rect), r)) else {
         return;
@@ -1197,6 +1238,17 @@ pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8])
     };
     let rect = as_clip(image.rect);
     let (rw, rh) = (i32::from(image.rect.w), i32::from(image.rect.h));
+    if image.mode == 1
+        && image.rotation == 0
+        && image.flags == 0
+        && rw > sw
+        && rh > sh
+        && rw % sw == 0
+        && rh % sh == 0
+    {
+        enlarged_mask(image, v, rw / sw, rh / sh, &mut surface);
+        return;
+    }
     let (dw, dh) = match image.mode {
         1 => (rw, rh),
         2 | 3 => {

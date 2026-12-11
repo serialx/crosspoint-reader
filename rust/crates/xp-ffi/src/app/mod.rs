@@ -36,6 +36,8 @@ mod input_ports;
 mod keyboard;
 mod network_modes;
 mod popup;
+#[cfg(feature = "display-uc8253")]
+mod preview_page;
 pub(crate) mod resources;
 mod result;
 mod runtime_ports;

@@ -123,7 +123,7 @@ struct Pixels {
     shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
     selection: Option<Box<selection_redraw::Glyphs>>,
-    overlays: [Vec<MaskByte>; 7],
+    overlays: Overlay,
     scratch: Buffer,
 }
 pub(super) struct Rows {
@@ -177,9 +177,8 @@ impl Rows {
         let mut images = Vec::new();
         let mut overlays = Default::default();
         if !matches!(&recipe.decoration, Decoration::Notice(n) if n.message.len == 0) {
-            freeze_overlay(
+            overlays = Overlay::prepare(
                 leaves,
-                &mut overlays,
                 || recipe.decoration.paint(resources),
                 &scratch,
                 resources,
@@ -320,10 +319,11 @@ unsafe extern "C" fn xp_dictionary_rows_band(
             return ptr::null();
         }
     }
-    let bytes =
-        slice::from_raw_parts_mut(f.scratch.as_ptr(), count as usize * panel_geometry.stride);
-    Frame::overlay(bytes, &f.overlays[first / ROWS]);
-    bytes.as_ptr()
+    if f.overlays.replay(&f.target.glyphs) {
+        f.scratch.as_ptr()
+    } else {
+        ptr::null()
+    }
 }
 #[no_mangle]
 unsafe extern "C" fn xp_dictionary_rows_prepare(

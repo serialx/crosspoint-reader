@@ -440,7 +440,7 @@ void CatalogUiActivity::render(RenderLock&&) {
             return frame.stamp(ListBandPresentation::Ink::Black, self.rustResources().resource, p, c, clip);
           case 0x80000017: {
             const auto* url = self.catalogText(0x80000014);
-            return url && QrUtils::freeze(frame, self.renderer, url);
+            return url && QrUtils::freeze(frame, self.renderer, url, c, clip);
           }
           default:
             return frame.text(c, clip, self.text(c.resource));

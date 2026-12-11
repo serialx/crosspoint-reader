@@ -149,11 +149,17 @@ void recordSettingsRoot(ListBandPresentation& frame, const XpUiScene& scene, voi
   }
 }
 
-void recordNetworkModes(ListBandPresentation& frame, const XpUiScene& scene, void* operands) {
+bool freezeNetworkModeRow(void* rows, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  return MenuRows::freeze(rows, frame, c, clip);
+}
+
+void* recordNetworkModes(ListBandPresentation& frame, const XpUiScene& scene, void* operands) {
   const auto& storage = *static_cast<NetworkCommandTail*>(operands);
   if (auto* menu = MenuPresentation::record(frame, scene, storage.spare, storage.count)) {
     menu->rows.network = static_cast<NetworkModeSelectionActivity*>(nativeActivity(storage.object));
+    return &menu->rows;
   }
+  return nullptr;
 }
 
 extern "C" void xp_native_join_network_handoff(const XpUiCommand* commands, size_t count, const XpUiListState* state) {

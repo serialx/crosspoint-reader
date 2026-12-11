@@ -120,6 +120,28 @@ struct SleepList {
       if (!underlay.prepare()) return false;
       frame->useDetachedUnderlay(underlay);
     }
+    // Decode detached file operands before binding the recorder. Release them once masks or plans own their pixels.
+    struct Prepared {
+      SleepList& list;
+      ~Prepared() {
+        for (unsigned i = 0; i < list.count; ++i) {
+          auto& leaf = list.leaves[i].value;
+          if (leaf.kind == SleepListLeaf::Kind::Prepared && leaf.prepared.owner) {
+            leaf.prepared.release(leaf.prepared.owner);
+            leaf.prepared.owner = nullptr;
+          }
+        }
+      }
+    } prepared{*this};
+    for (unsigned i = 0; i < receipt.commands; ++i) {
+      const auto& command = commands[i];
+      if (!resource(command)) continue;
+      auto& leaf = leaves[command.resource - 1].value;
+      if (leaf.kind == SleepListLeaf::Kind::Prepared) {
+        leaf.prepared.owner = leaf.prepared.acquire(renderer, command, leaf);
+        if (!leaf.prepared.owner) return false;
+      }
+    }
     frame->replay(receipt, !underlay);
     return frame->prepare(paint, freeze, true) &&
            (!readerDialog || frame->prepareSavedReaderDialog(*readerDialog, selection)) &&
@@ -142,9 +164,10 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
                     const SleepListLeaf& leaf) {
   switch (leaf.kind) {
     case SleepListLeaf::Kind::Qr:
-      return frame.sleepQrModules(c.rect, reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.qr.size,
-                                  leaf.qr.modules);
+      return frame.qrModules(c.rect, clip, reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.qr.size,
+                             leaf.qr.modules);
     case SleepListLeaf::Kind::Bytes:
+    case SleepListLeaf::Kind::Prepared:
     case SleepListLeaf::Kind::Custom:
       return leaf.custom && leaf.custom(renderer, frame, c, clip, leaf);
     case SleepListLeaf::Kind::Text:

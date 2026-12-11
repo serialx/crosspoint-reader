@@ -407,7 +407,7 @@ bool webLabel(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiComm
   const char* text = joinWebLabel(leaf, joined);
   if (!text) return false;
   if (leaf.back) {
-    if (!frame.detached()) return QrUtils::freeze(frame, renderer, text);
+    if (!frame.detached()) return QrUtils::freeze(frame, renderer, text, c, clip);
     return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text), c, clip);
   }
   struct Text {

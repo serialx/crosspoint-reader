@@ -71,8 +71,7 @@ bool freezeHome(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, Xp
       if (frame.detached())
         return frame.stamp(ListBandPresentation::Ink::Both, leaf.paint, leaf.owner, c,
                            leaf.inside ? ListBandPresentation::inside(clip, c.rect) : clip);
-      frame.borrow(leaf.paint, leaf.owner);
-      return true;
+      return frame.borrow(leaf.paint, leaf.owner, c, clip);
     case XP_APP_HOME_BAND_FOOTER:
       return frame.footer(c, clip,
                           mappedInputManager.mapLabels(leaf.labels[0], leaf.labels[1], leaf.labels[2], leaf.labels[3]));

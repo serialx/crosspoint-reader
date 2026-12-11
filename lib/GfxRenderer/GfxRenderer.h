@@ -91,7 +91,11 @@ class GfxRenderer {
   Orientation orientation;
   bool fadingFix = false;
 #endif
+#if FREEINK_BAND_ONLY
+  static constexpr uint8_t* frameBuffer = nullptr;
+#else
   uint8_t* frameBuffer = nullptr;
+#endif
   uint32_t frameBufferLoans = 0;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
   uint16_t panelHeight = HalDisplay::DISPLAY_HEIGHT;
@@ -102,7 +106,9 @@ class GfxRenderer {
 #else
   uint32_t frameBufferSize = HalDisplay::BUFFER_SIZE;
 #endif
+#if !FREEINK_BAND_ONLY
   std::vector<uint8_t*> bwBufferChunks;
+#endif
   FontRegistry fontMap;
 #ifdef XP_APP_TEST
   // Native oracle faces are separate from the shipping Rust SD owner.

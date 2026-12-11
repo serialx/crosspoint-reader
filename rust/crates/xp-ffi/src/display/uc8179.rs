@@ -1,7 +1,9 @@
 use super::*;
 use xp_display::ultrachip::x4::{Config, Kind, X4};
 
-use super::ultrachip::{data, Allocator};
+#[cfg(not(feature = "band-only"))]
+use super::ultrachip::data;
+use super::ultrachip::Allocator;
 #[repr(C)]
 struct State {
     header: Header,
@@ -82,6 +84,9 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
             let s = &mut *storage.cast::<State>();
             let p = &mut s.panel;
             let mut memory = Allocator(s.platform);
+            #[cfg(feature = "band-only")]
+            let mut d: Option<&[u8]> = None;
+            #[cfg(not(feature = "band-only"))]
             let mut d = match data(r, 48000) {
                 Ok(d) => d,
                 Err(e) => return e,
@@ -92,7 +97,7 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
                 r,
                 d.as_mut(),
                 &mut memory,
-                r.flags & FLAG_RESIDENT_SOURCE != 0,
+                cfg!(feature = "band-only") || r.flags & FLAG_RESIDENT_SOURCE != 0,
             ) {
                 Ok(value) => value,
                 Err(e) => return e,

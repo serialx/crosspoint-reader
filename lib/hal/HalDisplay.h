@@ -8,7 +8,11 @@ class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
+#if FREEINK_BAND_ONLY
+  constexpr bool usesBandPath() const { return true; }
+#else
   bool usesBandPath() const;
+#endif
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   bool setFrameSource(XpDisplaySource* source);
 #endif

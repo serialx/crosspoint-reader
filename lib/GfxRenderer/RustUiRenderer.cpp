@@ -92,6 +92,9 @@ bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpGlyphTarget& targe
     return false;
   }
 #endif
+#if FREEINK_BAND_ONLY
+  if (target.rows >= panelHeight) return false;
+#endif
   // Font and legacy resource services use the same borrowed band as geometry.
   if (target.width != panelWidth || target.height != panelHeight || target.stride != panelWidthBytes ||
       target.orientation != static_cast<uint8_t>(orientation) || target.plane != static_cast<uint8_t>(renderMode) ||

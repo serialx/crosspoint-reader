@@ -274,12 +274,15 @@ void log(const bool error, const char* format, va_list args) {
 const bleturner::Host host{heap, yieldForRadio, fileTransferActive, holdFullSpeed, log, nullptr};
 }  // namespace pageturner
 
+#if !FREEINK_BAND_ONLY
 static void saveSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
   file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
   file.close();
 }
+
+#endif
 
 static bool loadSleepFrameBuffer() {
   HalFile file;
@@ -310,7 +313,10 @@ static bool loadSleepFrameBuffer() {
   }
 #endif
 #if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
-  if (BoardConfig::usesX4BandPath()) {
+#if !FREEINK_BAND_ONLY
+  if (BoardConfig::usesX4BandPath())
+#endif
+  {
     // The C3 X4 retains the glass on wake and does not seed the controller RAM here.
     uint8_t chunk[128];
     size_t left = display.getBufferSize();
@@ -324,6 +330,7 @@ static bool loadSleepFrameBuffer() {
     return left == 0;
   }
 #endif
+#if !FREEINK_BAND_ONLY
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
   file.close();
@@ -333,6 +340,7 @@ static bool loadSleepFrameBuffer() {
   }
   Storage.remove(SLEEP_FRAME_FILE);
   return true;
+#endif
 }
 
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
@@ -462,10 +470,12 @@ void enterDeepSleep(bool fromTimeout = false) {
   endReaderSleepPage();
 
   if (isQuickResumeSleep) {
+#if !FREEINK_BAND_ONLY
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (!display.usesBandPath())
 #endif
       saveSleepFrameBuffer();
+#endif
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
     Storage.remove(SLEEP_FRAME_FILE);

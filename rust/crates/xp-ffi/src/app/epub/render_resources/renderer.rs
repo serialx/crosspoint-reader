@@ -172,7 +172,7 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
         resources,
     };
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
-    if strips {
+    if cfg!(feature = "band-only") || strips {
         render::prewarm(&call, || prewarm_status(&call));
         let attempt = |_retry: bool| {
             let reason = match bands::render(&call) {
@@ -390,6 +390,9 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 context.set_counter(value);
                 return 0;
             }
+            #[cfg(feature = "band-only")]
+            Command::Allocate { .. } => return 0,
+            #[cfg(not(feature = "band-only"))]
             Command::Allocate { buffer: id, bytes } => {
                 if self
                     .frame

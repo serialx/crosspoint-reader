@@ -228,7 +228,7 @@ impl Plan {
         self.last = at;
         Some(())
     }
-    fn native(&self, r: Rect, orientation: u8) -> Rect {
+    pub(crate) fn native(&self, r: Rect, orientation: u8) -> Rect {
         let c = as_clip(r);
         match orientation {
             0 => Rect {
@@ -1093,10 +1093,101 @@ fn visible(t: &GlyphTarget) -> Option<Rect> {
     };
     clipped(t.clip, r)
 }
+/// Nearest-neighbor sampling from a clipped destination offset.
+#[derive(Clone, Copy)]
+struct ImageAxis {
+    index: u32,
+    extent: u32,
+    whole: u32,
+    remainder: u32,
+    fraction: u32,
+    denominator: u32,
+}
+
+impl ImageAxis {
+    fn new(offset: i32, source: i32, destination: i32, tiled: bool) -> Self {
+        let extent = source as u32;
+        let offset = offset as u32;
+        if tiled || source == destination {
+            return Self {
+                index: if tiled { offset % extent } else { offset },
+                extent,
+                whole: 1,
+                remainder: 0,
+                fraction: 0,
+                denominator: 1,
+            };
+        }
+        let denominator = destination as u32;
+        let initial = u64::from(offset) * u64::from(extent);
+        Self {
+            index: (initial / u64::from(denominator)) as u32,
+            extent,
+            whole: extent / denominator,
+            remainder: extent % denominator,
+            fraction: (initial % u64::from(denominator)) as u32,
+            denominator,
+        }
+    }
+
+    fn take(&mut self) -> i32 {
+        let current = self.index;
+        self.index += self.whole;
+        self.fraction += self.remainder;
+        if self.fraction >= self.denominator {
+            self.fraction -= self.denominator;
+            self.index += 1;
+        }
+        if self.index >= self.extent {
+            self.index -= self.extent;
+        }
+        current as i32
+    }
+}
+
+// Image and destination rows share a byte boundary. Black bits clear the underlay.
+#[inline(never)]
+unsafe fn replay_aligned_mask(image: Image, visible: Rect, t: &GlyphTarget, bytes: &mut [u8]) {
+    let pitch = usize::from(image.width).div_ceil(8);
+    let x = visible.x as usize / 8;
+    let source_y = (visible.y - image.rect.y) as usize;
+    let target_y = (i32::from(visible.y) - t.origin_y) as usize;
+    let tail = 0xffu8 << ((8 - (image.width & 7)) & 7);
+    let source =
+        slice::from_raw_parts(image.bits.add(source_y * pitch), visible.h as usize * pitch);
+    for (source, dest) in source
+        .chunks_exact(pitch)
+        .zip(bytes[target_y * t.stride as usize..].chunks_exact_mut(t.stride as usize))
+    {
+        let dest = &mut dest[x..x + pitch];
+        let (last, full) = dest.split_last_mut().unwrap();
+        for (d, s) in full.iter_mut().zip(source) {
+            *d &= !s;
+        }
+        *last &= !(source[pitch - 1] & tail);
+    }
+}
+
 pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8]) {
     let Some(v) = visible(t).and_then(|r| clipped(as_clip(image.rect), r)) else {
         return;
     };
+    if t.scanning != 0 {
+        return;
+    }
+    if t.orientation == 3
+        && image.mode == 0
+        && image.rotation == 0
+        && image.flags == 0
+        && image.rect.x & 7 == 0
+        && v.x == image.rect.x
+        && v.w == image.rect.w
+        && image.rect.w as u16 == image.width
+        && image.rect.h as u16 == image.height
+    {
+        replay_aligned_mask(image, v, t, bytes);
+        return;
+    }
     let mut surface = Surface::from_validated(t, bytes);
     let (sw, sh) = (i32::from(image.width), i32::from(image.height));
     let (w, h) = if image.rotation & 1 == 0 {
@@ -1131,22 +1222,22 @@ pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8])
         (rect.left + (rw - dw) / 2, rect.top + (rh - dh) / 2)
     };
     let bounds = as_clip(v);
-    for y in bounds.top.max(y0)..bounds.bottom.min(y0 + dh) {
-        let sy = if image.mode >= 4 {
-            (y - y0) % h
-        } else {
-            ((i64::from(y - y0) * i64::from(h)) / i64::from(dh)) as i32
-        };
-        let first_x = bounds.left.max(x0);
-        let last_x = bounds.right.min(x0 + dw);
+    let first_x = bounds.left.max(x0);
+    let last_x = bounds.right.min(x0 + dw);
+    let first_y = bounds.top.max(y0);
+    let last_y = bounds.bottom.min(y0 + dh);
+    if first_x >= last_x || first_y >= last_y {
+        return;
+    }
+    let columns = ImageAxis::new(first_x - x0, w, dw, image.mode >= 4);
+    let mut rows = ImageAxis::new(first_y - y0, h, dh, image.mode >= 4);
+    for y in first_y..last_y {
+        let sy = rows.take();
+        let mut column = columns;
         let mut start = first_x;
         let mut ink = None;
         for x in first_x..last_x {
-            let sx = if image.mode >= 4 {
-                (x - x0) % w
-            } else {
-                ((i64::from(x - x0) * i64::from(w)) / i64::from(dw)) as i32
-            };
+            let sx = column.take();
             let (sx, sy) = match image.rotation {
                 1 => (sy, sh - 1 - sx),
                 2 => (sw - 1 - sx, sh - 1 - sy),

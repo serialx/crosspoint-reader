@@ -99,7 +99,11 @@ pub(super) unsafe fn record(
         w: c.width as i16,
         h: (c.size / c.stride) as i16,
     };
-    let bits = crate::ui_plan::xp_ui_plan_stage_mask(plan, rect, orientation, false);
+    let mut native = plan.native(rect, orientation);
+    let prefix = native.x & 7;
+    native.x -= prefix;
+    native.w += prefix;
+    let bits = crate::ui_plan::xp_ui_plan_stage_mask(plan, native, 3, false);
     if bits.is_null() {
         return false;
     }
@@ -114,21 +118,58 @@ pub(super) unsafe fn record(
     ) {
         return false;
     }
-    let mut decode = Decode {
-        ink: core::slice::from_raw_parts_mut(bits, c.size),
-        top: c.top,
-        width: c.width,
-        stride: c.stride,
-        source_x: c.source_x,
-        source_width: info.width as usize,
+    let stride = (native.w as usize).div_ceil(8);
+    let mut decode = CoverRows {
+        ink: core::slice::from_raw_parts_mut(bits, stride * native.h as usize),
+        crop: c,
+        stride: (stride * 8) as i32,
+        prefix: i32::from(prefix),
+        orientation,
+        source_width: width,
     };
     xp_native_home_thumbnail_rows(
         bitmap.handle(),
-        c.y,
+        decode.crop.y,
         i32::from(screen.h),
         core::ptr::from_mut(&mut decode).cast(),
-        decode_row,
+        decode_cover_row,
     )
+}
+
+#[cfg(feature = "display-uc8253")]
+struct CoverRows<'a> {
+    ink: &'a mut [u8],
+    crop: Crop,
+    stride: i32,
+    prefix: i32,
+    orientation: u8,
+    source_width: usize,
+}
+
+#[cfg(feature = "display-uc8253")]
+unsafe extern "C" fn decode_cover_row(context: *mut c_void, y: i32, packed: *const u8) {
+    let d = &mut *context.cast::<CoverRows>();
+    let w = d.crop.width as i32;
+    let h = (d.crop.size / d.crop.stride) as i32;
+    let y = y - d.crop.top;
+    if !(0..h).contains(&y) {
+        return;
+    }
+    // Walk one logical BMP row in the final native mask. Stride is in bits.
+    let (start, step) = match d.orientation {
+        0 => ((w - 1) * d.stride + y, -d.stride),
+        1 => ((h - 1 - y) * d.stride + w - 1, -1),
+        2 => (h - 1 - y, d.stride),
+        _ => (y * d.stride, 1),
+    };
+    let mut bit = start + d.prefix;
+    let row = core::slice::from_raw_parts(packed, d.source_width.div_ceil(4));
+    for sx in d.crop.source_x..d.crop.source_x + d.crop.width {
+        if (row[sx / 4] >> (6 - 2 * (sx % 4))) & 3 != 3 {
+            d.ink[bit as usize / 8] |= 0x80 >> (bit & 7);
+        }
+        bit += step;
+    }
 }
 
 impl Thumbnail {

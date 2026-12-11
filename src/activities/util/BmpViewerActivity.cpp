@@ -186,9 +186,9 @@ struct ViewerUnderlay {
   std::unique_ptr<ViewerImagePresentation> bitmap() {
     HalFile file;
     if (!Storage.openFileForRead("BMP", path, file)) return {};
-    Bitmap source(
-        file, true,
-        residentpanel::forward() && renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported());
+    Bitmap source(file, true,
+                  BoardConfig::usesSsd1677BandPath() &&
+                      renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported());
     const auto result = source.parseHeaders();
     if (result != BmpReaderError::Ok) {
       shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;

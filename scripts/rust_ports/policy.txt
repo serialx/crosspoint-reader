@@ -1026,6 +1026,7 @@ owned xp_settings_shell_theme_reload xp_glyph_intersects_strip glyph # Cull a pr
 owned xp_settings_shell_theme_reload xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
 owned xp_settings_shell_theme_reload xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
 
+import xp_native_uc8179_resident_bands ssd1677-resident # UC8179 reads physical rows in reverse.
 import xp_native_x4_resident_bands ssd1677-resident # HAL reads only the detected board and controller to select native row geometry.
 owned App.icon_draw xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
 owned App.icon_draw xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.

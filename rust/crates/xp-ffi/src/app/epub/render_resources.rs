@@ -587,10 +587,11 @@ pub(crate) struct Highlights(alloc::vec::Vec<[i16; 4]>);
 impl Highlights {
     pub(super) fn add(&mut self, x: i32, y: i32, w: i32, h: i32) -> bool {
         // Clamp to the longest logical panel edge before narrowing.
-        let left = x.clamp(0, 792);
-        let top = y.clamp(0, 792);
-        let right = x.saturating_add(w).clamp(0, 792);
-        let bottom = y.saturating_add(h).clamp(0, 792);
+        let edge = super::band_geometry::BandGeometry::current().width as i32;
+        let left = x.clamp(0, edge);
+        let top = y.clamp(0, edge);
+        let right = x.saturating_add(w).clamp(0, edge);
+        let bottom = y.saturating_add(h).clamp(0, edge);
         if right <= left || bottom <= top {
             return true;
         }

@@ -119,6 +119,13 @@ pub trait Renderer {
     fn execute(&self, command: Command) -> u32;
 }
 
+pub fn absolute_image_planes(renderer: &dyn Renderer, images: bool) -> bool {
+    images
+        && renderer.query(Query::IsX3) == 0
+        && renderer.query(Query::IsUc8279) != 0
+        && renderer.query(Query::AbsoluteSupported) != 0
+}
+
 pub struct PhysicalRenderer<'a> {
     services: &'a Services,
 }
@@ -349,10 +356,7 @@ impl Engine<'_> {
         let clean = manual || (self.query(Query::Counter) as i32) <= 1;
         let text = self.query(Query::TextAa) != 0;
         let any_gray = text || (images && self.query(Query::IsA4) == 0);
-        let absolute = images
-            && self.query(Query::IsX3) == 0
-            && self.query(Query::IsUc8279) != 0
-            && self.query(Query::AbsoluteSupported) != 0;
+        let absolute = absolute_image_planes(self.renderer, images);
         let caps = self.query(if absolute {
             Query::AbsoluteCaps
         } else {

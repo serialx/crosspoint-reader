@@ -11,7 +11,11 @@ static_assert(static_cast<uint32_t>(HalGPIO::WakeupReason::PowerButton) == 0 &&
 // Global HalDisplay instance
 HalDisplay display;
 #if FREEINK_DEVICE_X4
-extern "C" bool xp_native_x4_resident_bands() { return BoardConfig::usesSsd1677BandPath(); }
+extern "C" bool xp_native_uc8179_resident_bands() {
+  return BoardConfig::usesUltraChipX4BandPath() &&
+         BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8179;
+}
+extern "C" bool xp_native_x4_resident_bands() { return BoardConfig::usesX4BandPath(); }
 #endif
 
 #define SD_SPI_MISO 7

@@ -16,6 +16,7 @@ impl Runtime {
                     || sample.auxiliary != 0
                     || crate::hal::gpio::xp_hal_input_adc(sample.first, sample.second)
                 {
+                    self.power_saving(0);
                     break;
                 }
             }

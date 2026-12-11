@@ -189,6 +189,8 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 [[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
+  // Building the hit map reuses the published receipt's storage.
+  renderer.forgetPresentation(&receipt.source);
   XpUiScene scene{};
   if (!buildRustScene(scene)) {
     rejectRustScene();

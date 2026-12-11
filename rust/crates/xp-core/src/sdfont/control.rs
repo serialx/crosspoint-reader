@@ -223,6 +223,14 @@ impl<'a> Control<'a> {
         }
         Ok(id)
     }
+    pub fn end_first_page_records(&mut self) {
+        for entry in self.loaded.values_mut() {
+            if let Some(face) = entry.face.as_mut() {
+                face.end_first_page_records();
+            }
+        }
+    }
+
     pub fn face(&mut self, id: i32) -> Option<&mut FaceOwner<'a>> {
         self.loaded
             .values_mut()

@@ -96,7 +96,6 @@ bool UpdateUiActivity::replay(void* p, PresentationSource::Use use, void* contex
 #endif
 void UpdateUiActivity::render(RenderLock&&) {
   XpUiScene scene{};
-  bool painted = false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ListBandPresentation::Receipt receipt{};
   MappedInputManager::Labels footer{};
@@ -104,37 +103,41 @@ void UpdateUiActivity::render(RenderLock&&) {
 #endif
   {
     ResourceLock resourceLock(*this);
-    if (buildRustScene(scene)) {
+    if (!buildRustScene(scene)) {
+      LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
+      releaseText();
+      rejectRustScene();
+      return;
+    }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-      if (!scene.commands) return;
-      bands = prepareUpdateBands(scene, receipt);
-      if (bands) {
-        painted = true;
-        for (unsigned i = 0; i < scene.command_count; ++i) {
-          if (scene.commands[i].resource == 0x80000002u) footer = hintLabels(scene.commands[i].font);
-        }
-      } else
+    if (!scene.commands) return;
+    bands = prepareUpdateBands(scene, receipt);
+    if (bands) {
+      for (unsigned i = 0; i < scene.command_count; ++i) {
+        if (scene.commands[i].resource == 0x80000002u) footer = hintLabels(scene.commands[i].font);
+      }
+    } else
+#endif
+    {
+#if !FREEINK_BAND_ONLY
+      const auto paint = rustResources();
+#if FREEINK_UC8253_RESIDENT_ONLY
+      if (display.usesBandPath() || !renderer.drawUiScene(scene, &paint))
+#else
+      if (!renderer.drawUiScene(scene, &paint))
+#endif
 #endif
       {
-#if FREEINK_UC8253_RESIDENT_ONLY
-        if (!display.usesBandPath())
-#endif
-        {
-          const auto paint = rustResources();
-          painted = renderer.drawUiScene(scene, &paint);
-        }
+        LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
+        releaseText();
+        rejectRustScene();
+        return;
       }
-      if (!painted) LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
-    } else {
-      LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
     }
+    // cppcheck-suppress unreachableCode // Every band-only build compiles the successful C3 bands branch above.
     releaseText();
-    if (painted)
-      publishRustScene(scene);
-    else
-      rejectRustScene();
+    publishRustScene(scene);
   }
-  if (!painted) return;
   switch (static_cast<XpUiRefresh>(scene.refresh)) {
     case XP_UI_NONE:
       break;

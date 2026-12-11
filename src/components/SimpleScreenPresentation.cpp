@@ -162,7 +162,9 @@ struct RustScreenPresentation final : SimpleScreenPresentation {
 
 void* xp_native_simple_screen(XpSimpleScreen screen, const char* keyboardTitle, const XpUiScene* scene,
                               XpSimpleChrome* out) {
+#if !FREEINK_BAND_ONLY
   if (!display.usesBandPath()) return nullptr;
+#endif
   uint32_t headerId = UINT32_MAX;
   uint32_t footerId = UINT32_MAX;
   const char* title = nullptr;

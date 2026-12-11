@@ -340,6 +340,8 @@ static bool loadSleepFrameBuffer() {
   }
   Storage.remove(SLEEP_FRAME_FILE);
   return true;
+#elif !(FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3)
+  return false;
 #endif
 }
 
@@ -1030,20 +1032,20 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
-      if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer()) {
-        if (gpio.deviceIsX3()) {
-          // begin() clears the X3 controller RAM, so restore the saved frame as
-          // the baseline for the first reader paint without refreshing the panel.
+      needsWakeRefresh = !Storage.exists(SLEEP_FRAME_FILE) || !loadSleepFrameBuffer();
+#if !FREEINK_BAND_ONLY || (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+      if (!needsWakeRefresh && gpio.deviceIsX3()) {
+        // begin() clears the X3 controller RAM, so restore the saved frame as
+        // the baseline for the first reader paint without refreshing the panel.
+#if !FREEINK_BAND_ONLY
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-          if (!display.usesBandPath())
+        if (!display.usesBandPath())
 #endif
-            renderer.cleanupGrayscaleWithFrameBuffer();
-          allowFastInitialReaderRefresh = true;
-        }
-      } else {
-        // Clean the retained sleep image as part of the first Home paint.
-        needsWakeRefresh = true;
+          renderer.cleanupGrayscaleWithFrameBuffer();
+#endif
+        allowFastInitialReaderRefresh = true;
       }
+#endif
       break;
     case BootResume::Splash:
       activityManager.goToBoot();

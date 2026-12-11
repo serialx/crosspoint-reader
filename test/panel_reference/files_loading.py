@@ -9,9 +9,12 @@ from pathlib import Path
 
 def frames(path):
     files = json.loads((path / "emu/frames.json").read_text())
-    if len(files) < 5:
-        raise ValueError(f"Missing Files or destination frames in {path}")
-    return [frame["pixels_sha256"] for frame in files[-5:]]
+    pixels = [frame["pixels_sha256"] for frame in files[-5:]]
+    events = (json.loads(line) for line in (path / "emu/run.jsonl").read_text().splitlines())
+    shots = {event["name"]: event["pixels_sha256"] for event in events if event.get("step") == "shot"}
+    if len(pixels) != 5 or pixels[0] != shots["shelf"] or pixels[-1] != shots["image"]:
+        raise ValueError(f"Incomplete capture of Files, three Loading updates and image in {path}")
+    return pixels
 
 
 def open_wire(path):
@@ -38,8 +41,9 @@ def capture(firmware, tools, folder, case):
     settings.update(orientation=0, screenInverted=0)
     steps = Path(__file__).with_name("regressions") / f"files-{case}-loading.txt"
     emu = folder / "emu"
+    # Pace the guest so the host can save a screenshot between consecutive refreshes.
     args = [tools / "bin/eink-qemu", "run", firmware, "--machine", "x3", "--qemu", tools / "qemu/bin",
-            "--sleep", "off", "--timeout", "120", "--rtc", "2026-01-01T09:00:00", "--script", steps,
+            "--sleep", "on", "--timeout", "120", "--rtc", "2026-01-01T09:00:00", "--script", steps,
             "--out", emu, "--settle", "0", "--panel-idle", "0", "--qemu-arg=-snapshot",
             "--qemu-arg=-plugin", f"--qemu-arg={tools}/plugins/wire.so,out={folder}/wire.txt"]
     for name, content in (("settings", settings), ("state", {"showBootScreen": True})):

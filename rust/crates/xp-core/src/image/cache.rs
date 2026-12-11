@@ -2,6 +2,33 @@ extern crate alloc;
 use super::Diagnostic;
 use alloc::vec::Vec;
 
+/// Stores the levels of columns `x0..x1` in a packed 2-bit row, leftmost pixel in the high bits,
+/// as `PixelCacheWriter::pixel` would one at a time. `level(x & 3)` is called once per column in
+/// order, also for negative columns, which the row drops.
+#[inline(always)]
+pub fn pack_row(out: &mut [u8], x0: i32, x1: i32, mut level: impl FnMut(usize) -> u8) {
+    let end = x1.min(out.len() as i32 * 4);
+    let mut x = x0;
+    while x < end {
+        if x >= 0 && x & 3 == 0 && x + 4 <= end {
+            let mut packed = 0;
+            for lane in 0..4 {
+                packed = packed << 2 | (level(lane) & 3);
+            }
+            out[x as usize / 4] = packed;
+            x += 4;
+            continue;
+        }
+        let value = level(x as usize & 3);
+        if x >= 0 {
+            let shift = 6 - (x & 3) * 2;
+            let byte = &mut out[x as usize / 4];
+            *byte = (*byte & !(3 << shift)) | ((value & 3) << shift);
+        }
+        x += 1;
+    }
+}
+
 pub trait ByteSink {
     fn image_diagnostic(&mut self, _event: Diagnostic, _a: u32, _b: u32, _c: u32, _d: u32) {}
     fn open(&mut self) -> bool;
@@ -116,6 +143,17 @@ impl PixelCacheWriter {
             let shift = 6 - (x & 3) * 2;
             *byte = (*byte & !(3 << shift)) | ((value & 3) << shift);
         }
+    }
+
+    /// The packed band row that `pixel(_, y, _)` writes, or None where `pixel` drops the write.
+    #[inline(always)]
+    pub fn row_mut(&mut self, y: i32) -> Option<&mut [u8]> {
+        let row = y - self.start;
+        if row < 0 || row >= self.rows {
+            return None;
+        }
+        let index = row as usize * self.bytes_per_row;
+        self.buffer.get_mut(index..index + self.bytes_per_row)
     }
 
     pub fn finish(&mut self, sink: &mut impl ByteSink) -> bool {

@@ -420,8 +420,6 @@ EPUB.child_definition_payload_prepare xp_chapter_create
 EPUB.child_definition_payload_prepare xp_dictionary_html
 EPUB.child_definition_payload_prepare xp_dictionary_html_limit
 EPUB.child_definition_payload_prepare xp_dictionary_html_ready
-EPUB.child_definition_payload_prepare xp_display_execute
-EPUB.child_definition_payload_prepare xp_display_execute_source
 EPUB.child_definition_payload_prepare xp_font_cache_release
 EPUB.child_definition_payload_prepare xp_font_registry_provider
 EPUB.child_definition_payload_prepare xp_font_registry_query
@@ -528,13 +526,11 @@ EPUB.child_definition_selection_child xp_sd_font_prewarm
 EPUB.child_definition_selection_child xp_ui_hit
 EPUB.child_definition_selection_child xp_ui_input_due
 EPUB.child_definition_selection_child xp_ui_plan_bytes
-EPUB.child_definition_selection_child xp_ui_plan_clear
 EPUB.child_definition_selection_child xp_ui_plan_create
 EPUB.child_definition_selection_child xp_ui_plan_drop
 EPUB.child_definition_selection_child xp_ui_plan_image
 EPUB.child_definition_selection_child xp_ui_plan_ready
 EPUB.child_definition_selection_child xp_ui_plan_replay
-EPUB.child_definition_selection_child xp_ui_plan_scene
 EPUB.child_definition_selection_child xp_ui_plan_shape
 EPUB.child_definition_selection_child xp_ui_plan_signature
 EPUB.child_definition_selection_child xp_ui_plan_text
@@ -543,7 +539,6 @@ EPUB.child_definition_selection_child xp_ui_render
 EPUB.child_definition_selection_child xp_ui_replay_band
 EPUB.child_definition_selection_child xp_ui_scene_gate_input
 EPUB.child_definition_selection_child xp_ui_scene_gate_publish
-EPUB.child_definition_selection_child xp_ui_scene_gate_reject
 EPUB.child_definition_selection_child xp_ui_scene_gate_reject_until_input
 EPUB.child_definition_selection_child xp_ui_selection_buttons
 EPUB.child_definition_selection_child xp_ui_selection_dequeue
@@ -693,13 +688,11 @@ EPUB.child_selection xp_sd_font_prewarm
 EPUB.child_selection xp_ui_hit
 EPUB.child_selection xp_ui_input_due
 EPUB.child_selection xp_ui_plan_bytes
-EPUB.child_selection xp_ui_plan_clear
 EPUB.child_selection xp_ui_plan_create
 EPUB.child_selection xp_ui_plan_drop
 EPUB.child_selection xp_ui_plan_image
 EPUB.child_selection xp_ui_plan_ready
 EPUB.child_selection xp_ui_plan_replay
-EPUB.child_selection xp_ui_plan_scene
 EPUB.child_selection xp_ui_plan_shape
 EPUB.child_selection xp_ui_plan_signature
 EPUB.child_selection xp_ui_plan_text
@@ -708,7 +701,6 @@ EPUB.child_selection xp_ui_render
 EPUB.child_selection xp_ui_replay_band
 EPUB.child_selection xp_ui_scene_gate_input
 EPUB.child_selection xp_ui_scene_gate_publish
-EPUB.child_selection xp_ui_scene_gate_reject
 EPUB.child_selection xp_ui_scene_gate_reject_until_input
 EPUB.child_selection xp_ui_selection_buttons
 EPUB.child_selection xp_ui_selection_dequeue
@@ -902,7 +894,6 @@ EPUB.child_sync xp_ui_koreader_update
 EPUB.child_sync xp_ui_koreader_upload
 EPUB.child_sync xp_ui_koreader_view
 EPUB.child_sync xp_ui_plan_bytes
-EPUB.child_sync xp_ui_plan_clear
 EPUB.child_sync xp_ui_plan_create
 EPUB.child_sync xp_ui_plan_drop
 EPUB.child_sync xp_ui_plan_image
@@ -919,7 +910,6 @@ EPUB.child_sync xp_ui_render
 EPUB.child_sync xp_ui_replay_band
 EPUB.child_sync xp_ui_scene_gate_input
 EPUB.child_sync xp_ui_scene_gate_publish
-EPUB.child_sync xp_ui_scene_gate_reject
 EPUB.child_sync xp_ui_scene_gate_reject_until_input
 EPUB.child_sync xp_ui_status_draw
 EPUB.child_sync xp_ui_status_glyphs
@@ -1020,7 +1010,6 @@ EPUB.child_text_settings xp_ui_header_slots
 EPUB.child_text_settings xp_ui_hit
 EPUB.child_text_settings xp_ui_input_due
 EPUB.child_text_settings xp_ui_plan_bytes
-EPUB.child_text_settings xp_ui_plan_clear
 EPUB.child_text_settings xp_ui_plan_create
 EPUB.child_text_settings xp_ui_plan_drop
 EPUB.child_text_settings xp_ui_plan_image
@@ -1038,7 +1027,6 @@ EPUB.child_text_settings xp_ui_render
 EPUB.child_text_settings xp_ui_replay_band
 EPUB.child_text_settings xp_ui_scene_gate_input
 EPUB.child_text_settings xp_ui_scene_gate_publish
-EPUB.child_text_settings xp_ui_scene_gate_reject
 EPUB.child_text_settings xp_ui_scene_gate_reject_until_input
 EPUB.child_text_settings xp_ui_status_draw
 EPUB.child_text_settings xp_ui_status_glyphs
@@ -1220,7 +1208,6 @@ EPUB.end_paint xp_ui_header_select
 EPUB.end_paint xp_ui_header_shape
 EPUB.end_paint xp_ui_header_slots
 EPUB.end_paint xp_ui_plan_bytes
-EPUB.end_paint xp_ui_plan_clear
 EPUB.end_paint xp_ui_plan_create
 EPUB.end_paint xp_ui_plan_drop
 EPUB.end_paint xp_ui_plan_image
@@ -1258,8 +1245,6 @@ EPUB.fonts_ensure_loaded xp_sync_behavior
 EPUB.fonts_ensure_loaded xp_sync_server_type
 EPUB.fonts_ensure_loaded xp_sync_store_save
 EPUB.fonts_take_corrupt_notice xp_sd_font_take_corrupt_notice
-EPUB.framebuffer_lend xp_display_execute
-EPUB.framebuffer_lend xp_display_execute_source
 EPUB.input_raw_contact xp_hal_input_adc
 EPUB.local_calendar xp_hal_clock_read
 EPUB.paint_dither xp_font_scanning
@@ -1808,7 +1793,6 @@ Legacy.create xp_ui_render
 Legacy.create xp_ui_replay_band
 Legacy.create xp_ui_scene_gate_input
 Legacy.create xp_ui_scene_gate_publish
-Legacy.create xp_ui_scene_gate_reject
 Legacy.create xp_ui_scene_gate_reject_until_input
 Legacy.create xp_ui_settings_ble_action
 Legacy.create xp_ui_settings_ble_activate
@@ -1881,7 +1865,6 @@ Legacy.create xp_ui_utility_publish
 Legacy.create xp_ui_utility_update
 Legacy.create xp_ui_utility_view
 Legacy.create xp_ui_xtc_overlay
-Legacy.create xp_ui_xtc_pixels
 Legacy.create xp_ui_xtc_restore
 Legacy.create xp_ui_xtc_turn
 Legacy.create xp_ui_xtc_view
@@ -1970,7 +1953,6 @@ Runtime.console_service xp_xtc_resident_load
 Runtime.console_service xp_xtc_resident_paint
 Runtime.console_service xp_xtc_status_reproduce
 Runtime.screenshot XpAppCompatibility.screenshot_info
-Runtime.screenshot xp_assets_screenshot
 Runtime.screenshot xp_display_abort
 Runtime.screenshot xp_display_capabilities
 Runtime.screenshot xp_display_drop

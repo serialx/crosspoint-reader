@@ -431,7 +431,9 @@ enum FrameUse {
 }
 
 struct Frame {
+    #[cfg(not(feature = "band-only"))]
     lsb: Slot,
+    #[cfg(not(feature = "band-only"))]
     msb: Slot,
     scratch: Slot,
     borrowed_scratch: Cell<*mut u8>,
@@ -491,8 +493,11 @@ impl StripFrame {
 }
 impl Frame {
     unsafe fn initialize(out: *mut Self) {
-        ptr::addr_of_mut!((*out).lsb).write(Slot::empty());
-        ptr::addr_of_mut!((*out).msb).write(Slot::empty());
+        #[cfg(not(feature = "band-only"))]
+        {
+            ptr::addr_of_mut!((*out).lsb).write(Slot::empty());
+            ptr::addr_of_mut!((*out).msb).write(Slot::empty());
+        }
         ptr::addr_of_mut!((*out).scratch).write(Slot::empty());
         ptr::addr_of_mut!((*out).borrowed_scratch).write(Cell::new(ptr::null_mut()));
         Prewarm::initialize(ptr::addr_of_mut!((*out).prewarm));
@@ -521,6 +526,7 @@ impl Frame {
             page,
         });
     }
+    #[cfg(not(feature = "band-only"))]
     fn buffer(&self, buffer: PlaneBuffer) -> &Slot {
         match buffer {
             PlaneBuffer::Lsb => &self.lsb,
@@ -863,6 +869,12 @@ impl FrameLease<'_> {
         buffer: PlaneBuffer,
         bytes: usize,
     ) -> bool {
+        #[cfg(feature = "band-only")]
+        {
+            matches!(buffer, PlaneBuffer::Scratch)
+                && self.owner.frame.scratch.allocate(resources, bytes)
+        }
+        #[cfg(not(feature = "band-only"))]
         self.owner.frame.buffer(buffer).allocate(resources, bytes)
     }
     pub(crate) fn buffer(&self, buffer: PlaneBuffer) -> *mut u8 {
@@ -870,6 +882,12 @@ impl FrameLease<'_> {
         if matches!(buffer, PlaneBuffer::Scratch) && !frame.borrowed_scratch.get().is_null() {
             frame.borrowed_scratch.get()
         } else {
+            #[cfg(feature = "band-only")]
+            match buffer {
+                PlaneBuffer::Scratch => frame.scratch.pointer(),
+                PlaneBuffer::Lsb | PlaneBuffer::Msb => ptr::null_mut(),
+            }
+            #[cfg(not(feature = "band-only"))]
             frame.buffer(buffer).pointer()
         }
     }
@@ -942,8 +960,11 @@ impl Drop for FrameLease<'_> {
     fn drop(&mut self) {
         let frame = &self.owner.frame;
         frame.scratch.release();
-        frame.msb.release();
-        frame.lsb.release();
+        #[cfg(not(feature = "band-only"))]
+        {
+            frame.msb.release();
+            frame.lsb.release();
+        }
         #[cfg(feature = "reader-strips")]
         {
             let strips = &self.owner.strips;
@@ -963,4 +984,11 @@ impl Drop for FrameLease<'_> {
 }
 
 #[cfg(all(target_pointer_width = "32", not(feature = "reader-strips")))]
-const _: () = assert!(core::mem::size_of::<PageResources>() == 160);
+const _: () = {
+    let removed = if cfg!(feature = "band-only") {
+        2 * core::mem::size_of::<Slot>()
+    } else {
+        0
+    };
+    assert!(core::mem::size_of::<PageResources>() == 160 - removed);
+};

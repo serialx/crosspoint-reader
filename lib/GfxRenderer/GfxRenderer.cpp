@@ -125,6 +125,7 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 }
 
 void GfxRenderer::begin() {
+#if !FREEINK_BAND_ONLY
 #if FREEINK_UC8253_RESIDENT_ONLY
   const bool buffered = !display.usesBandPath();
 #else
@@ -135,13 +136,16 @@ void GfxRenderer::begin() {
     LOG_ERR("GFX", "!! No framebuffer");
     assert(false);
   }
+#endif
   panelWidth = display.getDisplayWidth();
   panelHeight = display.getDisplayHeight();
   panelWidthBytes = display.getDisplayWidthBytes();
 #if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
   frameBufferSize = display.getBufferSize();
 #endif
+#if !FREEINK_BAND_ONLY
   if (buffered) bwBufferChunks.assign((getBufferSize() + BW_BUFFER_CHUNK_SIZE - 1) / BW_BUFFER_CHUNK_SIZE, nullptr);
+#endif
 
   // Evictable-cache sinks for the SDK memory manager: layout's OOM choke
   // points (WordStore/TextBlock) call ensureFree() to flush these and retry
@@ -175,6 +179,7 @@ void GfxRenderer::releaseFrameBufferForBuild() {
     return;
   }
 #endif
+#if !FREEINK_BAND_ONLY
   // Lend the framebuffer's bytes IN PLACE: the allocation is never freed, so
   // it cannot move and repeated loans cannot fragment the heap (the previous
   // free+realloc model measurably decayed the max contiguous block over a
@@ -188,6 +193,7 @@ void GfxRenderer::releaseFrameBufferForBuild() {
   if (scratch) {
     buildscratch::lend(scratch, size);
   }
+#endif
 }
 
 bool GfxRenderer::restoreFrameBufferAfterBuild() {
@@ -197,10 +203,14 @@ bool GfxRenderer::restoreFrameBufferAfterBuild() {
     return true;
   }
 #endif
+#if !FREEINK_BAND_ONLY
   buildscratch::reclaim();
   display.returnFrameBufferStorage();  // cannot fail: the allocation was never freed
   frameBuffer = display.getFrameBuffer();
   return frameBuffer != nullptr;
+#else
+  return true;
+#endif
 }
 
 GfxRenderer::FrameBufferLoan::FrameBufferLoan(GfxRenderer& renderer) : renderer_(renderer) {
@@ -469,6 +479,9 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
     rowY = static_cast<uint32_t>(phyY - _stripY0);
   }
 
+#if FREEINK_BAND_ONLY
+  if (!target) return;
+#endif
   // Calculate byte position and bit position
   const uint32_t byteIndex = rowY * panelWidthBytes + (phyX / 8);
   const uint8_t bitPosition = 7 - (phyX % 8);  // MSB first
@@ -851,6 +864,9 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   int phyY1 = std::max(paY, pbY);
 
   // Strip mode: clip Y range to the active band and redirect writes.
+#if FREEINK_BAND_ONLY
+  if (!_stripActive) return;
+#endif
   uint8_t* target = getWriteTarget();
   const int originY = getWriteOriginY();
   const int writeRows = getWriteRows();
@@ -1219,6 +1235,9 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
     recordUiImage(image);
     return;
   }
+#endif
+#if FREEINK_BAND_ONLY
+  if (!_stripActive) return;
 #endif
   // Plot the icon pixel-by-pixel through drawPixel (which applies the orientation
   // transform) instead of the byte-aligned framebuffer blit. The blit snaps the
@@ -1657,6 +1676,12 @@ void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows)
   // it); assert catches future misuse in debug before it mis-renders or wraps
   // the downstream uint16_t cast in writeGrayscalePlaneStrip.
   assert(scratch != nullptr && stripRows > 0 && stripY0 >= 0 && stripY0 <= static_cast<int>(panelHeight) - stripRows);
+#if FREEINK_BAND_ONLY
+  if (stripRows >= panelHeight) {
+    endStripTarget();
+    return;
+  }
+#endif
   _stripBuf = scratch;
   _stripY0 = stripY0;
   _stripRows = stripRows;
@@ -1686,6 +1711,9 @@ bool GfxRenderer::glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
 }
 
 void GfxRenderer::invertScreen() const {
+#if FREEINK_BAND_ONLY
+  return;
+#endif
   for (uint32_t i = 0, size = getBufferSize(); i < size; i++) {
     frameBuffer[i] = ~frameBuffer[i];
   }
@@ -1734,6 +1762,9 @@ HalDisplay::GrayscaleCapabilities GfxRenderer::grayscaleCapabilities(HalDisplay:
 bool GfxRenderer::supportsAsyncGrayscaleBase() const { return grayscaleCapabilities().asyncBase; }
 
 size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* dst, size_t dstCapacity) const {
+#if FREEINK_BAND_ONLY
+  return 0;
+#endif
   if (dst == nullptr || w <= 0 || h <= 0) return 0;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
@@ -1752,6 +1783,9 @@ size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* d
 }
 
 void GfxRenderer::writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src) {
+#if FREEINK_BAND_ONLY
+  return;
+#endif
   if (src == nullptr || w <= 0 || h <= 0) return;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
@@ -2212,6 +2246,7 @@ bool GfxRenderer::combinesGrayscaleBase() const {
   return grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined;
 }
 
+#if !FREEINK_BAND_ONLY
 void GfxRenderer::freeBwBufferChunks() {
   for (auto& bwBufferChunk : bwBufferChunks) {
     if (bwBufferChunk) {
@@ -2289,6 +2324,13 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
   LOG_DBG("GFX", "Restored and freed BW buffer chunks");
 }
 
+#else
+void GfxRenderer::freeBwBufferChunks() {}
+bool GfxRenderer::storeBwBuffer() { return true; }
+void GfxRenderer::restoreBwBuffer(bool resync) {
+  if (resync) display.cleanupGrayscaleBuffers(nullptr);
+}
+#endif
 /**
  * Cleanup grayscale buffers using the current frame buffer.
  * Use this when BW buffer was re-rendered instead of stored/restored.

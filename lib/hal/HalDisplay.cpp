@@ -26,9 +26,12 @@ HalDisplay::~HalDisplay() {}
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
 
+#if !FREEINK_BAND_ONLY
 bool HalDisplay::usesBandPath() const {
   return getController() == Controller::UC8253 || BoardConfig::usesDetectedBandPath();
 }
+
+#endif
 
 uint32_t HalDisplay::dispatch(void* ctx, XpHalDisplayOp op, uint32_t refresh, bool off, uint32_t gray) {
   auto& panel = static_cast<HalDisplay*>(ctx)->einkDisplay;
@@ -104,9 +107,11 @@ void HalDisplay::deepSleep() { einkDisplay.deepSleep(); }
 
 uint8_t* HalDisplay::getFrameBuffer() const { return einkDisplay.getFrameBuffer(); }
 
+#if !FREEINK_BAND_ONLY
 uint8_t* HalDisplay::lendFrameBufferStorage(uint32_t* sizeOut) { return einkDisplay.lendBuildStorage(sizeOut); }
 
 void HalDisplay::returnFrameBufferStorage() { einkDisplay.returnBuildStorage(); }
+#endif
 
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
   return xp_hal_display_refresh(this, dispatch, gpio.deviceIsX3(), XP_HAL_DISPLAY_GRAY_MODE, fallback, turnOffScreen,

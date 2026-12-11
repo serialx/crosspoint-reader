@@ -199,7 +199,7 @@ extern "C" void xp_app_home_damage(void* history, const uint32_t columns[99], Xp
 
 void ListBandPresentation::homeWindow(void* history) {
   if (!listPlan || target.orientation != GfxRenderer::Portrait ||
-      display.getController() != HalDisplay::Controller::UC8253)
+      (display.getController() != HalDisplay::Controller::UC8253 && !BoardConfig::usesUc8279dBandPath()))
     return;
   uint32_t columns[99];
   if (!xp_ui_plan_home_columns(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(wireInverted), columns)) return;

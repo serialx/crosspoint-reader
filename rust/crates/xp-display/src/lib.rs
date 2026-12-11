@@ -32,14 +32,14 @@ pub trait Bus {
     fn txn_data(&mut self, value: u8);
     fn txn_write(&mut self, data: &[u8]);
     fn txn_end(&mut self);
-    #[cfg(feature = "uc8253")]
+    #[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
     fn reverse_band(&mut self, data: &[u8]) -> Result<(), u32> {
         for row in data.rchunks_exact(99) {
             self.txn_write(row);
         }
         Ok(())
     }
-    #[cfg(feature = "uc8253")]
+    #[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
     fn reverse_columns(&mut self, data: &[u8], first: u8, end: u8) -> Result<(), u32> {
         for row in data.rchunks_exact(99) {
             self.txn_write(&row[usize::from(first)..usize::from(end)]);
@@ -70,7 +70,28 @@ mod luts;
 #[cfg(feature = "uc8253")]
 mod uc8253;
 #[cfg(feature = "uc8253")]
-pub use uc8253::{default_config, direct_luts, HomeUpdate, Uc8253, X3Config};
+pub use uc8253::{default_config, direct_luts, Uc8253, X3Config};
+
+#[derive(Clone, Copy)]
+pub struct HomeUpdate {
+    pub previous: u32,
+    pub current: u32,
+    pub first: u16,
+    pub end: u16,
+}
+
+impl HomeUpdate {
+    pub fn columns(self, synced: u32) -> Option<(u8, u8)> {
+        // Larger windows save less than one fifth of either plane.
+        (self.current != 0
+            && synced != 0
+            && self.previous == synced
+            && self.first < self.end
+            && self.end <= 99
+            && self.end - self.first <= 80)
+            .then_some((self.first as u8, self.end as u8))
+    }
+}
 
 #[derive(Default)]
 pub struct Request<'a> {

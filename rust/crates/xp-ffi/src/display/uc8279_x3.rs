@@ -5,9 +5,10 @@ use xp_display::ultrachip::x3::Uc8279X3;
 #[repr(C)]
 struct State {
     header: Header,
+    synced_home: u32,
     panel: Uc8279X3,
 }
-const _: () = assert!(size_of::<State>() <= 16);
+const _: () = assert!(size_of::<State>() <= 20);
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[inline(always)]
 pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
@@ -26,6 +27,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             }
             storage.cast::<State>().write(State {
                 header: Header::new(UC8279_X3),
+                synced_home: 0,
                 panel: Uc8279X3::new(792, 528),
             });
             OK
@@ -43,7 +45,11 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             request: r,
             result,
         } => {
-            let p = &mut (*storage.cast::<State>()).panel;
+            let state = storage.cast::<State>();
+            if r.operation != OP_QUERY {
+                (*state).synced_home = 0;
+            }
+            let p = &mut (*state).panel;
             let value = match execute(p, bus, r, None) {
                 Ok(value) => value,
                 Err(error) => return error,
@@ -150,7 +156,10 @@ pub(super) unsafe fn execute_source(
     bus: &mut &DisplayBus,
     request: &DisplayRequest,
     source: &mut DisplaySource,
+    home: Option<xp_display::HomeUpdate>,
 ) -> Result<u32, u32> {
+    let state = storage.cast::<State>();
+    let previous = core::mem::take(&mut (*state).synced_home);
     if source.width != 792 || source.rows != 80 || request.flags & FLAG_RESIDENT_SOURCE == 0 {
         return Err(INVALID);
     }
@@ -168,10 +177,17 @@ pub(super) unsafe fn execute_source(
     ) {
         return Err(UNSUPPORTED);
     }
-    execute(
-        &mut (*storage.cast::<State>()).panel,
-        bus,
-        request,
-        Some(source),
-    )
+    if let Some(h) = home.filter(|h| {
+        h.current != 0
+            && request.operation == OP_DISPLAY
+            && request.mode <= 2
+            && request.flags & FLAG_TURN_OFF == 0
+    }) {
+        (*state)
+            .panel
+            .display_home(bus, source, request.mode, false, Some((h, previous)))?;
+        (*state).synced_home = h.current;
+        return Ok(RESULT_COMMITTED);
+    }
+    execute(&mut (*state).panel, bus, request, Some(source))
 }

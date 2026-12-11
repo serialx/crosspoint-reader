@@ -99,6 +99,26 @@ impl Uc8279X3 {
         bus.cmd(0x11);
         Ok(())
     }
+    fn upload_bw(
+        &self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        source: &mut dyn Source,
+        columns: Option<(u8, u8)>,
+    ) -> Result<(), u32> {
+        let Some((first, end)) = columns else {
+            return self.plane(bus, cmd, source, false);
+        };
+        let xs = (u16::from(first) * 8).to_be_bytes();
+        let xe = (u16::from(end) * 8 - 1).to_be_bytes();
+        bus.cmd_data(0x90, &[xs[0], xs[1], xe[0], xe[1], 0, 0, 2, 0x0f, 1]);
+        let result = crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
+            bus.reverse_columns(band, first, end)
+        });
+        bus.cmd(0x11);
+        bus.cmd_data(0x90, &[0, 0, 3, 0x17, 0, 0, 2, 0x0f, 1]);
+        result
+    }
     fn cdi(&self, bus: &mut impl Bus) {
         bus.cmd(0x50);
         bus.data8(if self.has(STATE_FIRST) { 0x97 } else { 0xd7 });
@@ -131,9 +151,25 @@ impl Uc8279X3 {
         mode: u32,
         off: bool,
     ) -> Result<(), u32> {
-        self.start(bus, data, mode, off)?;
-        self.finish(bus, data)?;
-        Ok(())
+        self.display_home(bus, data, mode, off, None)
+    }
+    pub fn display_home(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        mode: u32,
+        off: bool,
+        home: Option<(crate::HomeUpdate, u32)>,
+    ) -> Result<(), u32> {
+        let columns = if self.has(STATE_OLD_VALID)
+            && !self.has(STATE_FIRST | STATE_FORCE_FULL | STATE_DIRECT_ON_PANEL | STATE_PENDING)
+        {
+            home.and_then(|(update, previous)| update.columns(previous))
+        } else {
+            None
+        };
+        self.start_bw(bus, data, mode, off, columns)?;
+        self.finish_bw(bus, data, columns)
     }
     pub fn start(
         &mut self,
@@ -141,6 +177,16 @@ impl Uc8279X3 {
         data: &mut dyn Source,
         mode: u32,
         off: bool,
+    ) -> Result<(), u32> {
+        self.start_bw(bus, data, mode, off, None)
+    }
+    fn start_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        mode: u32,
+        off: bool,
+        columns: Option<(u8, u8)>,
     ) -> Result<(), u32> {
         let paint = self.has(STATE_DIRECT_ON_PANEL);
         self.set(STATE_DIRECT_ON_PANEL, false);
@@ -165,7 +211,7 @@ impl Uc8279X3 {
             fill(bus, 0x10, self.height, self.width / 8);
             bus.cmd(0x11);
         }
-        self.plane(bus, 0x13, data, false)?;
+        self.upload_bw(bus, 0x13, data, columns)?;
         self.cdi(bus);
         Self::bank(bus, if gc { &BW_GC } else { &BW_DU });
         self.set(STATE_PENDING_GC, gc);
@@ -189,6 +235,14 @@ impl Uc8279X3 {
         self.set(STATE_SCREEN_ON, false);
     }
     pub fn finish(&mut self, bus: &mut impl Bus, data: &mut dyn Source) -> Result<(), u32> {
+        self.finish_bw(bus, data, None)
+    }
+    fn finish_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        columns: Option<(u8, u8)>,
+    ) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
             return Ok(());
         }
@@ -196,7 +250,7 @@ impl Uc8279X3 {
         bus.refresh_wait(DRF);
         bus.cmd(0x50);
         bus.data8(0xd7);
-        self.plane(bus, 0x10, data, false)?;
+        self.upload_bw(bus, 0x10, data, columns)?;
         bus.cmd(0x92);
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_FIRST, false);

@@ -194,9 +194,17 @@ unsafe fn title(
     true
 }
 fn battery(s: &mut Surface<'_>, f: &Facts, x: i32, y: i32) {
-    battery_spans(f, x, y, |x, y, w, h, black| s.fill(x, y, w, h, black));
+    battery_spans(s, f, x, y, Surface::fill, |s, x, y| s.pixel(x, y, true));
 }
-fn battery_spans(f: &Facts, x: i32, y: i32, mut fill: impl FnMut(i32, i32, i32, i32, bool)) {
+
+fn battery_spans<T>(
+    target: &mut T,
+    f: &Facts,
+    x: i32,
+    y: i32,
+    fill: impl Fn(&mut T, i32, i32, i32, i32, bool),
+    pixel: impl Fn(&mut T, i32, i32),
+) {
     let (w, h) = (f.battery_width, f.battery_height);
     for (dx, dy, width, height) in [
         (1, 0, w - 3, 1),
@@ -205,17 +213,17 @@ fn battery_spans(f: &Facts, x: i32, y: i32, mut fill: impl FnMut(i32, i32, i32, 
         (w - 2, 1, 1, h - 2),
         (w, 4, 1, h - 8),
     ] {
-        fill(x + dx, y + dy, width, height, true);
+        fill(target, x + dx, y + dy, width, height, true);
     }
-    fill(x + w - 1, y + 3, 1, 1, true);
-    fill(x + w - 1, y + h - 4, 1, 1, true);
+    pixel(target, x + w - 1, y + 3);
+    pixel(target, x + w - 1, y + h - 4);
     if f.battery_style != 0 {
         if f.charging != 0 {
-            fill(x + 2, y + 2, w - 5, h - 4, true);
+            fill(target, x + 2, y + 2, w - 5, h - 4, true);
         } else {
             for (threshold, dx) in [(10, 2), (40, 6), (70, 10)] {
                 if f.battery_percent > threshold {
-                    fill(x + dx, y + 2, 3, h - 4, true);
+                    fill(target, x + dx, y + 2, 3, h - 4, true);
                 }
             }
         }
@@ -227,7 +235,7 @@ fn battery_spans(f: &Facts, x: i32, y: i32, mut fill: impl FnMut(i32, i32, i32, 
         if f.charging != 0 {
             width = width.max(8.min(w - 5));
         }
-        fill(x + 2, y + 2, width, h - 4, true);
+        fill(target, x + 2, y + 2, width, h - 4, true);
     }
     if f.charging != 0 {
         for (dy, (dx, width)) in [
@@ -243,7 +251,7 @@ fn battery_spans(f: &Facts, x: i32, y: i32, mut fill: impl FnMut(i32, i32, i32, 
         .into_iter()
         .enumerate()
         {
-            fill(x + 4 + dx, y + 2 + dy as i32, width, 1, false);
+            fill(target, x + 4 + dx, y + 2 + dy as i32, width, 1, false);
         }
     }
 }

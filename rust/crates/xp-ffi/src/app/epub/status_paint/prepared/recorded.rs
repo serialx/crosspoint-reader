@@ -213,6 +213,19 @@ impl Recorded {
         });
         a.width(text)
     }
+    fn span(&mut self, x: i32, y: i32, w: i32, h: i32, ink: bool) {
+        self.spans[self.span_count] = Span {
+            rect: Rect {
+                x: x as i16,
+                y: y as i16,
+                w: w as i16,
+                h: h as i16,
+            },
+            ink,
+        };
+        self.span_count += 1;
+    }
+
     unsafe fn bind(&mut self, f: &Facts, layout_percent: u16) {
         self.digit_count = 0;
         self.span_count = 0;
@@ -227,18 +240,14 @@ impl Recorded {
                     width = self.alphabet.as_ref().unwrap().width(label.as_z());
                 }
             }
-            battery_spans(f, layout.left, self.battery_y, |x, y, w, h, ink| {
-                self.spans[self.span_count] = Span {
-                    rect: Rect {
-                        x: x as i16,
-                        y: y as i16,
-                        w: w as i16,
-                        h: h as i16,
-                    },
-                    ink,
-                };
-                self.span_count += 1;
-            });
+            battery_spans(
+                self,
+                f,
+                layout.left,
+                self.battery_y,
+                Self::span,
+                |status, x, y| status.span(x, y, 1, 1, true),
+            );
             layout.battery(f.battery_width, width, f.show_battery_percent != 0);
         }
         self.digit_split = self.digit_count;

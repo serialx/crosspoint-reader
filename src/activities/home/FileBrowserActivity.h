@@ -4,7 +4,6 @@
 
 #include <memory>
 #include <string>
-#include <vector>
 
 #include "activities/RustActivityAdapter.h"
 #include "activities/reader/ReaderChromeListActivity.h"
@@ -37,7 +36,17 @@ class FileBrowserActivity final : public RustActivityAdapter {
 
   // Files state
   std::string basepath = "/";
-  std::vector<std::string> files;
+  struct NameChunk {
+    // Each entry, including its directory suffix and terminator, stays in one chunk.
+    char names[1024];
+    size_t used = 0;
+    std::unique_ptr<NameChunk> next;
+    ~NameChunk();
+  };
+  std::unique_ptr<NameChunk> names;
+  std::unique_ptr<const char*[]> files;
+  size_t fileCount = 0;
+  void clearFiles();
   std::unique_ptr<char[]> fileNameBuffer;
   OptionPopup optionPopup;
 

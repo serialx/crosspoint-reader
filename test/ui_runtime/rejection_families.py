@@ -99,6 +99,7 @@ class FileBrowserActivity:public Probe {
   uint8_t touchFeedback=0;
   int nativeTouchX=0,nativeTouchY=0;
   std::vector<std::string> files{"one.epub","two.epub","dir/"};
+  const std::string& entryName(size_t index) const{return files[index];}
   int listCount() const{return 3;}
   XpUiFileFacts facts(int) const{return {3,uint8_t(root),0,uint8_t(nativeLongPress),uint8_t(nativeLongTouch),0,0};}
   XpUiEffect updateRust(const XpUiInput&) override;

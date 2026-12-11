@@ -64,6 +64,7 @@ void xp_ui_plan_drop(XpUiPlan*);
 void xp_ui_plan_clear(XpUiPlan*, uint8_t byte);
 bool xp_ui_plan_ready(const XpUiPlan*);
 size_t xp_ui_plan_bytes(const XpUiPlan*);
+bool xp_ui_plan_home_columns(const XpUiPlan*, uint32_t seed, uint32_t columns[99]);
 uint32_t xp_ui_plan_signature(const XpUiPlan*, uint32_t seed);
 bool xp_ui_plan_shape(XpUiPlan*, const XpUiCommand*, XpGlyphClip, uint8_t orientation);
 bool xp_ui_plan_replay(const XpUiPlan*, const XpGlyphTarget*);

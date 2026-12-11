@@ -17,3 +17,12 @@ pub struct DisplayPlaneSource {
     pub source: DisplaySource,
     pub paint_plane: Option<PaintPlane>,
 }
+
+#[repr(C)]
+pub struct DisplayHomeSource {
+    pub source: DisplaySource,
+    pub previous: u32,
+    pub current: u32,
+    pub first: u16,
+    pub end: u16,
+}

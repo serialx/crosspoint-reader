@@ -132,6 +132,25 @@ impl Bus for &DisplayBus {
             Err(INVALID)
         }
     }
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    fn reverse_columns(&mut self, data: &[u8], first: u8, end: u8) -> Result<(), u32> {
+        extern "C" {
+            fn freeink_x3_reverse_columns(
+                ctx: *mut c_void,
+                data: *const u8,
+                len: usize,
+                first: u8,
+                columns: u8,
+            ) -> bool;
+        }
+        if unsafe {
+            freeink_x3_reverse_columns(self.ctx, data.as_ptr(), data.len(), first, end - first)
+        } {
+            Ok(())
+        } else {
+            Err(INVALID)
+        }
+    }
     fn txn_end(&mut self) {
         if let Some(callback) = self.txn_end {
             unsafe { callback(self.ctx) }
@@ -625,12 +644,27 @@ pub unsafe extern "C" fn xp_display_execute_source(
     } else {
         None
     };
+    #[cfg(feature = "display-uc8253")]
+    let home = if (*source).struct_size as usize
+        == size_of::<crate::display_source::DisplayHomeSource>()
+    {
+        let s = &*source.cast::<crate::display_source::DisplayHomeSource>();
+        Some(xp_display::HomeUpdate {
+            previous: s.previous,
+            current: s.current,
+            first: s.first,
+            end: s.end,
+        })
+    } else {
+        None
+    };
     let source = &mut *source;
     if request.struct_size as usize != size_of::<DisplayRequest>()
         || !DisplayBus::valid(bus, (*storage.cast::<Header>()).controller)
         || (source.struct_size as usize != size_of::<DisplaySource>()
             && source.struct_size as usize
-                != size_of::<crate::display_source::DisplayPlaneSource>())
+                != size_of::<crate::display_source::DisplayPlaneSource>()
+            && source.struct_size as usize != size_of::<crate::display_source::DisplayHomeSource>())
         || source.scratch.is_null()
         || source.paint.is_none()
         || source.rows == 0
@@ -643,7 +677,7 @@ pub unsafe extern "C" fn xp_display_execute_source(
     let mut bus = &*bus;
     let status = match (*storage.cast::<Header>()).controller {
         #[cfg(feature = "display-uc8253")]
-        UC8253_X3 => uc8253::execute_source(storage, &mut bus, request, source),
+        UC8253_X3 => uc8253::execute_source(storage, &mut bus, request, source, home),
         #[cfg(feature = "display-uc8279-x3")]
         UC8279_X3 => uc8279_x3::execute_source(storage, &mut bus, request, source),
         #[cfg(all(

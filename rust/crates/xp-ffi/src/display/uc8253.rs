@@ -5,7 +5,7 @@ struct State {
     header: Header,
     panel: Uc8253,
 }
-const _: () = assert!(size_of::<State>() <= 16 + size_of::<*const c_void>());
+const _: () = assert!(size_of::<State>() <= 16 + 2 * size_of::<*const c_void>());
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[inline(always)]
 pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
@@ -102,6 +102,7 @@ pub(super) unsafe fn execute_source(
     bus: &mut &DisplayBus,
     request: &DisplayRequest,
     source: &mut DisplaySource,
+    home: Option<xp_display::HomeUpdate>,
 ) -> Result<u32, u32> {
     if (request.data.is_null() && request.flags & FLAG_RESIDENT_SOURCE == 0)
         || request.data_len as usize > isize::MAX as usize
@@ -133,5 +134,5 @@ pub(super) unsafe fn execute_source(
         data: None,
     };
     let panel = &mut (*storage.cast::<State>()).panel;
-    panel.execute_source(bus, r, Some(source))
+    panel.execute_home_source(bus, r, Some(source), home)
 }

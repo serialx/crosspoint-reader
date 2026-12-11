@@ -18,7 +18,7 @@ enum {
   XP_DISPLAY_STATE_BYTES = 64,
   XP_DISPLAY_STATE_ALIGN = 8,
   // Factory capacities are checked against each Rust state on the target.
-  XP_DISPLAY_UC8253_X3_STATE_BYTES = 16 + sizeof(void*),
+  XP_DISPLAY_UC8253_X3_STATE_BYTES = 16 + 2 * sizeof(void*),
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
   XP_DISPLAY_UC8279_X3_STATE_BYTES = 16,
   XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),
@@ -361,6 +361,16 @@ typedef struct {
   XpDisplaySource source;
   uint32_t (*paint_plane)(void*, uint8_t*, uint16_t y, uint16_t rows, uint8_t plane);
 } XpDisplayPlaneSource;
+// Identifies this frozen Home frame and the frame its byte-column damage was compared with.
+// Zero previous or an empty interval requests full planes. End is exclusive.
+typedef struct {
+  uint32_t previous, current;
+  uint16_t first, end;
+} XpDisplayHomeWindow;
+typedef struct {
+  XpDisplaySource source;
+  XpDisplayHomeWindow window;
+} XpDisplayHomeSource;
 uint32_t xp_display_execute_source(void* storage, const XpDisplayBus* bus, const XpDisplayRequest* request,
                                    XpDisplaySource* source, uint32_t* result);
 

@@ -38,6 +38,8 @@ pub struct Home {
 }
 
 struct Frame {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    history: bands::History,
     commands: Vec<Command>,
     paint: PaintState,
 }
@@ -98,6 +100,8 @@ impl Home {
         });
         let frame = addr_of_mut!((*out).render).cast::<Frame>();
         addr_of_mut!((*frame).commands).write(Vec::new());
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        addr_of_mut!((*frame).history).write(bands::History::default());
         PaintState::initialize(addr_of_mut!((*frame).paint));
         addr_of_mut!((*out).services).write(services);
         addr_of_mut!((*out).runtime).write(runtime);
@@ -172,7 +176,10 @@ impl Home {
 
     pub fn exit(&self, _widths: &view::Widths) {
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-        bands::handoff(self, _widths);
+        {
+            unsafe { (*self.render.get()).history = bands::History::default() };
+            bands::handoff(self, _widths);
+        }
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
     }
 
@@ -394,7 +401,8 @@ impl Home {
                 .commands
                 .get_mut(usize::from(command_count)..usize::from(command_count) + 2)
                 .map_or(core::ptr::null_mut(), |v| v.as_mut_ptr());
-            let result = unsafe { bands::prepare(&scene, &resources, self, unused) };
+            let result =
+                unsafe { bands::prepare(&scene, &resources, self, unused, &mut frame.history) };
             if result.is_none() && snapshot.books != 0 {
                 // Rebuild the stock Snapshot/Restore scene, including Classic's optional cover decoration.
                 context.state.cover_rect = context.state.restore_rect;
@@ -444,6 +452,11 @@ impl Home {
 
     #[inline(never)]
     fn load_covers(&self, identities: &[Identity]) {
+        // Cover identities may change without changing their scene handles.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            (*self.render.get()).history = bands::History::default()
+        };
         // A progress popup can synchronously replay the committed Home scene.
         // Release all borrows of that scene before invoking a book service.
         let (grid, height, count) = {

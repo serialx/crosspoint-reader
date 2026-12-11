@@ -1544,6 +1544,7 @@ bool ListBandPresentation::install(bool replacePendingBaseline) {
   if (!complete || display.isInverted() != wireInverted ||
       fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
     return false;
+  auto& source = homeSource.source;
   source = {sizeof(source),
             this,
             strip(),

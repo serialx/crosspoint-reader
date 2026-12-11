@@ -73,7 +73,16 @@ const STATE_PENDING_FAST: u16 = 1 << 11;
 // RAM cleanup restores the B/W planes while the glass still holds AA gray.
 const STATE_GRAY_ON_GLASS: u16 = 1 << 12;
 
+#[derive(Clone, Copy)]
+pub struct HomeUpdate {
+    pub previous: u32,
+    pub current: u32,
+    pub first: u16,
+    pub end: u16,
+}
+
 pub struct Uc8253 {
+    synced_home: u32,
     width: u16,
     height: u16,
     custom: *const X3Config,
@@ -118,6 +127,7 @@ impl Uc8253 {
             }
         }
         Ok(Self {
+            synced_home: 0,
             state_flags: 0,
             width,
             height,
@@ -230,11 +240,27 @@ impl Uc8253 {
         frame: &mut Frame<'_>,
     ) -> Result<(), u32> {
         let resident = frame.resident;
+        let columns = frame.columns;
         let Some(source) = frame.source() else {
             self.plane(bus, command, frame.bytes(), self.height)?;
             return Ok(());
         };
         if resident && self.width == 792 && self.height == 528 && source.rows() == 80 {
+            if let Some((first, end)) = columns {
+                self.window(
+                    bus,
+                    u16::from(first) * 8,
+                    u16::from(end) * 8 - 1,
+                    0,
+                    self.height - 1,
+                );
+                let result = crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
+                    bus.reverse_columns(data, first, end)
+                });
+                self.full_window(bus);
+                bus.cmd(0x92);
+                return result;
+            }
             return crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
                 bus.reverse_band(data)
             });
@@ -326,6 +352,14 @@ impl Uc8253 {
             || !self.has(STATE_RED_SYNCED)
             || self.initial_syncs > 0
             || self.has(STATE_FORCE_SYNC);
+        if !fast
+            || full
+            || leaving_direct
+            || !self.has(STATE_SCREEN_ON)
+            || self.has(STATE_GRAY_ON_GLASS)
+        {
+            fb.columns = None;
+        }
         if leaving_direct && full {
             self.load_cdi(bus, 0xa9, Bank::Half);
             self.full_window(bus);
@@ -625,6 +659,20 @@ impl Uc8253 {
         r: Request<'_>,
         source: Option<&mut dyn crate::frame::Source>,
     ) -> Result<u32, u32> {
+        self.execute_home_source(bus, r, source, None)
+    }
+    pub fn execute_home_source(
+        &mut self,
+        bus: &mut impl Bus,
+        r: Request<'_>,
+        source: Option<&mut dyn crate::frame::Source>,
+        home: Option<HomeUpdate>,
+    ) -> Result<u32, u32> {
+        // A status probe leaves both RAM planes unchanged.
+        if r.operation == OP_QUERY {
+            return Ok(RESULT_COMMITTED);
+        }
+        let synced = core::mem::take(&mut self.synced_home);
         let mut frame = match source {
             Some(source) => Frame::streamed(source)?,
             None => Frame::buffered(r.data.unwrap_or(&[])),
@@ -657,11 +705,33 @@ impl Uc8253 {
                 } else {
                     Refresh::decode(r.mode)?
                 };
+                // Only Home's synchronous resident refresh borrows this damage interval.
+                let home = home.filter(|h| {
+                    r.operation == OP_DISPLAY
+                        && !off
+                        && fb.resident
+                        && self.width == 792
+                        && self.height == 528
+                        && fb.source().is_some_and(|s| s.rows() == 80)
+                        && h.current != 0
+                });
+                if let Some(h) = home {
+                    // Above 80 columns the two windows save less than one fifth of either payload.
+                    if synced != 0
+                        && synced == h.previous
+                        && h.first < h.end
+                        && h.end <= 99
+                        && h.end - h.first <= 80
+                    {
+                        fb.columns = Some((h.first as u8, h.end as u8));
+                    }
+                }
                 if r.operation == OP_DISPLAY_START {
                     self.display_start(bus, fb, mode, off)?;
                     result |= RESULT_ASYNC;
                 } else {
                     self.display(bus, fb, mode, off)?;
+                    self.synced_home = home.map_or(0, |h| h.current);
                 }
             }
             OP_DISPLAY_FINISH => {
@@ -761,8 +831,8 @@ impl Uc8253 {
                 self.set(STATE_RED_SYNCED, true);
             }
             OP_SEED_PREVIOUS | OP_GRAY_PREPARE | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST
-            | OP_QUERY | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES
-            | OP_ACCENT | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
+            | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT
+            | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
             _ => return Err(UNSUPPORTED),
         }
         Ok(result)
@@ -770,6 +840,7 @@ impl Uc8253 {
 }
 impl Panel for Uc8253 {
     fn begin(&mut self, bus: &mut impl Bus) {
+        self.synced_home = 0;
         bus.reset(50);
         self.set(STATE_RED_SYNCED, false);
         self.initial_syncs = 1;

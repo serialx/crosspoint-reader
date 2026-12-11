@@ -10,6 +10,8 @@ pub trait Source {
 
 pub struct Frame<'a> {
     pub(crate) resident: bool,
+    #[cfg(feature = "uc8253")]
+    pub(crate) columns: Option<(u8, u8)>,
     bytes: &'a [u8],
     source: Option<&'a mut dyn Source>,
 }
@@ -18,6 +20,8 @@ impl<'a> Frame<'a> {
         Self {
             bytes,
             resident: false,
+            #[cfg(feature = "uc8253")]
+            columns: None,
             source: None,
         }
     }
@@ -28,6 +32,8 @@ impl<'a> Frame<'a> {
         Ok(Self {
             bytes: &[],
             resident: false,
+            #[cfg(feature = "uc8253")]
+            columns: None,
             source: Some(source),
         })
     }

@@ -9,7 +9,7 @@ class HalDisplay {
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
 #if FREEINK_BAND_ONLY
-  constexpr bool usesBandPath() const { return true; }
+  static constexpr bool usesBandPath() { return true; }
 #else
   bool usesBandPath() const;
 #endif

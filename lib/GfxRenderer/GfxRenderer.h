@@ -696,7 +696,11 @@ class GfxRenderer {
   // redraw the full screen; it cannot fail (no allocation involved).
   void releaseFrameBufferForBuild();
   bool restoreFrameBufferAfterBuild();
+#if FREEINK_BAND_ONLY
+  static constexpr bool hasFrameBuffer() { return false; }
+#else
   bool hasFrameBuffer() const { return frameBuffer != nullptr; }
+#endif
   bool canDrawReaderUi() const {
 #if FREEINK_UC8253_RESIDENT_ONLY
     if (display.usesBandPath()) return !buildOwnsDisplay;

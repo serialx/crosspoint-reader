@@ -761,7 +761,8 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
       target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != GfxRenderer::BW)
     return false;
 #ifndef XP_HOME_BAND_TEST
-  if (preferListPlan && display.getController() == HalDisplay::Controller::UC8253) {
+  if (preferListPlan &&
+      (display.getController() == HalDisplay::Controller::UC8253 || (homePlan && BoardConfig::usesUc8279dBandPath()))) {
     if (!scratch) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
     resources = bindings;
     complete = scratch != nullptr;

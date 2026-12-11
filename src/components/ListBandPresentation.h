@@ -78,6 +78,7 @@ class ListBandPresentation {
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
+  void enableHomePlan() { homePlan = true; }
   void homeWindow(void* history);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
@@ -188,7 +189,7 @@ class ListBandPresentation {
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
   OwnedPlan listPlan;
-  bool preferListPlan = true, preparingList = false;
+  bool preferListPlan = true, preparingList = false, homePlan = false;
   bool nativePageRefused = false;
   bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;

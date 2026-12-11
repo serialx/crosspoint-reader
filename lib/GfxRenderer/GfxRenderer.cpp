@@ -586,19 +586,15 @@ void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) con
 #endif
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return;
   if (x1 == x2) {
-    if (y2 < y1) {
-      std::swap(y1, y2);
-    }
-    for (int y = y1; y <= y2; y++) {
-      drawPixel(x1, y, state);
-    }
+    if (x1 < 0 || x1 >= getScreenWidth()) return;
+    const int top = std::max(0, std::min(y1, y2));
+    const int bottom = std::min(getScreenHeight() - 1, std::max(y1, y2));
+    if (top <= bottom) fillRect(x1, top, 1, bottom - top + 1, state);
   } else if (y1 == y2) {
-    if (x2 < x1) {
-      std::swap(x1, x2);
-    }
-    for (int x = x1; x <= x2; x++) {
-      drawPixel(x, y1, state);
-    }
+    if (y1 < 0 || y1 >= getScreenHeight()) return;
+    const int left = std::max(0, std::min(x1, x2));
+    const int right = std::min(getScreenWidth() - 1, std::max(x1, x2));
+    if (left <= right) fillRect(left, y1, right - left + 1, 1, state);
   } else {
     // Bresenham's line algorithm — integer arithmetic only
     int dx = x2 - x1;

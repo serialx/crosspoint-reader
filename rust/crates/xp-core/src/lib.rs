@@ -40,12 +40,27 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 
 /// Continue the CRC of an earlier byte range.
 pub fn crc32_extend(previous: u32, bytes: &[u8]) -> u32 {
+    // Four bits per lookup keeps the read-only table at 64 bytes.
+    const NIBBLES: [u32; 16] = {
+        let mut table = [0; 16];
+        let mut i = 0;
+        while i < table.len() {
+            let mut bits = i as u32;
+            let mut n = 0;
+            while n < 4 {
+                bits = (bits >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(bits & 1));
+                n += 1;
+            }
+            table[i] = bits;
+            i += 1;
+        }
+        table
+    };
     let mut crc = !previous;
     for &byte in bytes {
         crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-        }
+        crc = (crc >> 4) ^ NIBBLES[(crc & 15) as usize];
+        crc = (crc >> 4) ^ NIBBLES[(crc & 15) as usize];
     }
     !crc
 }

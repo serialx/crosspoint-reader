@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <vector>
 
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -102,11 +103,25 @@ bool FileBrowserActivity::listEntry(const char* name, bool isDirectory) const {
          FsHelpers::hasImageExtension(filename);
 }
 
+FileBrowserActivity::NameChunk::~NameChunk() {
+  // Destroy a long directory without recursing once per chunk.
+  while (next) {
+    auto node = std::move(next);
+    next = std::move(node->next);
+  }
+}
+
+void FileBrowserActivity::clearFiles() {
+  fileCount = 0;
+  files.reset();
+  names.reset();
+}
+
 void FileBrowserActivity::loadFiles() {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   renderer.forgetPresentation(&frame.receipt.source);
 #endif
-  files.clear();
+  clearFiles();
   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
 
   auto root = Storage.open(basepath.c_str());
@@ -122,26 +137,56 @@ void FileBrowserActivity::loadFiles() {
     return;
   }
 
-  // Size `files` once before the fill loop: doubling growth on a large folder
-  // holds the old and new string blocks live across the final realloc. The
-  // count-only pass reads no names, so filtered-out entries just over-reserve
-  // by a few slots.
-  size_t entryCount = 0;
-  for (auto file = root.openNextFile(); file; file = root.openNextFile()) ++entryCount;
-  root.rewindDirectory();
-  files.reserve(entryCount);
-
-  for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
-    file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
+  NameChunk* tail = nullptr;
+  size_t count = 0;
+  bool retried = false;
+  for (;;) {
+    const size_t cursor = root.position();
+    auto file = root.openNextFile();
+    if (!file) {
+      // SdFat latches the read error. Allow one recovery for this scan.
+      if (retried || !root.hasReadError() || !root.seekSet(cursor)) break;
+      retried = true;
+      continue;
+    }
+    const size_t length = file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
+    if (!length) continue;
     const bool isDirectory = file.isDirectory();
     if (!listEntry(fileNameBuffer.get(), isDirectory)) continue;
-    if (isDirectory)
-      files.emplace_back(std::string(fileNameBuffer.get()) + "/");
-    else
-      files.emplace_back(fileNameBuffer.get());
+    const size_t bytes = length + (isDirectory ? 2 : 1);
+    static_assert(NAME_BUFFER_SIZE + 1 <= sizeof(NameChunk::names));
+    if (!tail || bytes > sizeof(tail->names) - tail->used) {
+      auto& next = tail ? tail->next : names;
+      next = makeUniqueNoThrow<NameChunk>();
+      if (!next) {
+        LOG_ERR("FileBrowser", "Cannot allocate %u name bytes", static_cast<unsigned>(sizeof(NameChunk)));
+        clearFiles();
+        return;
+      }
+      tail = next.get();
+    }
+    char* name = tail->names + tail->used;
+    memcpy(name, fileNameBuffer.get(), length);
+    if (isDirectory) name[length] = '/';
+    name[bytes - 1] = 0;
+    tail->used += bytes;
+    ++count;
   }
   root.close();
-  FsHelpers::sortFileList(files);
+  if (!count) return;
+
+  files = makeUniqueNoThrow<const char*[]>(count);
+  if (!files) {
+    LOG_ERR("FileBrowser", "Cannot allocate %u index bytes", static_cast<unsigned>(count * sizeof(const char*)));
+    clearFiles();
+    return;
+  }
+  auto* entry = files.get();
+  for (auto* chunk = names.get(); chunk; chunk = chunk->next.get()) {
+    for (const char* name = chunk->names; name < chunk->names + chunk->used; name += strlen(name) + 1) *entry++ = name;
+  }
+  std::sort(files.get(), entry, FsHelpers::directoryEntryLess);
+  fileCount = count;
 }
 
 // Batch-prewarm the CJK fallback glyphs for a bounded window of display names
@@ -294,7 +339,7 @@ int FileBrowserActivity::listCount() const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (rebuilding) return static_cast<int>(navigationRows->count);
 #endif
-  return static_cast<int>(files.size());
+  return static_cast<int>(fileCount);
 }
 
 std::string_view FileBrowserActivity::entryName(size_t index) const {
@@ -310,7 +355,7 @@ void FileBrowserActivity::onExit() {
   if (renderer.presentationSource() == &frame.receipt.source)
     NavigationList::handoff(renderer, new (std::nothrow) Navigation(*this));
 #endif
-  files.clear();
+  clearFiles();
   fileNameBuffer.reset();
 }
 
@@ -404,12 +449,12 @@ void FileBrowserActivity::activateSelected() {
 }
 
 void FileBrowserActivity::showEntryActions() {
-  if (mode != Mode::Books || files.empty() || optionPopup.isActive() || state.list.selected < 0 ||
+  if (mode != Mode::Books || listCount() == 0 || optionPopup.isActive() || state.list.selected < 0 ||
       state.list.selected >= listCount()) {
     return;
   }
 
-  const bool isDirectory = files[state.list.selected].back() == '/';
+  const bool isDirectory = entryName(state.list.selected).back() == '/';
   static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
   static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE};
   optionPopup.show(StrId::STR_FILENAME, isDirectory ? DIRECTORY_OPTIONS : FILE_OPTIONS, isDirectory ? 2 : 3, 0,
@@ -426,7 +471,7 @@ void FileBrowserActivity::showEntryActions() {
 }
 
 void FileBrowserActivity::deleteSelected() {
-  if (files.empty() || state.list.selected < 0 || state.list.selected >= listCount()) return;
+  if (listCount() == 0 || state.list.selected < 0 || state.list.selected >= listCount()) return;
 
   std::string cleanBasePath = basepath;
   if (cleanBasePath.back() != '/') cleanBasePath += "/";
@@ -464,7 +509,7 @@ void FileBrowserActivity::deleteSelected() {
 }
 
 void FileBrowserActivity::startRename() {
-  if (files.empty() || state.list.selected < 0 || state.list.selected >= listCount()) return;
+  if (listCount() == 0 || state.list.selected < 0 || state.list.selected >= listCount()) return;
 
   const std::string oldEntry = files[state.list.selected];
   if (oldEntry.back() == '/') return;
@@ -562,8 +607,10 @@ std::string getFileExtension(const std::string& filename) {
 }
 
 size_t FileBrowserActivity::findEntry(const std::string& name) const {
-  const auto entry = std::find(files.begin(), files.end(), name);
-  return entry != files.end() ? static_cast<size_t>(entry - files.begin()) : 0;
+  for (size_t i = 0; i < fileCount; ++i) {
+    if (name == files[i]) return i;
+  }
+  return 0;
 }
 
 XpUiFileFacts FileBrowserActivity::facts(int selected) const {
@@ -578,7 +625,7 @@ XpUiFileFacts FileBrowserActivity::facts(int selected) const {
 
 void FileBrowserActivity::loaded(uint8_t reason, int selected) {
   ModelLock lock(*this);
-  xp_ui_file_loaded(&state, reason, selected, files.size());
+  xp_ui_file_loaded(&state, reason, selected, fileCount);
 }
 
 void FileBrowserActivity::loop() {
@@ -625,7 +672,7 @@ XpUiEffect FileBrowserActivity::updateRust(const XpUiInput& source) {
   }
   auto f = facts(state.list.selected);
   f.touch_directory =
-      input.action == 1 && input.value >= 0 && input.value < listCount() && files[input.value].back() == '/';
+      input.action == 1 && input.value >= 0 && input.value < listCount() && entryName(input.value).back() == '/';
   const auto update = xp_ui_file_update(&state, &input, &f);
   touchFeedback = update.haptic;
   return update.effect;

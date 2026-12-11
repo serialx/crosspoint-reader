@@ -148,6 +148,17 @@ bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, P
     if (shortage) *shortage = true;
     return false;
   }
+  // The scale is at most one, so each column either keeps or advances destX.
+  // One bit per source column preserves the original floating-point placement.
+  uint8_t advances[256]{};
+  const int columns = bitmap.getWidth() - 2 * cropLeft;
+  if (columns > static_cast<int>(sizeof(advances) * 8)) return false;
+  int lastX = 0;
+  for (int i = 1; i < columns; ++i) {
+    const int destX = static_cast<int>(i * scale);
+    if (destX != lastX) advances[i / 8] |= 1u << (i % 8);
+    lastX = destX;
+  }
   const bool oneBitFast = bitmap.is1Bit() && !cropped;
   bool seekFirst = firstRow >= 0;
   for (int i = 0; i < bitmap.getHeight() - cropTop; ++i) {
@@ -165,8 +176,10 @@ bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, P
       return false;
     }
     if (i < cropTop || destY < 0 || destY >= height) continue;
-    for (int col = cropLeft; col < bitmap.getWidth() - cropLeft; ++col) {
-      const int destX = static_cast<int>((col - cropLeft) * scale);
+    int destX = 0;
+    for (int sourceX = 0; sourceX < columns; ++sourceX) {
+      destX += (advances[sourceX / 8] >> (sourceX % 8)) & 1;
+      const int col = cropLeft + sourceX;
       if (destX >= width) break;
       const uint8_t level = (row[col / 4] >> (6 - 2 * (col % 4))) & 3;
       if (includeWhite || level != 3) pixel(context, x + destX, y + destY, level);

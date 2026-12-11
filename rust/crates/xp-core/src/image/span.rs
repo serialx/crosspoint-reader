@@ -47,6 +47,7 @@ struct Source<'a> {
     stride: usize,
     tables: [&'static [u32; 256]; 2],
     mono: bool,
+    invert: u8,
 }
 impl Source<'_> {
     #[inline(always)]
@@ -54,7 +55,7 @@ impl Source<'_> {
         let base = row * self.stride;
         if self.mono {
             let byte = self.data[base + group / 2];
-            (byte >> (4 - (group & 1) * 4)) & 15
+            ((byte ^ self.invert) >> (4 - (group & 1) * 4)) & 15
         } else {
             // Collect the low bit of each byte lane into an MSB-first nibble.
             (self.tables[row & 1][self.data[base + group] as usize].wrapping_mul(0x0804_0201) >> 24)
@@ -131,6 +132,9 @@ impl Band<'_> {
                     }
                 }
                 for (offset, &tile) in active.iter().enumerate() {
+                    if tile == 0 && !matches!(self.op, Write::Replace) {
+                        continue;
+                    }
                     let group = first_group + offset;
                     let a = (group * 4).max(left);
                     let b = (group * 4 + 4).min(right);
@@ -177,6 +181,27 @@ impl Band<'_> {
             let dest =
                 &mut self.bytes[(sy - self.first) * self.pitch..(sy - self.first + 1) * self.pitch];
             let mut col = 0;
+            let native_edge = if REVERSE { self.width - x } else { x };
+            if !src.mono && native_edge & 7 == 0 {
+                let table = src.tables[r & 1];
+                let base = r * src.stride;
+                // The multiplier gathers four one-bit lanes in native bit order.
+                let factor = if REVERSE { 0x0102_0408 } else { 0x0804_0201 };
+                let four = |b: u8| (table[b as usize].wrapping_mul(factor) >> 24) as u8 & 15;
+                for (i, pair) in src.data[base..base + (w / 8) * 2]
+                    .chunks_exact(2)
+                    .enumerate()
+                {
+                    let (a, b) = (four(pair[0]), four(pair[1]));
+                    let (index, bits) = if REVERSE {
+                        (native_edge / 8 - 1 - i, a | b << 4)
+                    } else {
+                        (native_edge / 8 + i, a << 4 | b)
+                    };
+                    self.op.apply(&mut dest[index], bits, 255);
+                }
+                col = w / 8 * 8;
+            }
             while col < w {
                 let px = if REVERSE {
                     self.width - 1 - x - col
@@ -209,22 +234,147 @@ impl Band<'_> {
     }
 }
 
-/// Returns false before writing when the placement needs the scalar writer's clipping or 16-bit offset wrap.
-pub fn paint<B: AsRef<[u8]>>(
+/// Transpose four covered columns into four native bytes on a validated portrait band.
+pub fn covered_portrait(
     t: &Target,
     out: &mut [u8],
-    chunks: &[B],
-    x: usize,
     y: usize,
     w: usize,
-    mono: bool,
-) -> bool {
-    if w == 0 || w > u16::MAX as usize {
-        return false;
+    h: usize,
+    columns: core::ops::Range<usize>,
+    data: &[u8],
+    coverage: &[u8],
+) {
+    let (tables, invert, replace) = match t.mode {
+        0 => ([&BLACK; 2], u32::MAX, true),
+        MODE_DITHER_BW => ([&DITHER[0], &DITHER[2]], u32::MAX, true),
+        1 if t.absolute != 0 => ([&ABS_LSB_WHITE; 2], 0, true),
+        2 if t.absolute != 0 => ([&ABS_MSB_WHITE; 2], 0, true),
+        1 => ([&DIFF_LSB; 2], 0, false),
+        2 => ([&DIFF_MSB; 2], 0, false),
+        _ => return,
+    };
+    let stride = w.div_ceil(4);
+    let mask_stride = w.div_ceil(8);
+    let mut row = 0;
+    while row < h {
+        let pos = if t.orientation == 0 {
+            y + row
+        } else {
+            t.width as usize - 1 - y - row
+        };
+        let off = if t.orientation == 0 {
+            pos & 7
+        } else {
+            7 - (pos & 7)
+        };
+        let n = (8 - off).min(h - row);
+        // Skip transparent 32-column tiles before touching the packed colors.
+        for first in (columns.start / 32..columns.end.div_ceil(32)).map(|i| i * 32) {
+            let mask_start = first / 8;
+            if mask_start + 4 <= mask_stride
+                && (row..row + n).all(|r| {
+                    let at = r * mask_stride + mask_start;
+                    coverage[at..at + 4] == [0; 4]
+                })
+            {
+                continue;
+            }
+            for g in columns.start.max(first) / 4..columns.end.min(first + 32).div_ceil(4) {
+                let shift = 4 - 4 * (g & 1);
+                let mut bits = 0u32;
+                let mut mask = 0u32;
+                for r in row..row + n {
+                    let m = (coverage[r * mask_stride + g / 2] >> shift) & 15;
+                    mask = (mask << 1) | LANES[m as usize];
+                    bits = (bits << 1) | tables[(y + r) & 1][data[r * stride + g] as usize];
+                }
+                if mask == 0 {
+                    continue;
+                }
+                bits ^= invert;
+                if !replace {
+                    mask &= bits;
+                }
+                bits &= mask;
+                mask <<= 8 - off - n;
+                bits <<= 8 - off - n;
+                if t.orientation == 2 {
+                    mask = mask.reverse_bits().swap_bytes();
+                    bits = bits.reverse_bits().swap_bytes();
+                }
+                for x in (4 * g).max(columns.start)..(4 * g + 4).min(columns.end) {
+                    let sy = if t.orientation == 0 {
+                        t.height as usize - 1 - x
+                    } else {
+                        x
+                    };
+                    let dest = &mut out[(sy - t.origin as usize) * t.stride as usize + pos / 8];
+                    let shift = 8 * (x & 3);
+                    *dest = (*dest & !((mask >> shift) as u8)) | ((bits >> shift) as u8);
+                }
+            }
+        }
+        row += n;
     }
-    let stride = w.div_ceil(if mono { 8 } else { 4 });
-    let vertical = t.orientation & 1 == 0;
-    let (lw, lh) = if vertical {
+}
+
+/// Four logical pixels as an MSB-first nibble for a plane or thumbnail.
+pub fn selected_nibble(byte: u8, mode: u8, absolute: bool, x: i32, y: i32) -> u8 {
+    let table = match mode {
+        1 if absolute => &ABS_LSB_WHITE,
+        2 if absolute => &ABS_MSB_WHITE,
+        1 => &DIFF_LSB,
+        2 => &DIFF_MSB,
+        MODE_DITHER_BW => &DITHER[((y as usize & 1) << 1) | (x as usize & 1)],
+        _ => &BLACK,
+    };
+    (table[byte as usize].wrapping_mul(0x0804_0201) >> 24) as u8 & 15
+}
+
+/// Convert a two-bit cache row to the one-bit overlay source, with zero padding.
+pub fn pack_monochrome(
+    source: &[u8],
+    output: &mut [u8],
+    x: i32,
+    y: i32,
+    width: usize,
+    dither: bool,
+) {
+    let table = if dither {
+        &DITHER[((y as usize & 1) << 1) | (x as usize & 1)]
+    } else {
+        &BLACK
+    };
+    let nibble = |b: u8| (table[b as usize].wrapping_mul(0x0804_0201) >> 24) as u8 & 15;
+    for (dest, pair) in output.iter_mut().zip(source.chunks(2)) {
+        *dest = (nibble(pair[0]) << 4) | pair.get(1).map_or(0, |&b| nibble(b));
+    }
+    if width & 7 != 0 {
+        if let Some(last) = output.last_mut() {
+            *last &= 0xff << (8 - (width & 7));
+        }
+    }
+}
+
+/// A one-bit image can encode either ink or white paper in its set bits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Packing {
+    Levels,
+    Ink,
+    Paper,
+}
+
+/// Logical coordinates covered by a valid, unwrapped native band.
+pub fn band_range(
+    t: &Target,
+    len: usize,
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+) -> Option<core::ops::Range<usize>> {
+    let (lw, lh) = if t.orientation & 1 == 0 {
         (t.height, t.width)
     } else {
         (t.width, t.height)
@@ -234,24 +384,51 @@ pub fn paint<B: AsRef<[u8]>>(
         || t.rows < 0
         || !(1..=65535).contains(&t.width)
         || !(1..=65535).contains(&t.height)
-        || x.saturating_add(w) > lw as usize
-        || y > lh as usize
+        || x.saturating_add(width) > lw as usize
+        || y.saturating_add(height) > lh as usize
         || t.origin > t.height - t.rows
-        || t.stride < ((t.width + 7) / 8)
-        || (t.stride as usize).saturating_mul(t.rows as usize) > out.len().min(65536)
+        || t.stride < (t.width + 7) / 8
+        || (t.stride as usize).saturating_mul(t.rows as usize) > len.min(65536)
     {
+        return None;
+    }
+    let first = if t.orientation < 2 {
+        t.height - t.origin - t.rows
+    } else {
+        t.origin
+    } as usize;
+    Some(first..first + t.rows as usize)
+}
+
+/// Returns false before writing when the placement needs the scalar writer's clipping or 16-bit offset wrap.
+pub fn paint<B: AsRef<[u8]>>(
+    t: &Target,
+    out: &mut [u8],
+    chunks: &[B],
+    x: usize,
+    y: usize,
+    w: usize,
+    packing: Packing,
+) -> bool {
+    let mono = packing != Packing::Levels;
+    if w == 0 || w > u16::MAX as usize {
         return false;
     }
-    if t.mode > MODE_DITHER_BW {
-        return true;
-    }
-    let mut bottom = y;
+    let stride = w.div_ceil(if mono { 8 } else { 4 });
+    let vertical = t.orientation & 1 == 0;
+    let mut height = 0usize;
     for chunk in chunks {
         let len = chunk.as_ref().len();
-        bottom = bottom.saturating_add(len / stride);
-        if !len.is_multiple_of(stride) || bottom > lh as usize {
+        if !len.is_multiple_of(stride) {
             return false;
         }
+        height = height.saturating_add(len / stride);
+    }
+    let Some(clip) = band_range(t, out.len(), x, y, w, height) else {
+        return false;
+    };
+    if t.mode > MODE_DITHER_BW {
+        return true;
     }
     let (tables, op) = if mono {
         if matches!(t.mode, 1 | 2) && t.absolute == 0 {
@@ -273,13 +450,7 @@ pub fn paint<B: AsRef<[u8]>>(
         }
     };
     let first = t.origin as usize;
-    let last = first + t.rows as usize;
-    let reverse_y = matches!(t.orientation, 0 | 1);
-    let (lo, hi) = if reverse_y {
-        (t.height as usize - last, t.height as usize - first)
-    } else {
-        (first, last)
-    };
+    let (lo, hi) = (clip.start, clip.end);
     let mut band = Band {
         bytes: out,
         first,
@@ -305,6 +476,7 @@ pub fn paint<B: AsRef<[u8]>>(
             stride,
             tables: tabs,
             mono,
+            invert: if packing == Packing::Paper { 255 } else { 0 },
         };
         match t.orientation {
             0 => band.portrait::<true>(&src, x, y, h, left..right),
@@ -332,6 +504,46 @@ pub fn paint<B: AsRef<[u8]>>(
 mod tests {
     use super::*;
     use crate::image::frame::Writer;
+
+    #[test]
+    fn monochrome_rows_match_scalar() {
+        for width in 1usize..=17 {
+            for byte in 0..=255u8 {
+                let source = [byte, !byte, byte.reverse_bits(), !byte.reverse_bits(), byte];
+                for x in 0..2 {
+                    for y in 0..2 {
+                        for dither in [false, true] {
+                            let mut expected = [0u8; 3];
+                            let mut actual = [0u8; 3];
+                            for col in 0..width {
+                                let level = (source[col / 4] >> (6 - 2 * (col & 3))) & 3;
+                                let threshold = [0, 2, 3, 1][(y & 1) * 2 + ((x + col) & 1)];
+                                let ink = if dither {
+                                    level == 0
+                                        || (level == 1 && threshold < 3)
+                                        || (level == 2 && threshold == 0)
+                                } else {
+                                    level < 3
+                                };
+                                if ink {
+                                    expected[col / 8] |= 128 >> (col & 7);
+                                }
+                            }
+                            pack_monochrome(
+                                &source[..width.div_ceil(4)],
+                                &mut actual[..width.div_ceil(8)],
+                                x as i32,
+                                y as i32,
+                                width,
+                                dither,
+                            );
+                            assert_eq!(expected, actual);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn packed_chunks_match_individual_writes() {
@@ -368,7 +580,7 @@ mod tests {
                                     x,
                                     y,
                                     width,
-                                    mono
+                                    if mono { Packing::Ink } else { Packing::Levels }
                                 ));
                                 let mut writer = unsafe { Writer::new(t) };
                                 for (dy, row) in data.chunks_exact(stride).enumerate() {

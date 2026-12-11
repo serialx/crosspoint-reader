@@ -467,7 +467,11 @@ impl ResidentImage {
             self.x as usize,
             self.y as usize,
             self.width,
-            self.monochrome,
+            if self.monochrome {
+                xp_core::image::span::Packing::Ink
+            } else {
+                xp_core::image::span::Packing::Levels
+            },
         ) {
             let mut writer = Writer::new(image_target);
             for (i, chunk) in self.chunks.iter().enumerate() {
@@ -496,15 +500,6 @@ impl ResidentImage {
             self.bottom - self.y,
         );
     }
-}
-
-#[inline]
-fn monochrome_ink(level: u8, x: i32, y: i32, dither: bool) -> bool {
-    if !dither {
-        return level < 3;
-    }
-    let threshold = [0, 2, 3, 1][((y & 1) * 2 + (x & 1)) as usize];
-    level == 0 || (level == 1 && threshold < 3) || (level == 2 && threshold == 0)
 }
 
 struct MonoReceipt {
@@ -547,11 +542,6 @@ impl MonoReceipt {
 
     fn pack(&mut self, source: &[u8], output: &mut [u8], x: i32, y: i32, width: usize) {
         self.include(source);
-        for col in 0..width {
-            let level = (source[col / 4] >> (6 - (col & 3) * 2)) & 3;
-            if monochrome_ink(level, x + col as i32, y, self.dither) {
-                output[col / 8] |= 0x80 >> (col & 7);
-            }
-        }
+        xp_core::image::span::pack_monochrome(source, output, x, y, width, self.dither);
     }
 }

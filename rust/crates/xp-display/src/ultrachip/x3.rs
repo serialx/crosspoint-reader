@@ -273,12 +273,12 @@ impl Uc8279X3 {
         plane: u32,
         y: u16,
         rows: u16,
-    ) {
+    ) -> Result<(), u32> {
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if rows == 0 || y >= self.height || rows > self.height - y {
-            return;
+            return Ok(());
         }
         let end = self.width - 1;
         let ys = self.height - y - rows;
@@ -298,16 +298,18 @@ impl Uc8279X3 {
                 1,
             ],
         );
-        flipped(
+        let result = flipped(
             bus,
             if plane == 0 { 0x10 } else { 0x13 },
             data,
             self.width / 8,
         );
         bus.cmd(0x92);
+        result?;
         if plane == 0 {
             self.set(STATE_LSB_VALID, true);
         }
+        Ok(())
     }
     pub fn gray(&mut self, bus: &mut impl Bus, off: bool, factory: bool) {
         if !self.has(STATE_LSB_VALID) {
@@ -364,9 +366,9 @@ impl Uc8279X3 {
         bus.data8(0x5a);
         Self::bank(bus, &XTF_PRE_BW_MID);
     }
-    pub fn gray_base(
+    pub fn gray_base<B: Bus>(
         &mut self,
-        bus: &mut impl Bus,
+        bus: &mut B,
         data: &mut dyn Source,
         fallback: u32,
         off: bool,
@@ -382,15 +384,16 @@ impl Uc8279X3 {
             self.display(bus, data, fallback, false)?;
         }
         Self::window(bus);
-        if !clean {
-            self.plane(bus, 0x13, data, false)?;
-        }
-        bus.cmd(0x50);
-        bus.data8(0xd7);
-        Self::pre_lut(bus);
-        self.gray_refresh(bus, off);
-        if !clean {
-            self.plane(bus, 0x10, data, false)?;
+        let mut refresh = |bus: &mut B| {
+            bus.cmd(0x50);
+            bus.data8(0xd7);
+            Self::pre_lut(bus);
+            self.gray_refresh(bus, off);
+        };
+        if clean {
+            refresh(bus);
+        } else {
+            write_bw_planes(bus, data, refresh)?;
         }
         bus.cmd(0x92);
         if !clean {
@@ -447,8 +450,7 @@ impl Uc8279X3 {
             return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x13, data, false)?;
-        self.plane(bus, 0x10, data, false)?;
+        write_bw_planes(bus, data, |_| {})?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_OLD_VALID, true);
@@ -473,4 +475,23 @@ impl Uc8279X3 {
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_LSB_VALID, false);
     }
+}
+
+fn write_bw_planes<B: Bus>(
+    bus: &mut B,
+    source: &mut dyn Source,
+    mut between: impl FnMut(&mut B),
+) -> Result<(), u32> {
+    crate::frame::x3_resident_planes(
+        bus,
+        &[0x13, 0x10],
+        source,
+        |bus, data| bus.reverse_band(data),
+        |bus| {
+            bus.cmd(0x11);
+            between(bus);
+        },
+    )?;
+    bus.cmd(0x11);
+    Ok(())
 }

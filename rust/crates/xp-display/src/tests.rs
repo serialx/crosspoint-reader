@@ -2,7 +2,7 @@ use super::*;
 use constants::*;
 
 #[derive(Default)]
-struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool);
+struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool, bool);
 extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
@@ -23,6 +23,10 @@ impl QuietBus {
 impl Bus for QuietBus {
     fn cmd(&mut self, command: u8) {
         self.0 += 1;
+        if self.5 {
+            assert!(!self.6, "command {command:02x} while BUSY");
+        }
+        self.6 |= command == 0x12;
         self.record(Wire::Command(command));
         self.1 += u32::from(command == 0x12 || command == 0x20);
     }
@@ -33,6 +37,9 @@ impl Bus for QuietBus {
         self.0 += 1;
     }
     fn cmd_data(&mut self, command: u8, bytes: &[u8]) {
+        if self.5 {
+            assert!(!self.6, "command {command:02x} while BUSY");
+        }
         if self.4.is_some() {
             self.record(Wire::CommandData(command, bytes.to_vec()));
         }
@@ -78,12 +85,14 @@ impl Bus for QuietBus {
         self.0 += 1;
     }
     fn busy_level(&mut self) -> u8 {
-        0
+        u8::from(!self.6)
     }
     fn busy_wait(&mut self, _: u32, _: u32) {
+        self.6 = false;
         self.0 += 1;
     }
     fn refresh_wait(&mut self, _: u32) {
+        self.6 = false;
         self.0 += 1;
     }
     fn delay_ms(&mut self, _: u32) {
@@ -380,7 +389,8 @@ fn home_window_requires_the_previous_successful_home_frame() {
     let mut source = Pattern(core::array::from_fn(|i| (i % 99) as u8));
     let mut bus = QuietBus::default();
     let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
-    let mut paint = |previous, current, end, expect| {
+    let mut paint = |previous, current, end, busy, expect| {
+        bus.6 = busy;
         bus.4 = Some(std::vec::Vec::new());
         bus.5 = true;
         panel
@@ -408,6 +418,7 @@ fn home_window_requires_the_previous_successful_home_frame() {
             .count();
         assert_eq!(windows, if expect { 4 } else { 0 });
         if expect {
+            assert_eq!(trace.last(), Some(&Wire::Command(0x92)));
             let rows: std::vec::Vec<_> = trace
                 .iter()
                 .filter_map(|w| match w {
@@ -426,9 +437,11 @@ fn home_window_requires_the_previous_successful_home_frame() {
             );
         }
     };
-    paint(0, 1, 8, false);
-    paint(1, 2, 8, true);
-    paint(1, 3, 8, false);
-    paint(3, 4, 99, false);
-    paint(4, 5, 8, true);
+    paint(0, 1, 8, false, false);
+    paint(1, 2, 8, false, true);
+    paint(1, 3, 8, false, false);
+    paint(3, 4, 99, false, false);
+    paint(4, 5, 8, false, true);
+    paint(5, 6, 8, true, false);
+    paint(6, 7, 8, false, true);
 }

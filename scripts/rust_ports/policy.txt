@@ -1368,3 +1368,6 @@ owned xp_native_toolbar_prepare xp_epub_toolbar_image_state RUNTIME-READER # Mat
 owned xp_native_reader_source xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.
 owned EPUB.child_text_settings xp_ui_plan_page_source ui_plan # The child constructor references the render vtable. A later Text Settings render freezes the preview page.
 owned Legacy.create xp_ui_plan_page_source ui_plan # Creating an OPDS activity references its vtable. Only a later Details render freezes the HTML page.
+import freeink_x3_reverse_columns # X3 transfer copies the requested columns of each borrowed native row before return.
+owned xp_native_home_band_prepare xp_app_home_damage home # Compare resolved columns against the render-locked Home history.
+owned xp_native_home_band_prepare xp_ui_plan_home_columns ui_plan # Hash selected immutable plan records into their native byte columns.

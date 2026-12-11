@@ -9,5 +9,6 @@ inline constexpr struct {
   uint32_t displaySpiHz;
   Board board;
 } ACTIVE{792, 528, 16000000, Board::XteinkX3};
+inline bool usesUc8279dBandPath() { return true; }
 inline bool isOnePage() { return false; }
 }  // namespace BoardConfig

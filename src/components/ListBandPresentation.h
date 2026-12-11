@@ -78,6 +78,7 @@ class ListBandPresentation {
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
+  void homeWindow(void* history);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
@@ -146,7 +147,7 @@ class ListBandPresentation {
   XpUiScene scene;
   std::unique_ptr<XpUiCommand[]> ownedCommands;
   XpGlyphTarget target{};
-  XpDisplaySource source{};
+  XpDisplayHomeSource homeSource{};
   XpUiPaint resources{};
   Pending* pending = nullptr;
   std::unique_ptr<Pending[]> commands;

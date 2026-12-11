@@ -39,6 +39,13 @@ pub trait Bus {
         }
         Ok(())
     }
+    #[cfg(feature = "uc8253")]
+    fn reverse_columns(&mut self, data: &[u8], first: u8, end: u8) -> Result<(), u32> {
+        for row in data.rchunks_exact(99) {
+            self.txn_write(&row[usize::from(first)..usize::from(end)]);
+        }
+        Ok(())
+    }
     /// One command and one transaction, retaining one write per row.
     fn plane(&mut self, command: u8, data: &[u8], stride: u16, order: RowOrder) -> Result<(), u32>;
     fn reset(&mut self, settle_ms: u16);
@@ -63,7 +70,7 @@ mod luts;
 #[cfg(feature = "uc8253")]
 mod uc8253;
 #[cfg(feature = "uc8253")]
-pub use uc8253::{default_config, direct_luts, Uc8253, X3Config};
+pub use uc8253::{default_config, direct_luts, HomeUpdate, Uc8253, X3Config};
 
 #[derive(Default)]
 pub struct Request<'a> {

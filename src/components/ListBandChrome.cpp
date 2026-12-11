@@ -194,8 +194,20 @@ extern "C" void xp_native_home_band_forget(const void* owner) {
   if (source && source->owner == owner) renderer.forgetPresentation(source);
 }
 
+extern "C" void xp_app_home_damage(void* history, const uint32_t columns[99], XpDisplayHomeWindow* window);
+
+void ListBandPresentation::homeWindow(void* history) {
+  if (!listPlan || target.orientation != GfxRenderer::Portrait ||
+      display.getController() != HalDisplay::Controller::UC8253)
+    return;
+  uint32_t columns[99];
+  if (!xp_ui_plan_home_columns(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(wireInverted), columns)) return;
+  xp_app_home_damage(history, columns, &homeSource.window);
+  if (homeSource.window.current) homeSource.source.struct_size = sizeof(homeSource);
+}
+
 extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiPaint* resources, void* owner,
-                                             XpUiCommand* unusedCommand) {
+                                             XpUiCommand* unusedCommand, void* history) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
   frame->useListPlan();
@@ -205,6 +217,7 @@ extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiP
     frame->record(*receipt);
   }
   if (!frame->prepare(*resources, freezeHome, true) || !frame->install()) return nullptr;
+  frame->homeWindow(history);
   return frame.release();
 }
 

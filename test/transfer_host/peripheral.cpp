@@ -169,7 +169,15 @@ void IrqEnable::operator=(unsigned v) {
   irq = v;
   if (marked && !recovered && changed) event(v ? "enabled" : "masked");
 }
-unsigned long millis() { return now / 1000; }
+unsigned long millis() {
+  // Lost interrupts use the sleep deadline. During the busy tail, time and live IRQs advance independently.
+  if (fault == "delay") return now / 1000;
+  static uint64_t previous = UINT64_MAX;
+  if (previous == now) now += 1000;
+  previous = now;
+  if (registered && irq && !mask && fault != "delay") completion(owner);
+  return now / 1000;
+}
 unsigned long micros() {
   const auto result = now;
   now += 1000;

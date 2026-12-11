@@ -42,69 +42,114 @@ pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
         if h.native.h == 0 {
             continue;
         }
-        if h.kind == CLEAR {
-            hash.bytes(&[CLEAR, h.payload as u8]);
-            continue;
-        }
-        let clip = plan.arena.get::<StoredClip>(h.clip).rect;
-        if h.kind == TEXT {
-            let run = plan.arena.get::<Run>(h.payload);
-            for i in 0..run.count {
-                let pos = plan
-                    .arena
-                    .get::<RunPosition>(run.positions + i * size_of::<RunPosition>() as u16);
-                let bitmap = plan
-                    .arena
-                    .get::<Descriptor>(run.descriptor_page + u16::from(pos.descriptor_word) * 4)
-                    .bitmap;
-                hash.bytes(&[TEXT, h.style]);
-                hash.rect(clip);
-                hash.bytes(&(run.left + i16::from(pos.dx)).to_le_bytes());
-                hash.bytes(&(run.top + i16::from(pos.dy)).to_le_bytes());
-                hash.bytes(&[
-                    bitmap.width,
-                    bitmap.height,
-                    bitmap.two_bit as u8,
-                    bitmap.kind as u8,
-                ]);
-                hash.coverage(
-                    bitmap.bits,
-                    usize::from(bitmap.width)
-                        * usize::from(bitmap.height)
-                        * (1 + usize::from(bitmap.two_bit)),
-                );
-            }
-            continue;
-        }
-        hash.bytes(&[h.kind, h.style]);
-        hash.rect(clip);
-        match h.kind {
-            LAYER => {
-                let layer = plan.arena.get::<Layer>(h.payload);
-                (layer.signature)(layer.owner, &mut hash);
-            }
-            IMAGE => {
-                let image = plan.arena.get::<ImageRecord>(h.payload).image;
-                hash.rect(image.rect);
-                hash.bytes(&image.width.to_le_bytes());
-                hash.bytes(&image.height.to_le_bytes());
-                hash.bytes(&[image.mode, image.rotation, image.flags]);
-                let w = usize::from(image.width);
-                for row in 0..usize::from(image.height) {
-                    hash.coverage(image.bits.add(row * w.div_ceil(8)), w);
-                }
-            }
-            POLYGON => {
-                for v in plan.arena.get::<Triangle>(h.payload).coordinates {
-                    hash.bytes(&v.to_le_bytes());
-                }
-            }
-            _ => {
-                let shape = plan.arena.get::<Shape>(h.payload);
-                hash.rect(shape.rect);
-                hash.bytes(&[shape.radius, shape.width, shape.corners]);
-            }
-        }
+        record(plan, h, &mut hash);
     }
     hash.0
+}
+
+unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
+    if h.kind == CLEAR {
+        hash.bytes(&[CLEAR, h.payload as u8]);
+        return;
+    }
+    let clip = plan.arena.get::<StoredClip>(h.clip).rect;
+    if h.kind == TEXT {
+        let run = plan.arena.get::<Run>(h.payload);
+        for i in 0..run.count {
+            let pos = plan
+                .arena
+                .get::<RunPosition>(run.positions + i * size_of::<RunPosition>() as u16);
+            let bitmap = plan
+                .arena
+                .get::<Descriptor>(run.descriptor_page + u16::from(pos.descriptor_word) * 4)
+                .bitmap;
+            hash.bytes(&[TEXT, h.style]);
+            hash.rect(clip);
+            hash.bytes(&(run.left + i16::from(pos.dx)).to_le_bytes());
+            hash.bytes(&(run.top + i16::from(pos.dy)).to_le_bytes());
+            hash.bytes(&[
+                bitmap.width,
+                bitmap.height,
+                bitmap.two_bit as u8,
+                bitmap.kind as u8,
+            ]);
+            hash.coverage(
+                bitmap.bits,
+                usize::from(bitmap.width)
+                    * usize::from(bitmap.height)
+                    * (1 + usize::from(bitmap.two_bit)),
+            );
+        }
+        return;
+    }
+    hash.bytes(&[h.kind, h.style]);
+    hash.rect(clip);
+    match h.kind {
+        LAYER => {
+            let layer = plan.arena.get::<Layer>(h.payload);
+            (layer.signature)(layer.owner, hash);
+        }
+        IMAGE => {
+            let image = plan.arena.get::<ImageRecord>(h.payload).image;
+            hash.rect(image.rect);
+            hash.bytes(&image.width.to_le_bytes());
+            hash.bytes(&image.height.to_le_bytes());
+            hash.bytes(&[image.mode, image.rotation, image.flags]);
+            let w = usize::from(image.width);
+            for row in 0..usize::from(image.height) {
+                hash.coverage(image.bits.add(row * w.div_ceil(8)), w);
+            }
+        }
+        POLYGON => {
+            for v in plan.arena.get::<Triangle>(h.payload).coordinates {
+                hash.bytes(&v.to_le_bytes());
+            }
+        }
+        _ => {
+            let shape = plan.arena.get::<Shape>(h.payload);
+            hash.rect(shape.rect);
+            hash.bytes(&[shape.radius, shape.width, shape.corners]);
+        }
+    }
+}
+
+// Fold resolved drawing commands in paint order into every byte column they reach.
+// The existing record signature includes glyph pixels, selected layers and cover masks.
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_plan_home_columns(
+    plan: &Plan,
+    seed: u32,
+    columns: &mut [u32; 99],
+) -> bool {
+    if plan.failed || plan.width != 792 || plan.height != 528 {
+        return false;
+    }
+    columns.fill(seed);
+    let mut cursor = plan.first;
+    while cursor != END {
+        let h = plan.arena.get::<Header>(cursor);
+        cursor = h.next;
+        if h.kind == GROUP {
+            let group = plan.arena.get::<Group>(h.payload);
+            if group.selected.read() != group.value {
+                cursor = plan.arena.get::<Header>(group.last).next;
+            }
+            continue;
+        }
+        if h.native.h == 0 || h.native.w == 0 {
+            continue;
+        }
+        let first = i32::from(h.native.x);
+        let end = first + i32::from(h.native.w);
+        if first < 0 || end <= first || end > 792 {
+            return false;
+        }
+        let mut hash = Signature(2166136261);
+        hash.rect(h.native);
+        record(plan, h, &mut hash);
+        for col in &mut columns[first as usize / 8..(end as usize).div_ceil(8)] {
+            *col = (*col ^ hash.0).wrapping_mul(16777619);
+        }
+    }
+    true
 }

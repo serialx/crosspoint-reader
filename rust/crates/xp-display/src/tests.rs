@@ -50,10 +50,10 @@ impl Bus for QuietBus {
     }
     fn txn_write(&mut self, data: &[u8]) {
         if self.4.is_some() {
-            assert_eq!(data.len(), 99);
             if self.5 {
                 self.record(Wire::Bytes(data.to_vec()));
             } else {
+                assert_eq!(data.len(), 99);
                 let row = u16::from_le_bytes([data[0], data[1]]);
                 assert!(data[2..].iter().all(|v| *v == (row ^ 0xa5) as u8));
                 self.record(Wire::Row(row));
@@ -364,4 +364,71 @@ fn resident_cleanup_preserves_both_complete_data_frames_and_closes_partial_write
             assert_eq!(bus.4.take().unwrap(), expected);
         }
     }
+}
+
+#[test]
+fn home_window_requires_the_previous_successful_home_frame() {
+    struct Pattern([u8; 7920]);
+    impl frame::Source for Pattern {
+        fn rows(&self) -> u16 {
+            80
+        }
+        fn paint(&mut self, _y: u16, rows: u16) -> Result<&[u8], u32> {
+            Ok(&self.0[..usize::from(rows) * 99])
+        }
+    }
+    let mut source = Pattern(core::array::from_fn(|i| (i % 99) as u8));
+    let mut bus = QuietBus::default();
+    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
+    let mut paint = |previous, current, end, expect| {
+        bus.4 = Some(std::vec::Vec::new());
+        bus.5 = true;
+        panel
+            .execute_home_source(
+                &mut bus,
+                Request {
+                    operation: OP_DISPLAY,
+                    mode: 2,
+                    flags: FLAG_RESIDENT_SOURCE,
+                    ..Request::default()
+                },
+                Some(&mut source),
+                Some(HomeUpdate {
+                    previous,
+                    current,
+                    first: 5,
+                    end,
+                }),
+            )
+            .unwrap();
+        let trace = bus.4.take().unwrap();
+        let windows = trace
+            .iter()
+            .filter(|w| matches!(w, Wire::CommandData(0x90, _)))
+            .count();
+        assert_eq!(windows, if expect { 4 } else { 0 });
+        if expect {
+            let rows: std::vec::Vec<_> = trace
+                .iter()
+                .filter_map(|w| match w {
+                    Wire::Bytes(b) => Some(b),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rows.len(), 1056);
+            assert!(rows.iter().all(|b| b.as_slice() == [5, 6, 7]));
+            assert_eq!(
+                trace
+                    .iter()
+                    .filter(|w| matches!(w, Wire::Command(0x12)))
+                    .count(),
+                1
+            );
+        }
+    };
+    paint(0, 1, 8, false);
+    paint(1, 2, 8, true);
+    paint(1, 3, 8, false);
+    paint(3, 4, 99, false);
+    paint(4, 5, 8, true);
 }

@@ -1,6 +1,10 @@
 extern crate alloc;
 use super::Diagnostic;
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
+
+/// Rows reach the file in runs that end on this file offset multiple: SdFat then writes whole
+/// sectors without its single data cache sector, which the decoder's own reads use.
+pub const STAGE_BYTES: usize = 4096;
 
 /// Stores the levels of columns `x0..x1` in a packed 2-bit row, leftmost pixel in the high bits,
 /// as `PixelCacheWriter::pixel` would one at a time. `level(x & 3)` is called once per column in
@@ -44,10 +48,53 @@ pub struct PixelCacheWriter {
     width: i32,
     height: i32,
     rows: i32,
+    // First band row; rows above it are in the file (or the stage).
     start: i32,
-    flushed: i32,
     pub active: bool,
     opened: bool,
+    // Rows on their way to the file, indexed by file offset modulo STAGE_BYTES; None when the
+    // allocation failed, and rows then go to the sink one by one.
+    stage: Option<Box<[u8; STAGE_BYTES]>>,
+}
+
+#[inline(never)]
+fn new_stage() -> Option<Box<[u8; STAGE_BYTES]>> {
+    let mut stage = Vec::new();
+    stage.try_reserve_exact(STAGE_BYTES).ok()?;
+    stage.resize(STAGE_BYTES, 0);
+    stage.into_boxed_slice().try_into().ok()
+}
+
+// Appends `bytes`, which start at file offset `end`, to the stage and writes the stage whenever
+// the file offset reaches a STAGE_BYTES multiple.
+fn emit(
+    stage: &mut Option<Box<[u8; STAGE_BYTES]>>,
+    mut end: usize,
+    sink: &mut impl ByteSink,
+    mut bytes: &[u8],
+) -> bool {
+    let Some(buffer) = stage.as_mut() else {
+        return sink.write(bytes);
+    };
+    while !bytes.is_empty() {
+        let offset = end % STAGE_BYTES;
+        let (head, rest) = bytes.split_at((STAGE_BYTES - offset).min(bytes.len()));
+        buffer[offset..offset + head.len()].copy_from_slice(head);
+        end += head.len();
+        bytes = rest;
+        if end % STAGE_BYTES == 0 && !flush(buffer, end, sink) {
+            return false;
+        }
+    }
+    true
+}
+
+// Writes the staged bytes of the current STAGE_BYTES block; the header was written directly.
+fn flush(buffer: &[u8; STAGE_BYTES], end: usize, sink: &mut impl ByteSink) -> bool {
+    let block = (end - 1) / STAGE_BYTES * STAGE_BYTES;
+    let from = block.max(4) - block;
+    let to = end - block;
+    from >= to || sink.write(&buffer[from..to])
 }
 
 impl PixelCacheWriter {
@@ -98,6 +145,8 @@ impl PixelCacheWriter {
             self.abort(sink);
             return false;
         }
+        // A missing stage only costs speed: rows are then written one by one.
+        self.stage = new_stage();
         sink.image_diagnostic(
             Diagnostic::CacheStarted,
             width as u32,
@@ -120,13 +169,14 @@ impl PixelCacheWriter {
         let top = top.min(self.height);
         for row in self.start..top {
             let index = (row - self.start).min(self.rows) as usize * self.bytes_per_row;
-            if !sink.write(&self.buffer[index..index + self.bytes_per_row]) {
+            let end = self.offset(row);
+            let bytes = &self.buffer[index..index + self.bytes_per_row];
+            if !emit(&mut self.stage, end, sink, bytes) {
                 sink.image_diagnostic(Diagnostic::CacheRow, row as u32, 0, 0, 0);
                 self.active = false;
                 return false;
             }
         }
-        self.flushed = top;
         self.start = top;
         self.buffer[..self.rows as usize * self.bytes_per_row].fill(0);
         true
@@ -161,7 +211,7 @@ impl PixelCacheWriter {
             self.abort(sink);
             return false;
         }
-        for row in self.flushed..self.height {
+        for row in self.start..self.height {
             let local = row - self.start;
             let index = if local >= 0 && local < self.rows {
                 local
@@ -169,12 +219,22 @@ impl PixelCacheWriter {
                 self.rows
             } as usize
                 * self.bytes_per_row;
-            if !sink.write(&self.buffer[index..index + self.bytes_per_row]) {
+            let end = self.offset(row);
+            let bytes = &self.buffer[index..index + self.bytes_per_row];
+            if !emit(&mut self.stage, end, sink, bytes) {
                 sink.image_diagnostic(Diagnostic::CacheRow, row as u32, 0, 0, 0);
                 self.abort(sink);
                 return false;
             }
         }
+        let end = self.offset(self.height);
+        let staged = self.stage.as_ref().filter(|_| end % STAGE_BYTES != 0);
+        if staged.is_some_and(|buffer| !flush(buffer, end, sink)) {
+            sink.image_diagnostic(Diagnostic::CacheRow, self.height as u32, 0, 0, 0);
+            self.abort(sink);
+            return false;
+        }
+        self.stage = None;
         if !sink.close() {
             sink.image_diagnostic(Diagnostic::CacheClose, 0, 0, 0, 0);
             self.abort(sink);
@@ -192,11 +252,106 @@ impl PixelCacheWriter {
         true
     }
 
+    // File offset of `row`: rows follow the 4-byte header in order.
+    fn offset(&self, row: i32) -> usize {
+        4 + row as usize * self.bytes_per_row
+    }
+
     pub fn abort(&mut self, sink: &mut impl ByteSink) {
+        self.stage = None;
         if self.opened {
             sink.abort();
         }
         self.opened = false;
         self.active = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Card {
+        file: Option<Vec<u8>>,
+        writes: Vec<(usize, usize)>,
+        fail_at: Option<usize>,
+    }
+    impl ByteSink for Card {
+        fn open(&mut self) -> bool {
+            self.file = Some(Vec::new());
+            true
+        }
+        fn write(&mut self, bytes: &[u8]) -> bool {
+            let file = self.file.as_mut().unwrap();
+            self.writes.push((file.len(), bytes.len()));
+            if self.fail_at.is_some_and(|n| self.writes.len() > n) {
+                return false;
+            }
+            file.extend_from_slice(bytes);
+            true
+        }
+        fn close(&mut self) -> bool {
+            true
+        }
+        fn abort(&mut self) {
+            self.file = None;
+        }
+    }
+
+    // Decoder-like blocks: each advance flushes the rows above the next block.
+    fn run(width: i32, height: i32, staged: bool, card: &mut Card) -> bool {
+        let mut writer = PixelCacheWriter::default();
+        assert!(writer.begin(card, width, height, 9));
+        if !staged {
+            writer.stage = None;
+        }
+        let mut y = 0;
+        while y < height {
+            let top = (y + 7).min(height);
+            for row in y..top {
+                if let Some(out) = writer.row_mut(row) {
+                    for (i, byte) in out.iter_mut().enumerate() {
+                        *byte = (row as usize * 31 + i * 7) as u8;
+                    }
+                }
+            }
+            if !writer.advance(card, top) {
+                break;
+            }
+            // Rows the decoder skipped stay the zero spare row.
+            y = top + if y % 3 == 0 { 2 } else { 0 };
+        }
+        writer.finish(card)
+    }
+
+    #[test]
+    fn staged_rows_are_the_unstaged_bytes_in_sector_runs() {
+        for (width, height) in [(512, 682), (37, 50), (766, 498), (4, 2000), (2048, 31)] {
+            let (mut direct, mut staged) = (Card::default(), Card::default());
+            assert!(run(width, height, false, &mut direct));
+            assert!(run(width, height, true, &mut staged));
+            assert_eq!(staged.file, direct.file, "{width}x{height}");
+            let len = staged.file.as_ref().unwrap().len();
+            assert_eq!(len, 4 + (width as usize).div_ceil(4) * height as usize);
+            // Header write, then runs that end on STAGE_BYTES offsets, then the tail.
+            let (last, rows) = staged.writes[2..].split_last().unwrap();
+            for &(at, n) in rows {
+                assert_eq!((at + n) % STAGE_BYTES, 0, "{width}x{height}");
+            }
+            assert_eq!(last.0 + last.1, len);
+        }
+    }
+
+    #[test]
+    fn failed_staged_writes_remove_the_file() {
+        for fail_at in 2..24 {
+            let mut card = Card {
+                fail_at: Some(fail_at),
+                ..Card::default()
+            };
+            assert!(!run(512, 682, true, &mut card));
+            assert!(card.file.is_none(), "{fail_at}");
+        }
     }
 }

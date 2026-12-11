@@ -251,8 +251,10 @@ impl Uc8253 {
                 let result = crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
                     bus.reverse_columns(data, first, end)
                 });
+                Self::wait_ready(bus)?;
                 self.full_window(bus);
                 bus.cmd(0x92);
+                Self::wait_ready(bus)?;
                 return result;
             }
             return crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
@@ -284,6 +286,15 @@ impl Uc8253 {
         // The next waveform must never inherit the last band's gate window.
         self.full_window(bus);
         bus.cmd(0x92);
+        Ok(())
+    }
+    fn wait_ready(bus: &mut impl Bus) -> Result<(), u32> {
+        if bus.busy_level() == 0 {
+            bus.refresh_wait(TAG_X3_DRF);
+            if bus.busy_level() == 0 {
+                return Err(INVALID);
+            }
+        }
         Ok(())
     }
     fn window(&self, bus: &mut impl Bus, xs: u16, xe: u16, ys: u16, ye: u16) {
@@ -346,12 +357,9 @@ impl Uc8253 {
             || !self.has(STATE_RED_SYNCED)
             || self.initial_syncs > 0
             || self.has(STATE_FORCE_SYNC);
-        if !fast
-            || full
-            || leaving_direct
-            || !self.has(STATE_SCREEN_ON)
-            || self.has(STATE_GRAY_ON_GLASS)
-        {
+        // A matching Home generation already identifies both controller RAM planes,
+        // even when a previous grayscale waveform still affects the glass.
+        if !fast || full || leaving_direct || !self.has(STATE_SCREEN_ON) {
             fb.columns = None;
         }
         if leaving_direct && full {
@@ -398,6 +406,9 @@ impl Uc8253 {
         let off = self.has(STATE_PENDING_OFF);
         let full = self.has(STATE_PENDING_FULL);
         bus.refresh_wait(TAG_X3_DRF);
+        if fb.columns.is_some() && bus.busy_level() == 0 {
+            return Err(INVALID);
+        }
         if off {
             bus.cmd(0x02);
             bus.busy_wait(2, TAG_X3_POF);
@@ -423,7 +434,10 @@ impl Uc8253 {
             }
         }
         self.frame_plane(bus, 0x10, fb)?;
-        bus.cmd(0x11);
+        // Partial-out ends the cropped write. Data Stop here reasserts BUSY for a refresh interval.
+        if fb.columns.is_none() {
+            bus.cmd(0x11);
+        }
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_RED_SYNCED, true);
         if full {
@@ -710,7 +724,12 @@ impl Uc8253 {
                         && h.current != 0
                 });
                 if let Some(h) = home {
-                    fb.columns = h.columns(synced);
+                    if bus.busy_level() == 0 {
+                        // An unfinished operation makes the saved RAM baseline uncertain.
+                        Self::wait_ready(bus)?;
+                    } else {
+                        fb.columns = h.columns(synced);
+                    }
                 }
                 if r.operation == OP_DISPLAY_START {
                     self.display_start(bus, fb, mode, off)?;

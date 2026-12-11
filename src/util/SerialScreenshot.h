@@ -63,9 +63,10 @@ template <class Lock, class Display, class Port, class Freeze, class Ready>
   }
   bool complete = rows.prepare();
   if (complete) ready();
-  // Check every band before announcing the frame. The detached source owns its inputs through the last write.
-  for (int y = 0; complete && y < residentpanel::height(); y += rows.bandHeight)
-    complete = rows.band(y, std::min(rows.bandHeight, residentpanel::height() - y)) != nullptr;
+  if (complete && !rows.allBandsPrepared()) {
+    for (int y = 0; complete && y < residentpanel::height(); y += rows.bandHeight)
+      complete = rows.band(y, std::min(rows.bandHeight, residentpanel::height() - y)) != nullptr;
+  }
   if (!complete) {
     if (state != SerialScreenshotState::RetrySource) return SerialScreenshotState::RetrySource;
     serial.printf("SCREENSHOT_ERROR:source unavailable\n");

@@ -329,7 +329,7 @@ struct SimpleBands {
   static bool freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
     auto& owner = *static_cast<SimpleBands*>(p);
     if (c.resource == owner.headerId) return frame.screenHeader(c, clip, owner.title, owner.trailing, true);
-    if (owner.qr && c.resource == 1004) return QrUtils::freeze(frame, renderer, owner.qr, owner.qrLength);
+    if (owner.qr && c.resource == 1004) return QrUtils::freeze(frame, renderer, owner.qr, owner.qrLength, c, clip);
     const auto& r = owner.resources;
     // The owner resolves the original labels, key definitions, and mapped footer clip during capture.
     return r.resource && frame.stamp(ListBandPresentation::Ink::Both, r.resource, r.context, c, clip, true);
@@ -671,8 +671,9 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
   owner->title = title;
   owner->frame.replay(replay.original, false);
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  return owner->frame.ownScene() && owner->frame.prepare(bindings, SimpleBands::freeze, true) &&
-         owner->frame.reproducesOriginal() && owner->frame.releaseDetachedRows(replay.pixels);
+  return (replay.original.planned || owner->frame.ownScene()) &&
+         owner->frame.prepare(bindings, SimpleBands::freeze, true) && owner->frame.reproducesOriginal() &&
+         owner->frame.releaseDetachedRows(replay.pixels);
 }
 
 #endif
@@ -714,10 +715,17 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       owner->trailing = CROSSPOINT_VERSION;
       break;
     case XP_SIMPLE_NETWORK_MODES:
-#ifndef XP_HOME_BAND_TEST
-      if (operands) recordNetworkModes(owner->frame, *scene, operands);
-#endif
       owner->name = "Network modes";
+#ifndef XP_HOME_BAND_TEST
+      if (operands) {
+        if (auto* rows = recordNetworkModes(owner->frame, *scene, operands)) {
+          if (!owner->frame.collect(*resources, true) || !owner->frame.freezeResources(freezeNetworkModeRow, rows) ||
+              !owner->frame.install())
+            return nullptr;
+          return owner.release();
+        }
+      }
+#endif
       owner->headerId = XP_UI_NETWORK_HEADER;
       owner->title = tr(STR_FILE_TRANSFER);
       break;
@@ -756,6 +764,7 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
     case XP_SIMPLE_MESSAGE:
       owner->name = "FullScreenMessage";
 #ifndef XP_HOME_BAND_TEST
+      owner->frame.useListPlan(false);
       if (!MessagePresentation::record(*owner, *scene, operands)) return nullptr;
 #endif
       break;

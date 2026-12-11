@@ -34,13 +34,70 @@ struct MaskByte {
     black: u8,
 }
 
+#[derive(Default)]
+enum Overlay {
+    #[default]
+    Empty,
+    Recorded(alloc::boxed::Box<crate::ui_plan::Plan>),
+    Masks([Vec<MaskByte>; 7]),
+}
+
+impl Overlay {
+    unsafe fn prepare(
+        leaves: &XpEpubLeaves,
+        mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
+        scratch: &Buffer,
+        resources: &'static abi::Resources,
+    ) -> Option<Self> {
+        use crate::ui_plan::{xp_ui_plan_create, xp_ui_plan_ready};
+        extern "C" {
+            fn xp_native_dictionary_record_begin(storage: *mut usize, plan: *mut c_void);
+            fn xp_native_dictionary_record_end(storage: *mut usize);
+        }
+        let geometry = crate::app::epub::band_geometry::BandGeometry::current();
+        // Reserve the native page metadata and the C++ recording scope before building the decoration.
+        let budget = 24576 - gray::PLAN_BYTES - 8 - 4 * size_of::<usize>();
+        let plan = xp_ui_plan_create(geometry.width as u16, geometry.height as u16, budget);
+        if !plan.is_null() {
+            let mut owner = alloc::boxed::Box::from_raw(plan);
+            let mut storage = core::mem::MaybeUninit::<[usize; 4]>::uninit();
+            xp_native_dictionary_record_begin(
+                storage.as_mut_ptr().cast(),
+                ptr::from_mut(&mut *owner).cast(),
+            );
+            let ok = paint().is_ok();
+            xp_native_dictionary_record_end(storage.as_mut_ptr().cast());
+            if ok && xp_ui_plan_ready(&owner) {
+                return Some(Self::Recorded(owner));
+            }
+        }
+        let mut masks = Default::default();
+        freeze_overlay(leaves, &mut masks, paint, scratch, resources)?;
+        Some(Self::Masks(masks))
+    }
+
+    unsafe fn replay(&self, target: &xp_core::glyph::GlyphTarget) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Recorded(plan) => crate::ui_plan::xp_ui_plan_replay(plan, target),
+            Self::Masks(masks) => {
+                Frame::overlay(
+                    slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize),
+                    &masks[target.origin_y as usize / ROWS],
+                );
+                true
+            }
+        }
+    }
+}
+
 struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
     body: Option<GrayPlan>,
     shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
     header: Option<&'a mut definition_bands::Header>,
-    popup: [Vec<MaskByte>; 7],
+    popup: Overlay,
     body_clip: Option<[usize; 4]>,
     scratch: *mut u8,
     first_band: bool,
@@ -202,11 +259,18 @@ impl Frame<'_> {
         if !self.raster_body(buf, first, rows) {
             return false;
         }
-        Self::overlay(
-            slice::from_raw_parts_mut(buf, rows * panel_geometry.stride),
-            &self.popup[first / ROWS],
-        );
-        true
+        if matches!(self.popup, Overlay::Empty) {
+            return true;
+        }
+        let Some(mut target) = gray::snapshot() else {
+            return false;
+        };
+        target.glyphs.buffer = buf;
+        target.glyphs.buffer_len = (rows * panel_geometry.stride) as u32;
+        target.glyphs.origin_y = first as i32;
+        target.glyphs.rows = rows as i32;
+        target.glyphs.strip = 1;
+        self.popup.replay(&target.glyphs)
     }
 
     unsafe extern "C" fn feed(raw: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
@@ -237,7 +301,8 @@ impl Frame<'_> {
         scratch: &Buffer,
         resources: &'static abi::Resources,
     ) -> Option<()> {
-        freeze_overlay(self.leaves, &mut self.popup, paint, scratch, resources)
+        self.popup = Overlay::prepare(self.leaves, paint, scratch, resources)?;
+        Some(())
     }
 }
 
@@ -411,7 +476,10 @@ pub(super) unsafe fn footnote(
     let _scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let mut bounds = xp_ui::scene::Rect::default();
-    frame.freeze_overlay(
+    let mut highlight_ink = Default::default();
+    freeze_overlay(
+        leaves,
+        &mut highlight_ink,
         || {
             bounds = highlight()?;
             Ok(())
@@ -424,7 +492,6 @@ pub(super) unsafe fn footnote(
     let first_byte = left / 8;
     let end_byte = right.div_ceil(8);
     let would_store = (bottom - top) * (end_byte - first_byte) <= 4096;
-    let highlight_ink = core::mem::take(&mut frame.popup);
     frame.freeze_overlay(
         || {
             highlight()?;

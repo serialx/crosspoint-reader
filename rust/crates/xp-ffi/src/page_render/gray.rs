@@ -704,9 +704,31 @@ impl OwnedGlyphs {
     }
     pub(crate) unsafe fn paint(&self, target: &xp_core::glyph::GlyphTarget) {
         let bytes = slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
+        self.paint_into(target, bytes);
+    }
+
+    pub(crate) unsafe fn paint_into(&self, target: &xp_core::glyph::GlyphTarget, bytes: &mut [u8]) {
         let mut surface = Surface::from_validated(target, bytes);
         self.layout
             .replay_packed(target, &mut surface, self.layout.positions());
+    }
+
+    pub(crate) unsafe fn signature(&self, hash: &mut crate::ui_plan::Signature) {
+        for p in self.layout.positions() {
+            hash.bytes(&p.left.to_le_bytes());
+            hash.bytes(&p.top.to_le_bytes());
+            hash.bytes(&p.glyph.to_le_bytes());
+        }
+        for i in 0..self.layout.index().descriptors {
+            let b = &*self.layout.bitmap(i);
+            hash.bytes(&[b.width, b.height, b.two_bit as u8, b.kind as u8]);
+            if !matches!(b.kind, PaintKind::Fill | PaintKind::Shade) {
+                hash.coverage(
+                    b.bits,
+                    usize::from(b.width) * usize::from(b.height) * (1 + usize::from(b.two_bit)),
+                );
+            }
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 #include "TextSettingsActivity.h"
 
+#include <Epub/Page.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Memory.h>
@@ -188,6 +189,8 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 [[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
+  // Building the hit map reuses the published receipt's storage.
+  renderer.forgetPresentation(&receipt.source);
   XpUiScene scene{};
   if (!buildRustScene(scene)) {
     rejectRustScene();
@@ -262,6 +265,18 @@ bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
             !frame.pageFontPixels(capture.preview->key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT),
                                   capture.preview->key.focus ? 0x03 : 0x01))
           return true;  // Capture the page after the shallow font load.
+        if (capture.preview && frame.recordingList()) {
+          const bool caption = frame.stamp(
+              ListBandPresentation::Ink::Black,
+              [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+                auto& capture = *static_cast<Capture*>(p);
+                capture.preview->drawCaption(capture.owner.renderer, capture.owner.caption);
+              },
+              ctx, c, clip);
+          const auto& preview = *capture.preview;
+          return caption && (!preview.page || frame.nativePage(preview.page->sourceBytes(), preview.key.font_id,
+                                                               preview.geometry.text.x, preview.geometry.text.y, clip));
+        }
         return capture.preview &&
                frame.stamp(
                    ListBandPresentation::Ink::Black,

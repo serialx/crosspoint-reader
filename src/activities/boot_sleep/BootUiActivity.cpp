@@ -200,11 +200,11 @@ namespace {
                                                          SleepStandby* standby) {
   {
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene, invert);
+    if (frame) frame->useListPlan(false);
     auto freeze = [](void* context, ListBandPresentation& target, const XpUiCommand& command, XpUiRect clip) {
       auto& self = *static_cast<BootUiActivity*>(context);
       if (command.resource == XP_UI_BOOT_LOGO) {
-        target.borrow(self.rustResources().resource, context);
-        return true;
+        return target.borrow(self.rustResources().resource, context, command, clip);
       }
       return target.text(command, clip, self.resourceText(command.resource));
     };
@@ -288,8 +288,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
                        [](void* context, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
                          auto& self = *static_cast<BootUiActivity*>(context);
                          if (command.resource == XP_UI_BOOT_LOGO) {
-                           frame.borrow(self.rustResources().resource, context);
-                           return true;
+                           return frame.borrow(self.rustResources().resource, context, command, clip);
                          }
                          return frame.text(command, clip, self.resourceText(command.resource));
                        }))

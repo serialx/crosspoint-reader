@@ -1030,8 +1030,10 @@ struct ToolbarReceipt {
         [](void* p) { return static_cast<Detached*>(p)->page.prepare(); },
         [](void* p) { static_cast<Detached*>(p)->page.releasePixels(); },
         nullptr,
-        [](void* p) { return xp_ui_plan_bytes(static_cast<Detached*>(p)->overlay.plan.get()); }};
-    static constexpr DetachedRows::Operations once{ops.band, ops.release, nullptr, nullptr, nullptr, ops.planBytes};
+        [](void* p) { return xp_ui_plan_bytes(static_cast<Detached*>(p)->overlay.plan.get()); },
+        true};
+    static constexpr DetachedRows::Operations once{ops.band, ops.release,   nullptr, nullptr,
+                                                   nullptr,  ops.planBytes, true};
     DetachedRows result;
     const bool canRepeat = out->page.canReleasePixels();
     result.adopt(out.release(), canRepeat ? ops : once);

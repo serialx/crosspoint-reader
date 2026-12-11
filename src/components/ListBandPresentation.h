@@ -8,6 +8,7 @@
 
 #include <climits>
 #include <memory>
+#include <span>
 #ifndef XP_HOME_BAND_TEST
 #include "MappedInputManager.h"
 #include "components/themes/BaseTheme.h"
@@ -51,7 +52,8 @@ class ListBandPresentation {
   // Narrows a scene clip for a leaf whose paint never leaves its command rectangle.
   static XpUiRect inside(XpUiRect clip, XpUiRect rect);
 #ifndef XP_HOME_BAND_TEST
-  bool sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules);
+  bool nativePage(std::span<const uint8_t> data, int font, int x, int y, XpUiRect clip);
+  bool qrModules(XpUiRect bounds, XpUiRect clip, const uint8_t* bits, size_t bytes, uint8_t modules);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
   struct Popup {
     enum class Kind : uint8_t { Empty, Message, Progress, Options, ReaderDialog, SavedOptions, SavedReaderDialog };
@@ -70,6 +72,7 @@ class ListBandPresentation {
     uint32_t pixelDigest;
     uint16_t commands;
     bool planned = false;
+    bool operationDigest = false;
     mutable Popup popups[2]{};
     mutable uint32_t popupDigest = 0;
   };
@@ -126,7 +129,7 @@ class ListBandPresentation {
                      const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
-  void borrow(Paint paint, void* owner, Release release = nullptr);
+  bool borrow(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
   bool install(bool replacePendingBaseline = false);
   bool chooseHeaderVariant(unsigned index, int left, int right);
@@ -184,7 +187,8 @@ class ListBandPresentation {
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
   OwnedPlan listPlan;
-  bool preferListPlan = false, preparingList = false;
+  bool preferListPlan = true, preparingList = false;
+  bool nativePageRefused = false;
   bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;
   unsigned popupCount = 0;

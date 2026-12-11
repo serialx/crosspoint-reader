@@ -41,6 +41,8 @@ struct DetachedRows {
 #if FREEINK_DEVICE_X3
     size_t (*planBytes)(void*) = nullptr;
 #endif
+    // After prepare succeeds, every in-bounds native band remains available until releasePixels or reset.
+    bool allBandsPrepared = false;
   };
   static constexpr int bandHeight = residentpanel::bandRows;
   DetachedRows() = default;
@@ -77,6 +79,7 @@ struct DetachedRows {
 #if FREEINK_DEVICE_X3
   size_t planBytes() const { return operations && operations->planBytes ? operations->planBytes(owner) : 0; }
 #endif
+  bool allBandsPrepared() const { return operations && operations->allBandsPrepared; }
   bool canReleasePixels() const { return operations && operations->releasePixels; }
   bool releasePixels() {
     if (!operations || !operations->releasePixels) return false;

@@ -29,6 +29,17 @@ struct DefinitionBand {
   bool clock, twelveHour;
 };
 
+// Rust owns the stack storage for this synchronous decoration traversal.
+extern "C" void xp_native_dictionary_record_begin(uintptr_t storage[4], XpUiPlan* plan) {
+  static_assert(sizeof(GfxRenderer::RecordScope) <= 4 * sizeof(uintptr_t));
+  static_assert(alignof(GfxRenderer::RecordScope) <= alignof(uintptr_t));
+  new (storage) GfxRenderer::RecordScope(renderer, *plan);
+}
+extern "C" void xp_native_dictionary_record_end(void* storage) {
+  static_cast<GfxRenderer::RecordScope*>(storage)->~RecordScope();
+}
+extern "C" XpUiPlan* xp_native_dictionary_recording() { return renderer.currentPlan(); }
+
 extern "C" PreparedScreenText* xp_native_dictionary_labels_prepare() {
   auto labels = makeUniqueNoThrow<PreparedScreenText>(renderer);
   if (labels) labels->beginPreparation();

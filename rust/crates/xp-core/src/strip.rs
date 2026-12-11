@@ -37,7 +37,7 @@ impl<'a> Strip<'a> {
         unsafe { Surface::from_validated(&self.target, self.bytes) }
     }
     /// Physical band expressed in the logical coordinate system, clipped to the canvas.
-    fn visible(&self) -> Rectangle {
+    pub fn visible(&self) -> Rectangle {
         let t = &self.target;
         let (left, top, width, height) = match t.orientation {
             0 => (t.height - t.origin_y - t.rows, 0, t.rows, t.width),

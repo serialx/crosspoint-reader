@@ -295,8 +295,27 @@ struct PackedQr {
 };
 }  // namespace
 
-bool ListBandPresentation::sleepQrModules(XpUiRect bounds, const uint8_t* bits, size_t bytes, uint8_t modules) {
+bool ListBandPresentation::nativePage(std::span<const uint8_t> data, int font, int x, int y, XpUiRect clip) {
+  auto* plan = recordingList();
+  if (xp_ui_plan_page_source(plan, data.data(), data.size(), font, x, y, clip,
+                             {clip.x, clip.y, clip.x + clip.w, clip.y + clip.h}, target.orientation))
+    return true;
+  nativePageRefused = xp_ui_plan_ready(plan);
+  return false;
+}
+
+bool ListBandPresentation::qrModules(XpUiRect bounds, XpUiRect clip, const uint8_t* bits, size_t bytes,
+                                     uint8_t modules) {
   if (!bits || !modules || bytes > UINT16_MAX || bytes < (size_t(modules) * modules + 7) / 8) return false;
+  if (auto* plan = recordingList()) {
+    const int size = modules * std::max(1, std::min(bounds.w, bounds.h) / modules);
+    const XpUiRect rect{static_cast<int16_t>(bounds.x + (bounds.w - size) / 2),
+                        static_cast<int16_t>(bounds.y + (bounds.h - size) / 2), static_cast<int16_t>(size),
+                        static_cast<int16_t>(size)};
+    const XpPlanImage image{bits, rect, modules, modules, 1, 0, XP_PLAN_PACKED_BITS};
+    xp_ui_plan_image(plan, &image, {clip.x, clip.y, clip.x + clip.w, clip.y + clip.h}, target.orientation, false);
+    return xp_ui_plan_ready(plan);
+  }
   auto storage = makeUniqueNoThrow<uint8_t[]>(sizeof(Patch) + sizeof(PackedQr) + bytes);
   if (!storage) return false;
   auto& leaf = leafAt(cursor);
@@ -682,7 +701,13 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
       [](void* p) -> size_t { return static_cast<Frozen*>(p)->planBytes; }
 #endif
   };
-  out.adopt(frozen.release(), ops);
+  static constexpr auto prepared = [] {
+    auto value = ops;
+    value.allBandsPrepared = true;
+    return value;
+  }();
+  const bool guaranteed = !frozen->underlay || frozen->underlay->allBandsPrepared();
+  out.adopt(frozen.release(), guaranteed ? prepared : ops);
   return true;
 }
 
@@ -781,6 +806,15 @@ const XpUiCommand* ListBandPresentation::collectedResource(uint32_t handle) cons
     for (unsigned i = 0; i < count; ++i)
       if (commands[i].command.resource == handle) return &commands[i].command;
   }
+#ifndef XP_HOME_BAND_TEST
+  if (complete && preferListPlan) {
+    for (unsigned i = 0; i < scene.command_count; ++i) {
+      const auto& c = scene.commands[i];
+      if ((c.kind == XP_UI_PAGE || c.kind == XP_UI_BITMAP || c.kind == XP_UI_TEXT_HANDLE) && c.resource == handle)
+        return &c;
+    }
+  }
+#endif
   return nullptr;
 }
 
@@ -809,6 +843,7 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
     listPlan.reset(xp_ui_plan_create(target.width, target.height, 24 * 1024 - used));
     if (!listPlan || !(pass ? xp_font_screen_pin_resident(fonts) : xp_font_screen_scan_pixels(fonts))) return false;
     fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+    nativePageRefused = false;
     preparingList = true;
     bool ready;
     {
@@ -844,6 +879,7 @@ bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* mi
 #ifndef XP_HOME_BAND_TEST
   if (preferListPlan && complete && !commands) {
     if (recordList(capture, owner)) return true;
+    if (nativePageRefused) return false;
     listPlan.reset();
     statusLayers.reset();
     preferListPlan = false;
@@ -962,7 +998,7 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   }
   if ((residentpanel::forward() ? first : residentpanel::height() - first - rows) == self.completedRows) {
 #ifndef XP_HOME_BAND_TEST
-    if (self.recording && !self.recording->planned)
+    if (self.recording && !self.recording->operationDigest)
       self.recording->pixelDigest = digest(self.recording->pixelDigest, dest, rows * residentpanel::stride());
 #endif
     self.completedRows += rows;
@@ -1529,15 +1565,21 @@ bool ListBandPresentation::install(bool replacePendingBaseline) {
   for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit(header);
 #ifndef XP_HOME_BAND_TEST
   if (recording) {
-    recording->planned = operationSignature(recording->pixelDigest);
+    recording->planned = listPlan != nullptr;
+    recording->operationDigest = operationSignature(recording->pixelDigest);
   }
 #endif
   return true;
 }
-void ListBandPresentation::borrow(Paint paint, void* owner, Release release) {
+bool ListBandPresentation::borrow(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip,
+                                  Release release) {
+#ifndef XP_HOME_BAND_TEST
+  if (recordingList()) return stamp(Ink::Both, paint, owner, command, clip, false, release);
+#endif
   leaves[cursor].release = release;
   leaves[cursor].paint = paint;
   leaves[cursor].owner = owner;
+  return true;
 }
 
 #endif

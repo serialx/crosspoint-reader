@@ -1024,6 +1024,7 @@ EPUB.child_text_settings xp_ui_plan_clear
 EPUB.child_text_settings xp_ui_plan_create
 EPUB.child_text_settings xp_ui_plan_drop
 EPUB.child_text_settings xp_ui_plan_image
+EPUB.child_text_settings xp_ui_plan_page_source
 EPUB.child_text_settings xp_ui_plan_ready
 EPUB.child_text_settings xp_ui_plan_replay
 EPUB.child_text_settings xp_ui_plan_scene
@@ -1768,6 +1769,7 @@ Legacy.create xp_ui_plan_clear
 Legacy.create xp_ui_plan_create
 Legacy.create xp_ui_plan_drop
 Legacy.create xp_ui_plan_image
+Legacy.create xp_ui_plan_page_source
 Legacy.create xp_ui_plan_ready
 Legacy.create xp_ui_plan_refuse
 Legacy.create xp_ui_plan_replay

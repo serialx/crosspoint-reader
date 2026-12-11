@@ -43,6 +43,7 @@ extern "C" {
 }
 
 struct Bindings {
+    live_scene: *const SceneView,
     source: *mut c_void,
     covers: [Option<Thumbnail>; 3],
 }
@@ -59,9 +60,10 @@ impl Drop for Presentation {
 }
 
 /// The scene and its PaintContext are held by the render task through detach.
-fn bindings(source: *mut c_void) -> Option<StableOwner<Bindings>> {
+fn bindings(source: *mut c_void, live_scene: *const SceneView) -> Option<StableOwner<Bindings>> {
     let bindings = unsafe {
         stable_owner::allocate(|out: *mut Bindings| {
+            ptr::addr_of_mut!((*out).live_scene).write(live_scene);
             ptr::addr_of_mut!((*out).source).write(source);
             let covers = ptr::addr_of_mut!((*out).covers).cast::<Option<Thumbnail>>();
             for i in 0..3 {
@@ -96,7 +98,7 @@ pub(super) unsafe fn prepare(
     home: &Home,
     unused: *mut Command,
 ) -> Option<Presentation> {
-    let bindings = bindings(original.context)?;
+    let bindings = bindings(original.context, scene)?;
     let native = NonNull::new(unsafe {
         xp_native_home_band_prepare(
             scene,
@@ -117,8 +119,12 @@ unsafe extern "C" fn xp_app_home_band_replay(
     owner: *const Home,
     count: u16,
     replay: *mut c_void,
+    detached: bool,
 ) -> u8 {
     let home = unsafe { &*owner };
+    if detached {
+        home.release_masks();
+    }
     let frame = unsafe { &mut *home.render.get() };
     if usize::from(count) >= frame.commands.len() {
         return 0;
@@ -139,7 +145,7 @@ unsafe extern "C" fn xp_app_home_band_replay(
         identities: unsafe { &*home.identities.get() },
         services: home.services,
     };
-    let Some(bindings) = bindings(ptr::from_mut(&mut context).cast()) else {
+    let Some(bindings) = bindings(ptr::from_mut(&mut context).cast(), ptr::null()) else {
         return 0;
     };
     unsafe { xp_native_home_band_replay(replay, &scene, &resources(&bindings)) }
@@ -196,20 +202,32 @@ unsafe extern "C" fn xp_app_home_band_resource(
         }
         Some(Resource::Cover(i)) => {
             let i = i as usize;
-            let Some(path) = home_books::thumbnail(
-                frame.services,
-                &frame.state.covers[i],
-                view::thumbnail_height(frame.state.layout),
-            ) else {
-                return 0;
+            let screen = frame.state.layout.screen;
+            let masks = &mut frame.state.masks;
+            let cover = if let Some(scene) = unsafe { bindings.live_scene.as_ref() } {
+                let commands =
+                    core::slice::from_raw_parts(scene.commands, scene.command_count.into());
+                masks.reserve(commands, super::masks::Order::Logical);
+                if let Some((bounds, bits)) = masks.get(i, command.rect, screen) {
+                    Thumbnail::copy_mask(bounds, bits)
+                } else {
+                    Bitmap::open(frame.services, masks.path(i)).and_then(|mut bitmap| {
+                        let thumb = Thumbnail::load(&mut bitmap, command.rect, screen)?;
+                        let (bounds, bits) = thumb.mask();
+                        masks.save(i, command.rect, screen, bounds, bits);
+                        Some(thumb)
+                    })
+                }
+            } else {
+                home_books::thumbnail(
+                    frame.services,
+                    &frame.state.covers[i],
+                    view::thumbnail_height(frame.state.layout),
+                )
+                .and_then(|path| Bitmap::open(frame.services, &path))
+                .and_then(|mut bitmap| Thumbnail::load(&mut bitmap, command.rect, screen))
             };
-            let Some(mut bitmap) = Bitmap::open(frame.services, &path) else {
-                return 0;
-            };
-            let Some(cover) = Thumbnail::load(&mut bitmap, command.rect, frame.state.layout.screen)
-            else {
-                return 0;
-            };
+            let Some(cover) = cover else { return 0 };
             out.owner = ptr::from_mut(bindings.covers[i].insert(cover)).cast();
             out.paint = Some(paint_cover);
             out.inside = 1;

@@ -26,6 +26,9 @@ use xp_ui::{
 #[cfg(all(feature = "display-uc8253", target_os = "none"))]
 mod bands;
 
+#[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+mod masks;
+
 pub struct Home {
     identities: UnsafeCell<Vec<Identity>>,
     model: ModelCell<Model>,
@@ -43,6 +46,8 @@ struct Frame {
 }
 
 struct PaintState {
+    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+    masks: masks::Masks,
     covers: Vec<Text>,
     grid_paths: [Text; 7],
     grid_cache: Option<CoverCache>,
@@ -63,6 +68,7 @@ impl Default for PaintState {
     fn default() -> Self {
         Self {
             covers: Vec::new(),
+            masks: masks::Masks::default(),
             grid_paths: core::array::from_fn(|_| Text::default()),
             grid_cache: None,
             grid_height: 0,
@@ -170,7 +176,16 @@ impl Home {
         (self.request_update)();
     }
 
+    // Both sleep preparation and exit hold the render lock.
+    pub fn release_masks(&self) {
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        unsafe {
+            (*self.render.get()).paint.masks = masks::Masks::default()
+        };
+    }
+
     pub fn exit(&self, _widths: &view::Widths) {
+        self.release_masks();
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         bands::handoff(self, _widths);
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
@@ -205,6 +220,7 @@ impl Home {
     pub unsafe fn render(&self, widths: &mut view::Widths) -> Option<bool> {
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         if self.model.with(Model::take_cover_retry) {
+            self.release_masks();
             self.load_covers(unsafe { &*self.identities.get() });
             return Some(true);
         }
@@ -394,9 +410,13 @@ impl Home {
                 .commands
                 .get_mut(usize::from(command_count)..usize::from(command_count) + 2)
                 .map_or(core::ptr::null_mut(), |v| v.as_mut_ptr());
-            let result = unsafe { bands::prepare(&scene, &resources, self, unused) };
+            let mut result = unsafe { bands::prepare(&scene, &resources, self, unused) };
+            if result.is_none() && context.state.masks.release_for_retry() {
+                result = unsafe { bands::prepare(&scene, &resources, self, unused) };
+            }
             if result.is_none() && snapshot.books != 0 {
                 // Rebuild the stock Snapshot/Restore scene, including Classic's optional cover decoration.
+                context.state.masks = masks::Masks::default();
                 context.state.cover_rect = context.state.restore_rect;
                 *buffered_retry = true;
                 return None;
@@ -472,6 +492,10 @@ impl Home {
                 &mut popup,
                 || {
                     let paint = unsafe { &mut (*self.render.get()).paint };
+                    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                    {
+                        paint.masks = masks::Masks::default();
+                    }
                     paint.buffer = None;
                     paint.buffer_stored = false;
                 },
@@ -503,6 +527,8 @@ impl PaintState {
     unsafe fn initialize(out: *mut Self) {
         use core::ptr::addr_of_mut;
         addr_of_mut!((*out).covers).write(Vec::new());
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        addr_of_mut!((*out).masks).write(masks::Masks::default());
         let paths = addr_of_mut!((*out).grid_paths).cast::<Text>();
         for index in 0..7 {
             paths.add(index).write(Text::default());
@@ -570,6 +596,14 @@ impl PaintState {
             h: self.layout.tile_height,
         };
         let height = view::thumbnail_height(self.layout);
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        if redraw_cover {
+            self.masks.prepare(
+                self.layout.screen,
+                self.layout.theme,
+                display.orientation as u8,
+            );
+        }
         if redraw_cover || !self.cover_rendered || self.layout.theme == 0 {
             for (index, cover) in self.covers.iter().take(3).enumerate() {
                 if cover.is_empty() {
@@ -582,6 +616,13 @@ impl PaintState {
                     }
                     continue;
                 };
+                #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                if redraw_cover {
+                    if let Some(info) = self.masks.info(index, &path) {
+                        prepared.covers[index] = info;
+                        continue;
+                    }
+                }
                 if let Some(bitmap) = Bitmap::open(services, &path) {
                     let info = bitmap.info();
                     if redraw_cover && info.valid == 0 {
@@ -592,6 +633,10 @@ impl PaintState {
                         height: info.height,
                         status: if info.valid != 0 { 2 } else { 0 },
                     };
+                    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                    if redraw_cover && info.valid != 0 {
+                        self.masks.identify(index, path, prepared.covers[index]);
+                    }
                 } else if redraw_cover && unsafe { (services.path_exists)(path.wire()) } != 0 {
                     return None;
                 }
@@ -1386,9 +1431,34 @@ mod backup_lifetime_tests {
                     },
                 };
             }
+            let thumbnail = || Text::copy(b"cover.bmp").unwrap();
+            let rect = Rect {
+                w: 8,
+                h: 8,
+                ..Rect::default()
+            };
+            let info = view::Cover {
+                width: 8,
+                height: 8,
+                status: 2,
+            };
+            let masks = &mut unsafe { &mut *home.render.get() }.paint.masks;
+            masks.prepare(rect, 0, 0);
+            masks.identify(0, thumbnail(), info);
+            masks.reserve(
+                &[Command {
+                    resource: Resource::Cover(0).encode(),
+                    rect,
+                    ..Command::default()
+                }],
+                masks::Order::Native,
+            );
+            masks.save(0, rect, rect, rect, &[1; 8]);
             home.load_covers(&identities);
             let frame = unsafe { &*home.render.get() };
             let generated = mode >= 3;
+            assert_eq!(frame.paint.masks.get(0, rect, rect).is_none(), generated);
+            assert_eq!(frame.paint.masks.info(0, &thumbnail()).is_none(), generated);
             assert_eq!(GENERATED.load(Relaxed), generated);
             assert_eq!(RELEASED.load(Relaxed), generated);
             assert_eq!(UPDATED.load(Relaxed), generated);

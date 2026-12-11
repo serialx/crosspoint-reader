@@ -32,8 +32,8 @@ bool ListBandPresentation::footer(const XpUiCommand& command, XpUiRect clip, Map
                [](void* p) { delete static_cast<Footer*>(p); });
 }
 
-extern "C" bool xp_app_home_record_art(const XpHomeSleepArt*, const char*, XpUiRect, const XpUiCommand*, XpUiRect,
-                                       XpUiPlan*, uint8_t);
+extern "C" bool xp_app_home_record_art(void*, const XpHomeSleepArt*, const char*, XpUiRect, const XpUiCommand*,
+                                       XpUiRect, XpUiPlan*, uint8_t);
 
 namespace {
 using Receipt = ListBandPresentation::Receipt;
@@ -45,13 +45,13 @@ struct HomeReplay {
   bool repeat;
 };
 
-bool recordHomeArt(GfxRenderer& gfx, XpUiPlan* plan, const XpHomeSleepArt& art, const char* path,
+bool recordHomeArt(void* ctx, GfxRenderer& gfx, XpUiPlan* plan, const XpHomeSleepArt& art, const char* path,
                    const XpUiCommand& command, XpUiRect clip) {
   const XpUiRect screen{0, 0, static_cast<int16_t>(gfx.getScreenWidth()), static_cast<int16_t>(gfx.getScreenHeight())};
   const auto previous = gfx.getClipRect();
   gfx.setClipRect(clip.x, clip.y, clip.w, clip.h);
   const bool ready =
-      xp_app_home_record_art(&art, path, screen, &command, clip, plan, static_cast<uint8_t>(gfx.getOrientation()));
+      xp_app_home_record_art(ctx, &art, path, screen, &command, clip, plan, static_cast<uint8_t>(gfx.getOrientation()));
   gfx.setClipRect(previous[0], previous[1], previous[2], previous[3]);
   return ready;
 }
@@ -67,7 +67,7 @@ bool freezeHome(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, Xp
     case XP_APP_HOME_BAND_HEADER:
       return frame.screenHeader(c, clip, leaf.text, nullptr, false);
     case XP_APP_HOME_BAND_RESIDENT:
-      if (auto* plan = frame.recordingList()) return recordHomeArt(renderer, plan, art, leaf.text, c, clip);
+      if (auto* plan = frame.recordingList()) return recordHomeArt(ctx, renderer, plan, art, leaf.text, c, clip);
       if (frame.detached())
         return frame.stamp(ListBandPresentation::Ink::Both, leaf.paint, leaf.owner, c,
                            leaf.inside ? ListBandPresentation::inside(clip, c.rect) : clip);
@@ -89,7 +89,8 @@ bool freezeHomeArt(GfxRenderer& renderer, ListBandPresentation& frame, const XpU
   } cap{frame, cmd, clip};
   const XpUiRect screen{0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
                         static_cast<int16_t>(renderer.getScreenHeight())};
-  if (auto* plan = frame.recordingList()) return recordHomeArt(renderer, plan, leaf.home, leaf.labels[0], cmd, clip);
+  if (auto* plan = frame.recordingList())
+    return recordHomeArt(nullptr, renderer, plan, leaf.home, leaf.labels[0], cmd, clip);
   return xp_app_home_sleep_stamp(&leaf.home, leaf.labels[0], screen, &cmd, &cap,
                                  [](void* raw, void* owner, ListBandPresentation::Paint draw) {
                                    auto& c = *static_cast<Capture*>(raw);
@@ -134,7 +135,7 @@ bool replayHome(void* owner, PresentationSource::Use use, void* context, Detache
   if (!source || source->owner != owner || source->replay != replayHome) return false;
   auto& receipt = *reinterpret_cast<const Receipt*>(source);
   HomeReplay replay{receipt, use, context, serial, repeat};
-  return xp_app_home_band_replay(owner, receipt.commands, &replay) != 0;
+  return xp_app_home_band_replay(owner, receipt.commands, &replay, serial != nullptr) != 0;
 }
 }  // namespace
 

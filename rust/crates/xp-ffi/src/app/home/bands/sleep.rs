@@ -168,6 +168,7 @@ unsafe fn record_corners(
 
 #[no_mangle]
 unsafe extern "C" fn xp_app_home_record_art(
+    ctx: *mut c_void,
     art: &Art,
     base: *const c_char,
     screen: Rect,
@@ -182,6 +183,44 @@ unsafe extern "C" fn xp_app_home_record_art(
             if base.is_null() {
                 return false;
             }
+            if let (Some(bindings), Some(Resource::Cover(index))) = (
+                ctx.cast::<Bindings>()
+                    .as_mut()
+                    .filter(|b| !b.live_scene.is_null()),
+                Resource::decode(c.resource),
+            ) {
+                let state = &mut (*bindings.source.cast::<PaintContext>()).state;
+                let masks = &mut state.masks;
+                let scene = &*bindings.live_scene;
+                masks.reserve(
+                    core::slice::from_raw_parts(scene.commands, scene.command_count.into()),
+                    super::super::masks::Order::Native,
+                );
+                let index = usize::from(index);
+                if let Some((native, bits)) = masks.get(index, c.rect, clip) {
+                    let out = crate::ui_plan::xp_ui_plan_stage_mask(plan, native, 3, false);
+                    if out.is_null() {
+                        return false;
+                    }
+                    ptr::copy_nonoverlapping(bits.as_ptr(), out, bits.len());
+                    return true;
+                }
+                let path = masks.path(index);
+                if !path.is_empty() {
+                    let Some(mut bitmap) = Bitmap::open(services, path) else {
+                        return false;
+                    };
+                    return crate::app::home_thumbnail::record(
+                        plan,
+                        &mut bitmap,
+                        c.rect,
+                        screen,
+                        clip,
+                        orientation,
+                        |native, bits| masks.save(index, c.rect, clip, native, bits),
+                    );
+                }
+            }
             let Ok(base) = Text::copy(CStr::from_ptr(base).to_bytes()) else {
                 return false;
             };
@@ -191,7 +230,15 @@ unsafe extern "C" fn xp_app_home_record_art(
             let Some(mut bitmap) = Bitmap::open(services, &path) else {
                 return false;
             };
-            crate::app::home_thumbnail::record(plan, &mut bitmap, c.rect, screen, clip, orientation)
+            crate::app::home_thumbnail::record(
+                plan,
+                &mut bitmap,
+                c.rect,
+                screen,
+                clip,
+                orientation,
+                |_, _| {},
+            )
         }
         Kind::Mask => record_corners(plan, c.rect, clip, orientation),
         Kind::Ribbon => {

@@ -129,7 +129,7 @@ fn execute(
                 r.mode,
                 r.y,
                 r.height,
-            );
+            )?;
         }
         OP_GRAY_DISPLAY => p.gray(bus, off, factory),
         OP_GRAY_CALIBRATE => p.gray(bus, false, true),

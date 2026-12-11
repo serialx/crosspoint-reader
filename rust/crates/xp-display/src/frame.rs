@@ -55,31 +55,51 @@ pub(crate) fn x3_resident_plane<B: crate::Bus>(
     bus: &mut B,
     command: u8,
     source: &mut dyn Source,
-    mut send: impl FnMut(&mut B, &[u8]) -> Result<(), u32>,
+    send: impl FnMut(&mut B, &[u8]) -> Result<(), u32>,
 ) -> Result<(), u32> {
-    // Reverse the bands as well as their rows, preserving the buffered CS frame.
-    let mut end = 528;
-    while end > 0 {
-        let y = (end - 1) / 80 * 80;
-        let data = match source.paint(y, end - y) {
-            Ok(data) if data.len() == usize::from(end - y) * 99 => data,
-            _ => {
-                if end != 528 {
-                    let _ = bus.reverse_band(&[]);
-                    bus.txn_end();
-                }
-                return Err(INVALID);
+    x3_resident_planes(bus, &[command], source, send, |_| {})
+}
+
+#[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
+pub(crate) fn x3_resident_planes<B: crate::Bus>(
+    bus: &mut B,
+    commands: &[u8],
+    source: &mut dyn Source,
+    mut send: impl FnMut(&mut B, &[u8]) -> Result<(), u32>,
+    mut between: impl FnMut(&mut B),
+) -> Result<(), u32> {
+    for (index, &command) in commands.iter().enumerate() {
+        let mut end = 528;
+        while end > 0 {
+            let y = (end - 1) / 80 * 80;
+            // The previous band is in the transfer buffer. Paint before waiting for its final bytes.
+            let paint = source.paint(y, end - y);
+            if end == 528 && index != 0 {
+                let drain = bus.reverse_band(&[]);
+                bus.txn_end();
+                drain?;
+                between(bus);
             }
-        };
-        if end == 528 {
-            bus.cmd(command);
-            bus.txn_begin();
+            let data = match paint {
+                Ok(data) if data.len() == usize::from(end - y) * 99 => data,
+                _ => {
+                    if end != 528 {
+                        let _ = bus.reverse_band(&[]);
+                        bus.txn_end();
+                    }
+                    return Err(INVALID);
+                }
+            };
+            if end == 528 {
+                bus.cmd(command);
+                bus.txn_begin();
+            }
+            if let Err(error) = send(bus, data) {
+                bus.txn_end();
+                return Err(error);
+            }
+            end = y;
         }
-        if let Err(error) = send(bus, data) {
-            bus.txn_end();
-            return Err(error);
-        }
-        end = y;
     }
     let result = bus.reverse_band(&[]);
     bus.txn_end();

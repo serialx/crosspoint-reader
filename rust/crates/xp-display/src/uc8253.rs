@@ -202,6 +202,27 @@ impl Uc8253 {
             RowOrder::Reverse,
         )
     }
+    fn frame_pair<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        frame: &mut Frame<'_>,
+        mut between: impl FnMut(&mut Self, &mut B),
+    ) -> Result<(), u32> {
+        if frame.resident && self.width == 792 && self.height == 528 {
+            if let Some(source) = frame.source().filter(|source| source.rows() == 80) {
+                return crate::frame::x3_resident_planes(
+                    bus,
+                    &[0x13, 0x10],
+                    source,
+                    |bus, data| bus.reverse_band(data),
+                    |bus| between(self, bus),
+                );
+            }
+        }
+        self.frame_plane(bus, 0x13, frame)?;
+        between(self, bus);
+        self.frame_plane(bus, 0x10, frame)
+    }
     fn frame_plane(
         &self,
         bus: &mut impl Bus,
@@ -425,10 +446,10 @@ impl Uc8253 {
             self.trigger(bus, off, TAG_X3_DRF);
             return Ok(());
         }
-        self.frame_plane(bus, 0x13, fb)?;
-        self.load_cdi(bus, 0xa9, Bank::PreBwMid);
-        self.trigger(bus, off, TAG_X3_DRF);
-        self.frame_plane(bus, 0x10, fb)?;
+        self.frame_pair(bus, fb, |panel, bus| {
+            panel.load_cdi(bus, 0xa9, Bank::PreBwMid);
+            panel.trigger(bus, off, TAG_X3_DRF);
+        })?;
         bus.cmd(0x11);
         self.set(STATE_RED_SYNCED, true);
         Ok(())
@@ -571,9 +592,7 @@ impl Uc8253 {
             self.set(STATE_RED_SYNCED, false);
             return Ok(());
         };
-        self.frame_plane(bus, 0x13, bw)?;
-        bus.cmd(0x11);
-        self.frame_plane(bus, 0x10, bw)?;
+        self.frame_pair(bus, bw, |_, bus| bus.cmd(0x11))?;
         bus.cmd(0x11);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_RED_SYNCED, true);

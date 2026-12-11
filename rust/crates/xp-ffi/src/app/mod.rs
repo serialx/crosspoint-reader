@@ -838,6 +838,11 @@ impl Services<Owner> for App {
             unsafe { xp_native_finish_navigation_loading() };
         }
     }
+    fn suspend(&self, target: Target) {
+        if let Target::Home(home) = target {
+            unsafe { home.as_ref() }.release_masks();
+        }
+    }
     fn exit(&self, target: Target) {
         match target {
             Target::Home(home) => unsafe { home.as_ref().exit(&*self.widths.get()) },
@@ -977,8 +982,8 @@ impl Services<Owner> for App {
             Target::Legacy(target) | Target::SettingsSection(target) => unsafe {
                 (self.legacy.prepare_sleep)(target.as_ptr())
             },
-            Target::Home(_)
-            | Target::NetworkModes(_)
+            Target::Home(home) => unsafe { home.as_ref() }.release_masks(),
+            Target::NetworkModes(_)
             | Target::Wifi(_)
             | Target::Keyboard(_)
             | Target::Dialog(_)

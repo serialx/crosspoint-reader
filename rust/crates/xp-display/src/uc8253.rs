@@ -73,13 +73,7 @@ const STATE_PENDING_FAST: u16 = 1 << 11;
 // RAM cleanup restores the B/W planes while the glass still holds AA gray.
 const STATE_GRAY_ON_GLASS: u16 = 1 << 12;
 
-#[derive(Clone, Copy)]
-pub struct HomeUpdate {
-    pub previous: u32,
-    pub current: u32,
-    pub first: u16,
-    pub end: u16,
-}
+use crate::HomeUpdate;
 
 pub struct Uc8253 {
     synced_home: u32,
@@ -716,15 +710,7 @@ impl Uc8253 {
                         && h.current != 0
                 });
                 if let Some(h) = home {
-                    // Above 80 columns the two windows save less than one fifth of either payload.
-                    if synced != 0
-                        && synced == h.previous
-                        && h.first < h.end
-                        && h.end <= 99
-                        && h.end - h.first <= 80
-                    {
-                        fb.columns = Some((h.first as u8, h.end as u8));
-                    }
+                    fb.columns = h.columns(synced);
                 }
                 if r.operation == OP_DISPLAY_START {
                     self.display_start(bus, fb, mode, off)?;

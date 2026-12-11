@@ -644,7 +644,7 @@ pub unsafe extern "C" fn xp_display_execute_source(
     } else {
         None
     };
-    #[cfg(feature = "display-uc8253")]
+    #[cfg(any(feature = "display-uc8253", feature = "display-uc8279-x3"))]
     let home = if (*source).struct_size as usize
         == size_of::<crate::display_source::DisplayHomeSource>()
     {
@@ -679,7 +679,7 @@ pub unsafe extern "C" fn xp_display_execute_source(
         #[cfg(feature = "display-uc8253")]
         UC8253_X3 => uc8253::execute_source(storage, &mut bus, request, source, home),
         #[cfg(feature = "display-uc8279-x3")]
-        UC8279_X3 => uc8279_x3::execute_source(storage, &mut bus, request, source),
+        UC8279_X3 => uc8279_x3::execute_source(storage, &mut bus, request, source, home),
         #[cfg(all(
             any(feature = "reader-strips", feature = "ssd1677-resident"),
             feature = "display-ssd1677"

@@ -9,6 +9,8 @@
 #include <xp_book.h>
 #include <xp_page_paint.h>
 
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <optional>
@@ -68,6 +70,78 @@ int32_t jpegSeek(JPEGFILE* pFile, int32_t pos) {
   HalFile* f = reinterpret_cast<HalFile*>(pFile->fHandle);
   if (!f) return -1;
   if (!f->seek(pos)) return -1;
+  pFile->iPos = pos;
+  return pos;
+}
+
+// The page decoder's input. JPEGDEC refills about 2 KB at unaligned offsets; serving those from
+// whole-sector reads lets SdFat read straight into this buffer instead of its single data-cache
+// sector. Without the buffer (allocation refused) reads go to the file as before.
+constexpr size_t JPEG_READ_AHEAD = 8192;
+struct PageJpegInput {
+  HalFile file;
+  uint8_t* ahead = nullptr;
+  int32_t start = 0;   // file offset of ahead[0]
+  int32_t filled = 0;  // valid bytes in ahead
+};
+
+void* pageJpegOpen(const char* filename, int32_t* size) {
+  auto* in = new (std::nothrow) PageJpegInput();
+  if (!in) {
+    LOG_ERR("JPG", "OOM: JPEG file handle");
+    return nullptr;
+  }
+  if (!Storage.openFileForRead("JPG", std::string(filename), in->file)) {
+    delete in;
+    return nullptr;
+  }
+  in->ahead = static_cast<uint8_t*>(malloc(JPEG_READ_AHEAD));
+  *size = in->file.size();
+  return in;
+}
+
+void pageJpegClose(void* handle) {
+  auto* in = static_cast<PageJpegInput*>(handle);
+  if (!in) return;
+  in->file.close();
+  free(in->ahead);
+  delete in;
+}
+
+int32_t pageJpegRead(JPEGFILE* pFile, uint8_t* pBuf, int32_t len) {
+  auto* in = static_cast<PageJpegInput*>(pFile->fHandle);
+  if (!in || len <= 0) return 0;
+  if (!in->ahead) {
+    if (in->file.position() != static_cast<size_t>(pFile->iPos) && !in->file.seek(pFile->iPos)) return 0;
+    const int32_t n = in->file.read(pBuf, len);
+    if (n <= 0) return 0;
+    pFile->iPos += n;
+    return n;
+  }
+  int32_t done = 0;
+  while (done < len && pFile->iPos < pFile->iSize) {
+    const int32_t pos = pFile->iPos;
+    if (pos < in->start || pos >= in->start + in->filled) {
+      const int32_t start = pos & ~511;
+      if (in->file.position() != static_cast<size_t>(start) && !in->file.seek(start)) break;
+      const int32_t n = in->file.read(in->ahead, JPEG_READ_AHEAD);
+      in->start = start;
+      in->filled = n > 0 ? n : 0;
+      if (pos >= in->start + in->filled) break;
+    }
+    const int32_t count = std::min(len - done, in->start + in->filled - pos);
+    memcpy(pBuf + done, in->ahead + (pos - in->start), count);
+    done += count;
+    pFile->iPos += count;
+  }
+  return done;
+}
+
+int32_t pageJpegSeek(JPEGFILE* pFile, int32_t pos) {
+  auto* in = static_cast<PageJpegInput*>(pFile->fHandle);
+  if (!in || pos < 0 || pos > pFile->iSize) return -1;
+  if (!in->ahead && !in->file.seek(pos)) return -1;
+  in->filled = 0;
   pFile->iPos = pos;
   return pos;
 }
@@ -358,8 +432,8 @@ extern "C" uint32_t xp_native_page_jpeg(XpPageJpeg* state, XpPageJpegOp operatio
         state->error = jpeg->getLastError();
         return state->result == 1;
       }
-      state->result = jpeg->open(reinterpret_cast<const char*>(state->path), jpegOpen, jpegClose, jpegRead, jpegSeek,
-                                 state->rows ? readerJpegDraw : nullptr);
+      state->result = jpeg->open(reinterpret_cast<const char*>(state->path), pageJpegOpen, pageJpegClose, pageJpegRead,
+                                 pageJpegSeek, state->rows ? readerJpegDraw : nullptr);
       state->error = jpeg->getLastError();
       return state->result == 1;
     case XP_PAGE_JPEG_FACTS:

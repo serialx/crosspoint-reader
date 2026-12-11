@@ -125,7 +125,7 @@ struct Drawing<'a, 'b, 'c> {
         not(feature = "reader-strips"),
         not(feature = "app-test")
     ))]
-    spare: &'a mut [Command],
+    spare: (*mut Command, usize),
 }
 impl Drawing<'_, '_, '_> {
     unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
@@ -164,8 +164,8 @@ unsafe extern "C" fn xp_epub_toolbar_spare(
     labels: &mut *const c_void,
 ) -> *mut u8 {
     *labels = core::ptr::from_ref(drawing.rows).cast();
-    *bytes = core::mem::size_of_val(drawing.spare);
-    drawing.spare.as_mut_ptr().cast()
+    *bytes = drawing.spare.1 * core::mem::size_of::<Command>();
+    drawing.spare.0.cast()
 }
 
 #[cfg(all(
@@ -346,8 +346,13 @@ impl Toolbar {
                     not(feature = "app-test")
                 ))]
                 let (command_ptr, spare) = {
-                    let (used, rest) = commands.as_mut_slice().split_at_mut(command_count);
-                    (used.as_ptr(), rest)
+                    let arena = commands.as_mut_slice();
+                    let base = arena.as_mut_ptr();
+                    // Native capture can compact the finished scene anywhere in this arena.
+                    (
+                        base.cast_const(),
+                        (base.add(command_count), arena.len() - command_count),
+                    )
                 };
                 let view = SceneView {
                     commands: command_ptr,

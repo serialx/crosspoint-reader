@@ -112,6 +112,67 @@ impl Drop for PageFontScan<'_> {
     }
 }
 
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+pub(super) struct RegisteredFonts {
+    owner: *const crate::font_registry::Owner,
+    seen: u32,
+    pub(super) hash: u32,
+}
+
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+impl RegisteredFonts {
+    pub(super) fn new(owner: *const crate::font_registry::Owner, hash: u32) -> Self {
+        Self {
+            owner,
+            seen: 0,
+            hash,
+        }
+    }
+
+    fn add(&mut self, value: u32) {
+        self.hash = (self.hash ^ value).wrapping_mul(16_777_619);
+    }
+
+    // The caller holds the font read lease across all selected faces.
+    pub(super) unsafe fn include(&mut self, mut id: i32, page_slots: bool) -> Option<()> {
+        const _: () = assert!(xp_core::font::loaded::CAPACITY <= u32::BITS as usize);
+        let registry = &(*self.owner).registry;
+        while let Some(index) = (0..registry.len()).find(|&i| registry.at(i).unwrap().id == id) {
+            if self.seen & (1 << index) != 0 {
+                break;
+            }
+            self.seen |= 1 << index;
+            let entry = registry.at(index)?;
+            self.add(entry.id as u32);
+            self.add(u32::from(entry.points));
+            self.add(entry.fallback as u32);
+            if let Some(face) = crate::font_sd::control(self.owner).face(id) {
+                let mut file = 0;
+                if !crate::font_sd::xp_native_sd_source_identity(face.path().as_ptr(), &mut file) {
+                    return None;
+                }
+                self.add(xp_core::crc32(face.path().to_bytes()));
+                self.add(file);
+                self.add(face.parsed().content_hash());
+            } else if page_slots {
+                for slot in entry.slots {
+                    self.add(slot.as_ref().copied().unwrap_or(ptr::null()) as usize as u32);
+                }
+            } else {
+                // Built-in toolbar faces have fixed registry IDs. The style slots select the available cuts.
+                for slot in entry.slots {
+                    self.add(u32::from(slot.as_ref().is_some_and(|face| !face.is_null())));
+                }
+            }
+            if entry.fallback == 0 {
+                break;
+            }
+            id = entry.fallback;
+        }
+        Some(())
+    }
+}
+
 // SD mini descriptors move during prewarm. Only the files and styles selected by
 // this page, including its possible fallback faces, belong in the receipt.
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -127,64 +188,28 @@ pub(super) unsafe fn font_identity(
         .get()
         .cast::<crate::font_registry::Owner>();
     let _lease = crate::font_runtime::FontReadLease::acquire(owner)?;
-    let registry = &(*owner).registry;
     let settings = leaves.settings(resources.font_owner, false);
-    let mut hash = xp_core::crc32(settings.font_family.bytes()?);
-    let mut add = |value: u32| {
-        hash = (hash ^ value).wrapping_mul(16_777_619);
-    };
-    add(u32::from(settings.font_size));
-    let mut seen = 0u32;
-    const _: () = assert!(xp_core::font::loaded::CAPACITY <= u32::BITS as usize);
-    let mut include = |mut id: i32| -> Option<()> {
-        while let Some(index) = (0..registry.len()).find(|&i| registry.at(i).unwrap().id == id) {
-            if seen & (1 << index) != 0 {
-                break;
-            }
-            seen |= 1 << index;
-            let entry = registry.at(index)?;
-            add(entry.id as u32);
-            add(u32::from(entry.points));
-            add(entry.fallback as u32);
-            if let Some(face) = crate::font_sd::control(owner).face(id) {
-                let mut file = 0;
-                if !crate::font_sd::xp_native_sd_source_identity(face.path().as_ptr(), &mut file) {
-                    return None;
-                }
-                add(xp_core::crc32(face.path().to_bytes()));
-                add(file);
-                add(face.parsed().content_hash());
-            } else {
-                for slot in entry.slots {
-                    add(slot.as_ref().copied().unwrap_or(ptr::null()) as usize as u32);
-                }
-            }
-            if entry.fallback == 0 {
-                break;
-            }
-            id = entry.fallback;
-        }
-        Some(())
-    };
-    include(font)?;
+    let mut identity = RegisteredFonts::new(owner, xp_core::crc32(settings.font_family.bytes()?));
+    identity.add(u32::from(settings.font_size));
+    identity.include(font, true)?;
     let page = xp_core::page::Page::open(bytes).ok()?;
     for i in 0..page.element_count() {
         let element = page.element(i).ok()?;
         match element.tag().ok()? {
             1 => {
                 let line = element.line().ok()?;
-                include(line.block_font(font).ok()?)?;
+                identity.include(line.block_font(font).ok()?, true)?;
                 if let Some(variants) = line.fonts().ok()? {
                     for id in variants.into_iter().filter(|id| *id != 0) {
-                        include(id)?;
+                        identity.include(id, true)?;
                     }
                 }
             }
-            4 => include(element.record().ok()?.values[2] as i32)?,
+            4 => identity.include(element.record().ok()?.values[2] as i32, true)?,
             _ => {}
         }
     }
-    Some(hash)
+    Some(identity.hash)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

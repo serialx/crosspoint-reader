@@ -555,6 +555,7 @@ import xp_native_reader_images # Access the current UC8253 reader descriptor und
 import xp_native_borrow_reader_page # Look up a live reader operation under the page ownership lock.
 owned xp_native_borrow_reader_page xp_epub_retain_page RUNTIME-READER # Acquire an independent reference before preparing the next toolbar.
 owned xp_native_reader_source xp_epub_retain_page RUNTIME-READER # A consumer reuses the committed page of an overlapping operation.
+owned xp_native_simple_band_prepare xp_epub_toolbar_image_state RUNTIME-READER # The reader owns the shared page-preparation helper; percent intervals omit the optional identity output.
 owned xp_native_simple_band_prepare xp_epub_retain_page RUNTIME-READER # The interval menu can share its reader underlay.
 owned Runtime.sleep_enter xp_epub_retain_page RUNTIME-SLEEP # Sleep borrows the page used by a pending toolbar before plugin delivery.
 owned Legacy.prepare_sleep xp_epub_release_page RUNTIME-SLEEP # Drop the entry reference after the sleep activity captures its background.
@@ -1158,3 +1159,18 @@ owned xp_native_wifi_handoff xp_ui_plan_replay ui_plan # The presentation paints
 owned xp_native_wifi_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
 owned xp_native_wifi_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
 owned xp_native_wifi_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_reader_source xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.
+owned xp_native_reader_source xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
+owned xp_native_reader_source xp_epub_toolbar_popup RUNTIME-READER # Check the identity of the reader-owned picker before recording its saved selection.
+owned xp_native_reader_source xp_epub_toolbar_visit_title RUNTIME-READER # Borrow an oversized chapter title for synchronous detached preparation.
+owned xp_native_reader_source xp_font_screen_load_pixels font_runtime # Stage missing toolbar glyphs before installation.
+owned xp_native_reader_source xp_font_screen_scan_pixels font_runtime # Scan the active toolbar text before recording it.
+owned xp_native_reader_source xp_ui_plan_clear ui_plan # Record a plane clear in toolbar scene order.
+owned xp_native_reader_source xp_ui_plan_scene ui_plan # Traverse the toolbar scene into the current operation.
+owned xp_native_toolbar_prepare xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.
+owned xp_native_toolbar_prepare xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
+owned xp_native_toolbar_prepare xp_epub_toolbar_visit_title RUNTIME-READER # Borrow an oversized chapter title for synchronous detached preparation.
+owned xp_native_toolbar_prepare xp_ui_plan_clear ui_plan # Record a plane clear in toolbar scene order.
+owned xp_native_toolbar_prepare xp_ui_plan_scene ui_plan # Traverse the toolbar scene into the current operation.
+owned xp_native_toolbar_prepare xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.
+owned xp_native_reader_source xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.

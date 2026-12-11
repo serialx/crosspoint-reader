@@ -1311,6 +1311,24 @@ pub(in crate::app::epub) struct FrozenBands {
 }
 
 impl FrozenPage {
+    pub(in crate::app::epub) fn toolbar_image_state(&self) -> u32 {
+        let FrozenPixels::Bands(bands) = &self.pixels else {
+            return 0;
+        };
+        // The page receipt already validates each healthy illustration. Record which positions painted a placeholder.
+        bands
+            .images
+            .iter()
+            .enumerate()
+            .fold(0, |state, (index, image)| {
+                if image.is_placeholder() {
+                    (state ^ (index as u32 + 1)).wrapping_mul(16_777_619)
+                } else {
+                    state
+                }
+            })
+    }
+
     #[inline(never)]
     pub(in crate::app::epub) unsafe fn prepare(
         resources: &'static abi::Resources,

@@ -5,6 +5,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from json_routes import baseline_kind
+
 out = Path(sys.argv[1])
 here = Path(__file__).resolve().parent
 work = out / "stack/candidate/default"
@@ -40,9 +42,9 @@ for name, route in routes.items():
 
 assert sleep["rows"].keys() == baseline["sleep"].keys()
 for name, rows in sleep["rows"].items():
-    assert rows.keys() == baseline["sleep"][name].keys()
     for kind, row in rows.items():
-        gate(name + "/" + kind, baseline["sleep"][name][kind], row["total"], 8192)
+        reference_kind = baseline_kind(rows, baseline["sleep"][name], kind)
+        gate(name + "/" + kind, baseline["sleep"][name][reference_kind], row["total"], 8192)
 
 protected = {}
 for name, key, ceiling in [
@@ -88,6 +90,13 @@ metadata = read(out / "metadata/RESULT.json")
 prefix = read(out / "SLEEP-STACK.json")["candidate"]
 assert metadata["elf_sha256"] == prefix["elf_sha256"] == identity
 spec = read(here / "x3-default-sleep-event.json")
+if "sidecar parser" in prefix["branches"]:
+    routes_spec = spec["routes"]
+    base = routes_spec["metadata document"][:-1]
+    for name in ("JSON adapter text", "JSON adapter integer", "JSON adapter pair"):
+        del routes_spec[name]
+    routes_spec["sidecar parser"] = base + ["xp_ffi::plugin::sidecar::parse"]
+    routes_spec["sidecar fields"] = base + ["<xp_ffi::json::Value>::unique_members::<xp_ffi::plugin::metadata_mask::{closure#0}>"]
 for name, chain in spec["routes"].items():
     assert [frame["name"] for frame in prefix["branches"][name]["frames"]] == chain
 fatal = metadata["roots"][spec["metadata_continuation"]]["fatal"]["bytes"]

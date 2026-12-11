@@ -11,6 +11,7 @@ pub mod glyph;
 pub mod i18n;
 pub mod image;
 pub mod inflate;
+pub mod json;
 pub mod library;
 pub mod page;
 pub mod png;

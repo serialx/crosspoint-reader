@@ -1,5 +1,7 @@
 // PRELUDE
+#include <ArduinoJson.h>
 #include <HalStorage.h>
+#include <cstdint>
 #include <WifiCredentialStore.h>
 #include <optional>
 using Last = std::optional<std::string>;
@@ -15,7 +17,7 @@ std::string savedPassword;
 int32_t connection = 0;
 unsigned connects = 0, hiddenSaved = 0;
 bool keyboardLocked = false;
-extern "C" { volatile unsigned char mbedtls_ct_zero = 0; }
+extern "C" { volatile uint64_t mbedtls_ct_zero = 0; }
 @NATIVE_FUNCTIONS@
 
 extern "C" void xp_keyboard_launch(void*, XpAppKeyboardLaunch* out) {

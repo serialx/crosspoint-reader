@@ -1,22 +1,13 @@
 #pragma once
 
 #include <Arduino.h>
-#include <ArduinoJson.h>
 #include <Logging.h>
+#include <StoreJson.h>
 #include <xp_settings.h>
 
 #include <mutex>
 #include <string>
 
-/**
- * @brief Non-template core of PersistableStore.
- *
- * All ArduinoJson parse/serialize machinery is instantiated once here (in
- * PersistableStore.cpp) instead of in every store's translation unit. GCC
- * emits the JSON serializer/parser templates as local .isra clones per TU
- * (~0.5KB each), so keeping serializeJson/deserializeJson out of the stores
- * is what makes the abstraction flash-neutral.
- */
 class PersistableStoreBase {
  protected:
   PersistableStoreBase() = default;
@@ -43,50 +34,17 @@ class PersistableStoreBase {
   bool resaveRequested = false;
 
  public:
-  // Public so non-store JSON files (e.g. per-book bookmarks) can reuse them
-  // instead of instantiating serializeJson/deserializeJson in their own TU —
-  // that per-TU duplication is exactly what this class exists to prevent.
+  static bool writeDocToFile(const char* path, store_bridge::Output& doc);
+  static bool readDocFromFile(const char* path, String& bytes, store_bridge::Input& doc);
 
-  // Serializes doc and writes it to path (ensures /.crosspoint exists). Logs on failure.
-  static bool writeDocToFile(const char* path, const JsonDocument& doc);
-
-  // Reads path and parses it into doc. Returns false silently when the file
-  // does not exist (expected on first boot); logs on read/parse failure.
-  static bool readDocFromFile(const char* path, JsonDocument& doc);
-
-  void beginReaderSave(const char* path, void* storage, XpStoreJsonOps* json, XpStorePersistOps* file) const;
+  void beginReaderSave(const char* path, void* storage, XpStoreSink* sink, XpStorePersistOps* file) const;
   static void endReaderSave(void* storage);
 
  protected:
-  /**
-   * Helper function for extracting an obfuscated password from a JSON value.
-   * Accepts JsonVariantConst so callers can pass either a whole JsonDocument
-   * or a JsonObject element (e.g. inside an array iteration).
-   * If the decoded password requires a resave (e.g. from plaintext fallback), `needsResave` is set to true.
-   */
-  static std::string extractPassword(JsonVariantConst doc, bool& needsResave);
-  static std::string extractPassword(JsonVariantConst doc, bool& needsResave, size_t maxLength, bool& valid);
+  static std::string extractPassword(const XpStoreJsonOps& doc, bool& needsResave);
+  static std::string extractPassword(const XpStoreJsonOps& doc, bool& needsResave, size_t maxLength, bool& valid);
 };
 
-/**
- * @brief Base class for persistable singletons using CRTP.
- *
- * Derived classes must provide:
- * - A private default constructor
- * - friend class PersistableStore<Derived>;
- * - static const char* getFilePath();
- * - void toJson(JsonDocument& doc) const;
- * - bool fromJson(JsonVariantConst doc);
- *
- * Note for implementers: read string values as `const char*` (e.g.
- * `obj["name"] | ""`), never as `| std::string("")` — ArduinoJson's
- * std::string converter drags a per-TU copy of the whole JSON serializer
- * into flash via its serializeJson fallback.
- *
- * Concurrency: saveToFile/loadFromFile lock storeMutex, so toJson/fromJson
- * always run under it. fromJson must signal legacy-shape upgrades with
- * requestResave(), never by calling saveToFile() directly (deadlock).
- */
 template <typename T>
 class PersistableStore : public PersistableStoreBase {
  protected:
@@ -105,8 +63,8 @@ class PersistableStore : public PersistableStoreBase {
 
   bool saveToFile() const {
     std::lock_guard<std::mutex> lock(storeMutex);
-    JsonDocument doc;
-    static_cast<const T*>(this)->toJson(doc);
+    store_bridge::Output doc;
+    static_cast<const T*>(this)->toJson(doc.ops);
     return writeDocToFile(T::getFilePath(), doc);
   }
 
@@ -117,14 +75,19 @@ class PersistableStore : public PersistableStoreBase {
           auto& self = *static_cast<PersistableStore*>(ctx);
           std::lock_guard<std::mutex> lock(self.storeMutex);
           self.resaveRequested = false;
-          JsonDocument doc;
-          if (!readDocFromFile(T::getFilePath(), doc)) return 0;
-          const bool ok = static_cast<T&>(self).fromJson(doc.as<JsonVariantConst>());
-          const bool resave = self.resaveRequested;
-          self.resaveRequested = false;
-          return static_cast<uint32_t>(ok) | (static_cast<uint32_t>(resave) << 1);
+          String bytes;
+          store_bridge::Input doc;
+          if (!readDocFromFile(T::getFilePath(), bytes, doc)) return 0;
+          return self.loadResult(static_cast<T&>(self).fromJson(doc.ops));
         },
         [](void* ctx) { return static_cast<PersistableStore*>(ctx)->saveToFile(); },
         [](void*) { LOG_ERR("PERSIST", "Failed to resave %s after format update", T::getFilePath()); });
+  }
+
+ private:
+  uint32_t loadResult(bool ok) {
+    const bool resave = resaveRequested;
+    resaveRequested = false;
+    return static_cast<uint32_t>(ok) | (static_cast<uint32_t>(resave) << 1);
   }
 };

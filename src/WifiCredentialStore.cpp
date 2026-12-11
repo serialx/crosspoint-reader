@@ -22,7 +22,7 @@ std::string& rowField(T& row, uint32_t field) {
 
 }  // namespace
 
-void WifiCredentialStore::toJson(JsonDocument& doc) const {
+void WifiCredentialStore::toJson(const XpStoreJsonOps& doc) const {
   std::lock_guard<std::mutex> lock(credentialMutex);
   store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI> rows{const_cast<std::vector<WifiCredential>&>(credentials),
                                                              nullptr, rowField<WifiCredential>,
@@ -30,7 +30,7 @@ void WifiCredentialStore::toJson(JsonDocument& doc) const {
   store_bridge::save(XP_STOREKIND_WIFI, doc, rows);
 }
 
-bool WifiCredentialStore::fromJson(JsonVariantConst doc) {
+bool WifiCredentialStore::fromJson(const XpStoreJsonOps& doc) {
   std::lock_guard<std::mutex> lock(credentialMutex);
   WifiCredential scratch;
   store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI> rows{credentials, &scratch, rowField<WifiCredential>,
@@ -135,9 +135,9 @@ std::vector<WifiCredentialSummary> WifiCredentialStore::getCredentialSummaries()
   std::lock_guard<std::mutex> lock(credentialMutex);
   std::vector<WifiCredentialSummary> summaries;
   summaries.reserve(credentials.size());
-  for (const auto& credential : credentials) {
-    summaries.push_back({credential.ssid, !credential.password.empty(), credential.ssid == lastConnectedSsid});
-  }
+  std::transform(credentials.begin(), credentials.end(), std::back_inserter(summaries), [&](const auto& credential) {
+    return WifiCredentialSummary{credential.ssid, !credential.password.empty(), credential.ssid == lastConnectedSsid};
+  });
   return summaries;
 }
 

@@ -119,13 +119,28 @@ typedef struct {
   void (*put)(void*, const XpStoreJsonPath*, uint32_t, uint64_t, XpStoreBytes);
 } XpStoreJsonOps;
 typedef struct {
+  uintptr_t words[40];
+} XpStoreInputStorage;
+typedef struct {
+  uintptr_t words[8];
+} XpStoreOutputStorage;
+typedef struct {
+  void* ctx;
+  bool (*append)(void*, const uint8_t*, size_t);
+} XpStoreSink;
+uint32_t xp_store_input(XpStoreInputStorage*, const char* path, XpStoreBytes, XpStoreJsonOps*);
+void xp_store_input_close(XpStoreInputStorage*);
+void xp_store_output(XpStoreOutputStorage*, void*, bool (*append)(void*, const uint8_t*, size_t), XpStoreJsonOps*);
+bool xp_store_output_finish(const XpStoreJsonOps*);
+
+typedef struct {
   void* ctx;
   size_t (*count)(void*);
   void (*edit)(void*, uint32_t, size_t);
   XpStoreBytes (*get)(void*, size_t, uint32_t);
-  void (*set)(void*, size_t, uint32_t, XpStoreBytes);
+  uint8_t* (*set)(void*, size_t, uint32_t, XpStoreBytes, size_t capacity);
   uint32_t (*decode)(void*, uint32_t, XpStoreBytes, size_t);
-  void (*emit)(void*, size_t, uint32_t, const XpStoreJsonOps*, const XpStoreJsonPath*, bool);
+  XpStoreBytes (*encoded)(void*, size_t, uint32_t);
   void (*diagnostic)(void*, uint32_t, size_t, size_t, size_t);
 } XpStoreRows;
 bool xp_store_rows_load(uint32_t, const XpStoreJsonOps*, const XpStoreRows*);
@@ -184,7 +199,7 @@ typedef struct {
   bool has_home;
   uint8_t long_press_count, short_power_count;
 } XpStoreSettings;
-bool xp_settings_tail(const XpStoreSettings*, const XpStoreJsonOps*, bool);
+bool xp_settings_tail(const XpStoreSettings*, const XpStoreJsonOps*, bool save, bool familyWritten);
 void xp_setting_front(uint8_t* const*);
 float xp_setting_line_compression(bool, uint8_t);
 uint32_t xp_setting_sleep_ms(uint8_t);

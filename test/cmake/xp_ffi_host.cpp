@@ -222,7 +222,7 @@ __attribute__((weak)) void xp_settings_shell_theme_reload(void) { std::abort(); 
 #include <xp_sd_physical.h>
 extern "C" {
 __attribute__((weak)) const XpLoadedFonts* xp_native_chapter_font_owner(void*) { std::abort(); }
-__attribute__((weak)) bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char*, XpPluginJson*) {
+__attribute__((weak)) bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char*, XpPluginBuffer*) {
   std::abort();
 }
 __attribute__((weak)) size_t heap_caps_get_largest_free_block(uint32_t) { return 200 * 1024; }

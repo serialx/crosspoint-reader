@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <initializer_list>
+#include <string>
 
 #include "util/PluginEvents.h"
 
@@ -27,7 +28,17 @@ int main() {
   static_assert(static_cast<unsigned>(pluginevents::Event::COUNT) == 5);
   static_assert(XP_PLUGIN_MAX_OUTBOX_BYTES == 4096 && XP_PLUGIN_MAX_EVENT_LINE == 512);
   static_assert(XP_PLUGIN_MAX_OUTBOX_BYTES + XP_PLUGIN_MAX_EVENT_LINE == 4608);
-  static_assert(XP_PLUGIN_MAX_EVENT_PLUGINS == 8 && XP_PLUGIN_JSON_SLOTS == 4);
+  static_assert(XP_PLUGIN_MAX_EVENT_PLUGINS == 8);
+  // Released event variables could contain raw card bytes in both names and values.
+  for (const unsigned byte : {1u, 7u, 11u, 14u, 31u, 128u, 255u}) {
+    const std::string text(1, static_cast<char>(byte));
+    const std::string vars = "{\"vars\":{\"" + text + "\":\"" + text + "\"}}";
+    XpJsonView root{};
+    assert(xp_plugin_saved_document(reinterpret_cast<const uint8_t*>(vars.data()), vars.size(), false, &root));
+    for (const std::string& bad : {"{\"id\":\"" + text + "\"}", "{\"vars\":{\"nested\":{\"x\":\"" + text + "\"}}}"}) {
+      assert(!xp_plugin_saved_document(reinterpret_cast<const uint8_t*>(bad.data()), bad.size(), false, &root));
+    }
+  }
   for (unsigned i = 0; i < 5; ++i) {
     assert(static_cast<unsigned>(EVENTS[i]) == i);
     assert(xp_plugin_event(span(NAMES[i])) == static_cast<int>(i));
@@ -59,13 +70,14 @@ int main() {
         &state,
         [](void*) -> uint32_t { return 0; },
         [](void*) -> int64_t { return 0; },
-        [](void*, const char*, const char*, bool) {},
-        [](void*, const char*, int64_t) {},
-        [](void*, const char*) {},
-        [](void* p, const char**) { return static_cast<Emit*>(p)->bytes; },
+        [](void*, XpPluginSpan) { return true; },
         [](void* p, const XpPluginSubscriber*, size_t) { static_cast<Emit*>(p)->appended = true; },
         [](void* p, size_t) { static_cast<Emit*>(p)->oversized = true; }};
-    xp_plugin_emit(table, &sequence, 0, nullptr, 0, &emit);
+    const std::string skeleton = R"({"e":"reader.open","id":"00000000-1","ts":0,"vars":{"k":""}})"
+                                 "\n";
+    const std::string value(size - skeleton.size(), 'a');
+    const XpPluginVar var{"k", value.c_str()};
+    xp_plugin_emit(table, &sequence, 0, &var, 1, &emit);
     assert(state.appended == (size == 512));
     assert(state.oversized == (size == 513));
   }

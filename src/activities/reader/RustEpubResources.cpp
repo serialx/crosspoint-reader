@@ -92,7 +92,7 @@ const XpParaAllocator* paragraphAllocator();
 const XpParaAllocator* paragraphPhysicalAllocator();
 
 namespace {
-uint32_t physicalRenderQuery(GfxRenderer& renderer, uint8_t query) {
+uint32_t physicalRenderQuery(const GfxRenderer& renderer, uint8_t query) {
   switch (query) {
     case XP_EPUB_RENDER_IS_BW:
       return renderer.getRenderMode() == GfxRenderer::BW;
@@ -252,7 +252,7 @@ uint8_t physicalDisplaySource(XpDisplaySource* source) {
   return 0;
 #endif
 }
-uint8_t* physicalFramebuffer(GfxRenderer& renderer, uint32_t* bytes) {
+uint8_t* physicalFramebuffer(const GfxRenderer& renderer, uint32_t* bytes) {
   *bytes = renderer.getBufferSize();
   return renderer.getFrameBuffer();
 }
@@ -444,7 +444,7 @@ CrossPointPosition position(const XpEpubPosition& value) {
   return result;
 }
 
-void readMargins(GfxRenderer& renderer, int32_t* out) {
+void readMargins(const GfxRenderer& renderer, int32_t* out) {
   int margins[4]{};
   renderer.getOrientedViewableTRBL(&margins[0], &margins[1], &margins[2], &margins[3]);
   for (size_t i = 0; i < std::size(margins); ++i) out[i] = margins[i];
@@ -1715,15 +1715,15 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
       .state_save = [] { APP_STATE.saveToFile(); },
 #else
       .store_document =
-          [](uint8_t operation, void* storage, XpStoreJsonOps* json, XpStorePersistOps* file, XpStoreState* state) {
+          [](uint8_t operation, void* storage, XpStoreSink* sink, XpStorePersistOps* file, XpStoreState* state) {
             enum class Operation : uint8_t { State, Recent, Close };
             switch (static_cast<Operation>(operation)) {
               case Operation::State:
-                APP_STATE.beginReaderSave(CrossPointState::getFilePath(), storage, json, file);
+                APP_STATE.beginReaderSave(CrossPointState::getFilePath(), storage, sink, file);
                 *state = APP_STATE.readerView();
                 break;
               case Operation::Recent:
-                RECENT_BOOKS.beginReaderSave(RecentBooksStore::getFilePath(), storage, json, file);
+                RECENT_BOOKS.beginReaderSave(RecentBooksStore::getFilePath(), storage, sink, file);
                 break;
               case Operation::Close:
                 PersistableStoreBase::endReaderSave(storage);

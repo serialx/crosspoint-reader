@@ -5,12 +5,13 @@
 #include <ObfuscationUtils.h>
 
 #include "SyncBridge.h"
-#include "SyncJson.h"
+
 namespace {
 struct Context {
   KOReaderCredentialStore* store;
   std::string password;
   std::string base;
+  decltype(obfuscation::obfuscateToBase64(std::string{})) encoded;
 };
 XpSyncValue text(const std::string& s) { return {0, 0, 0, syncSpan(s), 1}; }
 XpSyncValue number(uint32_t kind, int64_t n) { return {kind, n, 0, {nullptr, 0}, 1}; }
@@ -68,21 +69,20 @@ void diagnostic(void*, uint32_t event, uint32_t value) {
   }
 }
 }  // namespace
-void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
+void KOReaderCredentialStore::toJson(const XpStoreJsonOps& doc) const {
   Context context{const_cast<KOReaderCredentialStore*>(this), {}, {}};
-  SyncJson json;
-  json.output[0] = doc.as<JsonVariant>();
-  json.input[0] = json.output[0];
-  const auto api = json.api();
   const XpSyncModel model{&context, get, [](void*, uint32_t, XpSyncValue) {}};
-  xp_sync_store_save(&api, &model);
+  xp_sync_store_save(&doc, &model, [](void* raw, XpSyncSpan plain) {
+    auto& c = *static_cast<Context*>(raw);
+    c.encoded = obfuscation::obfuscateToBase64(
+        std::string_view(plain.len ? reinterpret_cast<const char*>(plain.data) : "", plain.len));
+    if (plain.len && !c.encoded.length()) return XpSyncSpan{nullptr, SIZE_MAX};
+    return XpSyncSpan{reinterpret_cast<const uint8_t*>(c.encoded.c_str()), c.encoded.length()};
+  });
 }
-bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
+bool KOReaderCredentialStore::fromJson(const XpStoreJsonOps& doc) {
   bool resave = false;
   Context context{this, extractPassword(doc, resave), {}};
-  SyncJson json;
-  json.input[0] = doc;
-  const auto api = json.api();
   const XpSyncModel model{
       &context, get, [](void* raw, uint32_t field, XpSyncValue v) {
         auto& c = *static_cast<Context*>(raw);
@@ -128,7 +128,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
             break;
         }
       }};
-  if (xp_sync_store_load(&api, &model, resave, diagnostic)) {
+  if (xp_sync_store_load(&doc, &model, resave, diagnostic)) {
     LOG_DBG("KRS", "Resaving KOReader credentials to update format");
     requestResave();
   }

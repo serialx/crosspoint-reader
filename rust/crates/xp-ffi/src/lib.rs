@@ -11,7 +11,6 @@ mod bidi;
 mod ble;
 #[cfg(not(target_has_atomic = "ptr"))]
 mod ble_atomic;
-mod ble_json;
 mod ble_runtime;
 mod book;
 mod book_io;
@@ -32,6 +31,10 @@ mod hyphen;
 mod i18n;
 mod image;
 mod inflate;
+mod json;
+mod json_slice;
+mod json_value;
+mod saved_json;
 mod library;
 mod page;
 mod page_render;

@@ -17,6 +17,12 @@ mod chapter;
 mod css;
 #[path = "../../../rust/crates/xp-ffi/src/section_cache.rs"]
 mod section_cache;
+#[path = "../../../rust/crates/xp-ffi/src/json.rs"]
+mod json;
+#[path = "../../../rust/crates/xp-ffi/src/json_value.rs"]
+mod json_value;
+#[path = "../../../rust/crates/xp-ffi/src/saved_json.rs"]
+mod saved_json;
 #[path = "../../../rust/crates/xp-ffi/src/settings.rs"]
 mod settings;
 

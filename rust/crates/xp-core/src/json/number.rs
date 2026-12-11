@@ -1,7 +1,7 @@
 // ArduinoJson 7.4.2 FloatParts/FloatTraits/TextFormatter algorithm, adapted to Rust.
-// Copyright (c) 2014-2025, Benoit BLANCHON. See ARDUINOJSON-LICENSE.txt.
+// Copyright (c) 2014-2025, Benoit BLANCHON. See xp-ffi/src/app/bookmarks/ARDUINOJSON-LICENSE.txt.
 
-pub fn integer(mut value: u32, buffer: &mut [u8; 32]) -> &[u8] {
+pub fn integer(mut value: u64, buffer: &mut [u8; 32]) -> &[u8] {
     let mut start = buffer.len();
     loop {
         start -= 1;
@@ -16,22 +16,34 @@ pub fn integer(mut value: u32, buffer: &mut [u8; 32]) -> &[u8] {
 // The field is stored as float32 by ArduinoJson, then normalized as JsonFloat
 // (double) with six decimal places. Rust's shortest formatter differs on disk.
 pub fn float(value: f32, buffer: &mut [u8; 32]) -> &[u8] {
+    format_float(f64::from(value), 6, buffer)
+}
+
+pub fn double(value: f64, buffer: &mut [u8; 32]) -> &[u8] {
+    // ArduinoJson stores an exactly representable double in its float32 slot.
+    let places = if value == f64::from(value as f32) {
+        6
+    } else {
+        9
+    };
+    format_float(value, places, buffer)
+}
+
+fn format_float(mut value: f64, mut places: usize, buffer: &mut [u8; 32]) -> &[u8] {
     if !value.is_finite() {
         return b"null";
     }
     let mut used = 0;
-    let mut value = f64::from(value);
     if value < 0.0 {
         buffer[used] = b'-';
         used += 1;
         value = -value;
     }
     let mut exponent = 0i16;
-    // A finite float32 needs only these six powers, even in double arithmetic.
-    const POSITIVE: [f64; 6] = [1e1, 1e2, 1e4, 1e8, 1e16, 1e32];
-    const NEGATIVE: [f64; 6] = [1e-1, 1e-2, 1e-4, 1e-8, 1e-16, 1e-32];
+    const POSITIVE: [f64; 9] = [1e1, 1e2, 1e4, 1e8, 1e16, 1e32, 1e64, 1e128, 1e256];
+    const NEGATIVE: [f64; 9] = [1e-1, 1e-2, 1e-4, 1e-8, 1e-16, 1e-32, 1e-64, 1e-128, 1e-256];
     if value >= 1e7 {
-        for index in (0..6).rev() {
+        for index in (0..POSITIVE.len()).rev() {
             if value >= POSITIVE[index] {
                 value *= NEGATIVE[index];
                 exponent += 1 << index;
@@ -39,7 +51,7 @@ pub fn float(value: f32, buffer: &mut [u8; 32]) -> &[u8] {
         }
     }
     if value > 0.0 && value <= 1e-5 {
-        for index in (0..6).rev() {
+        for index in (0..POSITIVE.len()).rev() {
             if value < NEGATIVE[index] * 10.0 {
                 value *= POSITIVE[index];
                 exponent -= 1 << index;
@@ -47,8 +59,11 @@ pub fn float(value: f32, buffer: &mut [u8; 32]) -> &[u8] {
         }
     }
     let mut integral = value as u32;
-    let mut maximum = 1_000_000u32;
-    let mut places = 6;
+    let mut maximum = if places == 6 {
+        1_000_000u32
+    } else {
+        1_000_000_000
+    };
     let mut remaining = integral;
     while remaining >= 10 {
         maximum /= 10;
@@ -105,4 +120,18 @@ fn append_integer(buffer: &mut [u8; 32], used: &mut usize, mut value: u32) {
         }
     }
     buffer[start..*used].reverse();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arduinojson_numeric_limits() {
+        let mut buf = [0; 32];
+        assert_eq!(integer(u64::MAX, &mut buf), b"18446744073709551615");
+        assert_eq!(double(f64::from_bits(1), &mut buf), b"4.940656458e-324");
+        assert_eq!(double(f64::MAX, &mut buf), b"1.797693135e308");
+        assert_eq!(double(f64::NAN, &mut buf), b"null");
+        assert_eq!(double(f64::NEG_INFINITY, &mut buf), b"null");
+    }
 }

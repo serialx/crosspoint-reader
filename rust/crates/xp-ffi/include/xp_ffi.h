@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "xp_settings.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -1733,11 +1735,8 @@ typedef enum {
   XP_SYNC_HTTP_POST = 8,
   XP_SYNC_HTTP_PUT = 9,
   XP_SYNC_HTTP_END = 10,
-  XP_SYNC_HTTP_JSON_RESET = 11,
-  XP_SYNC_HTTP_PARSE_RESPONSE = 12,
-  XP_SYNC_HTTP_PARSE_EXTRA = 13,
-  XP_SYNC_HTTP_SERIALIZE = 14,
-  XP_SYNC_HTTP_RELEASE_EXTRA = 15
+  XP_SYNC_HTTP_APPEND_BODY = 11,
+  XP_SYNC_HTTP_RESPONSE = 12
 } XpSyncTransportOp;
 typedef enum {
   XP_SYNC_METHOD_AUTH = 0,
@@ -1909,14 +1908,14 @@ typedef struct {
 XpSyncSpan xp_sync_base_url(XpSyncSpan, uint8_t*);
 uint8_t xp_sync_server_type(uint8_t);
 uint8_t xp_sync_behavior(uint8_t);
-void xp_sync_store_save(const XpSyncJson*, const XpSyncModel*);
-uint8_t xp_sync_store_load(const XpSyncJson*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
+void xp_sync_store_save(const XpStoreJsonOps*, const XpSyncModel*, XpSyncSpan (*encode)(void*, XpSyncSpan));
+uint8_t xp_sync_store_load(const XpStoreJsonOps*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
 typedef struct {
   void* ctx;
   XpSyncValue (*call)(void*, uint32_t, XpSyncSpan, XpSyncValue);
   void (*diagnostic)(void*, uint32_t, int32_t);
 } XpSyncTransport;
-uint32_t xp_sync_request(uint32_t, const XpSyncJson*, const XpSyncModel*, const XpSyncTransport*);
+uint32_t xp_sync_request(uint32_t, const XpSyncModel*, const XpSyncTransport*);
 const char* xp_sync_error_string(uint32_t);
 
 // Assets: synchronous borrowed buffers; callbacks must not reenter asset APIs.

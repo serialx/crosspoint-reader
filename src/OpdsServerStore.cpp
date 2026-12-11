@@ -34,13 +34,13 @@ std::string& rowField(T& row, uint32_t field) {
 
 }  // namespace
 
-void OpdsServerStore::toJson(JsonDocument& doc) const {
+void OpdsServerStore::toJson(const XpStoreJsonOps& doc) const {
   store_bridge::Rows<OpdsServer, XP_STOREKIND_OPDS> rows{const_cast<std::vector<OpdsServer>&>(servers), nullptr,
                                                          rowField<OpdsServer>, nullptr};
   store_bridge::save(XP_STOREKIND_OPDS, doc, rows);
 }
 
-bool OpdsServerStore::fromJson(JsonVariantConst doc) {
+bool OpdsServerStore::fromJson(const XpStoreJsonOps& doc) {
   OpdsServer scratch;
   store_bridge::Rows<OpdsServer, XP_STOREKIND_OPDS> rows{servers, &scratch, rowField<OpdsServer>, nullptr};
   const auto diagnostic = +[](void* ctx, uint32_t event, size_t a, size_t b, size_t) {

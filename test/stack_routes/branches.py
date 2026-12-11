@@ -547,6 +547,10 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         parser = chain[-1]
         for target in sorted(g[parser] & phys["roots"].keys()):
             report(label + " -> " + target, chain + [target])
+        dither = "Bitmap::setDithering(bool)"
+        if dither in g[parser]:
+            for target in sorted(g[dither] & phys["roots"].keys()):
+                report(label + " -> " + target, chain + [dither, target])
         for helper in sorted(n for n in g[parser] if n.startswith("Bitmap::readLE")):
             for target in sorted(g[helper] & phys["roots"].keys()):
                 report(label + " -> " + helper + " -> " + target, chain + [helper, target])

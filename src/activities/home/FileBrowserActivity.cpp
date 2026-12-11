@@ -189,42 +189,6 @@ void FileBrowserActivity::loadFiles() {
   fileCount = count;
 }
 
-// Batch-prewarm the CJK fallback glyphs for a bounded window of display names
-// starting at the viewport top — one SD pass per list page (the reader TOC's
-// refreshTocWindow pattern) instead of one unbounded pass over the whole
-// folder. Getter form: no concatenated copy (a bare-new string append aborts
-// under heap pressure). The last index covers the bottom path band: basepath
-// (possibly a CJK folder name) draws in the same small font, so it must live
-// in the same batch or it would evict the rows' glyphs when the heap gate
-// disables union merging. (prewarmFallbackText appends the truncation
-// ellipsis.)
-void FileBrowserActivity::prewarmRowGlyphs(const int start) {
-  const int total = listCount();
-  int clamped = start;
-  if (clamped > total - PREWARM_WINDOW) clamped = total - PREWARM_WINDOW;
-  if (clamped < 0) clamped = 0;
-  if (clamped == prewarmedStart) return;
-  prewarmedStart = clamped;
-  const int count = total - clamped < PREWARM_WINDOW ? total - clamped : PREWARM_WINDOW;
-
-  struct PrewarmCtx {
-    FileBrowserActivity* self;
-    int first;
-    int count;
-  } prewarmCtx{this, clamped, count};
-  renderer.prewarmFallbackText(
-      uiScaleSpec().smallFontId,
-      [](const void* ctx, uint32_t i) -> const char* {
-        auto* c = const_cast<PrewarmCtx*>(static_cast<const PrewarmCtx*>(ctx));
-        if (i < static_cast<uint32_t>(c->count)) {
-          formatFileName(c->self->entryName(c->first + i), c->self->rowNameBuf, sizeof(c->self->rowNameBuf));
-          return c->self->rowNameBuf;
-        }
-        return c->self->basepath.c_str();
-      },
-      &prewarmCtx, static_cast<uint32_t>(count) + 1);
-}
-
 void FileBrowserActivity::onEnter() {
   Activity::onEnter();
   xp_ui_file_init(&state, mode == Mode::PickFirmware);
@@ -255,53 +219,52 @@ void FileBrowserActivity::onEnter() {
 }
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-// Replay runs while the incoming activity already owns memory. Both passes admit all storage before sorting.
+// Copy only on-glass row names before Files releases its directory.
 struct FileBrowserActivity::NavigationRows {
   std::unique_ptr<char[]> names;
   std::unique_ptr<const char*[]> entries;
   unsigned count = 0;
+  unsigned first = 0;
+  unsigned visible = 0;
+  bool selectedFolder = false;
 
-  bool readDirectory(const FileBrowserActivity& list) {
-    auto dir = Storage.open(list.basepath.c_str());
-    auto buffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
-    if (!buffer || !dir || !dir.isDirectory()) return false;
-    size_t bytes = 0;
-    unsigned total = 0;
-    for (unsigned pass = 0; pass < 2; ++pass) {
-      dir.rewindDirectory();
-      size_t offset = 0;
-      for (auto file = dir.openNextFile(); file; file = dir.openNextFile()) {
-        if (!file.getName(buffer.get(), NAME_BUFFER_SIZE)) return false;
-        const bool folder = file.isDirectory();
-        if (!list.listEntry(buffer.get(), folder)) continue;
-        const auto length = strlen(buffer.get());
-        const size_t space = length + (folder ? 2 : 1);
-        if (!pass) {
-          if (total == UINT16_MAX || space > SIZE_MAX - bytes) return false;
-          ++total;
-          bytes += space;
-        } else {
-          if (count >= total || space > bytes - offset) return false;
-          char* entry = names.get() + offset;
-          entries[count++] = entry;
-          memcpy(entry, buffer.get(), length);
-          if (folder) entry[length] = '/';
-          entry[space - 1] = 0;
-          offset += space;
-        }
-      }
-      if (!pass) {
-        if (!total) return true;
-        names = makeUniqueNoThrow<char[]>(bytes);
-        entries = makeUniqueNoThrow<const char*[]>(total);
-        if (!names || !entries) return false;
-      } else if (count != total || offset != bytes) {
-        return false;
-      }
+  bool capture(const FileBrowserActivity& list) {
+    const auto buffer = list.frame.commands.buffer();
+    const auto commands = list.frame.receipt.commands;
+    if (!buffer.commands || commands > buffer.command_capacity) return false;
+    // Row labels include a partially visible last row, which has no touch target.
+    unsigned end = 0;
+    first = list.fileCount;
+    for (unsigned i = 0; i < commands; ++i) {
+      const auto& command = buffer.commands[i];
+      const unsigned h = command.resource;
+      if (command.kind != XP_UI_TEXT_HANDLE || h >= 0x10000000u || h % 4 != 1) continue;
+      first = std::min(first, h / 4);
+      end = std::max(end, h / 4 + 1);
     }
-    std::sort(entries.get(), entries.get() + count, FsHelpers::directoryEntryLess);
+    if (end <= first || end > list.fileCount || end - first > PREWARM_WINDOW) return false;
+    visible = end - first;
+    count = list.fileCount;
+    const int selected = list.frame.snapshot.list.selected;
+    selectedFolder = selected >= 0 && static_cast<unsigned>(selected) < count && list.entryName(selected).back() == '/';
+    size_t bytes = 0;
+    for (unsigned i = first; i < end; ++i) bytes += list.entryName(i).size() + 1;
+    // Leave room for three allocator headers, alignment and the owner pointers.
+    if (sizeof(*this) + visible * sizeof(const char*) + bytes > 4096 - 64) return false;
+    entries = makeUniqueNoThrow<const char*[]>(visible);
+    names = makeUniqueNoThrow<char[]>(bytes);
+    if (!entries || !names) return false;
+    char* next = names.get();
+    for (unsigned i = first; i < end; ++i) {
+      const auto name = list.entryName(i);
+      entries[i - first] = next;
+      memcpy(next, name.data(), name.size() + 1);
+      next += name.size() + 1;
+    }
     return true;
   }
+
+  bool contains(size_t index) const { return visible ? index >= first && index - first < visible : index < count; }
 };
 
 class FileBrowserActivity::Navigation final : public NavigationList {
@@ -309,6 +272,8 @@ class FileBrowserActivity::Navigation final : public NavigationList {
   Mode mode;
   std::string directory;
   XpUiFileState state;
+  std::unique_ptr<NavigationRows> window;
+  static inline Navigation* loading = nullptr;
 
  public:
   explicit Navigation(FileBrowserActivity& activity)
@@ -316,24 +281,107 @@ class FileBrowserActivity::Navigation final : public NavigationList {
         input(activity.mappedInput),
         mode(activity.mode),
         directory(std::move(activity.basepath)),
-        state(activity.frame.snapshot) {}
+        state(activity.frame.snapshot),
+        window(makeUniqueNoThrow<NavigationRows>()) {
+    finishLoading();
+    if (window && !window->capture(activity)) window.reset();
+    if (window) loading = this;
+  }
+
+  ~Navigation() override {
+    if (loading == this) finishLoading();
+  }
+
+  static void finishLoading() {
+    if (loading) loading->window.reset();
+    loading = nullptr;
+  }
 
  private:
   bool rebuild(DetachedRows& rows) override {
+    if (window) {
+      if (rebuildRows(rows)) return true;
+      window.reset();
+    }
+    return rebuildRows(rows);
+  }
+
+  bool rebuildRows(DetachedRows& rows) {
     auto list = makeUniqueNoThrow<FileBrowserActivity>(renderer, input, "/", mode);
     if (!list) return false;
     list->basepath.swap(directory);
     ScopedCleanup restore{[&] { list->basepath.swap(directory); }};
-    NavigationRows entries;
-    if (!entries.readDirectory(*list)) return false;
-    list->rebuilding = true;
-    list->navigationRows = &entries;
+    if (window) {
+      list->rebuilding = true;
+      list->navigationRows = window.get();
+    } else {
+      list->fileNameBuffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
+      if (!list->fileNameBuffer) return false;
+      list->loadFiles();
+    }
+    // The displayed scene gives the expected capacity for this replay.
+    if (!list->frame.commands.reserve(receipt.commands)) list->frame.commands.reset();
     list->state = state;
+    if (window) {
+      list->state.list.top = window->first;
+      list->state.list.follow = 0;
+      list->state.list.pending_scroll = 0;
+    }
     XpUiScene scene{};
     return list->buildRustScene(scene) && freeze(scene, list->rustResources(), freezeResource, rows);
   }
 };
+
+void FileBrowserActivity::finishNavigationLoading() { Navigation::finishLoading(); }
+
+extern "C" void xp_native_finish_navigation_loading() {
+  if (RenderLock::heldByCaller()) return FileBrowserActivity::finishNavigationLoading();
+  RenderLock lock;
+  FileBrowserActivity::finishNavigationLoading();
+}
 #endif
+
+// Batch-prewarm the CJK fallback glyphs for a bounded window of display names
+// starting at the viewport top — one SD pass per list page (the reader TOC's
+// refreshTocWindow pattern) instead of one unbounded pass over the whole
+// folder. Getter form: no concatenated copy (a bare-new string append aborts
+// under heap pressure). The last index covers the bottom path band: basepath
+// (possibly a CJK folder name) draws in the same small font, so it must live
+// in the same batch or it would evict the rows' glyphs when the heap gate
+// disables union merging. (prewarmFallbackText appends the truncation
+// ellipsis.)
+void FileBrowserActivity::prewarmRowGlyphs(const int start) {
+  const int total = listCount();
+  int clamped = start;
+  if (clamped > total - PREWARM_WINDOW) clamped = total - PREWARM_WINDOW;
+  if (clamped < 0) clamped = 0;
+  int count = std::min(total - clamped, PREWARM_WINDOW);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuilding && navigationRows->visible) {
+    clamped = navigationRows->first;
+    count = navigationRows->visible;
+  }
+#endif
+  if (clamped == prewarmedStart) return;
+  prewarmedStart = clamped;
+
+  struct PrewarmCtx {
+    FileBrowserActivity* self;
+    int first;
+    int count;
+  } prewarmCtx{this, clamped, count};
+  renderer.prewarmFallbackText(
+      uiScaleSpec().smallFontId,
+      [](const void* ctx, uint32_t i) -> const char* {
+        auto* c = const_cast<PrewarmCtx*>(static_cast<const PrewarmCtx*>(ctx));
+        if (i < static_cast<uint32_t>(c->count)) {
+          formatFileName(c->self->entryName(c->first + i), c->self->rowNameBuf, sizeof(c->self->rowNameBuf));
+          return c->self->rowNameBuf;
+        }
+        return c->self->basepath.c_str();
+      },
+      &prewarmCtx, static_cast<uint32_t>(count) + 1);
+}
 
 int FileBrowserActivity::listCount() const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -344,7 +392,7 @@ int FileBrowserActivity::listCount() const {
 
 std::string_view FileBrowserActivity::entryName(size_t index) const {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  if (rebuilding) return navigationRows->entries[index];
+  if (rebuilding) return navigationRows->entries[index - navigationRows->first];
 #endif
   return files[index];
 }
@@ -614,9 +662,15 @@ size_t FileBrowserActivity::findEntry(const std::string& name) const {
 }
 
 XpUiFileFacts FileBrowserActivity::facts(int selected) const {
+  const bool directory =
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      rebuilding && navigationRows->visible ? navigationRows->selectedFolder :
+#endif
+                                            selected >= 0 && selected < listCount() &&
+                                                entryName(selected).back() == '/';
   return {static_cast<uint16_t>(listCount()),
           static_cast<uint8_t>(basepath == "/"),
-          static_cast<uint8_t>(selected >= 0 && selected < listCount() && entryName(selected).back() == '/'),
+          static_cast<uint8_t>(directory),
           static_cast<uint8_t>(nativeLongPress),
           static_cast<uint8_t>(nativeLongTouch),
           static_cast<uint8_t>(mappedInput.hasTouch()),
@@ -745,16 +799,16 @@ void FileBrowserActivity::applyRustEffect(const XpUiEffect& effect) {
         requestUpdate();
         return;
       }
-      if (basepath.back() != '/') basepath += "/";
       const std::string entry = files[effect.value];
       if (effect.kind == XP_UI_FILE_DIRECTORY) {
+        if (basepath.back() != '/') basepath += '/';
         basepath += entry.substr(0, entry.size() - 1);
         loadFiles();
         loaded(XP_UI_FILE_DIRECTORY);
         lock.unlock();
         requestUpdate();
       } else {
-        const std::string fullPath = basepath + entry;
+        const std::string fullPath = basepath.back() == '/' ? basepath + entry : basepath + "/" + entry;
         lock.unlock();
         onSelectBook(fullPath);
       }
@@ -769,6 +823,9 @@ const char* FileBrowserActivity::text(uint32_t h) {
   if (h > 0 && h < 0x10000000u) {
     const size_t index = (h - 1) / 4;
     if (index >= static_cast<size_t>(listCount())) return nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (rebuilding && !navigationRows->contains(index)) return nullptr;
+#endif
     switch ((h - 1) % 4) {
       case 0:
         formatFileName(entryName(index), rowNameBuf, sizeof(rowNameBuf));
@@ -805,6 +862,9 @@ XpUiHomeRows FileBrowserActivity::rows() {
           [](void* p, uint16_t index, XpUiHomeRow* out) -> uint8_t {
             auto& self = *static_cast<FileBrowserActivity*>(p);
             if (index >= self.listCount()) return false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (self.rebuilding && !self.navigationRows->contains(index)) return false;
+#endif
             const uint32_t h = static_cast<uint32_t>(index) * 4 + 1;
             const auto icon = listIconFor(UITheme::getFileIcon(self.entryName(index)));
             formatFileExtension(self.entryName(index), self.rowExtBuf, sizeof(self.rowExtBuf));
@@ -850,6 +910,9 @@ bool FileBrowserActivity::buildRustScene(XpUiScene& scene) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   layout.hints_height = metrics.buttonHintsHeight;
   layout.side_padding = metrics.contentSidePadding;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (rebuilding) layout.replay_rows = navigationRows->visible;
+#endif
   const auto resources = rows();
   const auto f = facts(frame.snapshot.list.selected);
   if (!frame.commands.ready() && !frame.commands.reserve(32)) return false;

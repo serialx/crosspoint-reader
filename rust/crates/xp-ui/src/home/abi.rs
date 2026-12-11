@@ -50,10 +50,11 @@ const _: () = {
     assert!(offset_of!(file::Update, consumed) == 8);
     assert!(offset_of!(file::Update, haptic) == 9);
     assert!(offset_of!(file::Update, reserved) == 10);
-    assert!(size_of::<file_view::Layout>() == 76 && align_of::<file_view::Layout>() == 4);
+    assert!(size_of::<file_view::Layout>() == 80 && align_of::<file_view::Layout>() == 4);
     assert!(offset_of!(file_view::Layout, theme) == 0);
     assert!(offset_of!(file_view::Layout, hints_height) == 72);
     assert!(offset_of!(file_view::Layout, side_padding) == 74);
+    assert!(offset_of!(file_view::Layout, replay_rows) == 76);
     assert!(size_of::<file_view::Feedback>() == 48 && align_of::<file_view::Feedback>() == 4);
     assert!(offset_of!(file_view::Feedback, list) == 0);
     assert!(offset_of!(file_view::Feedback, path_start) == 40);

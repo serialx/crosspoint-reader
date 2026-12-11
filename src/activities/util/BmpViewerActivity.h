@@ -40,8 +40,8 @@ class BmpViewerActivity : public BootUiActivity {
   void doSetSleepCover();
   bool canSetSleepCover() const;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-  bool drawViewerImage(ViewerUnderlay&);
-  bool finishViewerImage(int progress);
+  bool drawViewerImage(ViewerUnderlay&, class Bitmap* parsed = nullptr);
+  bool finishViewerImage(int progress, class Bitmap* parsed = nullptr);
 #endif
 #if FREEINK_UC8253_RESIDENT_ONLY
   bool retryPendingDiagnostic();

@@ -463,7 +463,11 @@ impl ResidentImage {
             self.x as usize,
             self.y as usize,
             self.width,
-            self.monochrome,
+            if self.monochrome {
+                xp_core::image::span::Packing::Ink
+            } else {
+                xp_core::image::span::Packing::Levels
+            },
         ) {
             let mut writer = Writer::new(image_target);
             for (i, chunk) in self.chunks.iter().enumerate() {

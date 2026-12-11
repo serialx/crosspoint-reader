@@ -355,6 +355,12 @@ typedef struct {
   uint16_t width;
   uint32_t (*paint)(void*, uint8_t*, uint16_t y, uint16_t rows);
 } XpDisplaySource;
+// Set source.struct_size to sizeof(XpDisplayPlaneSource) for independent plane replay.
+// Plane 0 is BW, 1 is LSB and 2 is MSB. The destination may be a subrange of source.scratch.
+typedef struct {
+  XpDisplaySource source;
+  uint32_t (*paint_plane)(void*, uint8_t*, uint16_t y, uint16_t rows, uint8_t plane);
+} XpDisplayPlaneSource;
 uint32_t xp_display_execute_source(void* storage, const XpDisplayBus* bus, const XpDisplayRequest* request,
                                    XpDisplaySource* source, uint32_t* result);
 

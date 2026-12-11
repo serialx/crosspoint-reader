@@ -310,8 +310,8 @@ static bool loadSleepFrameBuffer() {
   }
 #endif
 #if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
-  if (BoardConfig::usesSsd1677BandPath()) {
-    // The C3 X4 retains the glass on wake and never seeds the SSD1677 RAM here.
+  if (BoardConfig::usesX4BandPath()) {
+    // The C3 X4 retains the glass on wake and does not seed the controller RAM here.
     uint8_t chunk[128];
     size_t left = display.getBufferSize();
     while (left) {

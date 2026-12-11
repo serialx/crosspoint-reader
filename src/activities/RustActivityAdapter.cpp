@@ -179,8 +179,10 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
   return frame;
 }
 
-[[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze) {
+[[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
+                                                        bool recordOperations) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (frame) frame->useListPlan(recordOperations);
   if (!frame || !frame->prepare(rustResources(), freeze) || !frame->install()) return false;
   finishPaintedScene(scene, true);
   LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
@@ -189,11 +191,12 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
 
 [[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
                                                         ListBandPresentation::Receipt* receipt,
-                                                        PresentationSource::Replay replay) {
-  if (!receipt) return tryBandList(scene, freeze);
+                                                        PresentationSource::Replay replay, bool recordOperations) {
+  if (!receipt) return tryBandList(scene, freeze, recordOperations);
   ListBandPresentation::Receipt committed{{this, replay}, {}, 0, scene.command_count};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
+  frame->useListPlan(recordOperations);
   if (receipt) frame->record(committed);
   if (!frame->prepare(rustResources(), freeze, true) || !frame->install()) return false;
   finishPaintedScene(scene, true);
@@ -214,7 +217,7 @@ bool RustActivityAdapter::replayList(const XpUiBuffer& buffer, const ListBandPre
   const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, receipt.commands, 0, 0, XP_UI_NONE, 0};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
-  if (serial && !frame->ownScene()) return false;
+  if (serial && !receipt.planned && !frame->ownScene()) return false;
   frame->replay(receipt);
   if (!frame->prepare(rustResources(), freeze, true) || !frame->reproducesOriginal()) return false;
   return ListBandPresentation::deliver(std::move(frame), use, context, serial);
@@ -260,7 +263,7 @@ bool RustActivityAdapter::replayRecordedList(void* raw, PresentationSource::Use 
 void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
                                          PresentationSource::Replay replay,
                                          const std::unique_ptr<XpUiCommand[]>* commands, const uint16_t* capacity,
-                                         DescribeSleepLeaf describe) {
+                                         DescribeSleepLeaf describe, bool recordOperations) {
   if (receipt)
     renderer.forgetPresentation(&receipt->source);
   else if (commands)
@@ -282,6 +285,6 @@ void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze, Li
       replay = replayRecordedList;
     }
   }
-  if (!tryBandList(scene, freeze, receipt, replay)) paintRustScene(scene);
+  if (!tryBandList(scene, freeze, receipt, replay, recordOperations)) paintRustScene(scene);
 }
 #endif

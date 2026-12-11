@@ -384,6 +384,16 @@ bool ListBandPresentation::chooseHeaderVariant(unsigned index, int left, int rig
 }
 bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip,
                                  bool prepareText, Release release, bool retained) {
+#ifndef XP_HOME_BAND_TEST
+  if (recordingList()) {
+    const auto previous = renderer.getClipRect();
+    renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+    paint(owner, &target, &command, clip);
+    renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+    if (release) release(owner);
+    return xp_ui_plan_ready(listPlan.get());
+  }
+#endif
   auto& leaf = variant ? *variant : leafAt(cursor);
   if (release) {
     leaf.owner = owner;
@@ -497,6 +507,12 @@ XpUiRect ListBandPresentation::inside(XpUiRect clip, XpUiRect rect) {
 
 bool ListBandPresentation::text(const XpUiCommand& command, XpUiRect clip, const char* value) {
   if (!value) return false;
+#ifndef XP_HOME_BAND_TEST
+  if (recordingList()) {
+    renderer.drawUiText(command, clip, value);
+    return xp_ui_plan_ready(listPlan.get());
+  }
+#endif
   auto prepared = makeUniqueNoThrow<PreparedUiLabel>();
   if (!prepared || !prepared->prepare(renderer, command, value)) return false;
   if (!ownedCommands && prepared->prepareFlashPaint(renderer)) {
@@ -543,6 +559,7 @@ struct ListBandPresentation::Frozen {
   std::unique_ptr<uint8_t[]> scratch;
   const DetachedRows* underlay = nullptr;
 #ifndef XP_HOME_BAND_TEST
+  OwnedPlan listPlan;
   std::unique_ptr<OwnedPlan[]> popupPlans;
   unsigned popupCount = 0;
 #endif
@@ -573,7 +590,13 @@ struct ListBandPresentation::Frozen {
                                 if (f.cursor < f.count) applyMask(f.masks[f.cursor], strip);
                                 ++f.cursor;
                               }};
-    if (!xp_ui_replay_band(&scene, &t, &paint, &resources) || cursor != count) return false;
+#ifndef XP_HOME_BAND_TEST
+    if (listPlan) {
+      if (!xp_ui_plan_replay(listPlan.get(), &t)) return false;
+    } else
+#endif
+        if (!xp_ui_replay_band(&scene, &t, &paint, &resources) || cursor != count)
+      return false;
 #ifndef XP_HOME_BAND_TEST
     if (popupCount && !popupPlans) {
       for (unsigned i = 0; i < popupCount; ++i) applyMask(masks[count + i], &t);
@@ -593,7 +616,12 @@ struct ListBandPresentation::Frozen {
 };
 
 bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
-  if (!ownedCommands || !complete || statusLayers) return false;
+  if (!complete || statusLayers) return false;
+#ifndef XP_HOME_BAND_TEST
+  if (!ownedCommands && !listPlan) return false;
+#else
+  if (!ownedCommands) return false;
+#endif
   for (unsigned i = 0; i < count; ++i) {
     const auto& leaf = leafAt(i);
     if (leaf.paint || leaf.label || leaf.widget) return false;
@@ -618,17 +646,18 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
     for (unsigned i = 0; i < n; ++i) frozen->masks[i].first = std::exchange(leafAt(i).first, nullptr);
   }
 #ifndef XP_HOME_BAND_TEST
+  frozen->listPlan = std::move(listPlan);
   frozen->popupPlans = std::move(popupPlans);
 #endif
   frozen->commands = std::move(ownedCommands);
-  frozen->scene = scene;
+  if (frozen->commands) frozen->scene = scene;
   frozen->target = target;
   frozen->target.buffer = nullptr;
   frozen->scratch = std::move(scratch);
   frozen->invert = invert;
 #ifndef XP_HOME_BAND_TEST
   // checkPixels() already painted these masks into every band. Frozen::paint replays the same ones.
-  const bool painted = checkedPopups == popupCount && !raster && !immediateMessages;
+  const bool painted = frozen->listPlan || (checkedPopups == popupCount && !raster && !immediateMessages);
 #else
   constexpr bool painted = false;
 #endif
@@ -642,6 +671,9 @@ bool ListBandPresentation::releaseDetachedRows(DetachedRows& out) {
       nullptr,
       [](void* p) -> uint8_t* {
         auto& f = *static_cast<Frozen*>(p);
+#ifndef XP_HOME_BAND_TEST
+        if (f.listPlan) return f.scratch.get();
+#endif
         return f.underlay || (f.scene.command_count && f.scene.commands[0].kind == XP_UI_CLEAR) ? f.scratch.get()
                                                                                                 : nullptr;
       }
@@ -703,6 +735,14 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   if (target.width != residentpanel::width() || target.height != residentpanel::height() ||
       target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != GfxRenderer::BW)
     return false;
+#ifndef XP_HOME_BAND_TEST
+  if (preferListPlan && display.getController() == HalDisplay::Controller::UC8253) {
+    if (!scratch) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
+    resources = bindings;
+    complete = scratch != nullptr;
+    return complete;
+  }
+#endif
   for (unsigned i = 0; i < scene.command_count; ++i) {
     switch (scene.commands[i].kind) {
       case XP_UI_TEXT:
@@ -718,7 +758,7 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
   }
   commands = makeUniqueNoThrow<Pending[]>(count);
   leaves = makeUniqueNoThrow<Leaf[]>(count);
-  scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
+  if (!scratch) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
   if (!commands || !leaves || !scratch) return false;
   resources = bindings;
   pending = commands.get();
@@ -744,10 +784,73 @@ const XpUiCommand* ListBandPresentation::collectedResource(uint32_t handle) cons
   return nullptr;
 }
 
+#ifndef XP_HOME_BAND_TEST
+bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
+  const auto used = planBytes();
+  if (!freeze || used >= 24 * 1024) return false;
+  const auto* fonts = renderer.getFontMap().raw();
+  struct Resources {
+    ListBandPresentation& frame;
+    Freeze freeze;
+    void* owner;
+  } context{*this, freeze, owner};
+  const XpUiRecorder bindings{
+      &context,
+      [](void* raw, uint32_t handle, uint32_t generation) {
+        const auto& source = static_cast<Resources*>(raw)->frame.resources;
+        return source.resource_valid && source.resource_valid(source.context, handle, generation);
+      },
+      [](void* raw, XpUiPlan*, const XpUiCommand* command, XpUiRect clip, const uint8_t* text, size_t) {
+        auto& c = *static_cast<Resources*>(raw);
+        if (command->kind == XP_UI_TEXT) return c.frame.text(*command, clip, reinterpret_cast<const char*>(text));
+        return c.freeze(c.owner, c.frame, *command, clip);
+      }};
+  for (unsigned pass = 0; pass < 2; ++pass) {
+    listPlan.reset(xp_ui_plan_create(target.width, target.height, 24 * 1024 - used));
+    if (!listPlan || !(pass ? xp_font_screen_pin_resident(fonts) : xp_font_screen_scan_pixels(fonts))) return false;
+    fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+    preparingList = true;
+    bool ready;
+    {
+      GfxRenderer::RecordScope scope(renderer, *listPlan);
+      ready = xp_ui_plan_scene(listPlan.get(), &scene, target.orientation, target.clip, &bindings);
+    }
+    preparingList = false;
+    if (!pass) {
+      const auto admission = xp_font_screen_load_pixels(fonts, true);
+      if (admission == XP_FONT_SCREEN_FAILED) return false;
+      if (admission == XP_FONT_SCREEN_RELOADED) {
+        statusLayers.reset();
+        listPlan.reset();
+        continue;
+      }
+    } else if (!xp_font_screen_end(fonts)) {
+      return false;
+    }
+    if (!ready || !xp_ui_plan_ready(listPlan.get()) ||
+        fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
+      return false;
+    return paintRows(strip(), residentpanel::first(), residentpanel::firstRows());
+  }
+  return false;
+}
+#endif
+
 bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* missingSdPixels) {
   if (missingSdPixels) *missingSdPixels = false;
 #ifndef XP_HOME_BAND_TEST
   checkedPopups = UINT_MAX;
+#endif
+#ifndef XP_HOME_BAND_TEST
+  if (preferListPlan && complete && !commands) {
+    if (recordList(capture, owner)) return true;
+    listPlan.reset();
+    statusLayers.reset();
+    preferListPlan = false;
+    cursor = 0;
+    LOG_INF("FBF", "List plan fallback");
+    if (!collect(resources, true)) return false;
+  }
 #endif
   if (!complete || !commands || !capture) return false;
   // Collection retained commands and clips only. A preview can prewarm its fonts before we pin them here.
@@ -814,7 +917,9 @@ bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
   bool painted;
 #ifndef XP_HOME_BAND_TEST
   if (raster && !raster(rasterOwner, t)) return false;
-  if (raster && !scene.command_count) {
+  if (listPlan) {
+    painted = xp_ui_plan_replay(listPlan.get(), &t);
+  } else if (raster && !scene.command_count) {
     painted = true;
   } else
 #endif
@@ -857,7 +962,7 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   }
   if ((residentpanel::forward() ? first : residentpanel::height() - first - rows) == self.completedRows) {
 #ifndef XP_HOME_BAND_TEST
-    if (self.recording)
+    if (self.recording && !self.recording->planned)
       self.recording->pixelDigest = digest(self.recording->pixelDigest, dest, rows * residentpanel::stride());
 #endif
     self.completedRows += rows;
@@ -923,6 +1028,7 @@ constexpr size_t planArrayOverhead = 8 + sizeof(size_t);
 
 size_t ListBandPresentation::planBytes() const {
   size_t bytes = underlayPlanBytes;
+  if (listPlan) bytes += xp_ui_plan_bytes(listPlan.get());
   if (popupPlans) bytes += sizeof(OwnedPlan) * planCapacity + planArrayOverhead;
   for (unsigned i = 0; i < planCapacity; ++i)
     if (popupPlans[i]) bytes += xp_ui_plan_bytes(popupPlans[i].get());
@@ -1133,7 +1239,17 @@ bool ListBandPresentation::captureLegacyPopup(const Popup& popup, unsigned index
 bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, [[maybe_unused]] uint8_t* sharedStrip) {
   if (display.getController() != HalDisplay::Controller::UC8253) return captureLegacyPopup(popup, index, sharedStrip);
 
-  return recordPopups(&popup, 1, index);
+  if (popupMasks) return captureLegacyPopup(popup, index, sharedStrip);
+  if (recordPopups(&popup, 1, index)) return true;
+  if (!listPlan || (index && !original)) return false;
+  // A large admitted list can leave too little space for the picker above it.
+  popupPlans.reset();
+  planCapacity = 0;
+  for (unsigned i = 0; i < index; ++i) {
+    if (!captureLegacyPopup(original->popups[i], i, sharedStrip)) return false;
+  }
+  LOG_INF("FBF", "List popup plan fallback");
+  return captureLegacyPopup(popup, index, sharedStrip);
 }
 
 bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, unsigned index) {
@@ -1176,7 +1292,6 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
     }
   };
   OwnedPlan plan(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
-  // A cold popup keeps the last complete screen, as on the band capture path.
   if (!plan || !xp_font_screen_pin_resident(fonts)) return false;
   const auto generation = fontTableGeneration.load(std::memory_order_acquire);
   paint(*plan);
@@ -1356,11 +1471,27 @@ PresentationSource* ListBandPresentation::publishRecord() {
 }
 
 bool ListBandPresentation::reproducesOriginal() {
-  return original && !statusLayers && checkPixels(original->pixelDigest);
+  if (!original || original->planned != static_cast<bool>(listPlan)) return false;
+  return !statusLayers && checkPixels(original->pixelDigest);
+}
+
+bool ListBandPresentation::operationSignature(uint32_t& value) const {
+  if (!listPlan || raster || immediateMessages || (popupCount && !popupPlans)) return false;
+  value = xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
+  for (unsigned i = 0; i < popupCount; ++i) {
+    if (!popupPlans[i]) return false;
+    value = xp_ui_plan_signature(popupPlans[i].get(), value);
+  }
+  return true;
 }
 
 bool ListBandPresentation::checkPixels(uint32_t expected) {
   uint32_t value = 0;
+  if (operationSignature(value)) {
+    if (value != expected) return false;
+    checkedPopups = popupCount;
+    return true;
+  }
   for (int y = residentpanel::first(); y >= 0 && y < residentpanel::height();
        y += residentpanel::forward() ? bandRows : -bandRows) {
     const int rows = std::min(bandRows, residentpanel::height() - y);
@@ -1396,6 +1527,11 @@ bool ListBandPresentation::install(bool replacePendingBaseline) {
   if (recording) header = &recording->status;
 #endif
   for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit(header);
+#ifndef XP_HOME_BAND_TEST
+  if (recording) {
+    recording->planned = operationSignature(recording->pixelDigest);
+  }
+#endif
   return true;
 }
 void ListBandPresentation::borrow(Paint paint, void* owner, Release release) {

@@ -27,9 +27,149 @@ pub(super) struct Thumbnail {
 }
 
 struct Decode<'a> {
-    thumb: &'a mut Thumbnail,
+    ink: &'a mut [u8],
+    top: i32,
+    width: usize,
+    stride: usize,
     source_x: usize,
     source_width: usize,
+}
+
+struct Crop {
+    left: i32,
+    top: i32,
+    width: usize,
+    stride: usize,
+    size: usize,
+    y: i32,
+    source_x: usize,
+}
+impl Crop {
+    fn new(info: BitmapInfo, slot: Rect, screen: Rect, clip: Rect) -> Option<Self> {
+        if info.valid == 0 || info.width <= 0 || info.height <= 0 {
+            return None;
+        }
+        let x = i32::from(slot.x) + (i32::from(slot.w) - info.width) / 2;
+        let y = i32::from(slot.y) + (i32::from(slot.h) - info.height) / 2;
+        let left = x.max(i32::from(slot.x)).max(i32::from(clip.x)).max(0);
+        let top = y.max(i32::from(slot.y)).max(i32::from(clip.y)).max(0);
+        let right = (x + info.width)
+            .min(i32::from(slot.x) + i32::from(slot.w))
+            .min(i32::from(clip.x) + i32::from(clip.w))
+            .min(screen.w.into());
+        let bottom = (y + info.height)
+            .min(i32::from(slot.y) + i32::from(slot.h))
+            .min(i32::from(clip.y) + i32::from(clip.h))
+            .min(screen.h.into());
+        let width = (right - left).max(0) as usize;
+        let height = (bottom - top).max(0) as usize;
+        let stride = width.div_ceil(8);
+        let size = stride.checked_mul(height)?;
+        Some(Self {
+            left,
+            top,
+            width,
+            stride,
+            size,
+            y,
+            source_x: (left - x) as usize,
+        })
+    }
+}
+
+#[cfg(feature = "display-uc8253")]
+pub(super) unsafe fn record(
+    plan: &mut crate::ui_plan::Plan,
+    bitmap: &mut Bitmap,
+    slot: Rect,
+    screen: Rect,
+    clip: Rect,
+    orientation: u8,
+) -> bool {
+    let info = bitmap.info();
+    let Some(c) = Crop::new(info, slot, screen, clip) else {
+        return false;
+    };
+    if c.size == 0 {
+        return true;
+    }
+    let rect = Rect {
+        x: c.left as i16,
+        y: c.top as i16,
+        w: c.width as i16,
+        h: (c.size / c.stride) as i16,
+    };
+    let mut native = plan.native(rect, orientation);
+    let prefix = native.x & 7;
+    native.x -= prefix;
+    native.w += prefix;
+    let bits = crate::ui_plan::xp_ui_plan_stage_mask(plan, native, 3, false);
+    if bits.is_null() {
+        return false;
+    }
+    // The widest accepted BMP row is BGRA32, plus the packed two-bit row.
+    let width = info.width as usize;
+    if !crate::ui_plan::xp_ui_plan_workspace(
+        plan,
+        width
+            .saturating_mul(4)
+            .saturating_add(width.div_ceil(4))
+            .saturating_add(8),
+    ) {
+        return false;
+    }
+    let stride = (native.w as usize).div_ceil(8);
+    let mut decode = CoverRows {
+        ink: core::slice::from_raw_parts_mut(bits, stride * native.h as usize),
+        crop: c,
+        stride: (stride * 8) as i32,
+        prefix: i32::from(prefix),
+        orientation,
+        source_width: width,
+    };
+    xp_native_home_thumbnail_rows(
+        bitmap.handle(),
+        decode.crop.y,
+        i32::from(screen.h),
+        core::ptr::from_mut(&mut decode).cast(),
+        decode_cover_row,
+    )
+}
+
+#[cfg(feature = "display-uc8253")]
+struct CoverRows<'a> {
+    ink: &'a mut [u8],
+    crop: Crop,
+    stride: i32,
+    prefix: i32,
+    orientation: u8,
+    source_width: usize,
+}
+
+#[cfg(feature = "display-uc8253")]
+unsafe extern "C" fn decode_cover_row(context: *mut c_void, y: i32, packed: *const u8) {
+    let d = &mut *context.cast::<CoverRows>();
+    let w = d.crop.width as i32;
+    let h = (d.crop.size / d.crop.stride) as i32;
+    let y = y - d.crop.top;
+    if !(0..h).contains(&y) {
+        return;
+    }
+    // Walk one logical BMP row in the final native mask. Stride is in bits.
+    let (start, step) = match d.orientation {
+        0 => ((w - 1) * d.stride + y, -d.stride),
+        1 => ((h - 1 - y) * d.stride + w - 1, -1),
+        2 => (h - 1 - y, d.stride),
+        _ => (y * d.stride, 1),
+    };
+    let mut bit = start + d.prefix;
+    let row = core::slice::from_raw_parts(packed, d.source_width.div_ceil(4));
+    for sx in d.crop.source_x..d.crop.source_x + d.crop.width {
+        if (row[sx / 4] >> (6 - 2 * (sx % 4))) & 3 != 3 {
+            d.ink[bit as usize / 8] |= 0x80 >> (bit & 7);
+        }
+        bit += step;
+    }
 }
 
 impl Thumbnail {
@@ -45,23 +185,16 @@ impl Thumbnail {
         screen: Rect,
         rows: impl FnOnce(i32, *mut c_void, RowSink) -> bool,
     ) -> Option<Self> {
-        if info.valid == 0 || info.width <= 0 || info.height <= 0 {
-            return None;
-        }
-        let x = i32::from(slot.x) + (i32::from(slot.w) - info.width) / 2;
-        let y = i32::from(slot.y) + (i32::from(slot.h) - info.height) / 2;
-        let left = x.max(i32::from(slot.x)).max(0);
-        let top = y.max(i32::from(slot.y)).max(0);
-        let right = (x + info.width)
-            .min(i32::from(slot.x) + i32::from(slot.w))
-            .min(screen.w.into());
-        let bottom = (y + info.height)
-            .min(i32::from(slot.y) + i32::from(slot.h))
-            .min(screen.h.into());
-        let width = (right - left).max(0) as usize;
-        let height = (bottom - top).max(0) as usize;
-        let stride = width.div_ceil(8);
-        let size = stride.checked_mul(height)?;
+        let crop = Crop::new(info, slot, screen, screen)?;
+        let Crop {
+            left,
+            top,
+            width,
+            stride,
+            size,
+            y,
+            source_x,
+        } = crop;
         let mut ink = Vec::new();
         ink.try_reserve_exact(size).ok()?;
         ink.resize(size, 0);
@@ -74,8 +207,11 @@ impl Thumbnail {
         };
         if size != 0 {
             let mut decode = Decode {
-                thumb: &mut thumb,
-                source_x: usize::try_from(left - x).ok()?,
+                ink: &mut thumb.ink,
+                top,
+                width,
+                stride,
+                source_x,
                 source_width: info.width as usize,
             };
             if !rows(y, (&mut decode as *mut Decode).cast(), decode_row) {
@@ -114,15 +250,14 @@ impl Thumbnail {
 
 unsafe extern "C" fn decode_row(context: *mut c_void, y: i32, packed: *const u8) {
     let decode = unsafe { &mut *context.cast::<Decode>() };
-    let thumb = &mut decode.thumb;
-    let Ok(index) = usize::try_from(y - thumb.top) else {
+    let Ok(index) = usize::try_from(y - decode.top) else {
         return;
     };
-    let Some(out) = thumb.ink.chunks_exact_mut(thumb.stride).nth(index) else {
+    let Some(out) = decode.ink.chunks_exact_mut(decode.stride).nth(index) else {
         return;
     };
     let row = unsafe { core::slice::from_raw_parts(packed, decode.source_width.div_ceil(4)) };
-    for dx in 0..thumb.width {
+    for dx in 0..decode.width {
         let sx = decode.source_x + dx;
         if (row[sx / 4] >> (6 - 2 * (sx % 4))) & 3 != 3 {
             out[dx / 8] |= 0x80 >> (dx % 8);

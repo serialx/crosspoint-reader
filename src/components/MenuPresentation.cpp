@@ -96,7 +96,7 @@ struct MenuPresentation {
       return true;
     const XpUiScene scene{root.commands, nullptr, nullptr, 1, root.receipt.commands, 0, 0, XP_UI_NONE, 0};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-    if (!frame || (detached && !frame->ownScene())) return false;
+    if (!frame || (detached && !root.receipt.planned && !frame->ownScene())) return false;
     frame->replay(root.receipt);
     return frame->prepare(root.rows.bindings(), MenuRows::freeze, true) && frame->reproducesOriginal() &&
            ListBandPresentation::deliver(std::move(frame), use, context, detached);
@@ -142,6 +142,7 @@ class JoinNetworkOrigin final : public NavigationList {
 }  // namespace
 
 void recordSettingsRoot(ListBandPresentation& frame, const XpUiScene& scene, void* operands) {
+  frame.useListPlan();
   const auto& storage = *static_cast<SettingsCommandTail*>(operands);
   if (auto* menu = MenuPresentation::record(frame, scene, storage.spare, storage.count)) {
     std::copy_n(storage.labels, 6, menu->rows.labels);

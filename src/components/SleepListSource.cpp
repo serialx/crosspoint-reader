@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "OptionPopup.h"
+#include "RecordingUiTarget.h"
 
 namespace {
 namespace fui = freeink::ui;
@@ -114,7 +115,7 @@ struct SleepList {
                           },
                           nullptr};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-    if (!frame || !frame->ownScene()) return false;
+    if (!frame || (!receipt.planned && !frame->ownScene())) return false;
     if (underlay) {
       if (!underlay.prepare()) return false;
       frame->useDetachedUnderlay(underlay);
@@ -166,8 +167,10 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
             renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
             fui::GfxRendererTarget target(renderer);
             const auto r = c->rect;
-            target.bitmap({r.x, r.y, r.w, r.h}, data.bitmap, fui::BitmapMode::Contain,
-                          fui::Paint::solid(c->paint == 1 ? fui::Color::White : fui::Color::Black));
+            RecordingUiTarget recording(target, renderer);
+            fui::DrawTarget& sink = renderer.recordingPlan() ? static_cast<fui::DrawTarget&>(recording) : target;
+            sink.bitmap({r.x, r.y, r.w, r.h}, data.bitmap, fui::BitmapMode::Contain,
+                        fui::Paint::solid(c->paint == 1 ? fui::Color::White : fui::Color::Black), fui::Rotation::None);
             renderer.setClipRect(prev[0], prev[1], prev[2], prev[3]);
           },
           &icon, c, ListBandPresentation::inside(clip, c.rect));

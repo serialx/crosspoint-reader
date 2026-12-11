@@ -36,7 +36,7 @@ bool NavigationList::freeze(const XpUiScene& scene, const XpUiPaint& paint, List
                             DetachedRows& rows) {
   if (scene.command_count != receipt.commands) return false;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->ownScene()) return false;
+  if (!frame || (!receipt.planned && !frame->ownScene())) return false;
   frame->replay(receipt);
   return frame->prepare(paint, freezeResource, true) && frame->reproducesOriginal() &&
          ListBandPresentation::deliver(std::move(frame), nullptr, nullptr, &rows);

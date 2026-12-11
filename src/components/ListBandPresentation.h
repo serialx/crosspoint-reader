@@ -69,6 +69,7 @@ class ListBandPresentation {
     HeaderSample status;
     uint32_t pixelDigest;
     uint16_t commands;
+    bool planned = false;
     mutable Popup popups[2]{};
     mutable uint32_t popupDigest = 0;
   };
@@ -77,9 +78,12 @@ class ListBandPresentation {
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
+  void useListPlan(bool enabled = true) { preferListPlan = enabled; }
+  XpUiPlan* recordingList() const { return preparingList ? listPlan.get() : nullptr; }
   void record(Receipt& value) { recording = &value; }
   void replay(const Receipt& value, bool publish = true) {
     original = &value;
+    useListPlan(value.planned);
     publishPopup = publish;
   }
   bool reproducesOriginal();
@@ -179,6 +183,9 @@ class ListBandPresentation {
     void operator()(XpUiPlan* plan) const { xp_ui_plan_drop(plan); }
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
+  OwnedPlan listPlan;
+  bool preferListPlan = false, preparingList = false;
+  bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;
   unsigned popupCount = 0;
   const Popup* immediateMessages = nullptr;
@@ -193,6 +200,7 @@ class ListBandPresentation {
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);
+  bool operationSignature(uint32_t& value) const;
   // Popup count of the last checkPixels() that painted and matched every band; UINT_MAX if none.
   unsigned checkedPopups = UINT_MAX;
 #endif

@@ -116,3 +116,113 @@ unsafe extern "C" fn xp_app_home_sleep_stamp(
         _ => unsafe { stamp(ctx, saved.cast_mut().cast(), paint_art) },
     }
 }
+
+// One pair of disjoint masks per corner preserves the logical-coordinate dither phase.
+unsafe fn record_corners(
+    plan: &mut crate::ui_plan::Plan,
+    r: Rect,
+    clip: Rect,
+    orientation: u8,
+) -> bool {
+    const R: i32 = 18;
+    for flip_y in [false, true] {
+        for flip_x in [false, true] {
+            let x0 = i32::from(r.x) + if flip_x { i32::from(r.w) - R } else { 0 };
+            let y0 = i32::from(r.y) + if flip_y { i32::from(r.h) - R } else { 0 };
+            let left = x0.max(i32::from(clip.x));
+            let top = y0.max(i32::from(clip.y));
+            let right = (x0 + R).min(i32::from(clip.x) + i32::from(clip.w));
+            let bottom = (y0 + R).min(i32::from(clip.y) + i32::from(clip.h));
+            if right <= left || bottom <= top {
+                continue;
+            }
+            let rect = Rect {
+                x: left as i16,
+                y: top as i16,
+                w: (right - left) as i16,
+                h: (bottom - top) as i16,
+            };
+            let stride = (rect.w as usize).div_ceil(8);
+            for white in [false, true] {
+                let bits = crate::ui_plan::xp_ui_plan_stage_mask(plan, rect, orientation, white);
+                if bits.is_null() {
+                    return false;
+                }
+                for y in top..bottom {
+                    for x in left..right {
+                        let dx = if flip_x { x - x0 } else { R - 1 - (x - x0) };
+                        let dy = if flip_y { y - y0 } else { R - 1 - (y - y0) };
+                        if dx * dx + dy * dy > (R - 1) * (R - 1)
+                            && white != (x % 2 == 0 && y % 2 == 0)
+                        {
+                            *bits.add((y - top) as usize * stride + (x - left) as usize / 8) |=
+                                0x80 >> ((x - left) % 8);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn xp_app_home_record_art(
+    art: &Art,
+    base: *const c_char,
+    screen: Rect,
+    c: &Command,
+    clip: Rect,
+    plan: &mut crate::ui_plan::Plan,
+    orientation: u8,
+) -> bool {
+    let services = &*art.services;
+    match art.kind {
+        Kind::Cover => {
+            if base.is_null() {
+                return false;
+            }
+            let Ok(base) = Text::copy(CStr::from_ptr(base).to_bytes()) else {
+                return false;
+            };
+            let Some(path) = home_books::thumbnail(services, &base, art.value) else {
+                return false;
+            };
+            let Some(mut bitmap) = Bitmap::open(services, &path) else {
+                return false;
+            };
+            crate::app::home_thumbnail::record(plan, &mut bitmap, c.rect, screen, clip, orientation)
+        }
+        Kind::Mask => record_corners(plan, c.rect, clip, orientation),
+        Kind::Ribbon => {
+            let bounds = xp_core::glyph::Clip {
+                left: clip.x.into(),
+                top: clip.y.into(),
+                right: i32::from(clip.x) + i32::from(clip.w),
+                bottom: i32::from(clip.y) + i32::from(clip.h),
+            };
+            ribbon_spans(c.rect, |x, y, w| {
+                crate::ui_plan::xp_ui_plan_shape(
+                    plan,
+                    &Command {
+                        rect: Rect {
+                            x: x as i16,
+                            y: y as i16,
+                            w: w as i16,
+                            h: 1,
+                        },
+                        paint: c.paint,
+                        ..Command::default()
+                    },
+                    bounds,
+                    orientation,
+                );
+            });
+            crate::ui_plan::xp_ui_plan_ready(plan)
+        }
+        _ => {
+            paint_art(ptr::from_ref(art).cast_mut().cast(), ptr::null(), c, clip);
+            crate::ui_plan::xp_ui_plan_ready(plan)
+        }
+    }
+}

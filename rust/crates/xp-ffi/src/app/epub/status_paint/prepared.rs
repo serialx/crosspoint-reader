@@ -71,6 +71,93 @@ fn space(layout: &Layout, facts: &Facts, title_width: i32) -> TitleSpace {
     }
 }
 
+unsafe fn title_layouts(
+    f: &Facts,
+    initial: Layout,
+    alphabet: Option<&Alphabet>,
+    width: i32,
+    bookmark: bool,
+    mut record: impl FnMut(Layout, TitleSpace, usize) -> Option<()>,
+) -> Option<()> {
+    let percent = f.show_battery != 0 && f.show_battery_percent != 0;
+    let clock = f.clock_available != 0 && f.clock_mode != 0;
+    // Short titles have exactly the same centered pixels for every possible sample.
+    let mut widest = initial;
+    if f.show_battery != 0 {
+        let bw = if percent { alphabet?.max_width(4) } else { 0 };
+        widest.battery(f.battery_width, bw, percent);
+    }
+    if clock {
+        widest.clock(
+            alphabet?.max_width(if f.clock_12h != 0 { 8 } else { 5 }),
+            f.clock_mode,
+        );
+    }
+    if bookmark {
+        widest.bookmark();
+    }
+    let screen = f.screen_width - 2 * f.horizontal_margin - f.margin_left - f.margin_right;
+    if width <= screen - 2 * (widest.left_width.max(widest.right_width) + 30) {
+        return record(widest, space(&widest, f, width), 0);
+    }
+
+    let mut battery_widths = Vec::new();
+    let mut clock_widths = Vec::new();
+    fn unique(widths: &mut Vec<i32>, width: i32) -> Option<()> {
+        if !widths.contains(&width) {
+            widths.try_reserve(1).ok()?;
+            widths.push(width);
+        }
+        Some(())
+    }
+    if percent {
+        for n in 0..=100 {
+            let s = status::progress_text(0, 0, n as f32, false, true);
+            unique(&mut battery_widths, alphabet?.width(s.as_z()))?;
+        }
+    } else {
+        unique(&mut battery_widths, 0)?;
+    }
+    unique(&mut clock_widths, -1)?; // Includes a first RTC read that fails.
+    if clock {
+        let twelve = f.clock_12h != 0;
+        {
+            for hour in 0..24 {
+                for minute in 0..60 {
+                    let mut s = [0; 9];
+                    crate::hal::clock::xp_hal_clock_format(
+                        s.as_mut_ptr(),
+                        s.len(),
+                        twelve,
+                        hour,
+                        minute,
+                    );
+                    unique(&mut clock_widths, alphabet?.width(&s))?;
+                }
+            }
+        }
+    }
+    let workspace =
+        (battery_widths.capacity() + clock_widths.capacity()) * core::mem::size_of::<i32>() + 16;
+    for bw in battery_widths {
+        for &cw in &clock_widths {
+            let mut layout = initial;
+            if f.show_battery != 0 {
+                layout.battery(f.battery_width, bw, percent);
+            }
+            if cw >= 0 {
+                layout.clock(cw, f.clock_mode);
+            }
+            if bookmark {
+                layout.bookmark();
+            }
+            let key = space(&layout, f, width);
+            record(layout, key, workspace)?;
+        }
+    }
+    Some(())
+}
+
 pub(crate) struct Prepared {
     progress: Ink,
     layout: Layout,
@@ -122,100 +209,25 @@ impl Prepared {
         whole.write_joined(&[&text[..len]]).ok()?;
         out.title_width = run.width(f.font, whole.as_z());
 
-        // Short titles have exactly the same centered pixels for every possible sample.
-        let mut widest = out.layout;
-        if f.show_battery != 0 {
-            let bw = if percent {
-                out.alphabet.as_ref()?.max_width(4)
-            } else {
-                0
-            };
-            widest.battery(f.battery_width, bw, percent);
-        }
-        if clock {
-            widest.clock(
-                out.alphabet
-                    .as_ref()?
-                    .max_width(if f.clock_12h != 0 { 8 } else { 5 }),
-                f.clock_mode,
-            );
-        }
-        if out.bookmark {
-            widest.bookmark();
-        }
-        let screen = f.screen_width - 2 * f.horizontal_margin - f.margin_left - f.margin_right;
-        if out.title_width <= screen - 2 * (widest.left_width.max(widest.right_width) + 30) {
-            reset();
-            if !title(&run, f, &widest, v.title, v.y_offset) {
-                return None;
-            }
-            out.titles.try_reserve_exact(1).ok()?;
-            out.titles
-                .push((space(&widest, f, out.title_width), Ink::take(t)?));
-            return Some(out);
-        }
-
-        let mut battery_widths = Vec::new();
-        let mut clock_widths = Vec::new();
-        fn unique(widths: &mut Vec<i32>, width: i32) -> Option<()> {
-            if !widths.contains(&width) {
-                widths.try_reserve(1).ok()?;
-                widths.push(width);
-            }
-            Some(())
-        }
-        if percent {
-            for n in 0..=100 {
-                let s = status::progress_text(0, 0, n as f32, false, true);
-                unique(&mut battery_widths, out.alphabet.as_ref()?.width(s.as_z()))?;
-            }
-        } else {
-            unique(&mut battery_widths, 0)?;
-        }
-        unique(&mut clock_widths, -1)?; // Includes a first RTC read that fails.
-        if clock {
-            let twelve = f.clock_12h != 0;
-            {
-                for hour in 0..24 {
-                    for minute in 0..60 {
-                        let mut s = [0; 9];
-                        crate::hal::clock::xp_hal_clock_format(
-                            s.as_mut_ptr(),
-                            s.len(),
-                            twelve,
-                            hour,
-                            minute,
-                        );
-                        unique(&mut clock_widths, out.alphabet.as_ref()?.width(&s))?;
-                    }
-                }
-            }
-        }
-        for bw in battery_widths {
-            for &cw in &clock_widths {
-                let mut layout = out.layout;
-                if f.show_battery != 0 {
-                    layout.battery(f.battery_width, bw, percent);
-                }
-                if cw >= 0 {
-                    layout.clock(cw, f.clock_mode);
-                }
-                if out.bookmark {
-                    layout.bookmark();
-                }
-                let key = space(&layout, f, out.title_width);
+        title_layouts(
+            f,
+            out.layout,
+            out.alphabet.as_deref(),
+            out.title_width,
+            out.bookmark,
+            |layout, key, _| {
                 if out.titles.iter().any(|(k, _)| *k == key) {
-                    continue;
+                    return Some(());
                 }
                 reset();
                 if !title(&run, f, &layout, v.title, v.y_offset) {
                     return None;
                 }
-                let ink = Ink::take(t)?;
                 out.titles.try_reserve(1).ok()?;
-                out.titles.push((key, ink));
-            }
-        }
+                out.titles.push((key, Ink::take(t)?));
+                Some(())
+            },
+        )?;
         Some(out)
     }
 
@@ -306,3 +318,4 @@ pub unsafe extern "C" fn xp_app_test_committed_status(
 }
 
 mod preview;
+mod recorded;

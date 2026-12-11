@@ -116,7 +116,7 @@ bool deliver(const Delivery& request, const XpUiScene& scene, Bindings& bindings
       captureSleepList(renderer, scene.commands, scene.command_count, receipt, &bindings, describe, *request.detached))
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || (request.detached && !frame->ownScene())) return false;
+  if (!frame || (request.detached && !receipt.planned && !frame->ownScene())) return false;
   frame->replay(receipt);
   const XpUiPaint paint{&bindings, nullptr, nullptr, [](void*, uint32_t, uint32_t g) -> uint8_t { return g == 1; },
                         nullptr};
@@ -194,6 +194,7 @@ void recordReaderList(ListBandPresentation& frame, const XpUiScene& scene, const
 
 bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, const XpUiPaint& paint,
                        const XpReaderListResources& args) {
+  frame.useListPlan(args.kind == XP_UI_READER_MENU);
   recordReaderList(frame, scene, args);
   struct Current {
     const XpReaderListResources& args;

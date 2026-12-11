@@ -7,6 +7,9 @@
 #include <HalPowerManager.h>
 #include <Memory.h>
 #include <PreparedGfxTarget.h>
+#ifndef XP_HOME_BAND_TEST
+#include "RecordingUiTarget.h"
+#endif
 #include <xp_hal.h>
 #include <xp_simple_screen.h>
 
@@ -33,6 +36,40 @@ class StatusTarget final : public PreparedGfxTarget {
   }
   int16_t width(const char* text) const { return xp_ui_status_ink(glyphs, text).width; }
   void bind(const XpGlyphTarget* pixels) { strip = pixels; }
+#ifndef XP_HOME_BAND_TEST
+  XpHeaderSlots* slots = nullptr;
+  void fill(fui::Rect r, fui::Paint p, uint8_t radius, uint8_t corners) override {
+    if (!slots) return PreparedGfxTarget::fill(r, p, radius, corners);
+    if (r.empty() || p.kind == fui::PaintKind::None || p.color == fui::Color::Transparent) return;
+    shape(r, p, XP_UI_FILL, 0, radius, corners);
+  }
+  void stroke(fui::Rect r, fui::Paint p, uint8_t width, uint8_t radius, uint8_t corners) override {
+    if (!slots) return PreparedGfxTarget::stroke(r, p, width, radius, corners);
+    if (!r.empty() && width && p.kind != fui::PaintKind::None) shape(r, p, XP_UI_STROKE, width, radius, corners);
+  }
+  void shape(fui::Rect r, fui::Paint p, uint8_t kind, uint8_t width, uint8_t radius, uint8_t corners) {
+    XpUiCommand c{};
+    c.kind = kind;
+    c.paint = p.color == fui::Color::White;
+    c.rect = {r.x, r.y, r.width, r.height};
+    c.width = width;
+    c.radius = radius;
+    c.corners = corners;
+    xp_ui_header_shape(slots, &c);
+  }
+  void bitmap(fui::Rect r, fui::BitmapRef b, fui::BitmapMode mode, fui::Paint p, fui::Rotation rotation) override {
+    if (!slots) return PreparedGfxTarget::bitmap(r, b, mode, p, rotation);
+    const XpPlanImage image{
+        b.data,
+        {r.x, r.y, r.width, r.height},
+        b.width,
+        b.height,
+        static_cast<uint8_t>(mode),
+        static_cast<uint8_t>(rotation),
+        static_cast<uint8_t>((b.format == fui::BitmapFormat::Mask1) | ((p.color == fui::Color::White) << 1))};
+    xp_ui_header_image(slots, &image);
+  }
+#endif
   fui::Size measureText(fui::FontId, const char* value, fui::TextStyle) const override {
     return {xp_ui_status_ink(glyphs, value).width, height};
   }
@@ -47,7 +84,11 @@ class StatusTarget final : public PreparedGfxTarget {
     int x = rect.x;
     if (style.align == fui::TextAlign::Right) x += rect.width - width;
     if (style.align == fui::TextAlign::Center) x += (rect.width - width) / 2;
-    xp_ui_status_draw(glyphs, value, strip, x, rect.y + std::max(0, (rect.height - height) / 2));
+    const int y = rect.y + std::max(0, (rect.height - height) / 2);
+#ifndef XP_HOME_BAND_TEST
+    if (slots) return xp_ui_header_label(slots, glyphs, x, y, value);
+#endif
+    xp_ui_status_draw(glyphs, value, strip, x, y);
   }
 
  private:
@@ -127,31 +168,68 @@ class HeaderStatus final : public ListBandPresentation::StatusLayer {
     }
     return true;
   }
+#ifndef XP_HOME_BAND_TEST
+  template <class Capture>
+  bool record(XpUiPlan* plan, XpUiRect clip, uint8_t orientation, Capture capture) {
+    const XpGlyphClip outer{clip.x, clip.y, clip.x + clip.w, clip.y + clip.h};
+    target.slots =
+        xp_ui_header_slots(plan, {rect.x, rect.y, rect.width, rect.height}, outer, orientation, sizeof(*this) + 8);
+    if (!target.slots) return false;
+    content = nullptr;
+    const bool ready = layouts([&](int left, int right, bool changes) {
+      if (!changes) return capture(left, right);
+      const auto group = xp_ui_header_begin(plan, target.slots, key(left, right));
+      if (group == UINT16_MAX - 1) return true;
+      return group != UINT16_MAX && capture(left, right) && xp_ui_header_end(plan, group);
+    });
+    return ready && xp_ui_header_finish(plan, target.slots);
+  }
+  static uint32_t key(int left, int right) {
+    return (static_cast<uint32_t>(static_cast<uint16_t>(left)) << 16) | static_cast<uint16_t>(right);
+  }
+#endif
   void commit(HeaderSample* committed) override {
-    const auto level = powerManager.getBatteryPercentage();
-    props.status.battery.percent = std::min<uint16_t>(100, level);
-    props.status.battery.charging = gpio.isUsbConnected();
-    if (props.status.battery.label) snprintf(percentage, sizeof(percentage), "%u%%", static_cast<unsigned>(level));
-    if (clockEnabled && halClock.isAvailable() && halClock.formatTime(clock, sizeof(clock), twelve))
-      props.status.clockText = clock;
+    HeaderSample sample{};
+    sample.percentage = powerManager.getBatteryPercentage();
+    sample.charging = gpio.isUsbConnected();
+    if (clockEnabled && halClock.isAvailable()) halClock.formatTime(sample.clock, sizeof(sample.clock), twelve);
+    bind(sample);
+    if (committed) *committed = sample;
+  }
+  void bind(const HeaderSample& sample) {
+    props.status.battery.percent = std::min<uint16_t>(100, sample.percentage);
+    props.status.battery.charging = sample.charging;
+    if (props.status.battery.label)
+      snprintf(percentage, sizeof(percentage), "%u%%", static_cast<unsigned>(sample.percentage));
+    memcpy(clock, sample.clock, sizeof(clock));
+    props.status.clockText = clock[0] ? clock : nullptr;
     if (shared) {
       const auto [left, right] = reserves(props.status.battery.label ? target.width(percentage) : 0,
                                           props.status.clockText ? target.width(clock) : 0);
-      content->leftReserve = left;
-      content->rightReserve = right;
-      frame.chooseHeaderVariant(index, left, right);
+#ifndef XP_HOME_BAND_TEST
+      if (target.slots)
+        xp_ui_header_select(target.slots, key(left, right));
+      else
+#endif
+      {
+        content->leftReserve = left;
+        content->rightReserve = right;
+        frame.chooseHeaderVariant(index, left, right);
+      }
     }
-    if (committed) {
-      committed->percentage = level;
-      committed->charging = props.status.battery.charging;
-      memcpy(committed->clock, clock, sizeof(clock));
-    }
+#ifndef XP_HOME_BAND_TEST
+    if (target.slots) drawStatus();
+#endif
+  }
+  void drawStatus() const {
+    fui::InteractionBuffer<1> hits;
+    const fui::InputSnapshot input{};
+    fui::Frame<1> frame(target, device, input, hits);
+    fui::header(frame, rect, props);
   }
   void paint(const XpGlyphTarget& pixels) const override {
     target.bind(&pixels);
-    fui::InteractionBuffer<1> hits;
-    fui::Frame<1> frame(target, device, {}, hits);
-    fui::header(frame, rect, props);
+    drawStatus();
     target.bind(nullptr);
   }
 
@@ -188,7 +266,11 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   // Some native owners discard their formatted labels before the panel refresh.
   const size_t titleBytes = title ? strlen(title) + 1 : 0;
   const size_t trailingBytes = trailing ? strlen(trailing) + 1 : 0;
-  if (titleBytes + trailingBytes) {
+  if (titleBytes + trailingBytes
+#ifndef XP_HOME_BAND_TEST
+      && !recordingList()
+#endif
+  ) {
     chrome->labels = makeUniqueNoThrow<char[]>(titleBytes + trailingBytes);
     if (!chrome->labels) return false;
     if (title) title = static_cast<char*>(memcpy(chrome->labels.get(), title, titleBytes));
@@ -198,6 +280,41 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back,
                          saved ? saved : &initial);
   if (actionIcon) chrome->header.setTrailingIcon(fui::bitmapFromIcon(*actionIcon));
+#ifndef XP_HOME_BAND_TEST
+  if (auto* plan = recordingList()) {
+    auto sample = makeUniqueNoThrow<HeaderStatus>(renderer, *this, cursor);
+    auto& props = chrome->header.properties();
+    const auto bounds = chrome->header.bounds();
+    if (!sample || !sample->prepare(renderer, props, bounds)) return false;
+    const auto fonts = uiScaleSpec();
+    fui::GfxRendererTarget native(renderer);
+    native.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
+    native.setFont(fui::GfxRendererTarget::FONT_BODY, fonts.bodyFontId);
+    native.setFont(fui::GfxRendererTarget::FONT_TITLE, fonts.titleFontId);
+    native.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
+    RecordingUiTarget target(native, renderer);
+    const auto device = native.deviceContext();
+    const fui::InputSnapshot input{};
+    const auto previous = renderer.getClipRect();
+    renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+    const bool ready =
+        sample->record(plan, clip, static_cast<uint8_t>(renderer.getOrientation()), [&](int left, int right) {
+          props.leftReserve = left;
+          props.rightReserve = right;
+          fui::InteractionBuffer<1> hits;
+          fui::Frame<1> frame(target, device, input, hits);
+          fui::header(frame, bounds, props);
+          return xp_ui_plan_ready(plan);
+        });
+    renderer.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+    if (!ready) return false;
+    if (saved)
+      sample->bind(*saved);
+    else
+      status(std::move(sample));
+    return true;
+  }
+#endif
   auto* owned = chrome.release();
   auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
     const auto& chrome = *static_cast<Chrome*>(p);

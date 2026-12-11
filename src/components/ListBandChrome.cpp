@@ -18,16 +18,22 @@ bool ListBandPresentation::footer(const XpUiCommand& command, XpUiRect clip, Map
     const BaseTheme& theme;
     MappedInputManager::Labels labels;
   };
+  auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+    auto& f = *static_cast<Footer*>(p);
+    f.theme.drawButtonHints(f.renderer, f.labels.btn1, f.labels.btn2, f.labels.btn3, f.labels.btn4);
+  };
+  if (recordingList()) {
+    Footer footer{renderer, GUI, labels};
+    return stamp(Ink::Both, paint, &footer, command, clip);
+  }
   auto footer = makeUniqueNoThrow<Footer>(renderer, GUI, labels);
   if (!footer) return false;
-  return stamp(
-      Ink::Both,
-      [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
-        auto& f = *static_cast<Footer*>(p);
-        f.theme.drawButtonHints(f.renderer, f.labels.btn1, f.labels.btn2, f.labels.btn3, f.labels.btn4);
-      },
-      footer.release(), command, clip, true, [](void* p) { delete static_cast<Footer*>(p); });
+  return stamp(Ink::Both, paint, footer.release(), command, clip, true,
+               [](void* p) { delete static_cast<Footer*>(p); });
 }
+
+extern "C" bool xp_app_home_record_art(const XpHomeSleepArt*, const char*, XpUiRect, const XpUiCommand*, XpUiRect,
+                                       XpUiPlan*, uint8_t);
 
 namespace {
 using Receipt = ListBandPresentation::Receipt;
@@ -39,14 +45,29 @@ struct HomeReplay {
   bool repeat;
 };
 
+bool recordHomeArt(GfxRenderer& gfx, XpUiPlan* plan, const XpHomeSleepArt& art, const char* path,
+                   const XpUiCommand& command, XpUiRect clip) {
+  const XpUiRect screen{0, 0, static_cast<int16_t>(gfx.getScreenWidth()), static_cast<int16_t>(gfx.getScreenHeight())};
+  const auto previous = gfx.getClipRect();
+  gfx.setClipRect(clip.x, clip.y, clip.w, clip.h);
+  const bool ready =
+      xp_app_home_record_art(&art, path, screen, &command, clip, plan, static_cast<uint8_t>(gfx.getOrientation()));
+  gfx.setClipRect(previous[0], previous[1], previous[2], previous[3]);
+  return ready;
+}
+
 bool freezeHome(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
   XpAppHomeBandLeaf leaf{};
-  switch (xp_app_home_band_resource(ctx, &c, &leaf)) {
+  XpHomeSleepArt art{};
+  const auto kind = frame.recordingList() ? xp_app_home_sleep_operand(ctx, &c, &leaf, &art)
+                                          : xp_app_home_band_resource(ctx, &c, &leaf);
+  switch (kind) {
     case XP_APP_HOME_BAND_TEXT:
       return frame.text(c, clip, leaf.text);
     case XP_APP_HOME_BAND_HEADER:
       return frame.screenHeader(c, clip, leaf.text, nullptr, false);
     case XP_APP_HOME_BAND_RESIDENT:
+      if (auto* plan = frame.recordingList()) return recordHomeArt(renderer, plan, art, leaf.text, c, clip);
       if (frame.detached())
         return frame.stamp(ListBandPresentation::Ink::Both, leaf.paint, leaf.owner, c,
                            leaf.inside ? ListBandPresentation::inside(clip, c.rect) : clip);
@@ -69,6 +90,7 @@ bool freezeHomeArt(GfxRenderer& renderer, ListBandPresentation& frame, const XpU
   } cap{frame, cmd, clip};
   const XpUiRect screen{0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
                         static_cast<int16_t>(renderer.getScreenHeight())};
+  if (auto* plan = frame.recordingList()) return recordHomeArt(renderer, plan, leaf.home, leaf.labels[0], cmd, clip);
   return xp_app_home_sleep_stamp(&leaf.home, leaf.labels[0], screen, &cmd, &cap,
                                  [](void* raw, void* owner, ListBandPresentation::Paint draw) {
                                    auto& c = *static_cast<Capture*>(raw);
@@ -124,7 +146,7 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
                        homeSleepLeaf, *replay.serial))
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
-  if (!frame || (replay.serial && !frame->ownScene())) return false;
+  if (!frame || (replay.serial && !replay.receipt.planned && !frame->ownScene())) return false;
   frame->replay(replay.receipt);
   if (!frame->prepare(*resources, freezeHome, true) || !frame->reproducesOriginal()) return false;
   return ListBandPresentation::deliver(std::move(frame), replay.use, replay.context, replay.serial);
@@ -176,6 +198,7 @@ extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiP
                                              XpUiCommand* unusedCommand) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
+  frame->useListPlan();
   if (unusedCommand) {
     static_assert(sizeof(Receipt) <= 2 * sizeof(XpUiCommand) && alignof(Receipt) <= alignof(XpUiCommand));
     auto* receipt = ::new (unusedCommand) Receipt{{owner, replayHome}, {}, 0, scene->command_count};

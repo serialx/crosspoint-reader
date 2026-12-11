@@ -284,7 +284,10 @@ unsafe extern "C" fn ribbon(
     let Some(mut surface) = xp_core::glyph::Surface::new(t, bytes) else {
         return;
     };
-    let r = c.rect;
+    ribbon_spans(c.rect, |x, y, w| surface.fill(x, y, w, 1, c.paint != 1));
+}
+
+fn ribbon_spans(r: Rect, mut emit: impl FnMut(i32, i32, i32)) {
     let (x, y, w, h) = (
         i32::from(r.x),
         i32::from(r.y),
@@ -311,7 +314,7 @@ unsafe extern "C" fn ribbon(
         }
         cross[..used].sort_unstable();
         for pair in cross[..used].chunks_exact(2) {
-            surface.fill(pair[0], row, pair[1] - pair[0] + 1, 1, c.paint != 1);
+            emit(pair[0], row, pair[1] - pair[0] + 1);
         }
     }
 }

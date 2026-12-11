@@ -181,75 +181,102 @@ fn bitmaps_and_triangles_hold_their_inputs_and_replay_in_order() {
     let untouched = [0xad; 95];
     for orientation in 0..4 {
         for rotation in 0..4 {
-            for flags in [0, 1, 2, 3, 4] {
-                let mut bits = [0b1001_0000, 0b0101_0000, 0b1010_0000];
-                let original = bits;
-                let mut layout = untouched;
-                let t = target(&mut layout, 0, 19, orientation);
-                unsafe {
-                    let plan = xp_ui_plan_create(31, 19, 24576);
-                    xp_ui_plan_triangle(
-                        &mut *plan,
-                        Triangle {
-                            coordinates: [3, 3, 12, 3, 3, 12],
-                        },
-                        t.clip,
-                        orientation,
-                        0,
-                    );
-                    let image = Image {
-                        bits: bits.as_ptr(),
-                        rect: Rect {
-                            x: 4,
-                            y: 5,
-                            w: 8,
-                            h: 6,
-                        },
-                        width: 4,
-                        height: 3,
-                        mode: 4,
-                        rotation,
-                        flags,
-                    };
-                    xp_ui_plan_image(&mut *plan, &image, t.clip, orientation, false);
-                    bits.fill(0);
-                    for y in 0..19 {
-                        for n in 1..=19 - y {
-                            let mut expected = untouched;
-                            let mut actual = untouched;
-                            let range = (5 * y) as usize..(5 * (y + n)) as usize;
-                            let eb = &mut expected[range.clone()];
-                            let t = target(eb, y, n, orientation);
-                            let mut scalar = Surface::new(&t, eb).unwrap();
-                            for row in 4..=12 {
-                                for x in 3..=15 - row {
-                                    scalar.pixel(x, row, true);
-                                }
-                            }
-                            let (w, h) = if rotation & 1 == 0 { (4, 3) } else { (3, 4) };
-                            for dy in 0..6 {
-                                for dx in 0..8 {
-                                    let (u, v) = (dx % w, dy % h);
-                                    let (sx, sy) = match rotation {
-                                        1 => (v, 2 - u),
-                                        2 => (3 - u, 2 - v),
-                                        3 => (3 - v, u),
-                                        _ => (u, v),
-                                    };
-                                    let bit = original[sy as usize] & (0x80 >> sx) != 0;
-                                    if flags == 4 {
-                                        scalar.pixel(4 + dx, 5 + dy, !bit);
-                                    } else if bit != (flags & 1 != 0) {
-                                        scalar.pixel(4 + dx, 5 + dy, flags & 2 == 0);
+            for (mode, (rw, rh)) in (0..=6).flat_map(|m| [(m, (7, 5)), (m, (2, 2))]) {
+                for flags in [0, 1, 2, 3, 4] {
+                    let mut bits = [0b1001_0000, 0b0101_0000, 0b1010_0000];
+                    let original = bits;
+                    let mut layout = untouched;
+                    let t = target(&mut layout, 0, 19, orientation);
+                    unsafe {
+                        let plan = xp_ui_plan_create(31, 19, 24576);
+                        xp_ui_plan_triangle(
+                            &mut *plan,
+                            Triangle {
+                                coordinates: [3, 3, 12, 3, 3, 12],
+                            },
+                            t.clip,
+                            orientation,
+                            0,
+                        );
+                        let image = Image {
+                            bits: bits.as_ptr(),
+                            rect: Rect {
+                                x: 4,
+                                y: 5,
+                                w: rw as i16,
+                                h: rh as i16,
+                            },
+                            width: 4,
+                            height: 3,
+                            mode,
+                            rotation,
+                            flags,
+                        };
+                        xp_ui_plan_image(&mut *plan, &image, t.clip, orientation, false);
+                        bits.fill(0);
+                        for y in 0..19 {
+                            for n in 1..=19 - y {
+                                let mut expected = untouched;
+                                let mut actual = untouched;
+                                let range = (5 * y) as usize..(5 * (y + n)) as usize;
+                                let eb = &mut expected[range.clone()];
+                                let t = target(eb, y, n, orientation);
+                                let mut scalar = Surface::new(&t, eb).unwrap();
+                                for row in 4..=12 {
+                                    for x in 3..=15 - row {
+                                        scalar.pixel(x, row, true);
                                     }
                                 }
+                                let (w, h) = if rotation & 1 == 0 { (4, 3) } else { (3, 4) };
+                                let (dw, dh) = match mode {
+                                    0 => (w, h),
+                                    1 | 4 => (rw, rh),
+                                    2 | 3 => {
+                                        let a = rw * 256 / w;
+                                        let b = rh * 256 / h;
+                                        let scale = if mode == 2 { a.min(b) } else { a.max(b) };
+                                        (w * scale / 256, h * scale / 256)
+                                    }
+                                    5 => (rw, rh.min(h)),
+                                    _ => (rw.min(w), rh),
+                                };
+                                let origin = if mode >= 4 {
+                                    (0, 0)
+                                } else {
+                                    ((rw - dw) / 2, (rh - dh) / 2)
+                                };
+                                for dy in 0..rh {
+                                    for dx in 0..rw {
+                                        let (x, y) = (dx - origin.0, dy - origin.1);
+                                        if x < 0 || y < 0 || x >= dw || y >= dh {
+                                            continue;
+                                        }
+                                        let (u, v) = if mode >= 4 {
+                                            (x % w, y % h)
+                                        } else {
+                                            (x * w / dw, y * h / dh)
+                                        };
+                                        let (sx, sy) = match rotation {
+                                            1 => (v, 2 - u),
+                                            2 => (3 - u, 2 - v),
+                                            3 => (3 - v, u),
+                                            _ => (u, v),
+                                        };
+                                        let bit = original[sy as usize] & (0x80 >> sx) != 0;
+                                        if flags == 4 {
+                                            scalar.pixel(4 + dx, 5 + dy, !bit);
+                                        } else if bit != (flags & 1 != 0) {
+                                            scalar.pixel(4 + dx, 5 + dy, flags & 2 == 0);
+                                        }
+                                    }
+                                }
+                                let dest = target(&mut actual[range], y, n, orientation);
+                                assert!(xp_ui_plan_replay(&*plan, &dest));
+                                assert_eq!(actual, expected, "band {y}/{n} orientation {orientation} rotation {rotation} flags {flags} mode {mode}");
                             }
-                            let dest = target(&mut actual[range], y, n, orientation);
-                            assert!(xp_ui_plan_replay(&*plan, &dest));
-                            assert_eq!(actual, expected, "band {y}/{n} orientation {orientation} rotation {rotation} flags {flags}");
                         }
+                        xp_ui_plan_drop(plan);
                     }
-                    xp_ui_plan_drop(plan);
                 }
             }
         }
@@ -516,10 +543,10 @@ fn scene_scopes_bindings_and_rejection() {
 #[test]
 fn staged_bitmap_owns_only_visible_source_coverage() {
     unsafe {
-        for orientation in 0..4 {
+        for (orientation, left) in (0..4).flat_map(|o| [(o, 5), (o, 8)]) {
             let plan = xp_ui_plan_create(31, 19, 24 * 1024);
             let rect = Rect {
-                x: 5,
+                x: left,
                 y: 7,
                 w: 9,
                 h: 3,
@@ -528,18 +555,117 @@ fn staged_bitmap_owns_only_visible_source_coverage() {
             assert!(!source.is_null());
             let data = core::slice::from_raw_parts_mut(source, 6);
             assert_eq!(data, [0u8; 6]);
-            data.copy_from_slice(&[0x81, 0x80, 0, 0, 0x42, 0]);
+            data.copy_from_slice(&[0x81, 0xff, 0, 0x7f, 0x42, 0]);
             let mut expected = [0x99; 95];
             let mut actual = expected;
             let t = target(&mut expected, 0, 19, orientation);
             let mut scalar = Surface::new(&t, &mut expected).unwrap();
-            for (x, y) in [(5, 7), (12, 7), (13, 7), (6, 9), (11, 9)] {
-                scalar.pixel(x, y, true);
+            for (dx, y) in [(0, 7), (7, 7), (8, 7), (1, 9), (6, 9)] {
+                scalar.pixel(i32::from(left) + dx, y, true);
             }
             let t = target(&mut actual, 0, 19, orientation);
             assert!(xp_ui_plan_replay(&*plan, &t));
             assert_eq!(expected, actual);
             xp_ui_plan_drop(plan);
         }
+    }
+}
+
+#[test]
+fn signature_tracks_reopened_image_content_across_owners() {
+    unsafe fn signature(bits: &[u8], borrow: bool) -> u32 {
+        let plan = xp_ui_plan_create(31, 19, 24576);
+        let t = target(&mut [], 0, 19, 3);
+        let image = Image {
+            bits: bits.as_ptr(),
+            rect: Rect {
+                x: 2,
+                y: 3,
+                w: 9,
+                h: 2,
+            },
+            width: 9,
+            height: 2,
+            mode: 0,
+            rotation: 0,
+            flags: 0,
+        };
+        xp_ui_plan_image(&mut *plan, &image, t.clip, 3, borrow);
+        assert!(xp_ui_plan_ready(&*plan));
+        let value = xp_ui_plan_signature(&*plan, 2166136261);
+        xp_ui_plan_drop(plan);
+        value
+    }
+    let first = vec![0xca, 0x80, 0xcc, 0x00];
+    let mut reopened = first.clone();
+    unsafe {
+        let value = signature(&first, true);
+        assert_eq!(value, signature(&reopened, false));
+        reopened[1] ^= 0x7f;
+        assert_eq!(value, signature(&reopened, true));
+        reopened[2] ^= 0x10;
+        assert_ne!(value, signature(&reopened, false));
+    }
+}
+
+#[test]
+fn committed_sample_selects_the_same_header_on_every_replay() {
+    unsafe {
+        let plan = xp_ui_plan_create(31, 19, 24576);
+        let owner = &mut *plan;
+        let mut page = [0; 95];
+        let full = target(&mut page, 0, 19, 3);
+        let clip = full.clip;
+        xp_ui_plan_clear(owner, 0xff);
+        let sample = owner
+            .layer(
+                Box::new(u32::MAX),
+                0,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 31,
+                    h: 5,
+                },
+                clip,
+                3,
+                |_, _, _| {},
+                |p, hash| hash.bytes(&(*p.cast::<u32>()).to_le_bytes()),
+            )
+            .unwrap();
+        let header = owner.last_header();
+        for (value, x) in [(7, 2), (42, 13)] {
+            let start = owner.begin_group(sample, value).unwrap();
+            assert!(xp_ui_plan_shape(
+                owner,
+                &Command {
+                    rect: Rect {
+                        x,
+                        y: 4,
+                        w: 2,
+                        h: 2
+                    },
+                    ..Default::default()
+                },
+                clip,
+                3
+            ));
+            owner.end_group(start).unwrap();
+        }
+        owner.move_to_end(header).unwrap();
+        let mut sensor = 42;
+        *sample = sensor;
+        let digest = xp_ui_plan_signature(owner, 1);
+        assert!(xp_ui_plan_replay(owner, &full));
+        let first = page;
+        sensor = 7;
+        page.fill(0);
+        assert!(xp_ui_plan_replay(owner, &full));
+        assert_eq!(page, first);
+        assert_eq!(xp_ui_plan_signature(owner, 1), digest);
+        assert_eq!(first[20], 0xff);
+        assert_ne!(first[21], 0xff);
+        assert_ne!(sensor, *sample);
+        xp_ui_plan_drop(plan);
     }
 }

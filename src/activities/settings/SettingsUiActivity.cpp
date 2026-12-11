@@ -63,7 +63,10 @@ void SettingsUiActivity::renderStatusPreview() {
     Preview result;
   } draw{*this, {{{this, replayPreview}, {}, 0, scene.command_count}, {}}};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (frame) frame->record(draw.result.receipt);
+  if (frame) {
+    frame->useListPlan();
+    frame->record(draw.result.receipt);
+  }
   const auto capture = [](void* raw, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
     auto& draw = *static_cast<Draw*>(raw);
     if (c.resource == 0x80000003u)

@@ -1261,6 +1261,95 @@ owned xp_native_wifi_handoff xp_ui_plan_replay ui_plan # The presentation paints
 owned xp_native_wifi_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
 owned xp_native_wifi_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
 owned xp_native_wifi_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned EPUB.end_close xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned EPUB.end_close xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_dialog_begin xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_dialog_begin xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_dictionary_publish xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_home_band_prepare xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
+owned xp_native_home_band_prepare xp_app_home_sleep_operand home # Home lends the same model operand for the live and reconstructed screen.
+owned xp_native_home_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_home_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_home_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_home_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_home_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_home_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_home_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_home_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_home_band_prepare xp_ui_plan_bytes ui_plan # The presenter charges the active parent against composite admission.
+owned xp_native_home_band_prepare xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
+owned xp_native_home_band_prepare xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
+owned xp_native_home_band_prepare xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
+owned xp_native_home_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_home_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_home_band_replay xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
+owned xp_native_home_band_replay xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_home_band_replay xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_home_band_replay xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_home_band_replay xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_home_band_replay xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_home_band_replay xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_home_band_replay xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_home_band_replay xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_home_band_replay xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_home_band_replay xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_join_network_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_join_network_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_join_network_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_join_network_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_join_network_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_join_network_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_join_network_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_join_network_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_join_network_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_join_network_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_keyboard_rows xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_keyboard_rows xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_keyboard_rows xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_keyboard_rows xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_keyboard_rows xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_keyboard_rows xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_keyboard_rows xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_keyboard_rows xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_keyboard_rows xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
+owned xp_native_keyboard_rows xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
+owned xp_native_keyboard_rows xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
+owned xp_native_keyboard_rows xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_keyboard_rows xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_popup_band xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_reader_source xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_restore_navigation xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_restore_navigation xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_simple_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_simple_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_simple_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_simple_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_simple_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_simple_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_simple_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_simple_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_simple_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_simple_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_toolbar_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_toolbar_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_toolbar_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_toolbar_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_toolbar_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_toolbar_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_toolbar_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_toolbar_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_toolbar_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_toolbar_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_wifi_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_wifi_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_wifi_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_wifi_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_wifi_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_wifi_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_wifi_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_wifi_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_wifi_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_wifi_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
 owned xp_native_reader_source xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.
 owned xp_native_reader_source xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
 owned xp_native_reader_source xp_epub_toolbar_popup RUNTIME-READER # Check the identity of the reader-owned picker before recording its saved selection.
@@ -1273,6 +1362,5 @@ owned xp_native_toolbar_prepare xp_crc32 RUNTIME-READER # Verify the reopened ch
 owned xp_native_toolbar_prepare xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
 owned xp_native_toolbar_prepare xp_epub_toolbar_visit_title RUNTIME-READER # Borrow an oversized chapter title for synchronous detached preparation.
 owned xp_native_toolbar_prepare xp_ui_plan_clear ui_plan # Record a plane clear in toolbar scene order.
-owned xp_native_toolbar_prepare xp_ui_plan_scene ui_plan # Traverse the toolbar scene into the current operation.
 owned xp_native_toolbar_prepare xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.
 owned xp_native_reader_source xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.

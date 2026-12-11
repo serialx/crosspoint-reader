@@ -426,7 +426,7 @@ pub(super) struct ToolbarPublication {
     pub(super) hits: hits::Layout,
     pub(super) ready: bool,
 }
-pub(super) struct ToolbarFrame {
+pub(in crate::app::epub) struct ToolbarFrame {
     pub(super) commands: Commands,
     pub(super) theme: list::Theme,
     pub(super) rows: [ToolbarRow; 16],
@@ -436,11 +436,68 @@ pub(super) struct ToolbarFrame {
     pub(super) next: ListState,
     pub(super) next_hits: hits::Layout,
 }
+impl ToolbarFrame {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) fn staged_bytes(&self) -> usize {
+        // Charge the saved model and each live allocation until the new receipt commits.
+        let charge = |bytes| if bytes == 0 { 0 } else { bytes + 8 };
+        let mut used = charge(core::mem::size_of::<Self>())
+            + charge(core::mem::size_of_val(self.commands.as_slice()));
+        for row in &self.rows {
+            used += charge(row.label.allocated_bytes()) + charge(row.value.allocated_bytes());
+        }
+        used
+    }
+
+    unsafe fn initialize(frame: *mut Self) {
+        ptr::addr_of_mut!((*frame).commands).write(Commands::new(24));
+        ptr::addr_of_mut!((*frame).theme).write(list::Theme::default());
+        for index in 0..16 {
+            ptr::addr_of_mut!((*frame).rows)
+                .cast::<ToolbarRow>()
+                .add(index)
+                .write(ToolbarRow::default());
+        }
+        ptr::addr_of_mut!((*frame).first).write(0);
+        ptr::addr_of_mut!((*frame).count).write(0);
+        ptr::addr_of_mut!((*frame).page_indicator).write([0; 16]);
+        ptr::addr_of_mut!((*frame).next).write(ListState::new(0));
+        ptr::addr_of_mut!((*frame).next_hits).write(hits::Layout::default());
+    }
+}
+
 pub(crate) struct Toolbar {
     pub(super) model: ModelCell<ToolbarPublication>,
     pub(super) frame: UnsafeCell<ToolbarFrame>,
 }
 impl Toolbar {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) unsafe fn stage_replacement(&self) -> Option<Box<ToolbarFrame>> {
+        let mut previous = allocate(|frame: *mut ToolbarFrame| ToolbarFrame::initialize(frame))?;
+        core::ptr::swap_nonoverlapping(self.frame.get(), &mut *previous, 1);
+        Some(previous)
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) unsafe fn restore_replacement(&self, mut previous: Box<ToolbarFrame>) {
+        core::ptr::swap_nonoverlapping(self.frame.get(), &mut *previous, 1);
+    }
+
     pub(super) fn reset_navigation(&self, selected: i32, top: i32) {
         self.model.with(|model| {
             xp_ui::reader::input::toolbar_reset(&mut model.navigation);
@@ -480,19 +537,7 @@ impl Toolbar {
                     runtime,
                 ));
                 let frame = ptr::addr_of_mut!((*out).frame).cast::<ToolbarFrame>();
-                ptr::addr_of_mut!((*frame).commands).write(Commands::new(24));
-                ptr::addr_of_mut!((*frame).theme).write(list::Theme::default());
-                for index in 0..16 {
-                    ptr::addr_of_mut!((*frame).rows)
-                        .cast::<ToolbarRow>()
-                        .add(index)
-                        .write(ToolbarRow::default());
-                }
-                ptr::addr_of_mut!((*frame).first).write(0);
-                ptr::addr_of_mut!((*frame).count).write(0);
-                ptr::addr_of_mut!((*frame).page_indicator).write([0; 16]);
-                ptr::addr_of_mut!((*frame).next).write(ListState::new(0));
-                ptr::addr_of_mut!((*frame).next_hits).write(hits::Layout::default());
+                ToolbarFrame::initialize(frame);
             })
         }
     }

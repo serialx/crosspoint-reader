@@ -73,6 +73,16 @@ impl Text {
         Ok(())
     }
 
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.bytes.capacity()
+    }
+
     pub fn bytes(&self) -> &[u8] {
         self.bytes
             .get(..self.bytes.len().saturating_sub(1))

@@ -19,8 +19,9 @@ extern "C" {
         popup: *mut c_void,
         labels: *const ActionLabels,
         deferred: bool,
+        staged_bytes: usize,
     ) -> *mut c_void;
-    fn xp_native_toolbar_release(frame: *mut c_void);
+    fn xp_native_toolbar_release(frame: *mut c_void, previous: *const c_void) -> bool;
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +37,12 @@ struct PendingToolbarPage {
     reader: *const EpubSession,
     page: *const FrozenPage,
     orientation: u8,
+}
+
+#[repr(C)]
+struct ToolbarReceiptQuery {
+    reader: *const EpubSession,
+    receipt: *const c_void,
 }
 
 struct PageLoan(ptr::NonNull<FrozenPage>);
@@ -195,17 +202,15 @@ impl EpubSession {
             if attempt != 0 {
                 self.leaves.font_release(self.resources.font_owner);
             }
-            // A rejected replacement must reload from the receipt, even if another reader consumer survives settle.
-            let existing = if opening {
+            let opened = if opening {
                 self.borrow_toolbar_page(None)
             } else {
-                loan.take()
+                None
             };
-            let page = if let Some(page) = existing {
-                page
-            } else {
+            let mut loaded = None;
+            if loan.is_none() && opened.is_none() {
                 match self.toolbar_page(access) {
-                    Ok(page) => PageLoan(ptr::NonNull::from(super::Box::leak(page))),
+                    Ok(page) => loaded = Some(PageLoan(ptr::NonNull::from(super::Box::leak(page)))),
                     Err(LoadError::Source) if attempt != 0 => {
                         history.set_overlay_backing(false);
                         self.model(|state| state.page_stored = false);
@@ -214,7 +219,29 @@ impl EpubSession {
                     }
                     Err(_) => continue,
                 }
+            }
+            let page = loan
+                .as_ref()
+                .or(opened.as_ref())
+                .or(loaded.as_ref())
+                .expect("toolbar page prepared");
+            let mut query = ToolbarReceiptQuery {
+                reader: self,
+                receipt: ptr::null(),
             };
+            let previous =
+                if super::render::xp_native_reader_source(ptr::from_mut(&mut query).cast(), 5) {
+                    let Some(super::children::ToolbarTarget::Owned(toolbar)) = self.toolbar(access)
+                    else {
+                        continue;
+                    };
+                    let Some(previous) = toolbar.as_ref().stage_replacement() else {
+                        continue;
+                    };
+                    Some((toolbar, previous))
+                } else {
+                    None
+                };
             let mut frame = ptr::null_mut();
             self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(
@@ -225,17 +252,29 @@ impl EpubSession {
                     popup.map_or(ptr::null_mut(), |p| p.as_ptr()),
                     labels.as_ref().map_or(ptr::null(), ptr::from_ref),
                     deferred,
+                    previous
+                        .as_ref()
+                        .map_or(0, |(_, frame)| frame.staged_bytes()),
                 );
                 !frame.is_null()
             });
             if !frame.is_null() {
                 // A prepared toolbar owns the page through the deferred baseline upload.
-                core::mem::forget(page);
+                core::mem::forget(loan.take().or(opened).or(loaded));
                 self.push_overlay_refresh(access);
-                xp_native_toolbar_release(frame);
-                history.set_overlay_backing(true);
-                self.model(|state| state.page_stored = true);
-                return true;
+                if xp_native_toolbar_release(frame, query.receipt) {
+                    history.set_overlay_backing(true);
+                    self.model(|state| state.page_stored = true);
+                    return true;
+                }
+                self.settle_overlay_refresh(access);
+                if let Some((toolbar, saved)) = previous {
+                    toolbar.as_ref().restore_replacement(saved);
+                }
+                break;
+            }
+            if let Some((toolbar, saved)) = previous {
+                toolbar.as_ref().restore_replacement(saved);
             }
         }
         self.model(|state| state.toolbar_retry = Pending::Menu);
@@ -249,4 +288,52 @@ unsafe extern "C" fn xp_epub_toolbar_popup(owner: &EpubSession) -> *mut c_void {
     owner
         .overlay_popup(&access)
         .map_or(ptr::null_mut(), |p| p.as_ptr())
+}
+
+#[no_mangle]
+unsafe extern "C" fn xp_epub_toolbar_visit_title(
+    owner: &EpubSession,
+    context: *mut c_void,
+    visit: unsafe extern "C" fn(*mut c_void, *const u8) -> bool,
+) -> bool {
+    let access = owner.borrowed_resources();
+    owner
+        .current_chapter_title(&access, |text| visit(context, text.data))
+        .unwrap_or(false)
+}
+
+#[no_mangle]
+unsafe extern "C" fn xp_epub_toolbar_image_state(page: &FrozenPage) -> u32 {
+    page.toolbar_image_state()
+}
+
+// A released glyph cache has a new table generation but the same registered source faces.
+#[no_mangle]
+unsafe extern "C" fn xp_epub_toolbar_font_identity(
+    session: &EpubSession,
+    scene: &SceneView,
+    extra_fonts: *const i32,
+    extra_count: usize,
+    identity: &mut u32,
+) -> bool {
+    let owner = session.resources.font_owner.get().cast();
+    let Some(_lease) = crate::font_runtime::FontReadLease::acquire(owner) else {
+        return false;
+    };
+    let mut fonts = super::render_resources::RegisteredFonts::new(owner, 2_166_136_261);
+    let commands = core::slice::from_raw_parts(scene.commands, usize::from(scene.command_count));
+    for command in commands {
+        if command.kind == xp_ui::scene::Kind::TextHandle as u8
+            && fonts.include(command.font, false).is_none()
+        {
+            return false;
+        }
+    }
+    for &font in core::slice::from_raw_parts(extra_fonts, extra_count) {
+        if fonts.include(font, false).is_none() {
+            return false;
+        }
+    }
+    *identity = fonts.hash;
+    true
 }

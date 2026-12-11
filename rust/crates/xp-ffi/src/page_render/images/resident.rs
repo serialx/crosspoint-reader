@@ -305,6 +305,10 @@ impl ResidentImage {
         Ok(images)
     }
 
+    pub(crate) fn is_placeholder(&self) -> bool {
+        self.width != 0 && self.chunks.is_empty()
+    }
+
     pub(crate) fn fingerprint(&self) -> u32 {
         let mut hash = 2166136261u32;
         for value in [

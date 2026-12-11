@@ -6,6 +6,9 @@
 #include <HalGPIO.h>
 
 #include "MappedInputManager.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "components/RecordingUiTarget.h"
+#endif
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -156,7 +159,16 @@ void drawReaderToolbarIcon(GfxRenderer& renderer, const uint32_t icon, const XpU
   const auto old = renderer.getClipRect();
   renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
   auto target = makeUiTarget(renderer);
-  target.bitmap({bounds.x, bounds.y, bounds.w, bounds.h}, bitmap, fui::BitmapMode::Center);
+  const fui::Rect rect{bounds.x, bounds.y, bounds.w, bounds.h};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (renderer.recordingPlan()) {
+    RecordingUiTarget(target, renderer)
+        .bitmap(rect, bitmap, fui::BitmapMode::Center, fui::Paint::solid(fui::Color::Black), fui::Rotation::None);
+  } else
+#endif
+  {
+    target.bitmap(rect, bitmap, fui::BitmapMode::Center);
+  }
   renderer.setClipRect(old[0], old[1], old[2], old[3]);
 }
 

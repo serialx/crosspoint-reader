@@ -769,6 +769,15 @@ fn image_path(path: &[u8]) -> bool {
         })
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "app-test")
+))]
+unsafe extern "C" {
+    fn xp_native_finish_navigation_loading();
+}
+
 impl Services<Owner> for App {
     type RenderGuard = RenderGuard;
     type Result = ActivityResult;
@@ -818,6 +827,15 @@ impl Services<Owner> for App {
                     self.navigation.queue(Transition::Pop);
                 }
             }
+        }
+        // Synchronous entry, including a refused replacement, has no first render pending.
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if !self.requested() {
+            unsafe { xp_native_finish_navigation_loading() };
         }
     }
     fn exit(&self, target: Target) {
@@ -1157,6 +1175,14 @@ pub unsafe extern "C" fn xp_app_render(token: *mut abi::RenderToken) {
         None => false,
     };
     if painted {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            xp_native_finish_navigation_loading()
+        };
         app.signals.with(|signals| signals.painted_visit = visit);
     }
 }

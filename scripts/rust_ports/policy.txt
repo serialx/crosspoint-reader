@@ -808,6 +808,7 @@ owned EPUB.end_close xp_ui_reader_theme_compose ui # The outgoing end menu suppl
 owned EPUB.end_close xp_ui_render ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
 owned EPUB.end_close xp_ui_replay_band ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
 
+import xp_native_finish_navigation_loading # Release the temporary Files row names at destination completion or refusal.
 import xp_native_book_index_complete # Mark the stock white working canvas after indexing. No arguments or callbacks.
 import xp_native_restore_navigation # Synchronously repaint the retained list origin after a refusal. No arguments or callbacks.
 physical xp_native_restore_navigation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Present the previous navigation screen through its synchronous band update.

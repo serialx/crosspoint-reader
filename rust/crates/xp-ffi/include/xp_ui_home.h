@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
   XpUiReaderTheme theme;
   int16_t hints_height, side_padding;
+  uint8_t replay_rows;
 } XpUiFileLayout;
 typedef struct {
   XpUiListState list;
@@ -221,10 +222,11 @@ XP_HOME_OFFSET(XpUiFileUpdate, effect, 0);
 XP_HOME_OFFSET(XpUiFileUpdate, consumed, 8);
 XP_HOME_OFFSET(XpUiFileUpdate, haptic, 9);
 XP_HOME_OFFSET(XpUiFileUpdate, reserved, 10);
-XP_HOME_SIZE(XpUiFileLayout, 76, 4);
+XP_HOME_SIZE(XpUiFileLayout, 80, 4);
 XP_HOME_OFFSET(XpUiFileLayout, theme, 0);
 XP_HOME_OFFSET(XpUiFileLayout, hints_height, 72);
 XP_HOME_OFFSET(XpUiFileLayout, side_padding, 74);
+XP_HOME_OFFSET(XpUiFileLayout, replay_rows, 76);
 XP_HOME_SIZE(XpUiFileFeedback, 48, 4);
 XP_HOME_OFFSET(XpUiFileFeedback, list, 0);
 XP_HOME_OFFSET(XpUiFileFeedback, path_start, 40);

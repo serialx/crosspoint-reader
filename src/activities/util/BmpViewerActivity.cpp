@@ -148,8 +148,10 @@ namespace {
 }
 }  // namespace
 namespace {
-std::unique_ptr<ViewerImagePresentation> prepareViewerBitmap(GfxRenderer& renderer, Bitmap& source, int x, int y,
-                                                             bool& shortage) {
+std::unique_ptr<ViewerImagePresentation> prepareViewerBitmap(GfxRenderer& renderer, Bitmap& source, bool& shortage) {
+  const auto position = xp_ui_image_place(source.getWidth(), source.getHeight(), renderer.getScreenWidth(),
+                                          renderer.getScreenHeight(), false);
+  const int x = position.x, y = position.y;
   const PlacedSleepBitmap placement(source, renderer, x, y, 0, 0);
   const bool scaled = placement.width != source.getWidth() || placement.height != source.getHeight();
   using Packing = ViewerImagePresentation::Packing;
@@ -194,9 +196,7 @@ struct ViewerUnderlay {
       shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
       return {};
     }
-    const auto position = xp_ui_image_place(source.getWidth(), source.getHeight(), renderer.getScreenWidth(),
-                                            renderer.getScreenHeight(), false);
-    return prepareViewerBitmap(renderer, source, position.x, position.y, shortage);
+    return prepareViewerBitmap(renderer, source, shortage);
   }
   std::unique_ptr<ViewerImagePresentation> image() {
     shortage = false;
@@ -424,9 +424,17 @@ bool BmpViewerActivity::presentImage(ViewerImagePresentation& page) {
   return true;
 }
 
-[[gnu::noinline]] bool BmpViewerActivity::drawViewerImage(ViewerUnderlay& view) {
+[[gnu::noinline]] bool BmpViewerActivity::drawViewerImage(ViewerUnderlay& view, Bitmap* parsed) {
   auto attempt = [&] {
-    auto page = view.image();
+    std::unique_ptr<ViewerImagePresentation> page;
+    if (parsed) {
+      view.shortage = parsed->setDithering(true) != BmpReaderError::Ok;
+      if (view.shortage) return false;
+      page = prepareViewerBitmap(renderer, *parsed, view.shortage);
+      parsed->setDithering(false);
+    } else {
+      page = view.image();
+    }
     if (!page) return false;
     if (presentImage(*page)) return true;
     view.shortage = true;
@@ -435,12 +443,16 @@ bool BmpViewerActivity::presentImage(ViewerImagePresentation& page) {
   if (attempt()) return true;
   if (!view.shortage) return false;
   if (auto* fonts = renderer.getFontCacheManager()) fonts->releaseSdFontCaches();
+  if (parsed && parsed->rewindToData() != BmpReaderError::Ok) {
+    view.shortage = false;
+    return false;
+  }
   return attempt();
 }
 
-bool BmpViewerActivity::finishViewerImage(int progress) {
+bool BmpViewerActivity::finishViewerImage(int progress, Bitmap* parsed) {
   ViewerUnderlay view{*this, renderer, filePath, xp_ui_image_hints(&state)};
-  if (drawViewerImage(view)) return true;
+  if (drawViewerImage(view, parsed)) return true;
   if (!view.shortage) return false;
   auto* receipt = displayedImage();
   receipt->retry = state.selected;
@@ -585,7 +597,7 @@ void BmpViewerActivity::paintImageView(ViewerUnderlay* outgoing) {
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (displayedImage()) {
-        if (!finishViewerImage(50)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
+        if (!finishViewerImage(50, &bitmap)) showImageError(StrId::STR_FILE_OPEN_FAILED, XP_UI_BOOT_NO_HINTS);
         return;
       }
 #endif

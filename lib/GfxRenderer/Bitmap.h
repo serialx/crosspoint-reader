@@ -69,6 +69,7 @@ class Bitmap {
       : file(file), dithering(dithering), originalThresholds(originalThresholds) {}
   ~Bitmap();
   BmpReaderError parseHeaders();
+  BmpReaderError setDithering(bool enabled);
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
   BmpReaderError rewindToData() const;
   bool seekUnditheredRow(int fileRow) const;

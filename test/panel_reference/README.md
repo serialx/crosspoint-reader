@@ -151,3 +151,9 @@ python3 test/panel_reference/auto_turn_picker.py --stock "$STOCK" --candidate "$
 The Cover + Transparent regression runs the same picker under both cover modes with a shorter and a narrower EPUB cover, each with alpha BMP, regular BMP and PNG overlays. Run `picker_sleep_cover.py` with the same four arguments and a fresh output directory.
 
 The Auto Turn status regression in `picker_status_rates.py` uses the same arguments. It checks the outgoing menu at all four rates, waits for a timed turn, cancels it, and verifies that the next page waits for physical input. It also checks selecting Off.
+
+The Files Loading regression opens a generated monochrome BMP from a subfolder and a nested subfolder. It compares the displayed folder, all three Loading frames, the destination image and their UC8253 wire transfers against stock.
+
+```sh
+python3 test/panel_reference/files_loading.py "$STOCK" "$CANDIDATE" --tools "$TOOLS" --out "$OUT"
+```

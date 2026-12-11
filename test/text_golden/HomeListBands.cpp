@@ -391,7 +391,7 @@ void lists(Fixture& f) {
     for (unsigned books : {0, 12}) {
       XpUiFileState file{};
       xp_ui_file_init(&file, picker);
-      XpUiFileLayout layout{theme, 48, 10};
+      XpUiFileLayout layout{theme, 48, 10, 0};
       XpUiFileFacts facts{};
       facts.count = books;
       facts.root = !picker;

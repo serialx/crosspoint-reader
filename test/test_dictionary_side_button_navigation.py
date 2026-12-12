@@ -1,6 +1,6 @@
 """Exercise production dictionary page navigation against the real button mapping.
 
-Run: python3 test/test_dictionary_side_button_navigation.py (requires a C++20 compiler).
+Run: python3 test/test_dictionary_side_button_navigation.py (requires C++20 and Cargo).
 """
 
 from pathlib import Path
@@ -13,18 +13,11 @@ mapping = mapped_input_source[
     mapped_input_source.index("bool MappedInputManager::isNavDirectionSwapped()"):
     mapped_input_source.index("namespace {", mapped_input_source.index("bool MappedInputManager::mapButton("))
 ]
-viewer = (ROOT / "src/activities/reader/DictionaryDefinitionActivity.cpp").read_text()
-loop_start = viewer.index("void DictionaryDefinitionActivity::loop()")
-nav_start = viewer.index("  const auto frontButtons =", loop_start)
-nav_end = viewer.index("\n}\n", nav_start)
-navigation = viewer[nav_start:nav_end]
-reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
-front_buttons = reader[reader.index("struct FrontPageTurnButtons"):reader.index("struct PageTurnResult")]
-
 gpio_stub = r"""
 #pragma once
 #include <cstdint>
 unsigned long millis();
+struct XpHalInputPoll;
 struct HalGPIO {
   enum { BTN_BACK, BTN_CONFIRM, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_POWER };
   int pressed = -1;
@@ -48,7 +41,7 @@ harness = r"""
 #include <cstdint>
 #include <initializer_list>
 #include "MappedInputManager.h"
-#include "util/ButtonNavigator.h"
+#include <cstdio>
 
 class GfxRenderer {
  public:
@@ -69,38 +62,16 @@ static unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
 
 """ + mapping + r"""
-namespace ReaderUtils {
-""" + front_buttons + r"""
-}
 bool MappedInputManager::wasPressed(Button button) const { return mapButton(button, &HalGPIO::wasPressed); }
 bool MappedInputManager::wasReleased(Button button) const { return mapButton(button, &HalGPIO::wasReleased); }
 bool MappedInputManager::isPressed(Button button) const { return mapButton(button, &HalGPIO::isPressed); }
 unsigned long MappedInputManager::getHeldTime() const { return gpio.heldMs; }
 
-struct DictionaryProbe {
-  struct Selection { bool valid = true; };
-  struct Content {
-    int currentPage = 5;
-    int totalPages = 12;
-    Selection selection;
-  } content;
-  MappedInputManager& mappedInput;
-  ButtonNavigator buttonNavigator;
-  int updates = 0;
-
-  explicit DictionaryProbe(MappedInputManager& input) : mappedInput(input) {}
-  void requestUpdate() { ++updates; }
-  void navigate() {
-    auto currentPage = std::atomic_ref(content.currentPage);
-""" + navigation + r"""
-  }
-};
-
 int main() {
   HalGPIO gpio;
   GfxRenderer renderer;
   MappedInputManager input(gpio, renderer);
-  ButtonNavigator::setMappedInputManager(input);
+
   constexpr bool sideSwaps[2][4] = {
       {false, false, true, false},
       {false, true, true, true},
@@ -145,46 +116,10 @@ int main() {
               const int delta = static_cast<int>(next) - static_cast<int>(prev);
 
               gpio.pressEdge = true;
-              gpio.releaseEdge = false;
-              gpio.held = true;
-              gpio.heldMs = 0;
-              clockMs = 1000;
-              DictionaryProbe probe(input);
-              probe.navigate();
-              assert(probe.content.currentPage == 5 + delta);
-              assert(probe.updates == (delta != 0));
-              assert(probe.content.selection.valid == (delta == 0));
-
-              // A held button repeats after the initial delay, not on release.
-              gpio.pressEdge = false;
-              gpio.heldMs = 601;
-              clockMs = 2000;
-              probe.navigate();
-              assert(probe.content.currentPage == 5 + 2 * delta);
-              clockMs = 2200;
-              probe.navigate();
-              assert(probe.content.currentPage == 5 + 2 * delta);
-              clockMs = 2600;
-              probe.navigate();
-              assert(probe.content.currentPage == 5 + 3 * delta);
-              gpio.held = false;
-              gpio.releaseEdge = true;
-              probe.navigate();
-              assert(probe.content.currentPage == 5 + 3 * delta);
-              assert(probe.updates == (delta != 0 ? 3 : 0));
-
-              // Page boundaries never wrap, including when both side keys go one way.
-              DictionaryProbe boundary(input);
-              const int atEdge = delta > 0 ? 11 : 0;
-              boundary.content.currentPage = atEdge;
-              gpio.pressEdge = true;
-              gpio.releaseEdge = false;
-              gpio.held = true;
-              gpio.heldMs = 0;
-              clockMs = 3000;
-              boundary.navigate();
-              assert(boundary.content.currentPage == atEdge);
-              assert(boundary.updates == 0);
+              using B = MappedInputManager::Button;
+              std::printf("%d %d %d %d %d %d\n", input.wasPressed(B::Left), input.wasPressed(B::Right),
+                          input.wasPressed(B::PageBack), input.wasPressed(B::PageForward),
+                          input.isNavDirectionSwapped(), delta);
               ++checks;
             }
           }
@@ -203,10 +138,51 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(
         ["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
          "-I" + directory, "-I" + str(ROOT / "src"),
-         str(tmp / "dictionary_buttons.cpp"), str(ROOT / "src/util/ButtonNavigator.cpp"),
+         str(tmp / "dictionary_buttons.cpp"),
          "-o", str(tmp / "dictionary_buttons")],
         check=True,
     )
-    subprocess.run([str(tmp / "dictionary_buttons")], check=True)
+    vectors = subprocess.check_output([str(tmp / "dictionary_buttons")])
+    (tmp / "Cargo.toml").write_text(f"""
+[package]
+name = "dictionary-buttons"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+xp-ui = {{path = "{ROOT / 'rust/crates/xp-ui'}"}}
+""")
+    (tmp / "src").mkdir()
+    (tmp / "src/main.rs").write_text(r"""
+use xp_ui::{dictionary::definition::{page_input, State}, model::{self, Input}};
+fn main() {
+    for line in std::io::stdin().lines() {
+        let v: Vec<i32> = line.unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
+        let buttons = [model::LEFT, model::RIGHT, model::PAGE_BACK, model::PAGE_FORWARD];
+        let mask = buttons.into_iter().zip(&v).filter(|(_, v)| **v != 0).fold(0, |m,(b,_)| m|b);
+        let delta = v[5];
+        let mut state = State {page:5, pages:12, ..Default::default()};
+        for (now, expected, changed) in [(1000,1,true),(2000,2,true),(2200,2,false),
+                                          (2600,3,true),(2700,3,false),(3000,0,false)] {
+            let edge = if delta > 0 {11} else {0};
+            if now == 3000 { state.page = edge; }
+            let press = now == 1000 || now == 3000;
+            let mut input = Input {
+                now_ms:now, held_ms:if press {0} else {601},
+                pressed:if press {mask} else {0},
+                held:if now != 2700 {mask} else {0},
+                released:if now == 2700 {mask} else {0},
+                ..Default::default()
+            };
+            let turn = page_input(&mut input,Default::default(),false,528,v[4]!=0);
+            let effect = state.update_page(input,turn,false,false,false);
+            assert_eq!(state.page, if now == 3000 {edge} else {5 + expected * delta});
+            assert_eq!(effect.invalidate != 0, changed && delta != 0);
+            assert_eq!(effect.value != 0, changed && delta != 0);
+        }
+    }
+}
+""")
+    subprocess.run(["cargo", "run", "--quiet", "--manifest-path", str(tmp / "Cargo.toml")],
+                   input=vectors, check=True)
 
 print("Passed: 1,120 dictionary mapping combinations, press/hold/release, and page boundaries")

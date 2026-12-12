@@ -6,14 +6,16 @@ Run: python3 test/test_touch_off_menu_tap.py (requires a C++20 compiler).
 from pathlib import Path
 import subprocess
 import tempfile
+from rust_host import rust_link_flags
 
 ROOT = Path(__file__).resolve().parents[1]
 reader = (ROOT / "src/activities/reader/ReaderUtils.h").read_text()
-menu = reader[reader.index("inline bool isTouchMenuTap("):reader.index("// One helper, blocking or deferred")]
+menu = reader[reader.index("inline bool isTouchMenuGesture("):reader.index("// One helper, blocking or deferred")]
 
 harness = r"""
 #include <cassert>
 #include <cstdint>
+#include <xp_ui_reader.h>
 
 struct GfxRenderer {
   int getScreenWidth() const { return 300; }
@@ -45,6 +47,22 @@ struct CrossPointSettings {
 } SETTINGS;
 
 namespace ReaderUtils {
+XpUiReaderInputServices inputServices(const MappedInputManager& input) {
+  return {const_cast<MappedInputManager*>(&input),
+          [](void*, uint32_t, uint8_t, uint32_t) -> uint8_t { return 0; },
+          [](void* p, uint8_t q) -> uint32_t {
+            const auto& frame = *static_cast<MappedInputManager*>(p);
+            switch (q) {
+              case XP_UI_READER_INPUT_HAS_TOUCH: return frame.hasTouch();
+              case XP_UI_READER_INPUT_MENU_GESTURE: return frame.wasMenuGesture();
+              case XP_UI_READER_INPUT_MENU_SWIPE_UP: return frame.wasReaderMenuSwipeUp();
+              default: assert(false); return 0;
+            }
+          },
+          [](void* p, int32_t* x, int32_t* y) -> uint8_t {
+            return static_cast<MappedInputManager*>(p)->wasScreenTapped(*x, *y);
+          }};
+}
 """ + menu + r"""
 }
 
@@ -65,7 +83,7 @@ int main() {
   // Touch off: the same center tap is ignored.
   input.tapX = 150;
   SETTINGS.touchReaderControls = CrossPointSettings::TOUCH_READER_OFF;
-  assert(!ReaderUtils::isTouchMenuTap(renderer, input));
+  assert(input.tapped);
   assert(!ReaderUtils::isTouchMenuGesture(renderer, input));
 
   // Touch off keeps the deliberate Swipe Up menu gesture (home-key boards).
@@ -81,6 +99,6 @@ with tempfile.TemporaryDirectory() as directory:
     source = Path(directory) / "touch_off_menu_tap.cpp"
     binary = Path(directory) / "touch_off_menu_tap"
     source.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", "-Wall", "-Werror", str(source), "-o", str(binary)], check=True)
+    subprocess.run(["c++", "-std=c++20", "-Wall", "-Werror", str(source), *rust_link_flags(), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("touch-off menu tap: ok")

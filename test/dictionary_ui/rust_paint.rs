@@ -3,7 +3,7 @@ use xp_core::glyph::{Clip, GlyphTarget, Surface};
 use xp_ui::{
     dictionary::{
         paint,
-        selection::{Layout, Painted, State, Word},
+        selection::{Layout, State, Word},
     },
     scene::Rect,
 };
@@ -67,10 +67,13 @@ fn main() {
                 state.selected = page * 240 + 100;
                 state.range_start = page * 240 + 10;
                 let mut bytes = vec![255u8; 52272];
-                let mut old = Painted::default();
+                let (mut first, mut last) = (100, 100);
                 for selected in [100, 110, 90, 10, 0, 5] {
                     state.selected = page * 240 + selected;
-                    let mode = paint::incremental(&state, &words, &layout, &old);
+                    // The frozen oracle only populated glyphs visited by the selection.
+                    first = first.min(selected).min(10);
+                    last = last.max(selected);
+                    bytes.fill(255);
                     for origin in (0..528).step_by(band_rows) {
                         let rows = band_rows.min(528 - origin);
                         let band = &mut bytes[origin * 99..(origin + rows) * 99];
@@ -94,23 +97,17 @@ fn main() {
                             strip: u8::from(band_rows != 528),
                             scanning: 0,
                         };
-                        let fonts = paint::Fonts {
-                            context: core::ptr::null_mut(),
-                            word: Some(glyph),
-                        };
                         unsafe {
-                            paint::paint(&state, &words, &layout, &old, &target, fonts, mode)
+                            for w in
+                                &words[(page * 240 + first) as usize..=(page * 240 + last) as usize]
+                            {
+                                glyph(core::ptr::null_mut(), &target, w, w.x.into(), w.y.into());
+                            }
+                            paint::paint(&state, &words, &layout, &target)
                         }
                         .unwrap();
                     }
                     std::io::stdout().write_all(&bytes).unwrap();
-                    old = Painted {
-                        selected: state.selected,
-                        range_start: state.range_start,
-                        page: state.page,
-                        valid: 1,
-                        ..Default::default()
-                    };
                 }
             }
         }

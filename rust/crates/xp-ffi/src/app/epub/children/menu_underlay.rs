@@ -523,7 +523,7 @@ unsafe extern "C" fn replay(
     if usize::from(count) > frame.commands.len() {
         return false;
     }
-    let labels = Labels::new(parent.resources, &frame.labels);
+    let labels = Labels::new(parent.leaves, parent.resources, &frame.labels);
     let view = SceneView {
         commands: frame.commands.as_ptr(),
         command_count: count,

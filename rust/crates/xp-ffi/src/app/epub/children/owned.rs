@@ -312,14 +312,17 @@ pub(super) struct PercentLabels {
     pub(super) readout: Fixed<16>,
     pub(super) front: Fixed<64>,
     pub(super) side: Fixed<64>,
+    pub(super) keypad: Fixed<64>,
 }
+const PERCENT_COMMANDS: usize = 4 + 12 * 3 + 1;
 pub(super) struct PercentFrame {
-    pub(super) commands: [Command; 18],
+    pub(super) commands: [Command; PERCENT_COMMANDS],
     pub(super) labels: PercentLabels,
     pub(super) controls: percent::Controls,
     pub(super) layout: utility::Layout,
 }
 pub(crate) struct Percent {
+    pub(super) leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
     pub(super) model: ModelCell<PercentPublication>,
     pub(super) frame: UnsafeCell<PercentFrame>,
     pub(super) result: UnsafeCell<Option<ReaderChildResult>>,
@@ -335,8 +338,11 @@ impl Percent {
         })
     }
 
-    pub(super) fn begin_render(&self) -> percent::State {
+    pub(super) fn begin_render(&self, touch: bool) -> percent::State {
         self.model.with(|model| {
+            if touch {
+                model.state.enable_touch();
+            }
             model.state.render_begin();
             model.state
         })
@@ -347,9 +353,14 @@ impl Percent {
         self.model.with(|model| model.controls = Some(controls));
     }
 
-    pub(super) fn try_new(runtime: &'static abi::Runtime, value: i32) -> Option<Box<Self>> {
+    pub(super) fn try_new(
+        runtime: &'static abi::Runtime,
+        value: i32,
+        leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
+    ) -> Option<Box<Self>> {
         unsafe {
             allocate(|out: *mut Self| {
+                ptr::addr_of_mut!((*out).leaves).write(leaves);
                 ptr::addr_of_mut!((*out).model).write(ModelCell::new(
                     PercentPublication {
                         state: percent::State::new(value),
@@ -359,7 +370,7 @@ impl Percent {
                     runtime,
                 ));
                 let frame = ptr::addr_of_mut!((*out).frame).cast::<PercentFrame>();
-                for index in 0..18 {
+                for index in 0..PERCENT_COMMANDS {
                     ptr::addr_of_mut!((*frame).commands)
                         .cast::<Command>()
                         .add(index)

@@ -339,7 +339,7 @@ fn partial_interaction_generation_is_invisible_until_complete_publication() {
     published = next;
     state.update(input, Some(published.as_slice()), true);
     assert_eq!(state.value(), 50);
-    for _ in 1..5 {
+    for _ in 1..13 {
         next.push(old).unwrap();
     }
     assert!(next.push(old).is_err());

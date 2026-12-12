@@ -55,6 +55,11 @@ unsafe extern "C" fn button(
     kind: u8,
     threshold: u32,
 ) -> u8 {
+    if mask == xp_ui::model::POWER && kind == xp_ui::reader::input::ButtonQuery::Release as u8 {
+        return u8::from(
+            crate::app::app().is_some_and(|app| app.input.borrow().power.frame.single),
+        );
+    }
     let (sources, mut query) = query(context);
     (sources.button.unwrap())(
         (&mut query as *mut QueryContext).cast(),
@@ -84,6 +89,20 @@ unsafe extern "C" fn tap(context: *mut core::ffi::c_void, x: *mut i32, y: *mut i
 }
 
 impl XpEpubLeaves {
+    #[cfg(not(feature = "app-test"))]
+    pub(super) unsafe fn nav_swapped(&self) -> bool {
+        let sources = &*(self.input_sources)();
+        let mut query = QueryContext {
+            mapped: sources.context,
+            tilt: core::ptr::null_mut(),
+            home: crate::app::home_action(),
+        };
+        (sources.read.unwrap())(
+            (&mut query as *mut QueryContext).cast(),
+            xp_ui::reader::input::Query::NavSwapped as u8,
+        ) != 0
+    }
+
     pub(crate) unsafe fn input_facts(&self, out: *mut super::abi::XpEpubInputFacts) {
         #[cfg(feature = "app-test")]
         (self.input_facts)(out);

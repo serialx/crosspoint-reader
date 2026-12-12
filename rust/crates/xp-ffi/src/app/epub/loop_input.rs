@@ -33,10 +33,16 @@ impl EpubSession {
             return unsafe { (hooks.touch_menu)(hooks.context) != 0 };
         }
         let geometry = self.overlay_geometry();
+        let settings = self.settings(false);
+        let gesture = if settings.touch_controls == 0 && settings.show_menu == 1 {
+            0
+        } else {
+            settings.show_menu
+        };
         unsafe {
             input::menu(
                 self.input_services(),
-                self.settings(false).show_menu,
+                gesture,
                 geometry.width,
                 geometry.height,
             )

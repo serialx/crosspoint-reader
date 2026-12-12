@@ -52,6 +52,7 @@ pub(crate) enum Kind {
     IdleA4 = 18,
     #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
     FullTone = 19,
+    ReaderRefresh = 20,
 }
 
 #[repr(C)]

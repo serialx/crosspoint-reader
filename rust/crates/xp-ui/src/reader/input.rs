@@ -162,6 +162,14 @@ pub unsafe fn touch(
     if config.menu_gesture == 1 && center(x, y, width, height) {
         return Turn::default();
     }
+    let mut turn = tap_turn(config, x, width, rtl);
+    turn.held_ms = probe.read(Query::TouchHeldMs);
+    turn
+}
+
+pub fn tap_turn(config: Config, x: i32, width: i32, rtl: bool) -> Turn {
+    let next_taps = gesture(config.next_gesture) & 1 != 0;
+    let prev_taps = gesture(config.prev_gesture) & 1 != 0;
     let inverted = (config.next_gesture == 3 || config.prev_gesture == 3) != rtl;
     let next_zone = if inverted {
         x < width.saturating_mul(2) / 3
@@ -171,7 +179,7 @@ pub unsafe fn touch(
     Turn {
         next: u8::from(next_taps && (!prev_taps || next_zone)),
         prev: u8::from(prev_taps && (!next_taps || !next_zone)),
-        held_ms: probe.read(Query::TouchHeldMs),
+
         ..Turn::default()
     }
 }

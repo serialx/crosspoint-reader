@@ -46,8 +46,9 @@ else:
     if a.golden == pathlib.Path(__file__).with_name('golden.json.gz'):
         updates = json.loads(gzip.decompress(a.golden.with_name('rich-pages-v73.json.gz').read_bytes()))
         expected['frames'].update(updates['frames'])
-        scaled = a.golden.with_name('scaled-bd663a13.json.gz')
-        expected['frames'].update(json.loads(gzip.decompress(scaled.read_bytes())))
+        for name in ('scaled-bd663a13.json.gz', 'selection-86bde44f.json.gz'):
+            overlay = a.golden.with_name(name)
+            expected['frames'].update(json.loads(gzip.decompress(overlay.read_bytes())))
         for index, record in updates['geometry'].items():
             expected['geometry'][int(index)] = record
     if result != expected:

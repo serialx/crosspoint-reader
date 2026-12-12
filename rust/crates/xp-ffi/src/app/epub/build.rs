@@ -54,7 +54,10 @@ impl EpubSession {
     fn heap(&self) -> abi::XpEpubHeap {
         let mut heap = core::mem::MaybeUninit::uninit();
         unsafe {
+            #[cfg(feature = "app-test")]
             (self.leaves.heap_snapshot)(heap.as_mut_ptr());
+            #[cfg(not(feature = "app-test"))]
+            (self.leaves.child_selection_physical.definition.heap)(heap.as_mut_ptr());
             heap.assume_init()
         }
     }
@@ -62,7 +65,16 @@ impl EpubSession {
     pub(super) fn build_heap_gate(&self, access: &ResourceAccess<'_>) -> bool {
         let before = self.heap();
         let mut paused = before.free_bytes < MIN_FREE || before.largest_block < MIN_BLOCK;
-        self.model(|state| state.heap_paused = paused);
+        let was_paused = self.model(|state| core::mem::replace(&mut state.heap_paused, paused));
+        if paused && !was_paused {
+            self.loop_log(
+                format_args!(
+                    "Background build paused: heap free={} largestBlock={}",
+                    before.free_bytes, before.largest_block
+                ),
+                &[],
+            );
+        }
         if paused && self.release_idle_strips(access) {
             let after = self.heap();
             paused = after.free_bytes < MIN_FREE || after.largest_block < MIN_BLOCK;

@@ -386,12 +386,28 @@ impl EpubSession {
     }
 
     pub(super) fn apply_page_move(&self, movement: PageMove, record: bool) -> bool {
+        self.move_with_access(movement, record, None)
+    }
+
+    fn move_with_access(
+        &self,
+        movement: PageMove,
+        record: bool,
+        locked: Option<&ResourceAccess<'_>>,
+    ) -> bool {
         match movement.kind {
             1 => self.model(|state| {
                 state.current.page = movement.value;
             }),
             2 => {
-                let access = self.lock_resources();
+                let acquired;
+                let access = match locked {
+                    Some(access) => access,
+                    None => {
+                        acquired = self.lock_resources();
+                        &acquired
+                    }
+                };
                 self.model(|state| {
                     state.next_page = 0;
                     if movement.last_page != 0 {
@@ -399,7 +415,7 @@ impl EpubSession {
                     }
                     state.current.spine = movement.value;
                 });
-                self.drop_section(&access);
+                self.drop_section(access);
                 if record {
                     let now = unsafe { (self.runtime.now_ms)() };
                     self.model(|state| state.last_turn_ms = now);
@@ -417,6 +433,14 @@ impl EpubSession {
     }
 
     pub(super) fn page_turn(&self, forward: bool) -> bool {
+        self.turn_with_access(forward, None)
+    }
+
+    pub(super) fn turn_with_access(
+        &self,
+        forward: bool,
+        locked: Option<&ResourceAccess<'_>>,
+    ) -> bool {
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         if self.model(|state| state.retry_render) {
             return false;
@@ -432,10 +456,8 @@ impl EpubSession {
             return false;
         }
         self.acknowledge_page_turn();
-        {
-            let _access = self.lock_resources();
-            self.clear_deferred();
-        }
+        let acquired = locked.is_none().then(|| self.lock_resources());
+        self.clear_deferred();
         let Some(book) = self.loop_book() else {
             return false;
         };
@@ -455,7 +477,7 @@ impl EpubSession {
             facts.building || facts.partial,
             forward,
         );
-        self.apply_page_move(movement, true)
+        self.move_with_access(movement, true, locked.or(acquired.as_ref()))
     }
 
     pub(super) fn skip_pages(&self, amount: i32) -> bool {

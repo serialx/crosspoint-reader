@@ -209,6 +209,9 @@ pub struct XpEpubSelectionArgs {
     pub x: i32,
     pub y: i32,
     pub mode: u8,
+    pub restore: u8,
+    pub anchor: u16,
+    pub cursor: u16,
 }
 
 #[repr(C)]

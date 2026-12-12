@@ -80,6 +80,8 @@ impl EpubSession {
     // Other activities must not pay for the EPUB loop frame.
     #[inline(never)]
     pub(in crate::app) fn loop_reader(&self) {
+        #[cfg(target_os = "none")]
+        self.release_disabled_vocabulary();
         #[cfg(all(
             feature = "display-uc8253",
             not(feature = "reader-strips"),
@@ -219,6 +221,7 @@ impl EpubSession {
                 | values::HOME_DICTIONARY
                 | values::HOME_READER_MENU
                 | values::HOME_CREATE_CLIPPING
+                | values::HOME_FILE_BROWSER
         ) {
             self.model(|state| state.auto_turn = false);
         }
@@ -295,6 +298,10 @@ impl EpubSession {
         }
         if !end_menu {
             match self.mapped_query(Query::HomeAction) {
+                values::HOME_FILE_BROWSER => {
+                    self.open_reader_files();
+                    return;
+                }
                 values::HOME_BOOKMARK => {
                     if self.model(|state| state.bookmark_notice.is_none()) {
                         self.loop_bookmark();
@@ -374,27 +381,63 @@ impl EpubSession {
         self.manual_turn_input(touch);
     }
 
+    fn drain_turns(&self, access: &super::ResourceAccess<'_>) -> bool {
+        let (pending, page, section) =
+            self.model(|s| (s.manual_turn, s.current.page, s.facts.section.unwrap()));
+        let forward = pending > 0;
+        let direction = pending.signum();
+        let mut remaining = pending;
+        // Step just past the watermark once. Render discovers the actual chapter end.
+        let limit = if forward && (section.building || section.partial) {
+            (i32::from(section.pages) - page).max(1)
+        } else {
+            i32::from(pending).abs()
+        };
+        let mut succeeded = false;
+        for _ in 0..limit {
+            if remaining == 0 || !self.loop_has_section() || self.is_at_end() {
+                break;
+            }
+            if !self.turn_with_access(forward, Some(access)) {
+                remaining = 0;
+                break;
+            }
+            remaining -= direction;
+            succeeded = true;
+        }
+        self.note_page_turn(forward, succeeded);
+        let at_end = self.is_at_end();
+        let haptic = self.model(|s| {
+            s.manual_turn = if at_end { 0 } else { remaining };
+            core::mem::take(&mut s.manual_touch) && succeeded
+        });
+        self.request_update();
+        haptic
+    }
+
     pub(super) fn manual_turn_input(&self, touch: xp_ui::reader::input::Turn) {
-        let guard = self.loop_busy()
+        let mut guard = self.loop_busy()
             || self
                 .loop_now()
                 .wrapping_sub(self.model(|state| state.last_turn_ms))
                 < 200;
         if self.model(|state| state.manual_turn != 0) && !guard {
-            if !self.loop_has_section() {
-                self.model(|state| state.manual_turn = 0);
-                return;
+            if let Some(access) = self.try_resources() {
+                if self.loop_has_section() {
+                    let haptic = self.drain_turns(&access);
+                    drop(access);
+                    if haptic {
+                        self.loop_haptic(false);
+                    }
+                    return;
+                }
+                if self.loop_now().wrapping_sub(self.model(|s| s.last_turn_ms)) >= 1000 {
+                    self.model(|s| s.manual_turn = 0);
+                    return;
+                }
+            } else {
+                guard = true;
             }
-            let forward = self.model(|state| state.manual_turn > 0);
-            self.model(|state| state.manual_turn = 0);
-            let succeeded = self.page_turn(forward);
-            self.note_page_turn(forward, succeeded);
-            if succeeded && self.model(|state| state.manual_touch) {
-                self.loop_haptic(false);
-            }
-            self.model(|state| state.manual_touch = false);
-            self.request_update();
-            return;
         }
         let buttons = self.button_turn();
         let previous = buttons.prev != 0 || touch.prev != 0;
@@ -439,15 +482,22 @@ impl EpubSession {
             self.request_update();
             return;
         }
-        if !self.loop_has_section() {
-            self.request_update();
-            return;
-        }
-        if guard {
+        let loaded = self.loop_has_section();
+        let queue = if loaded {
+            guard
+        } else {
+            self.model(|s| s.manual_turn != 0)
+        };
+        if queue {
             self.model(|state| {
-                state.manual_turn = if previous { -1 } else { 1 };
+                state.manual_turn =
+                    (state.manual_turn + if previous { -1 } else { 1 }).clamp(-4, 4);
                 state.manual_touch = touched;
             });
+            return;
+        }
+        if !loaded {
+            self.request_update();
             return;
         }
         let succeeded = self.page_turn(!previous);

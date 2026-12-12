@@ -103,7 +103,7 @@ uint32_t physicalRenderQuery(const GfxRenderer& renderer, uint8_t query) {
     case XP_EPUB_RENDER_IS_X3:
       return gpio.deviceIsX3();
     case XP_EPUB_RENDER_IS_UC8279:
-      return display.getController() == HalDisplay::Controller::UC8279;
+      return display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco();
     case XP_EPUB_RENDER_ABSOLUTE_SUPPORTED:
       return renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
     case XP_EPUB_RENDER_OVERLAY_CAPS:
@@ -229,6 +229,9 @@ uint32_t physicalRenderOperation(GfxRenderer& renderer, const XpEpubPhysicalOp& 
 #if FREEINK_DEVICE_EEGO_A4
       display.controllerIdle();
 #endif
+      break;
+    case XP_EPUB_RENDER_READER_REFRESH:
+      display.setReaderRefresh(op.value != 0);
       break;
     case XP_EPUB_RENDER_FULL_TONE:
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
@@ -458,6 +461,11 @@ void readMargins(const GfxRenderer& renderer, int32_t* out) {
   int margins[4]{};
   renderer.getOrientedViewableTRBL(&margins[0], &margins[1], &margins[2], &margins[3]);
   for (size_t i = 0; i < std::size(margins); ++i) out[i] = margins[i];
+#ifndef XP_APP_TEST
+  if (BoardConfig::ACTIVE.statusBarOffsetY && SETTINGS.statusBarSpec().textLaneVisible(true)) {
+    out[2] -= readerStatusOffset(margins[2]);
+  }
+#endif
 }
 
 }  // namespace
@@ -1295,6 +1303,9 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             out->height = target->getScreenHeight();
             out->status_height = UITheme::getInstance().getStatusBarHeight();
             out->progress_height = UITheme::getInstance().getProgressBarHeight();
+#ifndef XP_APP_TEST
+            if (BoardConfig::isEegoA4()) out->status_height -= out->progress_height;
+#endif
             out->status_margin = UITheme::getInstance().getMetrics().statusBarVerticalMargin;
             out->ui_font_12 = UI_12_FONT_ID;
             out->title_mode = SETTINGS.statusBarSpec().titleMode;
@@ -1994,7 +2005,9 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
       .child_list_icon =
           [](uint8_t kind, XpUiRect bounds, XpUiRect clip, uint8_t paint) {
             namespace fui = freeink::ui;
-            const auto bitmap = kind == 1 ? fui::bitmapFromIcon(icon_trash_2_24) : listIconFor(UIIcon::Bookmark, 32);
+            const auto bitmap = kind == 3   ? fui::lucideDeleteIcon28()
+                                : kind == 1 ? fui::bitmapFromIcon(icon_trash_2_24)
+                                            : listIconFor(UIIcon::Bookmark, 32);
             const auto previous = target->getClipRect();
             target->setClipRect(clip.x, clip.y, clip.w, clip.h);
             auto canvas = makeUiTarget(*target);

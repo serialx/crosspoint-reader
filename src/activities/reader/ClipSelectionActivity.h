@@ -36,6 +36,7 @@ class ClipSelectionActivity final : public RustActivityAdapter {
                         std::span<const std::unique_ptr<Page>> borrowedPages, int marginLeft, int marginTop,
                         Selection selection, int initialX = -1, int initialY = -1);
 
+  void setInitialSelection(Selection selection) { initialSelection = selection; }
   void onEnter() override;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
   void onExit() override;

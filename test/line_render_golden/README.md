@@ -56,3 +56,10 @@ The 2.0.0 reference overlays the 48 frames for the four book-selection
 fixtures and their changed geometry. These fixtures mix ruby and focus text.
 The native upstream ParsedText and TextBlock implementations produced
 `rich-pages-v73.json.gz` with the original fonts and selection consumer.
+
+The 86bde44f selection overlay updates 144 highlighted dictionary planes
+and 48 book-selection frames. A scalar C++ reference applied upstream's
+PreserveInk rule to the rendered page. For every selected word and same-row
+gap it cleared only pixels with even logical x and y, after transforming
+them to panel coordinates. This preserves shaped ink without drawing the
+word a second time. All geometry and unselected frames stay frozen.

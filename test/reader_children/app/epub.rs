@@ -10,7 +10,13 @@ pub(crate) mod children;
 pub(crate) enum EpubSession {}
 
 pub mod abi {
-    pub enum XpEpubLeaves {}
+    pub struct XpEpubLeaves {
+        pub child_list_icon: unsafe extern "C" fn(u8, xp_ui::scene::Rect, xp_ui::scene::Rect, u8),
+        pub child_selection_physical: Hints,
+    }
+    pub struct Hints {
+        pub directional_hints: unsafe extern "C" fn(*const crate::app::abi::Text),
+    }
     #[repr(C)]
     pub struct XpEpubHeap {
         pub free_bytes: u32,

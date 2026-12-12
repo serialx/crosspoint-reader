@@ -35,6 +35,7 @@ pub struct GlyphTarget {
     pub orientation: u8,
     pub plane: u8,
     pub absolute: u8,
+    /// 2 denotes consecutive LSB/MSB planes on PSRAM text pages.
     pub strip: u8,
     pub scanning: u8,
 }
@@ -60,6 +61,7 @@ pub struct Draw {
     pub state: u8,
     pub solid: u8,
 }
+#[inline(always)]
 fn clip_axis(base: i32, step: i32, lower: i32, upper: i32, start: &mut i32, end: &mut i32) {
     if step > 0 {
         *start = (*start).max(lower - base);
@@ -69,6 +71,7 @@ fn clip_axis(base: i32, step: i32, lower: i32, upper: i32, start: &mut i32, end:
         *end = (*end).min(base - lower + 1);
     }
 }
+#[inline(always)]
 fn clip_rect(frame: Frame, bounds: Clip, clip: &mut Clip) {
     if frame.dx_x != 0 {
         clip_axis(
@@ -107,6 +110,11 @@ fn clip_rect(frame: Frame, bounds: Clip, clip: &mut Clip) {
     }
 }
 impl GlyphTarget {
+    #[inline(always)]
+    fn paired(&self) -> bool {
+        cfg!(feature = "paired-gray") && self.strip == 2
+    }
+
     pub fn valid(&self) -> bool {
         self.width > 0
             && self.width <= 65535
@@ -120,6 +128,10 @@ impl GlyphTarget {
             && self.rows <= self.height
             && self.origin_y <= self.height - self.rows
             && self.buffer_len >= (self.stride * self.rows) as u32
+            && (!self.paired()
+                || (self.plane == 1
+                    && self.absolute == 0
+                    && self.buffer_len >= 2 * (self.stride * self.rows) as u32))
             && self.buffer_len as u64 <= isize::MAX as u64
             && self.orientation < 4
             && self.plane < 3
@@ -167,6 +179,17 @@ impl<'a> Surface<'a> {
     }
     #[inline(always)]
     fn paint(&mut self, destination: i32, ink: u8, levels: u8, clear: bool) {
+        if self.target.paired() {
+            let msb = if levels == 4 { 6 } else { levels };
+            if msb & (1 << ink) != 0 {
+                let offset = (self.target.stride * self.target.rows) as usize;
+                apply(
+                    &mut self.buffer[offset + (destination >> 3) as usize],
+                    0x80 >> (destination & 7),
+                    clear,
+                );
+            }
+        }
         if levels & (1 << ink) == 0 {
             return;
         }
@@ -180,6 +203,7 @@ impl<'a> Surface<'a> {
             *byte |= mask;
         }
     }
+    #[inline(always)]
     fn physical_frame(&self, frame: Frame) -> Frame {
         let (x, y) = self.target.rotate(frame.x, frame.y);
         let (xx, xy) = self
@@ -227,6 +251,7 @@ impl<'a> Surface<'a> {
     }
 
     /// Draw a normal unscaled bitmap whose bearings were applied during placement.
+    #[inline(always)]
     pub fn draw_placed_bitmap<const PACKED: bool>(
         &mut self,
         bytes: &[u8],
@@ -241,7 +266,7 @@ impl<'a> Surface<'a> {
         if bytes.len() < len {
             return;
         }
-        self.bitmap::<PACKED>(
+        self.bitmap::<PACKED, PACKED>(
             bytes,
             i32::from(width),
             i32::from(height),
@@ -274,7 +299,7 @@ impl<'a> Surface<'a> {
             return;
         }
         let (dx_x, dx_y, dy_x, dy_y) = if rotated { (0, -1, 1, 0) } else { (1, 0, 0, 1) };
-        self.bitmap::<true>(
+        self.bitmap::<true, false>(
             bytes,
             i32::from(w),
             i32::from(h),
@@ -290,7 +315,7 @@ impl<'a> Surface<'a> {
             black,
         );
     }
-    fn bitmap<const PACKED: bool>(
+    fn bitmap<const PACKED: bool, const PLACED: bool>(
         &mut self,
         bitmap: &[u8],
         width: i32,
@@ -304,6 +329,19 @@ impl<'a> Surface<'a> {
             top: 0,
             right: width,
             bottom: height,
+        };
+        // Recorded positions already include the bearings and have unrotated axes.
+        let frame = if PLACED {
+            Frame {
+                x: frame.x,
+                y: frame.y,
+                dx_x: 1,
+                dx_y: 0,
+                dy_x: 0,
+                dy_y: 1,
+            }
+        } else {
+            frame
         };
         clip_rect(frame, self.target.clip, &mut clip);
         let frame = self.physical_frame(frame);
@@ -333,7 +371,9 @@ impl<'a> Surface<'a> {
             6 => &MSB,
             _ => &BW,
         };
-        if PACKED && step_x.abs() == 1 {
+        // The scalar loop decodes each coverage once for both planes.
+        let packed = PACKED && !t.paired();
+        if packed && step_x.abs() == 1 {
             for y in clip.top..clip.bottom {
                 let mut dest = row;
                 let mut x = clip.left;
@@ -341,7 +381,7 @@ impl<'a> Surface<'a> {
                     let offset = dest & 7;
                     let room = if step_x > 0 { 8 - offset } else { offset + 1 };
                     let n = room.min(clip.right - x);
-                    let bits = coverage(bitmap, y * width + x, n, two_bit, table);
+                    let bits = coverage::<true>(bitmap, y * width + x, n, two_bit, table);
                     let mask = if step_x > 0 {
                         bits >> offset
                     } else {
@@ -355,7 +395,7 @@ impl<'a> Surface<'a> {
             }
             return;
         }
-        if PACKED {
+        if packed {
             let mut y = clip.top;
             while y < clip.bottom {
                 let dest = row;
@@ -364,43 +404,46 @@ impl<'a> Surface<'a> {
                 let n = room.min(clip.bottom - y);
                 let mut x = clip.left;
                 let mut column = dest;
-                while n >= 2 && x + 2 <= clip.right {
+                while x < clip.right {
                     let cols = 8.min(clip.right - x);
                     // Gather in physical x order, so output bytes need no bit reversal.
                     let first_y = if step_y > 0 { y } else { y + n - 1 };
                     let row_step = if step_y > 0 { width } else { -width };
-                    let mut source = first_y * width + x;
-                    let mut tile = 0u64;
-                    for _ in 0..n {
-                        tile =
-                            tile << 8 | u64::from(coverage(bitmap, source, cols, two_bit, table));
-                        source += row_step;
+                    let source = first_y * width + x;
+                    if n == 1 {
+                        let bits = coverage::<false>(bitmap, source, cols, two_bit, table);
+                        let mask = 0x80 >> offset;
+                        for bit in 0..cols {
+                            if bits & (0x80 >> bit) != 0 {
+                                apply(&mut self.buffer[(column >> 3) as usize], mask, clear);
+                            }
+                            column += step_x;
+                        }
+                        x += cols;
+                        continue;
                     }
-                    tile <<= (8 - n) * 8;
+                    let mut tile = if two_bit {
+                        gather::<true>(bitmap, source, row_step, n, cols, table)
+                    } else {
+                        gather::<false>(bitmap, source, row_step, n, cols, table)
+                    };
                     // Exchange off-diagonal 1-, 2- and 4-bit groups.
                     tile = exchange(tile, 7, 0x00aa00aa00aa00aa);
                     tile = exchange(tile, 14, 0x0000cccc0000cccc);
                     tile = exchange(tile, 28, 0x00000000f0f0f0f0);
                     let shift = if step_y > 0 { offset } else { offset + 1 - n };
+                    let mut destination = column;
+                    column += cols * step_x;
                     for _ in 0..cols {
+                        if tile == 0 {
+                            break;
+                        }
                         let mask = ((tile >> 56) as u8) >> shift;
                         tile <<= 8;
-                        apply(&mut self.buffer[(column >> 3) as usize], mask, clear);
-                        column += step_x;
+                        apply(&mut self.buffer[(destination >> 3) as usize], mask, clear);
+                        destination += step_x;
                     }
                     x += cols;
-                }
-                for dy in 0..n {
-                    let mut dest = column + dy * step_y;
-                    for sx in x..clip.right {
-                        self.paint(
-                            dest,
-                            raw(bitmap, (y + dy) * width + sx, two_bit),
-                            levels,
-                            clear,
-                        );
-                        dest += step_x;
-                    }
                 }
                 y += n;
                 row += n * step_y;
@@ -453,6 +496,23 @@ impl<'a> Surface<'a> {
         self.paint((py - t.origin_y) * t.stride * 8 + px, 1, 2, state);
     }
     pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, state: bool) {
+        #[cfg(feature = "paired-gray")]
+        if self.target.paired() {
+            let t = self.target;
+            let n = (t.stride * t.rows) as usize;
+            let second = GlyphTarget {
+                strip: 1,
+                plane: 2,
+                buffer_len: n as u32,
+                buffer: self.buffer[n..].as_mut_ptr(),
+                ..*t
+            };
+            Surface {
+                target: &second,
+                buffer: &mut self.buffer[n..],
+            }
+            .fill(x, y, width, height, state);
+        }
         let t = self.target;
         if width <= 0 || height <= 0 || t.scanning != 0 {
             return;
@@ -498,13 +558,39 @@ impl<'a> Surface<'a> {
     }
     /// Light-gray CSS background, using the renderer's logical 2x2 pattern.
     pub fn shade(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        self.patterned_fill::<false>(x, y, width, height);
+        self.patterned_fill::<false, false>(x, y, width, height);
     }
     /// Dark-gray UI fill with its checkerboard anchored in logical coordinates.
     pub fn checkerboard(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        self.patterned_fill::<true>(x, y, width, height);
+        self.patterned_fill::<true, false>(x, y, width, height);
     }
-    fn patterned_fill<const CHECKER: bool>(&mut self, x: i32, y: i32, width: i32, height: i32) {
+    pub fn highlight(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.patterned_fill::<false, true>(x, y, width, height);
+    }
+    fn patterned_fill<const CHECKER: bool, const PRESERVE: bool>(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) {
+        #[cfg(feature = "paired-gray")]
+        if self.target.paired() {
+            let t = self.target;
+            let n = (t.stride * t.rows) as usize;
+            let second = GlyphTarget {
+                strip: 1,
+                plane: 2,
+                buffer_len: n as u32,
+                buffer: self.buffer[n..].as_mut_ptr(),
+                ..*t
+            };
+            Surface {
+                target: &second,
+                buffer: &mut self.buffer[n..],
+            }
+            .patterned_fill::<CHECKER, PRESERVE>(x, y, width, height);
+        }
         let t = self.target;
         if width <= 0 || height <= 0 || t.scanning != 0 {
             return;
@@ -557,12 +643,25 @@ impl<'a> Surface<'a> {
         for py in y0..=y1 {
             let row = (py - t.origin_y) as usize * t.stride as usize;
             let pattern = patterns[((py - y0) & 1) as usize];
-            let masked = |byte: &mut u8, mask: u8| *byte = (*byte & !mask) | (pattern & mask);
+            let masked = |byte: &mut u8, mask: u8| {
+                if PRESERVE {
+                    *byte &= !mask | pattern;
+                } else {
+                    *byte = (*byte & !mask) | (pattern & mask);
+                }
+            };
             if start == end {
                 masked(&mut self.buffer[row + start], head & tail);
             } else {
                 masked(&mut self.buffer[row + start], head);
-                self.buffer[row + start + 1..row + end].fill(pattern);
+                let middle = &mut self.buffer[row + start + 1..row + end];
+                if PRESERVE {
+                    for b in middle {
+                        *b &= pattern;
+                    }
+                } else {
+                    middle.fill(pattern);
+                }
                 masked(&mut self.buffer[row + end], tail);
             }
         }
@@ -622,7 +721,7 @@ impl<'a> Surface<'a> {
                 if d.solid != 0 {
                     self.fill(x0, y0, x1 - x0 + 1, y1 - y0 + 1, state);
                 } else {
-                    self.bitmap::<false>(bitmap, w, h, frame, two, state);
+                    self.bitmap::<false, false>(bitmap, w, h, frame, two, state);
                 }
             }
             Kind::Coverage => {
@@ -703,8 +802,8 @@ impl<'a> Surface<'a> {
         true
     }
 }
-#[inline]
 // Callers bound pos to the glyph extent validated by Surface::draw.
+#[inline(always)]
 fn raw(bitmap: &[u8], pos: i32, two: bool) -> u8 {
     if two {
         (unsafe { *bitmap.get_unchecked((pos >> 2) as usize) } >> (6 - (pos & 3) * 2)) & 3
@@ -735,9 +834,32 @@ const fn selectors(levels: u8) -> [u8; 256] {
 static BW: [u8; 256] = selectors(0xe);
 static LSB: [u8; 256] = selectors(0x4);
 static MSB: [u8; 256] = selectors(0x6);
+// Choose the source depth once per tile. A narrow final column still uses the same transpose.
+#[inline(always)]
+fn gather<const TWO: bool>(
+    bitmap: &[u8],
+    mut source: i32,
+    step: i32,
+    rows: i32,
+    cols: i32,
+    table: &[u8; 256],
+) -> u64 {
+    let mut tile = 0u64;
+    for _ in 0..rows {
+        tile = tile << 8 | u64::from(coverage::<false>(bitmap, source, cols, TWO, table));
+        source += step;
+    }
+    tile << ((8 - rows) * 8)
+}
 /// Left-align up to eight selected pixels from a continuously packed glyph.
-#[inline]
-fn coverage(bitmap: &[u8], source: i32, count: i32, two: bool, table: &[u8; 256]) -> u8 {
+#[inline(always)]
+fn coverage<const MASK: bool>(
+    bitmap: &[u8],
+    source: i32,
+    count: i32,
+    two: bool,
+    table: &[u8; 256],
+) -> u8 {
     let bit = (source as usize) << usize::from(two);
     let index = bit >> 3;
     let offset = bit & 7;
@@ -756,12 +878,18 @@ fn coverage(bitmap: &[u8], source: i32, count: i32, two: bool, table: &[u8; 256]
     } else {
         (packed >> 8) as u8
     };
-    bits & (0xff << (8 - count))
+    // Transposed tiles only consume the first count columns.
+    if MASK {
+        bits & (0xff << (8 - count))
+    } else {
+        bits
+    }
 }
 fn sample(bitmap: &[u8], pos: i32, two: bool) -> i32 {
     let r = raw(bitmap, pos, two);
     i32::from(if two { r } else { r * 3 })
 }
+#[inline(always)]
 fn apply(byte: &mut u8, mask: u8, clear: bool) {
     if clear {
         *byte &= !mask;

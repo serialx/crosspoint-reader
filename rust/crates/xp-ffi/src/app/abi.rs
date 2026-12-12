@@ -261,6 +261,7 @@ pub struct XpAppClipResult {
     pub start_offset: u32,
     pub end_offset: u32,
     pub action: u8,
+    pub cursor_at_start: u8,
 }
 
 #[repr(C)]

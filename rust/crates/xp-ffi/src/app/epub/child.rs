@@ -38,6 +38,10 @@ impl EpubSession {
     }
 
     pub(super) fn open_dictionary_word_select(&self) {
+        self.select_dictionary_word(None);
+    }
+
+    fn select_dictionary_word(&self, restore: Option<[u16; 2]>) {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.menu_hooks {
             unsafe { (hooks.dictionary)(hooks.context) };
@@ -53,11 +57,15 @@ impl EpubSession {
             });
             self.request_update();
         } else {
-            self.start_clip_selection(-1, -1, SELECTION_LOOKUP);
+            self.select_range(-1, -1, SELECTION_LOOKUP, restore);
         }
     }
 
     pub(super) fn start_clip_selection(&self, x: i32, y: i32, mode: u8) {
+        self.select_range(x, y, mode, None);
+    }
+
+    fn select_range(&self, x: i32, y: i32, mode: u8, restore: Option<[u16; 2]>) {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.menu_hooks {
             unsafe { (hooks.selection)(hooks.context, x, y, mode) };
@@ -203,6 +211,9 @@ impl EpubSession {
             x,
             y,
             mode,
+            restore: u8::from(restore.is_some()),
+            anchor: restore.unwrap_or_default()[0],
+            cursor: restore.unwrap_or_default()[1],
         };
         let mut pending = Pending::new(core::array::from_fn(|index| pages.0[index].take()));
         let child = pending.launch(self.leaves, Factory::Selection(&args));
@@ -274,7 +285,19 @@ impl EpubSession {
                 });
                 self.request_update();
             }
-            1 => self.open_dictionary_lookup(result.text.bytes),
+            1 => {
+                // The reader resumes at the last selected page.
+                let restore = (start == end).then_some(if result.cursor_at_start != 0 {
+                    [result.end_word, result.start_word]
+                } else {
+                    [result.start_word, result.end_word]
+                });
+                drop(metadata);
+                if self.open_dictionary_lookup(result.text.bytes, restore) {
+                    #[cfg(target_os = "none")]
+                    self.prepare_vocabulary(capture.spine, start, result.start_offset);
+                }
+            }
             _ => {
                 let paragraph = {
                     let access = self.lock_resources();
@@ -341,7 +364,7 @@ impl EpubSession {
         }
     }
 
-    fn open_dictionary_lookup(&self, initial: app_abi::Text) {
+    fn open_dictionary_lookup(&self, initial: app_abi::Text, restore: Option<[u16; 2]>) -> bool {
         let page = {
             let access = self.lock_resources();
             let section = self.result_section(&access);
@@ -356,7 +379,7 @@ impl EpubSession {
         let Some(page) = page else {
             self.loop_log_at(1, b"CLIP", &[b"Failed to load lookup page"]);
             self.request_update();
-            return;
+            return false;
         };
         let mut margins = [0; 4];
         unsafe { (self.leaves.render_margins)(margins.as_mut_ptr()) };
@@ -378,19 +401,23 @@ impl EpubSession {
                 let Some(child) = child else {
                     self.loop_log_at(1, b"CLIP", &[b"OOM: dictionary lookup activity"]);
                     self.request_update();
-                    return;
+                    return false;
                 };
-                self.push_child(child, ChildIntent::Dictionary);
-                return;
+                self.push_child(child, ChildIntent::Dictionary(restore));
+                return true;
             }
         };
-        if !self.launch_owned_lookup(page, offsets, initial) {
+        if !self.launch_owned_lookup(page, offsets, initial, restore) {
             self.loop_log_at(1, b"CLIP", &[b"OOM: dictionary lookup activity"]);
             self.request_update();
+            return false;
         }
+        true
     }
 
-    pub(super) fn dictionary_result(&self, cancelled: bool) {
+    pub(super) fn dictionary_result(&self, cancelled: bool, restore: Option<[u16; 2]>) {
+        #[cfg(target_os = "none")]
+        drop(self.take_selection_metadata());
         if cancelled {
             return;
         }
@@ -398,7 +425,7 @@ impl EpubSession {
         unsafe {
             self.leaves.input_facts(input.as_mut_ptr());
             if input.assume_init().touch == 0 {
-                self.open_dictionary_word_select();
+                self.select_dictionary_word(restore);
             }
         }
     }

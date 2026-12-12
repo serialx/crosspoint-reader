@@ -4,7 +4,7 @@ use xp_core::glyph::GlyphTarget;
 #[cfg(feature = "app-test")]
 use xp_ui::{dictionary::definition, model::Effect, scene::Rect};
 use xp_ui::{
-    dictionary::{ffi as screen, paint, popup, selection},
+    dictionary::{ffi as screen, popup, selection},
     ffi::{Buffer, Metrics, SceneView},
     model::Input,
 };
@@ -75,10 +75,7 @@ forward!(
         words: *const selection::Word,
         count: u32,
         layout: *const selection::Layout,
-        old: *const selection::Painted,
         target: *const GlyphTarget,
-        fonts: *const paint::Fonts,
-        mode: u8,
     ) -> u8,
     selection_paint
 );

@@ -275,6 +275,7 @@ fn selected(text: &[u8]) -> abi::XpAppResultView {
                 word_count: 2,
                 start_offset: 0,
                 end_offset: 0,
+                cursor_at_start: 0,
                 action: 1,
             },
         },
@@ -471,8 +472,17 @@ fn long_press_uses_recorded_header_hit_after_sampling_and_clear_removes_cancel()
             HEADER_RECT.with(|v| v.set(target));
             LONG_POINT.with(|v| v.set(Some(point)));
             events();
-            let child =
-                unsafe { owner.input(runtime(), &leaves, touch_controls, abi::FontOwner::NONE) };
+            let child = unsafe {
+                owner.input(
+                    runtime(),
+                    &leaves,
+                    xp_ui::reader::input::Config {
+                        touch_controls: u8::from(touch_controls),
+                        ..Default::default()
+                    },
+                    abi::FontOwner::NONE,
+                )
+            };
             let seen = events();
             assert_eq!(&seen[..4], &["long", "header-hit", "snapshot", "tap"]);
             assert_eq!(child.is_null(), cancel || !touch_controls);

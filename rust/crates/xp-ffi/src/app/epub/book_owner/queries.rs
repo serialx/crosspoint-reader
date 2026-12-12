@@ -215,6 +215,15 @@ pub(crate) unsafe fn language(
     unsafe { sink(context, app_abi::Text::from_bytes(&book.metadata.language)) }
 }
 
+#[cfg(target_os = "none")]
+pub(in crate::app::epub) unsafe fn load_series(
+    raw: *mut c_void,
+    series: &mut super::super::vocabulary::Series,
+) -> bool {
+    let source = items(unsafe { owner(raw) });
+    super::package::document::series(&source, series).is_ok()
+}
+
 pub(super) fn items(book: &ReaderBook) -> Items<'_> {
     Items {
         path: &book.path,

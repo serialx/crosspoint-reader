@@ -116,6 +116,24 @@ pub(crate) unsafe fn paint_request_current(arena: &[u8], request: &Request) -> u
     }
     paint(arena, target, request)
 }
+#[cfg(feature = "paired-gray")]
+pub(crate) unsafe fn paint_pair(arena: &[u8], request: &Request, bytes: &mut [u8]) -> bool {
+    let mut target = core::mem::MaybeUninit::uninit();
+    if xp_native_render_target(target.as_mut_ptr(), ptr::null_mut()) == 0 {
+        return false;
+    }
+    let target = target.assume_init_mut();
+    let glyphs = &mut target.glyphs;
+    glyphs.strip = 2;
+    glyphs.origin_y = 0;
+    glyphs.rows = glyphs.height;
+    glyphs.buffer = bytes.as_mut_ptr();
+    glyphs.buffer_len = bytes.len() as u32;
+    if !glyphs.valid() || glyphs.scanning != 0 {
+        return false;
+    }
+    paint(arena, target, request) == 0
+}
 impl Resources for Direct<'_> {
     fn context(&self) -> *mut c_void {
         (self as *const Self).cast_mut().cast()

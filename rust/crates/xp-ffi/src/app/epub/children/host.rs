@@ -171,7 +171,7 @@ pub unsafe extern "C" fn xp_epub_test_percent_open(
     runtime: &'static abi::Runtime,
     value: i32,
 ) -> *mut c_void {
-    Box::into_raw(Percent::try_new(runtime, value).unwrap()).cast()
+    Box::into_raw(Percent::try_new(runtime, value, None).unwrap()).cast()
 }
 
 #[no_mangle]

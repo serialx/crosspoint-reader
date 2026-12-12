@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+paired-gray = []
 s3-images = []
 complex-shaping = []
 vector-owner = []

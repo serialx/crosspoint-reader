@@ -158,6 +158,8 @@ typedef struct {
   int32_t x;
   int32_t y;
   uint8_t mode;
+  uint8_t restore;
+  uint16_t anchor, cursor;
 } XpEpubSelectionArgs;
 
 typedef struct {
@@ -300,7 +302,8 @@ typedef enum {
   XP_EPUB_RENDER_COPY_MSB,
   XP_EPUB_RENDER_COPY_STATUS,
   XP_EPUB_RENDER_IDLE_A4,
-  XP_EPUB_RENDER_FULL_TONE
+  XP_EPUB_RENDER_FULL_TONE,
+  XP_EPUB_RENDER_READER_REFRESH
 } XpEpubPhysicalOperation;
 
 // No owner, allocation, Page, timestamp or logging commands cross this boundary.
@@ -695,7 +698,7 @@ XP_EPUB_ASSERT(offsetof(XpEpubGeometry, has_font_cache) == 30, "XpEpubGeometry.h
 XP_EPUB_ASSERT(offsetof(XpEpubGeometry, status_height) == 8, "XpEpubGeometry.status_height");
 XP_EPUB_ASSERT(offsetof(XpEpubGeometry, ui_font_12) == 20, "XpEpubGeometry.ui_font_12");
 XP_EPUB_ASSERT(offsetof(XpEpubGeometry, title_mode) == 24, "XpEpubGeometry.title_mode");
-XP_EPUB_ASSERT(sizeof(XpEpubSelectionArgs) == 20, "XpEpubSelectionArgs size");
+XP_EPUB_ASSERT(sizeof(XpEpubSelectionArgs) == 24, "XpEpubSelectionArgs size");
 XP_EPUB_ASSERT(offsetof(XpEpubSelectionArgs, mode) == 16, "XpEpubSelectionArgs.mode");
 XP_EPUB_ASSERT(sizeof(XpEpubSessionEvent) == 24, "XpEpubSessionEvent size");
 XP_EPUB_ASSERT(offsetof(XpEpubSessionEvent, duration_seconds) == 16, "XpEpubSessionEvent.duration_seconds");

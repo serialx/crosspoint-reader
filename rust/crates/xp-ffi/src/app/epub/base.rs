@@ -72,12 +72,15 @@ impl EpubSession {
                 super::stores::save_state(self.leaves);
             }
         }
-        #[cfg(feature = "sd-font-catalog")]
-        self.ensure_fonts();
-        #[cfg(not(feature = "sd-font-catalog"))]
-        unsafe {
-            (self.leaves.fonts_ensure_loaded)()
-        };
+        {
+            let _access = self.lock_resources();
+            #[cfg(feature = "sd-font-catalog")]
+            self.ensure_fonts();
+            #[cfg(not(feature = "sd-font-catalog"))]
+            unsafe {
+                (self.leaves.fonts_ensure_loaded)()
+            };
+        }
         self.apply_reader_initial_orientation();
         self.finish_entry_load();
     }
@@ -314,6 +317,14 @@ impl EpubSession {
         unsafe { input::buttons(self.input_services(), self.input_config()) }
     }
 
+    pub(super) fn open_reader_files(&self) {
+        let app = super::super::app().expect("application initialized");
+        app.navigate(app_abi::Launch::new(
+            app_abi::FILES,
+            app_abi::LaunchPayload::Files(self.path().wire()),
+        ));
+    }
+
     pub(super) fn handle_back(&self) -> bool {
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.base_hooks {
@@ -326,11 +337,7 @@ impl EpubSession {
             )
         } {
             1 => {
-                let app = super::super::app().expect("application initialized");
-                app.navigate(app_abi::Launch::new(
-                    app_abi::FILES,
-                    app_abi::LaunchPayload::Files(self.path().wire()),
-                ));
+                self.open_reader_files();
                 true
             }
             2 => {

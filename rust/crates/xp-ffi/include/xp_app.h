@@ -203,6 +203,7 @@ typedef struct {
   uint32_t start_offset;
   uint32_t end_offset;
   uint8_t action;
+  uint8_t cursor_at_start;
 } XpAppClipResult;
 
 typedef struct {

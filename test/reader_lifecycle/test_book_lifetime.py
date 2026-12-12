@@ -14,6 +14,7 @@ from pathlib import Path
 import gzip
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,21 @@ frozen_bytes = golden.read_bytes()
 expected = gzip.decompress(frozen_bytes)
 
 
+def restore_spine_zero(case):
+    # 3c42dfde. A decoded position takes precedence over the OPF guide.
+    read = re.search(rb'file-read (4|6|10) 0\n', case)
+    if not read or b'text-reference ' not in case:
+        return case
+    case = re.sub(rb'text-reference [02] 0\n(?:ERS Opened for first time, navigating to text reference at index 2\n)?', b'', case)
+    if b'state 1 1 2 2 0 ' in case:
+        tail = {b'4': b'6 1 99', b'6': b'12 1 99', b'10': b'12 1 2018915346'}[read[1]]
+        case = re.sub(rb'state 1 1 2 2 0 (?:6|12) 0 0', b'state 1 1 0 2 0 ' + tail, case)
+    return case
+
+
+expected = b'load-case '.join(map(restore_spine_zero, expected.split(b'load-case ')))
+
+
 def digest(source):
     return hashlib.sha256(source.encode()).hexdigest()
 
@@ -84,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='reader-book-lifetime-') as directory:
     result = run('book')
     assert result.returncode == 0, result.stderr.decode(errors='replace')
     if reference_failure:
-        assert result.stdout.count(b'Failed to read EPUB text-reference row') == 2
+        assert result.stdout.count(b'Failed to read EPUB text-reference row') == 1
         assert result.stdout.count(b'load-links') == 2 and result.stdout.count(b'load-bookmarks') == 2
         print('failed text-reference lookup: both restored and initial positions remain open')
         raise SystemExit(0)
@@ -103,8 +119,8 @@ with tempfile.TemporaryDirectory(prefix='reader-book-lifetime-') as directory:
         ('framebuffer-loan', 'let _loan = if uncached {', 'let _loan = if false {'),
         ('text-reference', '(super::session_book::text_reference)(book.as_ptr())', 'Some(0i32)'),
         ('save-links', 'self.save_links(access);', '/* deliberate mutant: omit link-stack save */'),
-        ('progress-file-lifetime', 'let _progress_file = self.load_progress(access);',
-         'drop(self.load_progress(access));'),
+        ('progress-file-lifetime', 'let progress_file = self.load_progress(access);',
+         'let progress_file = self.load_progress(access).map(|(_,loaded)| ((),loaded));'),
     ]
     try:
         for name, before, after in mutants:

@@ -111,6 +111,10 @@ pub struct Services {
     pub execute: Option<unsafe extern "C" fn(*mut c_void, *const Op) -> u32>,
 }
 pub trait Renderer {
+    #[cfg(feature = "paired-gray")]
+    fn upload_gray_planes(&self, _absolute: bool, _text: bool) -> bool {
+        false
+    }
     #[cfg(feature = "ssd1677-resident")]
     fn has_whole_gray_source(&self) -> bool {
         false
@@ -260,7 +264,7 @@ impl Engine<'_> {
                     u32::from(y).wrapping_mul(width)
                 },
             });
-            self.command(Command::Clear(0));
+            self.command(Command::Clear(if absolute { 255 } else { 0 }));
             self.gray_pass(absolute, text);
             self.command(Command::StripEnd);
             if matches!(buffer, Buffer::Scratch) {
@@ -275,6 +279,13 @@ impl Engine<'_> {
         let height = self.query(Query::Height) as u16;
         let width = self.query(Query::WidthBytes);
         let bytes = width.wrapping_mul(u32::from(height));
+        #[cfg(feature = "paired-gray")]
+        if !active && self.renderer.upload_gray_planes(absolute, text) {
+            self.mode(Plane::Bw);
+            self.command(Command::GrayDisplay);
+            self.command(Command::Cleanup);
+            return;
+        }
         let lsb = !active && overlap && self.fits(bytes) && self.allocate(Buffer::Lsb, bytes);
         let msb = lsb && self.fits(bytes) && self.allocate(Buffer::Msb, bytes);
         if lsb {
@@ -308,7 +319,10 @@ impl Engine<'_> {
             self.command(Command::Wait);
             if !scratch {
                 self.log(Log::ScratchOom);
-                if overlap || combined {
+                if absolute {
+                    self.mode(Plane::Bw);
+                    self.cycle(false);
+                } else if overlap || combined {
                     self.command(Command::Cleanup);
                 }
             } else {
@@ -355,7 +369,7 @@ impl Engine<'_> {
         let manual = self.query(Query::TakeForced) != 0;
         let clean = manual || (self.query(Query::Counter) as i32) <= 1;
         let text = self.query(Query::TextAa) != 0;
-        let any_gray = text || (images && self.query(Query::IsA4) == 0);
+        let any_gray = text || images;
         let absolute = absolute_image_planes(self.renderer, images);
         let caps = self.query(if absolute {
             Query::AbsoluteCaps
@@ -363,7 +377,7 @@ impl Engine<'_> {
             Query::OverlayCaps
         });
         let tiled = any_gray && caps & 1 != 0;
-        let combined = tiled && !images && caps & 2 != 0;
+        let combined = tiled && caps & 2 != 0 && (!images || self.query(Query::IsA4) != 0);
         let overlap = tiled && caps & 4 != 0 && !images;
         if decode {
             self.command(Command::Placeholders);
@@ -413,7 +427,7 @@ impl Engine<'_> {
             }
             self.log(Log::AbsoluteQuality);
             self.command(Command::SetCounter(1));
-        } else if images {
+        } else if images && !combined {
             self.command(Command::Display(if clean {
                 Refresh::Half
             } else {
@@ -451,6 +465,7 @@ impl Engine<'_> {
                 self.log(Log::StoreFailed);
                 if absolute {
                     self.mode(Plane::Bw);
+                    self.cycle(false);
                 }
                 return;
             }

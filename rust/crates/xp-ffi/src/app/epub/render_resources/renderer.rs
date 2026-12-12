@@ -124,6 +124,10 @@ pub(crate) trait Context {
     fn is_a4(&self) -> bool;
     fn image_reset(&self);
     fn paint(&self, owner: Pin<&PageResources>, mode: u8);
+    #[cfg(feature = "paired-gray")]
+    fn paint_pair(&self, _bytes: &mut [u8]) -> bool {
+        false
+    }
     fn highlights(&self);
     fn status(&self);
     fn log_enabled(&self, severity: u8) -> bool;
@@ -300,6 +304,62 @@ impl<P: physical::Physical, C: Context> Call<'_, P, C> {
 }
 
 impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
+    #[cfg(feature = "paired-gray")]
+    fn upload_gray_planes(&self, absolute: bool, text: bool) -> bool {
+        let rows = self.query(Query::Height) as u16;
+        let bytes = usize::from(rows) * self.query(Query::WidthBytes) as usize;
+        if bytes == 0 || bytes > isize::MAX as usize / 2 {
+            return false;
+        }
+        let Some(storage) = self.frame.owner.gray_storage.reserve(2 * bytes) else {
+            return false;
+        };
+        let physical = self.replay.physical;
+        let mut op = physical::Op::new(physical::Kind::StripBegin);
+        op.rows = rows;
+        // The active frame lease serializes use of the two adjacent planes.
+        let data = storage.as_ptr();
+        self.execute(Command::Mode(Plane::Lsb));
+        let paired = !absolute
+            && text
+            && self.replay.context.paint_pair(unsafe {
+                data.write_bytes(0, 2 * bytes);
+                core::slice::from_raw_parts_mut(data, 2 * bytes)
+            });
+        if !paired || self.replay.context.is_a4() {
+            for i in 0..2 {
+                if i == 1 {
+                    self.execute(Command::Mode(Plane::Msb));
+                }
+                op.buffer = unsafe { data.add(i * bytes) };
+                physical.operation(&op);
+                if !paired {
+                    self.execute(Command::Clear(if absolute { 255 } else { 0 }));
+                    if self.replay.context.is_a4() {
+                        self.execute(Command::Highlights);
+                    }
+                    self.execute(if absolute || text {
+                        Command::Page
+                    } else {
+                        Command::Images
+                    });
+                }
+                if absolute || self.replay.context.is_a4() {
+                    self.execute(Command::Status);
+                }
+                self.execute(Command::StripEnd);
+            }
+        }
+        self.execute(Command::Wait);
+        op.kind = physical::Kind::WritePlane as u8;
+        for i in 0..2 {
+            op.mode = 1 + i as u8;
+            op.buffer = unsafe { data.add(i * bytes) };
+            physical.operation(&op);
+        }
+        true
+    }
+
     fn query(&self, query: Query) -> u32 {
         let context = self.replay.context;
         let physical = match query {

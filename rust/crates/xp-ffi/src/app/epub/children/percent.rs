@@ -42,6 +42,17 @@ impl PercentLabels {
         self.readout.len = 0;
         self.front.len = 0;
         self.side.len = 0;
+        self.keypad.len = 0;
+        let hint = unsafe { services.translate(STR_HOLD_FOR_PERCENT_KEYPAD) };
+        let format = unsafe { hint.bytes() }.unwrap_or(&[]);
+        if let Some(index) = format.windows(2).position(|s| s == b"%s") {
+            self.keypad.append(&format[..index]);
+            self.keypad
+                .append(unsafe { services.translate(STR_SELECT).bytes() }.unwrap_or(&[]));
+            self.keypad.append(&format[index + 2..]);
+        } else {
+            self.keypad.append(format);
+        }
         let _ = write!(self.readout, "{value}%");
         for (buffer, key, suffix) in [
             (&mut self.front, STR_STEP_HINT_FRONT, &b" 1%"[..]),
@@ -54,15 +65,21 @@ impl PercentLabels {
     }
 }
 pub(super) struct Labels<'a> {
+    leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
     services: &'a abi::Resources,
     storage: &'a PercentLabels,
 }
 impl Labels<'_> {
     pub(super) fn new<'b>(
+        leaves: &'static crate::app::epub::abi::XpEpubLeaves,
         services: &'static abi::Resources,
         storage: &'b PercentLabels,
     ) -> Labels<'b> {
-        Labels { services, storage }
+        Labels {
+            leaves: Some(leaves),
+            services,
+            storage,
+        }
     }
 
     pub(super) fn text(&self, handle: u32) -> Option<abi::Text> {
@@ -72,6 +89,14 @@ impl Labels<'_> {
             utility::READOUT => self.storage.readout.wire(),
             utility::MINIMUM => abi::Text::from_terminated(b"0%\0"),
             utility::MAXIMUM => abi::Text::from_terminated(b"100%\0"),
+            utility::KEYPAD_HINT => self.storage.keypad.wire(),
+            utility::KEY_OK => unsafe { self.services.translate(STR_OK_BUTTON) },
+            h if (utility::KEY_ZERO..utility::KEY_ZERO + 10).contains(&h) => {
+                let digits = [
+                    b"0\0", b"1\0", b"2\0", b"3\0", b"4\0", b"5\0", b"6\0", b"7\0", b"8\0", b"9\0",
+                ];
+                abi::Text::from_terminated(digits[(h - utility::KEY_ZERO) as usize])
+            }
             utility::HINT1 => self.storage.front.wire(),
             utility::HINT2 => self.storage.side.wire(),
             utility::MINUS => abi::Text::from_terminated(b"-\0"),
@@ -85,7 +110,13 @@ impl Labels<'_> {
         generation: u32,
     ) -> u8 {
         let this = unsafe { &*context.cast::<Self>() };
-        u8::from(generation == 1 && (handle == utility::FOOTER || this.text(handle).is_some()))
+        u8::from(
+            generation == 1
+                && (matches!(
+                    handle,
+                    utility::FOOTER | utility::KEY_FOOTER | utility::KEY_DELETE
+                ) || this.text(handle).is_some()),
+        )
     }
     pub(super) unsafe extern "C" fn paint(
         context: *mut c_void,
@@ -95,7 +126,23 @@ impl Labels<'_> {
     ) {
         let this = unsafe { &*context.cast::<Self>() };
         let command = unsafe { &*command };
-        if command.resource == utility::FOOTER {
+        if command.resource == utility::KEY_DELETE {
+            if let Some(leaves) = this.leaves {
+                unsafe { (leaves.child_list_icon)(3, command.rect, clip, command.paint) };
+            }
+        } else if command.resource == utility::KEY_FOOTER {
+            if let Some(leaves) = this.leaves {
+                let labels = [
+                    unsafe { this.services.translate(STR_BACK) },
+                    unsafe { this.services.translate(STR_SELECT) },
+                    abi::Text::from_terminated(b"<\0"),
+                    abi::Text::from_terminated(b">\0"),
+                    abi::Text::from_terminated(b"^\0"),
+                    abi::Text::from_terminated(b"v\0"),
+                ];
+                unsafe { (leaves.child_selection_physical.directional_hints)(labels.as_ptr()) };
+            }
+        } else if command.resource == utility::FOOTER {
             let labels = [
                 unsafe { this.services.translate(STR_BACK) },
                 unsafe { this.services.translate(STR_SELECT) },
@@ -222,6 +269,7 @@ impl Percent {
         let (count, refresh) = unsafe { self.build_scene(services, log) }?;
         let frame = unsafe { &mut *self.frame.get() };
         let mut labels = Labels {
+            leaves: self.leaves,
             services,
             storage: &frame.labels,
         };
@@ -335,10 +383,11 @@ impl Percent {
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
     ) -> Result<(u16, Refresh), Error> {
-        let snapshot = self.begin_render();
+        let snapshot = self.begin_render(unsafe { (*self.frame.get()).layout.touch != 0 });
         let frame = unsafe { &mut *self.frame.get() };
         frame.labels.update(services, snapshot.value());
         let labels = Labels {
+            leaves: self.leaves,
             services,
             storage: &frame.labels,
         };
@@ -355,7 +404,7 @@ impl Percent {
                 &frame.layout,
                 &mut Fonts(services),
                 &labels,
-                Default::default(),
+                snapshot.keypad(),
             )?;
             let scene = arena.finish_reporting_overflow(refresh, 1, |count| unsafe {
                 report_overflow(log, count)
@@ -404,6 +453,7 @@ impl Percent {
             };
         }
         let labels = Labels {
+            leaves: owner.leaves,
             services: page.resources,
             storage: unsafe { &(*owner.frame.get()).labels },
         };

@@ -80,8 +80,8 @@ impl EpubSession {
             (ChildIntent::Footnote { reopen_menu }, ReaderChildResult::Footnote(href)) => {
                 self.footnote_result(reopen_menu, href.as_ref().map(Text::bytes));
             }
-            (ChildIntent::Dictionary, ReaderChildResult::LookupClosed { cancelled }) => {
-                self.dictionary_result(cancelled)
+            (ChildIntent::Dictionary(restore), ReaderChildResult::LookupClosed { cancelled }) => {
+                self.dictionary_result(cancelled, restore)
             }
             (ChildIntent::Bookmarks, ReaderChildResult::Bookmarks(position)) => {
                 self.bookmark_returned(position)
@@ -200,7 +200,7 @@ impl EpubSession {
                     .filter(|result| !cancelled && result.kind == app_abi::RESULT_CLIPPING)
                     .map(|result| &result.value.clipping),
             ),
-            ChildIntent::Dictionary => self.dictionary_result(cancelled),
+            ChildIntent::Dictionary(restore) => self.dictionary_result(cancelled, restore),
             ChildIntent::Bookmarks => {
                 {
                     let access = self.lock_resources();

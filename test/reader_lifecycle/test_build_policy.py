@@ -3,6 +3,7 @@ from pathlib import Path
 import gzip
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,10 @@ with tempfile.TemporaryDirectory(prefix='reader-build-policy-') as directory:
 
         actual = run(fixture, 'build')
         golden = HERE / f'build-policy-{strip}{"-release" if release else ""}.golden.gz'
-        assert actual == gzip.decompress(golden.read_bytes()), (strip, release)
+        # a71161f3 logs the first heap pause without altering the admission result.
+        original, messages = re.subn(rb'^ERS Background build paused: heap free=\d+ largestBlock=\d+\n', b'', actual, flags=re.M)
+        assert bool(messages) != release
+        assert original == gzip.decompress(golden.read_bytes()), (strip, release)
         for name, before, after in mutations:
             assert fixture.count(before) == 1, f'mutant site must occur once: {before}'
             wrong = fixture.replace(before, after, 1)

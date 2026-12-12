@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <CrossPointSettings.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
@@ -51,6 +52,14 @@ inline XpUiReaderInputServices makeInputServices(const MappedInputManager& input
         MappedInputManager::Button button;
         switch (mask) {
           case XP_UI_BACK:
+#ifndef XP_APP_TEST
+            if (BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
+                BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED &&
+                (query == XP_UI_READER_BUTTON_LONG ||
+                 (query == XP_UI_READER_BUTTON_RELEASE &&
+                  frame.getHeldTime(HomeButtonAction::Ignore) >= GO_BACK_OR_HOME_MS)))
+              return false;
+#endif
             button = MappedInputManager::Button::Back;
             break;
           case XP_UI_CONFIRM:
@@ -227,12 +236,13 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 
 // Reader menu opens on the menu edge-swipe or a center-third tap. Home-key
 // actions are configured separately from screen gestures.
-// Menu gestures honor showReaderMenu independently of touchReaderControls,
-// which only gates page-turn touch zones in detectTouchPageTurn().
+// Touch off disables the center tap but leaves swipe shortcuts available.
 inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputManager& input) {
   const auto services = inputServices(input);
-  return xp_ui_reader_menu_gesture(&services, SETTINGS.showReaderMenu, renderer.getScreenWidth(),
-                                   renderer.getScreenHeight());
+  const auto gesture = !SETTINGS.touchReaderControls && SETTINGS.showReaderMenu == CrossPointSettings::READER_MENU_TAP
+                           ? CrossPointSettings::READER_MENU_OFF
+                           : SETTINGS.showReaderMenu;
+  return xp_ui_reader_menu_gesture(&services, gesture, renderer.getScreenWidth(), renderer.getScreenHeight());
 }
 
 // One helper, blocking or deferred: the async form starts the refresh and

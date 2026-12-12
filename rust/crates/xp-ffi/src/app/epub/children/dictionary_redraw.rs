@@ -122,7 +122,6 @@ struct Pixels {
     glyphs: Option<gray::OwnedGlyphs>,
     shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
-    selection: Option<Box<selection_redraw::Glyphs>>,
     overlays: Overlay,
     scratch: Buffer,
 }
@@ -165,14 +164,6 @@ impl Rows {
                 Some(result.header(&target, resources, leaves, &scratch)?)
             }
             _ => None,
-        };
-        let selection = if let Decoration::Words(words) = &recipe.decoration {
-            let glyphs = words.prepare(target.fonts)?;
-            Some(allocate(|out: *mut selection_redraw::Glyphs| {
-                out.write(glyphs)
-            })?)
-        } else {
-            None
         };
         let mut images = Vec::new();
         let mut overlays = Default::default();
@@ -224,7 +215,6 @@ impl Rows {
                 glyphs,
                 shared,
                 images,
-                selection,
                 overlays,
                 scratch,
             })
@@ -308,8 +298,8 @@ unsafe extern "C" fn xp_dictionary_rows_band(
         owner.recipe.clip,
         first,
     );
-    if let (Decoration::Words(words), Some(glyphs)) = (&owner.recipe.decoration, &f.selection) {
-        if words.paint_words(glyphs, &mut f.target.glyphs).is_err() {
+    if let Decoration::Words(words) = &owner.recipe.decoration {
+        if words.paint_words(&mut f.target.glyphs).is_err() {
             return ptr::null();
         }
     }

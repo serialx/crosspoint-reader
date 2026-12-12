@@ -565,6 +565,14 @@ impl GrayPlan {
         surface: &mut Surface<'_>,
         positions: &[Position],
     ) {
+        // Convert the strip once. Most placements fall outside it.
+        let first = if t.orientation < 2 {
+            t.height - t.origin_y - t.rows
+        } else {
+            t.origin_y
+        };
+        let last = first + t.rows;
+        let horizontal = t.orientation & 1 == 0;
         let mut positions = positions.iter();
         while let Some(p) = positions.next() {
             if p.glyph == SCALE {
@@ -577,19 +585,17 @@ impl GrayPlan {
                 }
                 continue;
             }
+            let start = i32::from(if horizontal { p.left } else { p.top });
+            if start >= last {
+                continue;
+            }
             let bitmap = *self.bitmap(usize::from(p.glyph));
-            let left = i32::from(p.left);
-            let top = i32::from(p.top);
-            let (start, end) = xp_core::strip::row_bounds(
-                t,
-                Clip {
-                    left,
-                    top,
-                    right: left + i32::from(bitmap.width),
-                    bottom: top + i32::from(bitmap.height),
-                },
-            );
-            if end > t.origin_y && start < t.origin_y + t.rows {
+            let extent = if horizontal {
+                bitmap.width
+            } else {
+                bitmap.height
+            };
+            if start + i32::from(extent) > first {
                 bitmap.draw(surface, p, 0);
             }
         }

@@ -20,6 +20,12 @@ def read(name):
 
 
 slider = read("src/components/UiSliderDialog.h")
+# c62f24c5 adds the keypad hint only for the reader. Keep the shared interval oracle unchanged.
+slider = slider.replace("capLh * 2 + theme.spaceSm", "capLh * (readerHint ? 3 : 2) + theme.spaceSm * (readerHint ? 2 : 1)")
+slider = slider.replace("if (spec.hintLine2)", """if (readerHint)
+      screen.target().text(fui::Rect{band.x, static_cast<int16_t>(hintY + 2*(capLh + theme.spaceSm)), band.width, capLh},
+                           "Hold Select for keypad", hint);
+    if (spec.hintLine2)""")
 helpers = read("src/components/UiAppHelpers.h")
 utility = read("src/activities/util/UtilityActivity.cpp")
 sample = utility[utility.index("  const auto& m = UITheme::getInstance().getMetrics();"):]

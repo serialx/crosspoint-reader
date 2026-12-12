@@ -1182,3 +1182,14 @@ import xp_native_shape_scope # 472021cb scopes the last SD shaping face to incre
 owned Legacy.create xp_sd_release_for_storage font_registry # 5c4e609c disconnects reader and UI file owners before font download or deletion under RenderLock.
 
 owned xp_keyboard_draw_key xp_ui_plan_image ui_plan # Preserve the keyboard icon mask during recording.
+
+import xp_vocabulary_enabled # Reads the current setting on the loop task without callbacks or retention.
+import xp_vocabulary_append # Borrows the successful root lookup and metadata synchronously before moving the definition. No callbacks or retained pointers.
+owned EPUB.child_definition_draw_body xp_setting_line_compression DICTIONARY-RESULT # Use reader line spacing for plain definitions and selection.
+owned EPUB.child_definition_selection_build xp_setting_line_compression DICTIONARY-RESULT # Use reader line spacing for plain definitions and selection.
+owned xp_native_definition_band_prepare xp_setting_line_compression DICTIONARY-RESULT # Use reader line spacing for plain definitions and selection.
+owned xp_vocabulary_append xp_book_entity DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
+owned xp_vocabulary_append xp_book_utf8_next DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
+owned xp_vocabulary_append xp_hal_clock_read DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
+owned xp_vocabulary_append xp_utf8_encode DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
+owned xp_vocabulary_append xp_utf8_safe_truncate DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.

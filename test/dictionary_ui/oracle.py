@@ -29,7 +29,7 @@ def record(root=ROOT, mutation=False):
         'bool ClipSelectionActivity::isWithinCurrentPageEndDwellSlop',
         'void ClipSelectionActivity::moveVertical', 'void ClipSelectionActivity::selectIndex',
         'void ClipSelectionActivity::moveToPage', 'Rect ClipSelectionActivity::handleRect',
-        'int ClipSelectionActivity::selectionTop', 'int ClipSelectionActivity::actionAt',
+        'int ClipSelectionActivity::selectionTop', 'int ClipSelectionActivity::selectionBottom', 'int ClipSelectionActivity::actionAt',
         'Rect ClipSelectionActivity::actionRect', 'int ClipSelectionActivity::textOffset',
         'int ClipSelectionActivity::textXOffset'])
     functions += '\n' + method(definition, 'DictionaryDefinitionActivity::BodyArea DictionaryDefinitionActivity::bodyArea')

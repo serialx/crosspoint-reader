@@ -196,11 +196,24 @@ impl<S: SceneSink> Widgets<'_, S> {
         self.fill(handle, 1, ir, 0)?;
         self.stroke(handle, 2, ir)
     }
-    pub(super) fn popup(&mut self, interval: bool) -> Result<(), Error> {
+    pub(super) fn popup(
+        &mut self,
+        interval: bool,
+        percent: bool,
+        pad: Option<crate::reader::percent::Keypad>,
+    ) -> Result<(), Error> {
         let l = *self.layout;
         let line = self.line(l.body_font)?;
         let small = self.line(l.small_font)?;
-        let width = (l.screen.w * 3 / 4).min(l.screen.w - 2 * l.popup_side_margin);
+        let mut bounds = l.screen;
+        if pad.is_some() && l.safe.h > 0 {
+            bounds.y = l.safe.y;
+            bounds.h = l.safe.h;
+            if l.touch != 0 {
+                bounds = l.safe;
+            }
+        }
+        let width = (bounds.w * 3 / 4).min(bounds.w - 2 * l.popup_side_margin);
         let inner = width - 2 * l.popup_padding;
         if inner <= 0 {
             return Err(Error::Invalid);
@@ -237,10 +250,18 @@ impl<S: SceneSink> Widgets<'_, S> {
         let hints_h = if touch {
             0
         } else {
-            small * 2 + l.space_sm + l.space_md
+            small * 2 + l.space_sm + l.space_md + if percent { small + l.space_sm } else { 0 }
         };
-        let content_h = if interval { slider_h + hints_h } else { 0 };
-        let buttons_h = if !interval {
+        let content_h = if pad.is_some() {
+            4 * l.min_touch.max(l.row_height) + 3 * l.space_sm
+        } else if interval {
+            slider_h + hints_h
+        } else {
+            0
+        };
+        let buttons_h = if pad.is_some() {
+            0
+        } else if !interval {
             2 * button_h + l.popup_gap
         } else if touch {
             button_h
@@ -264,11 +285,15 @@ impl<S: SceneSink> Widgets<'_, S> {
             } else {
                 0
             }
-            - if interval { l.space_md } else { 0 })
-        .clamp(0, l.screen.h);
+            - if interval && pad.is_none() {
+                l.space_md
+            } else {
+                0
+            })
+        .clamp(0, bounds.h);
         let card = rect(
-            l.screen.x + (l.screen.w - width) / 2,
-            l.screen.y + (l.screen.h - height) / 2,
+            bounds.x + (bounds.w - width) / 2,
+            bounds.y + (bounds.h - height) / 2,
             width,
             height,
         );
@@ -299,6 +324,45 @@ impl<S: SceneSink> Widgets<'_, S> {
                 body_lines,
                 0,
             )?;
+        }
+        if let Some(pad) = pad {
+            y += body_h + l.popup_gap;
+            let gap = l.space_sm;
+            let w = (area.w - 2 * gap) / 3;
+            let h = (area.y + area.h - y - 3 * gap) / 4;
+            if w <= 0 || h <= 0 {
+                return Ok(());
+            }
+            for (i, value) in crate::reader::percent::KEYS.into_iter().enumerate() {
+                let i = i as i16;
+                let key = rect(area.x + (i % 3) * (w + gap), y + (i / 3) * (h + gap), w, h);
+                if touch {
+                    self.hit(key, KEYPAD, value, 1)?;
+                }
+                let selected = pad.focus == Some(i as u8)
+                    || (self.state.active_action == KEYPAD && self.state.active_value == value);
+                self.fill(key, if selected { 0 } else { 1 }, 3, 0)?;
+                self.stroke(key, 1, 3)?;
+                let paint = u8::from(selected);
+                if value == -1 {
+                    self.arena.push(Command {
+                        kind: Kind::Bitmap as u8,
+                        rect: rect(key.x + (w - 28) / 2, key.y + (h - 28) / 2, 28, 28),
+                        resource: KEY_DELETE,
+                        generation: 1,
+                        paint,
+                        ..Command::default()
+                    })?;
+                } else {
+                    let handle = if value == -2 {
+                        KEY_OK
+                    } else {
+                        KEY_ZERO + value as u32
+                    };
+                    self.text(handle, inset(key, 4, 2), l.body_font, 0, 1, 1, paint)?;
+                }
+            }
+            return Ok(());
         }
         let buttons_y = area.y + area.h - buttons_h;
         if !interval {
@@ -373,6 +437,17 @@ impl<S: SceneSink> Widgets<'_, S> {
                 1,
                 0,
             )?;
+            if percent {
+                self.text(
+                    KEYPAD_HINT,
+                    rect(band.x, y + 2 * (small + l.space_sm), band.w, small),
+                    l.small_font,
+                    0,
+                    1,
+                    1,
+                    0,
+                )?;
+            }
             self.text(
                 HINT2,
                 rect(band.x, y + small + l.space_sm, band.w, small),

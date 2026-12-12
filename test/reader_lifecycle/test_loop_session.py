@@ -1,7 +1,7 @@
 """Compare two ordinary Rust reader-loop steps with the immutable native trace.
 
-Only the 144 approved discard scopes are added to the golden expectation.
-Every candidate event and both observations remain in the byte comparison.
+Compare unchanged events with native traces and pin the full event stream,
+including directional prewarming and the lock around queued turns.
 """
 from test_part import positive_only
 import argparse
@@ -128,6 +128,33 @@ def rust_mutants(owner, maintenance):
     yield 'forced-prewarm-end-clock', EPUB / 'loop_maintenance.rs', maintenance[:begin] + changed + maintenance[end:]
 
 
+# 36b9430e/6b868235 change prewarm probes and the idle cursor. c584cb67
+# holds the render lock for a queued turn and requests the update before haptics.
+# Pin the entire trace as well as comparing unaffected events against the native reference.
+READER_TRACES = {
+    False: '0e5d85003435a88e268f6d3b990edc42b3e237e36246970112948180fb57a9d1',
+    True: '7fd225ed91cd90df0dcbcc47e9b77456032301029ce09ab5cda59e5d9e3cdd97',
+}
+
+
+def reader_events(trace):
+    events = []
+    changed = set(b'millis try unlock heap-free heap-max page-load font-cache prewarm-start font-id page-render prewarm-end debug'.split())
+    for line in trace.splitlines():
+        if line.startswith(b'state '):
+            fields = line.split()
+            events.append(b' '.join(fields[:2] + fields[4:]))
+        elif line.startswith(b'case '):
+            events.append(line)
+        else:
+            event = line.split(b' ', 1)[1]
+            if event.split()[0] not in changed:
+                events.append(event)
+    return re.sub(rb'(note-turn [01] 1)\nhaptic 0 0\nupdate 0 0',
+                  rb'\1\nupdate 0 0\nhaptic 0 0', b'\n'.join(events))
+
+
+
 def mismatch(actual, expected):
     left, right = actual.splitlines(), expected.splitlines()
     for index, (a, b) in enumerate(zip(left, right)):
@@ -151,8 +178,10 @@ def main():
     expected, counts = project(raw, args.release)
     template = (HERE / 'loop_oracle.cpp').read_text()
     fixture = transformed_fixture(template)
+    queue = (HERE / 'queued_turns.inc').read_text()
+    fixture = replace_once(fixture, 'int main() {', queue + '\nint main(int argc, char**) { if (argc > 1) return queuedTurns();')
     paths = [HERE / name for name in ('loop_oracle.cpp', 'loop_session_fixture.h', 'loop_session_rust.inc',
-                                     'overlay_actions_session_fixture.h', 'test_loop_session.py')]
+                                     'overlay_actions_session_fixture.h', 'queued_turns.inc', 'test_loop_session.py')]
     paths.extend(sorted((ROOT / 'rust' / EPUB).rglob('*.rs')))
     paths.extend(ROOT / name for name in ('rust/crates/xp-ffi/include/xp_epub_session.h',
                                          'rust/crates/xp-ffi/include/xp_ui_reader.h',
@@ -186,14 +215,19 @@ def main():
                 (evidence / (name + '.stderr')).write_bytes(result.stderr)
                 return result
 
-            candidate = capture('candidate', compile_fixture('candidate', fixture))
+            binary = compile_fixture('candidate', fixture)
+            queued = subprocess.check_output([str(binary), 'burst'])
+            assert queued.count(b' turn 0 1') == 4 and queued.count(b' turn 1 1') == 5
+            candidate = capture('candidate', binary)
             assert candidate.returncode == 0, candidate.stderr.decode(errors='replace')
-            assert candidate.stdout == expected, mismatch(candidate.stdout, expected)
+            actual_events, expected_events = reader_events(candidate.stdout), reader_events(expected)
+            assert actual_events == expected_events, mismatch(actual_events, expected_events)
+            assert digest(candidate.stdout) == READER_TRACES[args.release]
             summary = {'test_name': test_name, 'cases': 4608, 'steps': 9216, 'release_log': args.release,
                        'original_gzip_sha256': gzip_sha, 'original_trace_sha256': raw_sha, 'original_trace_lines': raw_lines,
                        'projected_trace_sha256': digest(expected), 'projected_trace_lines': len(expected.splitlines()),
                        'candidate_trace_sha256': digest(candidate.stdout), 'projection_counts': counts,
-                       'source_sha256': hashes, 'policy': 'one Rust owner per case; two real loop steps; no candidate filtering',
+                       'source_sha256': hashes, 'policy': 'one Rust owner per case; two real loop steps; full trace hash plus native event comparison',
                        'publication': 'exact five-fact sequence at create and after each build attempt; complete=0, estimate=pageCount',
                        'baseline': 'immutable ' + golden_name}
             (evidence / 'baseline.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -214,7 +248,7 @@ def main():
                                 '--target-dir', str(target), '-p', 'xp-ffi', '--release', '--locked',
                                 '--features', 'app-test,sd-font-catalog'], cwd=copied_rust, check=True)
                 result = capture(name, compile_fixture(name, fixture, target / 'release/libxp_ffi.a'))
-                killed = result.returncode != 0 or result.stdout != expected
+                killed = result.returncode != 0 or result.stdout != candidate.stdout
                 record = {'test_name': test_name, 'mutant': name, 'kind': 'production-rust', 'source': str(path),
                           'original_source_sha256': digest(sources[path].encode()), 'mutant_source_sha256': digest(changed.encode()),
                           'returncode': result.returncode, 'trace_sha256': digest(result.stdout),

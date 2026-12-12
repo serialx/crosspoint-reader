@@ -40,6 +40,45 @@ pub const CANCEL: u8 = 2;
 pub const BACK: u8 = 3;
 pub const SELECT: u8 = 4;
 pub const TOUCH_SELECT: u8 = 5;
+pub fn page_input(
+    input: &mut Input,
+    config: crate::reader::input::Config,
+    tap: bool,
+    width: i32,
+    swapped: bool,
+) -> crate::reader::input::Turn {
+    use crate::reader::input::{gesture, tap_turn, Turn};
+    let (previous, next) = if swapped {
+        (model::RIGHT, model::LEFT)
+    } else {
+        (model::LEFT, model::RIGHT)
+    };
+    for mask in [&mut input.pressed, &mut input.released, &mut input.held] {
+        *mask &= !(model::NAV_NEXT | model::NAV_PREVIOUS);
+        if *mask & (next | model::PAGE_FORWARD) != 0 {
+            *mask |= model::NAV_NEXT;
+        }
+        if *mask & (previous | model::PAGE_BACK) != 0 {
+            *mask |= model::NAV_PREVIOUS;
+        }
+    }
+    if config.touch_controls == 0 {
+        return Turn::default();
+    }
+    match input.swipe {
+        model::SWIPE_LEFT => Turn {
+            next: u8::from(gesture(config.next_gesture) & 2 != 0),
+            ..Turn::default()
+        },
+        model::SWIPE_RIGHT => Turn {
+            prev: u8::from(gesture(config.prev_gesture) & 2 != 0),
+            ..Turn::default()
+        },
+        0 if tap => tap_turn(config, i32::from(input.touch_x), width, false),
+        _ => Turn::default(),
+    }
+}
+
 impl State {
     pub fn update(
         &mut self,
@@ -48,6 +87,27 @@ impl State {
         long_press: bool,
         header_long: bool,
         width: i32,
+        touch_controls: bool,
+    ) -> Effect {
+        let turn = if tap {
+            crate::reader::input::tap_turn(
+                Default::default(),
+                i32::from(input.touch_x),
+                width,
+                false,
+            )
+        } else {
+            Default::default()
+        };
+        self.update_page(input, turn, long_press, header_long, touch_controls)
+    }
+
+    pub fn update_page(
+        &mut self,
+        input: Input,
+        turn: crate::reader::input::Turn,
+        long_press: bool,
+        header_long: bool,
         touch_controls: bool,
     ) -> Effect {
         let expired = input.now_ms.wrapping_sub(self.message_time) >= 1500;
@@ -91,8 +151,8 @@ impl State {
             };
         }
         let mut navigated = false;
-        if tap {
-            if i32::from(input.touch_x) < width / 3 {
+        if turn.prev != 0 || turn.next != 0 {
+            if turn.prev != 0 {
                 if self.page > 0 {
                     self.page -= 1;
                     navigated = true;

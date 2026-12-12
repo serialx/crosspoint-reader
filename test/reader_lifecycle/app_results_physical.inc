@@ -198,7 +198,7 @@ void bindResultsPhysical() {
   legacyBook.recents_add = [](void* book) { physical("recent-add", 0); assert(book == f().extractor); };
   leaves.emit_open = [](XpAppText path) { physical("emit-open", 0); assert(text(path) == f().path); };
   static auto entryFonts = leaves.fonts_ensure_loaded;
-  leaves.fonts_ensure_loaded = [] { if (!f().renderDepth) entryFonts(); else { borrowedUse("fonts-reload"); assert(f().renderDepth == 1); } };
+  leaves.fonts_ensure_loaded = [] { if (!results.inResult) entryFonts(); else { borrowedUse("fonts-reload"); assert(f().renderDepth == 1); } };
   leaves.settings_save = [] { borrowedUse("settings-save"); ++results.settingsSaved; };
   legacyBook.children.toolbar_open = []() -> void* { physical("toolbar-open", 0); assert(!results.toolbar); return results.toolbar = new ResultToolbar; };
   legacyBook.children.toolbar_close = [](void* raw) { physical("toolbar-close", 1); assert(raw == results.toolbar); delete results.toolbar; results.toolbar = nullptr; };

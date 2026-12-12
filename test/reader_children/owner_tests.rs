@@ -68,7 +68,7 @@ fn empty_toc_fallback_needs_no_allocation_under_memory_pressure() {
     let mut text = Text::default();
     FAIL_NEXT.with(|flag| flag.set(true));
     assert!(text.assign_indented(0, b"").is_ok());
-    assert!(owned::Percent::try_new(runtime, 50).is_none());
+    assert!(owned::Percent::try_new(runtime, 50, None).is_none());
     assert!(text.is_empty());
 }
 #[test]
@@ -83,7 +83,7 @@ fn each_child_has_a_separate_stable_box_and_qr_moves_its_text() {
     )
     .unwrap();
     let chapters = owned::Chapters::try_new(runtime(), 700).unwrap();
-    let percent = owned::Percent::try_new(runtime(), 0).unwrap();
+    let percent = owned::Percent::try_new(runtime(), 0, None).unwrap();
     let payload = Text::copy(b"owned page QR text").unwrap();
     let original = payload.bytes().as_ptr();
     let qr = owned::Qr::try_new(runtime(), payload).unwrap();
@@ -98,12 +98,12 @@ fn each_child_has_a_separate_stable_box_and_qr_moves_its_text() {
     };
     assert_eq!((&*percent as *const owned::Percent).addr(), before);
     let frame = unsafe { &*percent.frame.get() };
-    assert_eq!(frame.commands.len(), 18);
+    assert_eq!(frame.commands.len(), 41);
     assert!(frame
         .commands
         .iter()
         .all(|command| *command == Default::default()));
-    assert_eq!(std::mem::size_of_val(&frame.commands), 576);
+    assert_eq!(std::mem::size_of_val(&frame.commands), 1312);
     assert!(std::mem::size_of::<owned::ReaderChild>() < std::mem::size_of::<owned::Percent>());
     let toolbar = owned::Toolbar::try_new(runtime()).unwrap();
     let frame = unsafe { &*toolbar.frame.get() };
@@ -124,7 +124,7 @@ fn owner_allocation_failure_is_fallible_for_every_screen() {
     FAIL_NEXT.with(|flag| flag.set(true));
     assert!(owned::Chapters::try_new(runtime, 0).is_none());
     FAIL_NEXT.with(|flag| flag.set(true));
-    assert!(owned::Percent::try_new(runtime, 50).is_none());
+    assert!(owned::Percent::try_new(runtime, 50, None).is_none());
     let text = Text::copy(b"QR payload before allocation failure").unwrap();
     FAIL_NEXT.with(|flag| flag.set(true));
     assert!(owned::Qr::try_new(runtime, text).is_none());
@@ -139,7 +139,7 @@ fn percent_owner_publishes_only_complete_controls_and_keeps_input_during_paint()
         scene::{HitSink, Interaction, Rect},
         utility::STEP,
     };
-    let owner = owned::Percent::try_new(runtime(), 50).unwrap();
+    let owner = owned::Percent::try_new(runtime(), 50, None).unwrap();
     let input = Input {
         touch_x: 15,
         touch_y: 15,
@@ -163,7 +163,7 @@ fn percent_owner_publishes_only_complete_controls_and_keeps_input_during_paint()
     let frame = unsafe { &mut *owner.frame.get() };
     frame.controls.push(hit).unwrap();
     owner.publish(frame.controls);
-    let rendered = owner.begin_render();
+    let rendered = owner.begin_render(false);
     frame.controls = Default::default();
     frame
         .controls
@@ -237,7 +237,7 @@ fn stable_owner_transfer_allocates_nothing_and_drops_once() {
     drop(moved);
     assert_eq!(drops.get(), 1);
     // Transfer and destruction leave the injected failure for the next allocation.
-    assert!(owned::Percent::try_new(runtime, 0).is_none());
+    assert!(owned::Percent::try_new(runtime, 0, None).is_none());
 }
 
 #[test]

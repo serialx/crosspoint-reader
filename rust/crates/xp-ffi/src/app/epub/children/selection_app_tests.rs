@@ -80,6 +80,7 @@ unsafe extern "C" fn result(_: *mut c_void, sink: wire::ResultSink, context: *mu
                 word_count: 1,
                 start_offset: 0,
                 end_offset: 0,
+                cursor_at_start: 0,
                 action: 1,
             },
         },

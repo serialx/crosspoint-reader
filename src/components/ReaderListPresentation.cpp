@@ -69,13 +69,20 @@ bool describe(void* raw, const XpUiCommand& c, SleepListLeaf& leaf) {
     };
     return leaf.labels[0] != nullptr;
   }
-  if (c.resource == XP_UI_READER_FOOTER || c.resource == intervalFooter) {
+  if (c.resource == (intervalResource | 41)) {
+    leaf.kind = SleepListLeaf::Kind::Icon;
+    leaf.icon = freeink::ui::lucideDeleteIcon28();
+    return true;
+  }
+  const bool keypad = c.resource == (intervalResource | 42);
+  if (keypad || c.resource == XP_UI_READER_FOOTER || c.resource == intervalFooter) {
     const bool interval = c.resource == intervalFooter;
     const bool end = b.record.kind == XP_UI_READER_END;
     const bool emptyBookmarks = b.record.kind == XP_UI_READER_BOOKMARKS && (b.record.flags & 1);
     auto mapped =
-        mappedInputManager.mapLabels(tr(STR_BACK), emptyBookmarks ? "" : (end ? tr(STR_OPEN) : tr(STR_SELECT)),
-                                     interval ? "-" : tr(STR_DIR_UP), interval ? "+" : tr(STR_DIR_DOWN));
+        keypad ? mappedInputManager.mapDirectionalLabels(tr(STR_BACK), tr(STR_SELECT), "<", ">", "^", "v")
+               : mappedInputManager.mapLabels(tr(STR_BACK), emptyBookmarks ? "" : (end ? tr(STR_OPEN) : tr(STR_SELECT)),
+                                              interval ? "-" : tr(STR_DIR_UP), interval ? "+" : tr(STR_DIR_DOWN));
     leaf.kind = SleepListLeaf::Kind::Footer;
     leaf.labels[0] = mapped.btn1;
     leaf.labels[1] = mapped.btn2;

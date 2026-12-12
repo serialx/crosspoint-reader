@@ -444,14 +444,22 @@ struct DialogPresentation {
   }
   static bool describe(void* p, const XpUiCommand& command, SleepListLeaf& leaf) {
     auto& dialog = *static_cast<DialogPresentation*>(p);
-    if (command.resource != 1001) {
+    if (dialog.reader && command.resource == 41) {
+      leaf.kind = SleepListLeaf::Kind::Icon;
+      leaf.icon = freeink::ui::lucideDeleteIcon28();
+      return true;
+    }
+    const bool keypad = dialog.reader && command.resource == 42;
+    if (!keypad && command.resource != 1001) {
       leaf.labels[0] = dialog.label(dialog.owner, dialog.parent, command.resource);
       return leaf.labels[0] != nullptr;
     }
     leaf.kind = SleepListLeaf::Kind::Custom;
     for (unsigned i = 0; i < 4; ++i) leaf.labels[i] = dialog.label(dialog.owner, dialog.parent, 1001 + i);
     if (dialog.reader) {
-      const auto mapped = mappedInputManager.mapLabels(leaf.labels[0], leaf.labels[1], leaf.labels[2], leaf.labels[3]);
+      const auto mapped =
+          keypad ? mappedInputManager.mapDirectionalLabels(leaf.labels[0], leaf.labels[1], "<", ">", "^", "v")
+                 : mappedInputManager.mapLabels(leaf.labels[0], leaf.labels[1], leaf.labels[2], leaf.labels[3]);
       leaf.kind = SleepListLeaf::Kind::Footer;
       leaf.labels[0] = mapped.btn1;
       leaf.labels[1] = mapped.btn2;

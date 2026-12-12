@@ -557,15 +557,13 @@ impl EpubSession {
         for index in [0, 1, 3] {
             margins[index] = margins[index].wrapping_add(margin);
         }
-        let status = geometry.status_height as u8;
-        let extra = if self.model(|state| state.auto_turn)
-            && (status == 0 || i32::from(status) == geometry.progress_height)
+        let status = geometry.status_height;
+        margins[2] += margin + status;
+        if self.model(|state| state.auto_turn)
+            && (status == 0 || status == geometry.progress_height)
         {
-            margin.max(i32::from(status.wrapping_add(geometry.status_margin as u8)))
-        } else {
-            margin.max(i32::from(status))
-        };
-        margins[2] = margins[2].wrapping_add(extra);
+            margins[2] += geometry.status_margin;
+        }
         let width = geometry
             .width
             .wrapping_sub(margins[3])
@@ -1027,11 +1025,6 @@ impl EpubSession {
             state.visible_offset = Some(info.visible_offset);
             state.link_margins = (viewport.margins[3], viewport.margins[0]);
         });
-        self.discard_overlay_page(access);
-        #[cfg(feature = "app-test")]
-        if let Some(hook) = self.book_render_hooks {
-            unsafe { (hook.discard)(hook.context) };
-        }
         let start = unsafe { (self.runtime.now_ms)() };
         if !self.book_contents(access, page, viewport) {
             #[cfg(all(
@@ -1147,6 +1140,11 @@ impl EpubSession {
         };
         unsafe { self.leaves.radio_settle_start() };
         self.book_settle(access);
+        self.discard_overlay_page(access);
+        #[cfg(feature = "app-test")]
+        if let Some(hook) = self.book_render_hooks {
+            unsafe { (hook.discard)(hook.context) };
+        }
         self.model(|state| state.current.spine = state.current.spine.max(0));
         let count = unsafe { (super::session_book::spine_count)(book.as_ptr()) };
         self.model(|state| state.current.spine = state.current.spine.min(count));

@@ -202,7 +202,7 @@ impl EpubSession {
         value: i32,
         background: super::super::state::MenuBackground,
     ) {
-        let owner = Percent::try_new(self.runtime, value);
+        let owner = Percent::try_new(self.runtime, value, Some(self.leaves));
         self.push_owned_child(
             owner.map(StableOwner::from).map(ReaderChild::Percent),
             ChildIntent::Percent(background),
@@ -272,6 +272,7 @@ impl EpubSession {
         page: super::super::page_owner::Page,
         margins: [i32; 2],
         initial: crate::app::abi::Text,
+        restore: Option<[u16; 2]>,
     ) -> bool {
         let Some(child) = super::selection_owned::Lookup::try_new(
             self.runtime,
@@ -283,7 +284,10 @@ impl EpubSession {
         ) else {
             return false;
         };
-        self.push_owned_child(Some(ReaderChild::Lookup(child)), ChildIntent::Dictionary);
+        self.push_owned_child(
+            Some(ReaderChild::Lookup(child)),
+            ChildIntent::Dictionary(restore),
+        );
         true
     }
 }

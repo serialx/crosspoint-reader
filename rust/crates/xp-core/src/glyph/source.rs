@@ -57,6 +57,7 @@ impl BitmapSource {
 
     /// # Safety
     /// Same loan as resolve. The record layout is selected by the source font.
+    #[inline]
     pub unsafe fn resolve_record(&self, glyph: *const core::ffi::c_void) -> Option<Bitmap> {
         if self.generation.is_null()
             || unsafe { (*self.generation).load(Ordering::Relaxed) } != self.captured_generation

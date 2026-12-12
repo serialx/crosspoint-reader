@@ -42,7 +42,7 @@ impl DefinitionSession {
         &self,
         runtime: &'static abi::Runtime,
         leaves: &XpEpubLeaves,
-        touch_controls: bool,
+        config: xp_ui::reader::input::Config,
         fonts: abi::FontOwner,
     ) -> *mut c_void {
         let (discard, failed, message_time) = self.model.with(|model| {
@@ -116,12 +116,18 @@ impl DefinitionSession {
         let tap = !failed && unsafe { (leaves.input_screen_tap)(&mut tx, &mut ty) } != 0;
         input.touch_x = if tap { tx } else { x } as i16;
         input.touch_y = if tap { ty } else { y } as i16;
+        let touch_controls = config.touch_controls != 0;
+        #[cfg(not(feature = "app-test"))]
+        let swapped = unsafe { leaves.nav_swapped() };
+        #[cfg(feature = "app-test")]
+        let swapped = false;
+        let turn = definition::page_input(&mut input, config, tap, width, swapped);
         let (mut effect, dismiss) = self.model.with(|model| {
             let visible = model.state.message_visible;
             let effect =
                 model
                     .state
-                    .update(input, tap, long_press, header_long, width, touch_controls);
+                    .update_page(input, turn, long_press, header_long, touch_controls);
             let dismiss = visible != 0 && model.state.message_visible == 0;
             // Dismissal is published only after the current render loan has ended.
             if dismiss {

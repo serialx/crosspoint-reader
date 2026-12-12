@@ -103,9 +103,28 @@ fn shared_percent_drawing_fits_eighteen_inline_commands() {
                                 panic!("interval exceeded eighteen commands")
                             })
                             .unwrap();
-                        assert_eq!(interval.commands, scene.commands);
+                        if touch != 0 {
+                            assert_eq!(interval.commands, scene.commands);
+                        } else {
+                            assert_eq!(interval.commands.len(), scene.commands.len() + 1);
+                            assert!(interval
+                                .commands
+                                .iter()
+                                .any(|c| c.resource == utility::KEYPAD_HINT));
+                        }
                         assert_eq!(controls.as_slice().len(), if touch != 0 { 5 } else { 2 });
-                        assert_eq!(interval_controls.as_slice(), controls.as_slice());
+                        for (new, old) in
+                            interval_controls.as_slice().iter().zip(controls.as_slice())
+                        {
+                            let mut expected = *old;
+                            if touch == 0 {
+                                expected.rect.y -= 14;
+                                if expected.action == utility::CHROME {
+                                    expected.rect.h += 28;
+                                }
+                            }
+                            assert_eq!(*new, expected);
+                        }
                     }
                 }
             }
@@ -116,11 +135,11 @@ fn shared_percent_drawing_fits_eighteen_inline_commands() {
 #[test]
 fn percent_command_overflow_reports_and_preserves_the_complete_interaction_generation() {
     use xp_ui::scene::{Interaction, Refresh};
-    let owner = crate::owned::Percent::try_new(crate::owner_tests::runtime(), 50).unwrap();
+    let owner = crate::owned::Percent::try_new(crate::owner_tests::runtime(), 50, None).unwrap();
     let frame = unsafe { &mut *owner.frame.get() };
     let mut arena =
         TruncatingArena::with_hit_sink(&mut frame.commands, &mut frame.controls).unwrap();
-    for index in 0..19 {
+    for index in 0..42 {
         arena
             .push(Command {
                 resource: index,
@@ -147,8 +166,8 @@ fn percent_command_overflow_reports_and_preserves_the_complete_interaction_gener
         .finish_reporting_overflow(Refresh::Fast, 1, |count| diagnostic.push(count))
         .unwrap();
     assert_eq!(diagnostic, [1]);
-    assert_eq!(scene.commands.len(), 18);
-    assert_eq!(scene.commands.last().unwrap().resource, 17);
+    assert_eq!(scene.commands.len(), 41);
+    assert_eq!(scene.commands.last().unwrap().resource, 40);
     assert_eq!(frame.controls.as_slice().len(), 1);
     assert_eq!(frame.controls.as_slice()[0].action, utility::OK);
     owner.publish(frame.controls);

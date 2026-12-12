@@ -163,22 +163,17 @@ pub unsafe fn selection_paint(
     ptr: *const selection::Word,
     count: u32,
     layout: *const selection::Layout,
-    old: *const selection::Painted,
     target: *const GlyphTarget,
-    fonts: *const paint::Fonts,
-    mode: u8,
 ) -> u8 {
-    let (Some(state), Some(words), Some(layout), Some(old), Some(target), Some(fonts)) = (
+    let (Some(state), Some(words), Some(layout), Some(target)) = (
         unsafe { state.as_ref() },
         unsafe { words(ptr, count) },
         unsafe { layout.as_ref() },
-        unsafe { old.as_ref() },
         unsafe { target.as_ref() },
-        unsafe { fonts.as_ref() },
     ) else {
         return 0;
     };
-    u8::from(unsafe { paint::paint(state, words, layout, old, target, *fonts, mode) }.is_ok())
+    u8::from(unsafe { paint::paint(state, words, layout, target) }.is_ok())
 }
 /// # Safety
 /// State and input are valid disjoint synchronous loans.

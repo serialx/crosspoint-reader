@@ -244,6 +244,9 @@ impl EpubSession {
             }
             Overlay::Page => {}
         }
+        // Publish and paint under the same render loan. A finishing page cannot
+        // see the new toolbar and paint it before we capture the clean page.
+        let access = self.lock_resources();
         self.model(|state| {
             state.overlay = target;
             state.focused_tool = focus;
@@ -253,7 +256,6 @@ impl EpubSession {
             state.panel_hold_jumped = false;
         });
         if self.model(|state| state.facts.section.is_some() && !state.facts.frame_stale) {
-            let access = self.lock_resources();
             if self.settle_and_replace_toolbar(&access, matches!(previous, Overlay::Page)) {
                 return;
             }
@@ -268,6 +270,7 @@ impl EpubSession {
             self.render_overlay(&access);
             self.push_overlay_refresh(&access);
         } else {
+            drop(access);
             self.request_update();
         }
     }

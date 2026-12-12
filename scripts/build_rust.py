@@ -68,6 +68,8 @@ if compare:
 board_flags = env.BoardConfig().get("build.extra_flags", [])
 board_defines = env.ParseFlags(board_flags).get("CPPDEFINES", []) + defines
 has_psram = any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in board_defines)
+if has_psram:
+    features.append("paired-gray")
 if mcu == "esp32c61" or has_psram:
     features.append("vector-fonts")
 if mcu == "esp32s3":

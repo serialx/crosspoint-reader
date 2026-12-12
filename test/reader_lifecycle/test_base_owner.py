@@ -77,6 +77,26 @@ def compare_trace(actual, expected):
     return reference, reference_allocations, candidate_allocations
 
 
+def with_font_lock(trace):
+    """461dec25 protects font selection during entry."""
+    lines = []
+    added = 0
+    for line in trace.splitlines(keepends=True):
+        if line.startswith(b'CASE '):
+            added = 0
+        event = re.fullmatch(rb'(\d+) (.*)\n', line)
+        if event:
+            number, body = event.groups()
+            if body == b'fonts-load 0 0':
+                lines.append(str(int(number) + added).encode() + b' lock 0 0\n')
+                lines.append(str(int(number) + added + 1).encode() + b' fonts-load 0 0\n')
+                body = b'unlock 0 0'
+                added += 2
+            line = str(int(number) + added).encode() + b' ' + body + b'\n'
+        lines.append(line)
+    return b''.join(lines)
+
+
 def shared_catalog_trace(trace):
     """The catalog build omits the legacy native ensureLoaded callback."""
     projected = []
@@ -111,6 +131,7 @@ def main():
     assert sum(line.startswith(b'CASE ') for line in expected.splitlines()) == 576
     assert (generated / 'base_action.inc').is_file()
     # Only the historical native font callback is absent in the catalog build.
+    expected = with_font_lock(expected)
     shared_expected = shared_catalog_trace(expected)
     shared_actual = subprocess.check_output([str(shared_executable)])
     assert shared_actual == shared_expected, 'shared catalog trace differs beyond the retired font callback'

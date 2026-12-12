@@ -28,6 +28,42 @@ fn fill(arena: &mut Arena<'_>, r: Rect, radius: u8, paint: u8) -> Result<(), Err
         ..Command::default()
     })
 }
+// Include neighbors so the gap between selected words is restored too.
+fn changed_region(
+    state: &State,
+    old: &Painted,
+    words: &[Word],
+    safe: Rect,
+    x: i32,
+    y: i32,
+) -> Rect {
+    let first = state.selected.min(old.selected) as usize;
+    let last = state.selected.max(old.selected) as usize;
+    let (mut l, mut t, mut r, mut b) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for w in &words[first.saturating_sub(1)..=(last + 1).min(words.len() - 1)] {
+        if i32::from(w.pageOffset) != state.page {
+            continue;
+        }
+        let (wx, wy) = (x + i32::from(w.x), y + i32::from(w.y));
+        l = l.min(wx);
+        t = t.min(wy);
+        r = r.max(wx + i32::from(w.width));
+        b = b.max(wy + i32::from(w.height));
+    }
+    l = l.max(safe.x.into());
+    t = t.max(safe.y.into());
+    r = r.min(i32::from(safe.x) + i32::from(safe.w));
+    b = b.min(i32::from(safe.y) + i32::from(safe.h));
+    if l >= r || t >= b {
+        return safe;
+    }
+    Rect {
+        x: l as i16,
+        y: t as i16,
+        w: (r - l) as i16,
+        h: (b - t) as i16,
+    }
+}
 pub fn selection(
     state: &State,
     words: &[Word],
@@ -62,6 +98,16 @@ pub fn selection(
             rect: layout.safe,
             ..Command::default()
         })?;
+    } else if mode != 2 {
+        let rect = changed_region(state, old, words, layout.safe, x, y);
+        arena.push(Command {
+            kind: Kind::Clip as u8,
+            rect,
+            ..Command::default()
+        })?;
+        fill(arena, rect, 0, 1)?;
+    }
+    if mode != 2 {
         resource(arena, PAGE, layout.screen)?;
     }
     if mode != 2 {
@@ -70,7 +116,7 @@ pub fn selection(
             resource: SELECTION,
             generation: 1,
             rect: layout.screen,
-            style: mode,
+
             ..Command::default()
         })?;
     }
@@ -122,7 +168,7 @@ pub fn selection(
             }
         }
     }
-    if mode == 0 {
+    if mode != 2 {
         arena.push(Command {
             kind: Kind::Pop as u8,
             ..Command::default()

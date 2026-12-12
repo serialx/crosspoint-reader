@@ -30,6 +30,12 @@ pub const ACTION_LABEL: u32 = 24;
 pub const MORE_LABEL: u32 = 25;
 pub const MINUS: u32 = 26;
 pub const PLUS: u32 = 27;
+pub const KEYPAD: u32 = 113;
+pub const KEYPAD_HINT: u32 = 28;
+pub const KEY_ZERO: u32 = 30;
+pub const KEY_OK: u32 = 40;
+pub const KEY_DELETE: u32 = 41;
+pub const KEY_FOOTER: u32 = 42;
 pub const HEADER: u32 = 1000;
 pub const FOOTER: u32 = 1001;
 pub const COVER: u32 = 1002;
@@ -484,8 +490,8 @@ pub fn view(
         v.resource(FOOTER, layout.screen)?;
     }
     match screen {
-        Screen::Confirmation => v.popup(false)?,
-        Screen::Interval => v.popup(true)?,
+        Screen::Confirmation => v.popup(false, false, None)?,
+        Screen::Interval => v.popup(true, false, None)?,
         Screen::Details => {
             v.resource(
                 HEADER,
@@ -527,7 +533,7 @@ pub fn interval_view(
     layout: &Layout,
     metrics: &mut dyn Metrics,
     texts: &dyn Texts,
-    _previous: Feedback,
+    pad: Option<crate::reader::percent::Keypad>,
 ) -> Result<(Feedback, Refresh), Error> {
     if validate(state, layout)? != Screen::Interval {
         return Err(Error::Invalid);
@@ -539,8 +545,11 @@ pub fn interval_view(
         metrics,
         texts,
     };
-    widgets.popup(true)?;
-    widgets.resource(FOOTER, layout.screen)?;
+    widgets.popup(true, true, pad)?;
+    widgets.resource(
+        if pad.is_some() { KEY_FOOTER } else { FOOTER },
+        layout.screen,
+    )?;
     Ok((
         Feedback {
             clean_revision: state.clean_revision,

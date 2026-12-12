@@ -40,7 +40,7 @@ class RecordWriter {
     raw(digits);
   }
 
-  bool quoted(const std::string& text, size_t maxBytes, size_t maxInputBytes = static_cast<size_t>(-1)) {
+  bool quoted(std::string_view text, size_t maxBytes, size_t maxInputBytes = static_cast<size_t>(-1)) {
     put('"');
     const size_t limit = std::min({text.size(), maxBytes, maxInputBytes});
     const size_t size = limit < text.size() ? utf8SafeTruncateBuffer(text.data(), limit) : limit;
@@ -108,7 +108,7 @@ class RecordWriter {
 // Scan a bounded HTML window without copying it, stopping at a complete tag
 // or entity boundary. A '>' inside a quoted attribute does not end a tag.
 // Optionally return the first non-whitespace byte outside markup.
-size_t safeHtmlPrefixBytes(const std::string& source, const size_t start, const size_t budget,
+size_t safeHtmlPrefixBytes(std::string_view source, const size_t start, const size_t budget,
                            size_t* firstVisible = nullptr) {
   const size_t limit = start + utf8SafeTruncateBuffer(source.data() + start, std::min(source.size() - start, budget));
   size_t safeEnd = start;
@@ -225,12 +225,12 @@ bool recoverIncompleteRecord(HalFile& file) {
 }
 }  // namespace
 
-bool VocabularyStore::append(const VocabularyContext& context, const std::string& word, const std::string& headword,
-                             const std::string& definition, const bool htmlDefinition) {
+bool VocabularyStore::append(const VocabularyContext& context, std::string_view word, std::string_view headword,
+                             std::string_view definition, const bool htmlDefinition) {
   if (word.empty() || definition.empty()) return false;
 
   std::string plain;
-  const std::string* exportedDefinition = &definition;
+  auto text = definition;
   bool sourceTruncated = false;
   if (htmlDefinition) {
     // Find the first text within 16 KiB of markup, but keep the actual HTML
@@ -249,12 +249,13 @@ bool VocabularyStore::append(const VocabularyContext& context, const std::string
       LOG_ERR("VOCAB", "Not enough memory to export formatted definition");
       return false;
     }
-    plain = htmlToPlainText(definition.substr(start, bytes), DICTIONARY_PLAIN_HEADWORD_MARKER);
+    plain.assign(definition.substr(start, bytes));
+    plain.resize(htmlToPlainTextInPlace(plain.data(), plain.size(), DICTIONARY_PLAIN_HEADWORD_MARKER));
     std::replace(plain.begin(), plain.end(), DICTIONARY_PLAIN_HEADWORD_MARKER, ' ');
     const bool visible =
         std::any_of(plain.begin(), plain.end(), [](const unsigned char c) { return !std::isspace(c); });
     if (!visible) return false;
-    exportedDefinition = &plain;
+    text = plain;
   }
 
   HalFile file = Storage.open(FILE_PATH, O_RDWR | O_CREAT | O_AT_END);
@@ -287,7 +288,6 @@ bool VocabularyStore::append(const VocabularyContext& context, const std::string
   record.raw(",\"headword\":");
   record.quoted(headword, MAX_WORD_BYTES);
   record.raw(",\"definition\":");
-  const auto& text = *exportedDefinition;
   size_t definitionBytes = std::min(text.size(), MAX_DEFINITION_BYTES);
   if (definitionBytes < text.size()) definitionBytes = utf8SafeTruncateBuffer(text.data(), definitionBytes);
   bool definitionTruncated = sourceTruncated || definitionBytes < text.size();

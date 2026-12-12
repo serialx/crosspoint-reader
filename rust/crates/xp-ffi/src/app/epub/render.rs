@@ -378,6 +378,25 @@ impl Context for RenderContext<'_, '_> {
         };
         log_page_status(self.access.owner.leaves, status);
     }
+    #[cfg(feature = "paired-gray")]
+    fn paint_pair(&self, bytes: &mut [u8]) -> bool {
+        if self.page.has_images() || self.is_a4() && self.access.owner.has_clippings() {
+            return false;
+        }
+        let geometry = self.geometry();
+        let request = crate::page_render::direct::Request {
+            font: geometry.font,
+            x: geometry.left,
+            y: geometry.top,
+            mode: 0,
+            plan: core::ptr::null_mut(),
+            bounds: core::ptr::null_mut(),
+            count: 0,
+            prepare: 0,
+            dither_images: 0,
+        };
+        unsafe { crate::page_render::direct::paint_pair(self.page.arena(), &request, bytes) }
+    }
     fn highlights(&self) {
         let geometry = self.geometry();
         self.access.owner.draw_clipping_highlights(
@@ -663,6 +682,13 @@ impl EpubSession {
         };
         #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
         full_tone(context.has_images());
+        let reader_refresh = |enabled: bool| {
+            use super::render_resources::physical::{Kind, Op};
+            let mut op = Op::new(Kind::ReaderRefresh);
+            op.value = u32::from(enabled);
+            self.leaves.operation(&op);
+        };
+        reader_refresh(true);
         let committed = renderer::run(
             self.page_resources(access),
             view.arena(),
@@ -674,6 +700,7 @@ impl EpubSession {
         );
         #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
         full_tone(false);
+        reader_refresh(false);
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         if committed {
             if let Some(receipt) = context.receipt.get() {

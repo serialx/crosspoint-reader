@@ -66,6 +66,55 @@ pub(in super::super) fn parse<'source, 'path>(
     ok && !context.failed
 }
 
+#[cfg(target_os = "none")]
+pub(in super::super) fn series(
+    items: &Items<'_>,
+    output: &mut crate::app::epub::vocabulary::Series,
+) -> Result<(), ()> {
+    let mut context = Context {
+        items,
+        archive: None,
+        kind: Kind::Opf,
+        paths: &mut Paths::default(),
+        metadata: &mut Metadata::default(),
+        writer: None,
+        parser: None,
+        opf_path: Text::default(),
+        nav_base: Text::default(),
+        size: 0,
+        guide: None,
+        failed: false,
+    };
+    for op in [
+        XP_BOOK_DOCUMENT_FIND,
+        XP_BOOK_DOCUMENT_BASE,
+        XP_BOOK_DOCUMENT_SIZE,
+    ] {
+        if context.call(op, 0)? == 0 {
+            return Err(());
+        }
+    }
+    context.parser = Some(Document::new(
+        items.leaves,
+        Kind::Opf,
+        context.paths.base.bytes(),
+        context.size,
+        true,
+        None,
+    )?);
+    if context.call(XP_BOOK_DOCUMENT_READ, 1024)? == 0 {
+        return Err(());
+    }
+    let super::Pass::Opf(pass) = &context.parser.as_ref().ok_or(())?.pass else {
+        return Err(());
+    };
+    if !pass.metadata_complete() {
+        return Err(());
+    }
+    output.set(pass.parser.value(opf::SERIES), pass.parser.index());
+    Ok(())
+}
+
 impl Context<'_, '_, '_> {
     fn run(&mut self) -> bool {
         let services = policy::Services {
@@ -200,7 +249,7 @@ impl Context<'_, '_, '_> {
                     self.items.stream(
                         path,
                         chunk,
-                        false,
+                        parser.metadata_only,
                         write,
                         (parser as *mut Document<'_, '_>).cast(),
                     )

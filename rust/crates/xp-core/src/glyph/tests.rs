@@ -346,15 +346,57 @@ fn packed_glyph_matches_scalar_on_clipped_strips() {
                             };
                             Surface::new(&t, &mut a)
                                 .unwrap()
-                                .bitmap::<true>(src, width, 19, frame, two, true);
+                                .bitmap::<true, false>(src, width, 19, frame, two, true);
                             Surface::new(&t, &mut b)
                                 .unwrap()
-                                .bitmap::<false>(src, width, 19, frame, two, true);
+                                .bitmap::<false, false>(src, width, 19, frame, two, true);
                             assert_eq!(a,b,"width {width}, rotation {rotation}, plane {plane}, offset {off}, band {origin}/{rows}");
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(feature = "paired-gray")]
+#[test]
+fn paired_text_matches_clipped_planes() {
+    for orientation in 0..4 {
+        for two_bit in [true, false] {
+            let mut both = [0; 192];
+            let mut t = target(&mut both);
+            t.strip = 2;
+            t.plane = 1;
+            t.orientation = orientation;
+            t.clip = Clip {
+                left: 3,
+                top: 1,
+                right: 19,
+                bottom: 21,
+            };
+            let draw = |s: &mut Surface<'_>| {
+                s.fill(0, 0, 16, 8, false);
+                s.placed_ink(&[0x1b; 32], -2, 3, 11, 9, two_bit, true, false);
+                s.placed_ink(&[0xb1; 32], 10, 17, 9, 11, two_bit, false, true);
+                s.pixel(7, 6, true);
+                s.checkerboard(4, 12, 3, 5);
+            };
+            draw(&mut Surface::new(&t, &mut both).unwrap());
+            for (n, plane) in both.chunks_exact(96).enumerate() {
+                let mut bytes = [0; 96];
+                let single = GlyphTarget {
+                    strip: 1,
+                    plane: n as u8 + 1,
+                    buffer_len: 96,
+                    buffer: bytes.as_mut_ptr(),
+                    ..t
+                };
+                draw(&mut Surface::new(&single, &mut bytes).unwrap());
+                assert_eq!(plane, bytes);
+            }
+            t.buffer_len = 191;
+            assert!(!t.valid());
         }
     }
 }

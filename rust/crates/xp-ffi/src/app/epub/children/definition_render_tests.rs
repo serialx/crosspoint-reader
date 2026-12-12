@@ -163,10 +163,18 @@ fn render_publishes_before_refresh_and_drops_prewarm_after_both_scenes_or_reject
                     (*owner.navigation.get()).pending.assign(b"stale");
                 }
                 events();
-                assert!(
-                    unsafe { owner.input(runtime(), &leaves, true, abi::FontOwner::NONE) }
-                        .is_null()
-                );
+                assert!(unsafe {
+                    owner.input(
+                        runtime(),
+                        &leaves,
+                        xp_ui::reader::input::Config {
+                            touch_controls: u8::from(true),
+                            ..Default::default()
+                        },
+                        abi::FontOwner::NONE,
+                    )
+                }
+                .is_null());
                 assert!(unsafe { (*owner.navigation.get()).pending.is_empty() });
                 assert!(!events().contains(&"find"));
             }

@@ -65,7 +65,7 @@ class DefinitionPayload {
   struct PlainSelectionLine;
   static void drawPlainBody(const GfxRenderer& renderer, const Slot& content, int fontId, int x, int startY,
                             int currentPage);
-  static bool convertHtmlToPlain(const GfxRenderer& renderer, Slot& next);
+  static void convertHtmlToPlain(const GfxRenderer& renderer, Slot& next);
   static bool layoutHtmlPages(GfxRenderer& renderer, Slot& next, XpUiRect body);
   static bool wrapText(GfxRenderer& renderer, Slot& next, XpUiRect body);
   static bool reserveLines(Slot& next, size_t count);

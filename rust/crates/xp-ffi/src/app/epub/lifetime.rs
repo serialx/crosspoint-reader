@@ -58,15 +58,20 @@ impl EpubSession {
         loaded
     }
 
-    pub(super) fn load_progress<'a>(&self, access: &'a ResourceAccess<'a>) -> Option<File<'a>> {
+    pub(super) fn load_progress<'a>(
+        &self,
+        access: &'a ResourceAccess<'a>,
+    ) -> Option<(File<'a>, bool)> {
         let path = self.cache_path(access, b"/progress.bin")?;
         let file = self.open_file(access, &path, FileMode::Read)?;
         let mut bytes = [0; 10];
         let size = file.read(&mut bytes);
+        let mut loaded = false;
         if matches!(size, 4 | 6 | 10) {
             if let Some((progress, sentinel)) =
                 xp_ui::reader::progress_decode(&bytes[..size as usize])
             {
+                loaded = true;
                 self.model(|state| {
                     state.current.spine = i32::from(progress.spine);
                     state.next_page = i32::from(progress.page);
@@ -92,7 +97,7 @@ impl EpubSession {
                 });
             }
         }
-        Some(file)
+        Some((file, loaded))
     }
 
     pub(in crate::app) fn waiting_for_index_memory(&self) -> bool {
@@ -228,8 +233,9 @@ impl EpubSession {
         self.model(|state| state.facts.book = true);
         unsafe { super::session_book::setup_cache(book.as_ptr()) };
         // Keep this file alive through all three restoration calls.
-        let _progress_file = self.load_progress(access);
-        if self.model(|state| state.current.spine == 0) {
+        let progress_file = self.load_progress(access);
+        if !matches!(progress_file, Some((_, true))) && self.model(|state| state.current.spine == 0)
+        {
             match unsafe { (super::session_book::text_reference)(book.as_ptr()) } {
                 Some(reference) if reference != 0 => {
                     self.model(|state| {

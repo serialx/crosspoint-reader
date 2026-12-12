@@ -324,13 +324,9 @@ impl Toolbar {
                     bytes: rows.indicator,
                     used: 0,
                 };
-                write!(
-                    indicator,
-                    "{}/{}",
-                    next.top / page_rows + 1,
-                    (content.count.max(0) + page_rows - 1) / page_rows
-                )
-                .map_err(|_| Error::Invalid)?;
+                let total = (content.count.max(0) + page_rows - 1) / page_rows;
+                let current = ((next.top + page_rows - 1) / page_rows + 1).min(total);
+                write!(indicator, "{current}/{total}").map_err(|_| Error::Invalid)?;
                 let command_count = scene.commands.len();
                 #[cfg(not(all(
                     feature = "display-uc8253",

@@ -2353,6 +2353,7 @@ enum {
   XP_DICTIONARY_PREPARE_CLEAR = 1,
   XP_DICTIONARY_PREPARE_OPEN = 2,
   XP_DICTIONARY_PREPARE_STEM = 3,
+  XP_DICTIONARY_PREPARE_LOWER = 4,
   XP_DICTIONARY_VIEW_CLEANED = 0,
   XP_DICTIONARY_VIEW_VARIANT = 1,
   XP_DICTIONARY_VIEW_HEADWORD = 2,
@@ -2476,8 +2477,8 @@ typedef struct {
   void (*seekError)(void*, bool, uint32_t);
 } XpDictionarySearch;
 bool xp_dictionary_search(const XpDictionarySearch*, const uint8_t*, size_t, bool);
-void xp_dictionary_clean_bounds(const uint8_t*, size_t, size_t*, size_t*);
-void xp_dictionary_lower(uint8_t*, size_t);
+void xp_dictionary_clean_bounds(uint8_t*, size_t, size_t*, size_t*);
+size_t xp_dictionary_lower(uint8_t*, size_t);
 void xp_dictionary_stems(const uint8_t*, size_t, void*, void (*)(void*, size_t, uint8_t));
 // Returns the XP_DICTIONARY_IFO_* bit flags.
 uint8_t xp_dictionary_ifo(const XpDictionaryFile*);

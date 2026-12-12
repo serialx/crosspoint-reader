@@ -407,7 +407,7 @@ static const LegacyEpubLeaves leaves = [] {
   };
   table.physical.state_save = [] { unlocked(); APP_STATE.saveToFile(); };
   table.physical.state_reset_reader_count = [] { unlocked(); APP_STATE.readerActivityLoadCount = 0; };
-  table.physical.fonts_ensure_loaded = [] { unlocked(); sdFontSystem.ensureLoaded(active->renderer); };
+  table.physical.fonts_ensure_loaded = [] { locked(); sdFontSystem.ensureLoaded(active->renderer); };
   table.physical.fonts_release_caches = [] {
     unlocked(); if (auto* cache = active->renderer.getFontCacheManager()) cache->releaseSdFontCaches();
   };

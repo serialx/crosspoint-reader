@@ -1,23 +1,18 @@
 //! Capture the displayed span and footer before the selector releases its pages.
 use super::*;
-use core::ffi::CStr;
 use xp_core::glyph::GlyphTarget;
 use xp_core::i18n::ids::{STR_BACK, STR_DIR_LEFT, STR_DIR_RIGHT, STR_DONE, STR_LOOKUP, STR_SELECT};
 use xp_ui::dictionary::{
     paint,
-    selection::{Layout, Painted, State, Word},
+    selection::{Layout, State, Word},
 };
 
-#[path = "selection_glyphs.rs"]
-mod selection_glyphs;
 use super::super::selection_bands::{physical_clip, SelectionPage};
-pub(super) use selection_glyphs::Glyphs;
 
 pub(in crate::app::epub::children::lookup_bands) struct Selection {
     state: State,
     layout: Layout,
     words: Vec<Word>,
-    _text: Vec<u8>,
 }
 
 impl Selection {
@@ -27,22 +22,12 @@ impl Selection {
         }
         let (first, last) = state.bounds();
         let span = &words[first..=last];
-        let mut text = Vec::new();
         let mut records = Vec::new();
-        let size = span.iter().try_fold(0usize, |size, w| {
-            if w.text.is_null() {
-                return None;
-            }
-            size.checked_add(CStr::from_ptr(w.text).to_bytes_with_nul().len())
-        })?;
-        text.try_reserve_exact(size).ok()?;
         records.try_reserve_exact(span.len()).ok()?;
-        for &word in span {
-            let offset = text.len();
-            text.extend_from_slice(CStr::from_ptr(word.text).to_bytes_with_nul());
+        for word in span {
             records.push(Word {
-                text: text.as_ptr().add(offset).cast(),
-                ..word
+                text: ptr::null(),
+                ..*word
             });
         }
         let mut state = *state;
@@ -54,41 +39,9 @@ impl Selection {
             state,
             layout: *layout,
             words: records,
-            _text: text,
         })
     }
-    pub(super) unsafe fn prepare(
-        &self,
-        fonts: *const crate::font_registry::Owner,
-    ) -> Option<Glyphs> {
-        Glyphs::prepare(fonts, &self.words, self.state.page)
-    }
-
-    pub(super) unsafe fn paint_words(
-        &self,
-        glyphs: &Glyphs,
-        target: &mut GlyphTarget,
-    ) -> Result<(), Error> {
-        struct Words<'a> {
-            start: *const Word,
-            glyphs: &'a Glyphs,
-        }
-        unsafe extern "C" fn draw(
-            ctx: *mut c_void,
-            target: *const GlyphTarget,
-            word: *const Word,
-            x: i32,
-            y: i32,
-        ) {
-            let words = &*ctx.cast::<Words>();
-            words
-                .glyphs
-                .draw(word.offset_from(words.start) as usize, &*target, x, y);
-        }
-        let mut words = Words {
-            start: self.words.as_ptr(),
-            glyphs,
-        };
+    pub(super) unsafe fn paint_words(&self, target: &mut GlyphTarget) -> Result<(), Error> {
         let clip = self.layout.safe;
         let old = target.clip;
         target.clip = xp_core::glyph::Clip {
@@ -97,18 +50,7 @@ impl Selection {
             right: i32::from(clip.x) + i32::from(clip.w),
             bottom: i32::from(clip.y) + i32::from(clip.h),
         };
-        let result = paint::paint(
-            &self.state,
-            &self.words,
-            &self.layout,
-            &Painted::default(),
-            target,
-            paint::Fonts {
-                context: ptr::from_mut(&mut words).cast(),
-                word: Some(draw),
-            },
-            0,
-        );
+        let result = paint::paint(&self.state, &self.words, &self.layout, target);
         target.clip = old;
         result
     }

@@ -72,14 +72,8 @@ uint8_t xp_ui_selection_view(const XpUiSelectionState*, const XpUiSelectionWord*
 // Paints a frozen selection resource into a caller-owned packed full/band target.
 // Word storage is owned by ClipSelectionActivity until exit; RenderLock prevents
 // destruction/replacement. Input changes indices only, never these records.
-// Font callbacks borrow one record at a time; target byte loans end before calls.
-typedef struct {
-  void* context;
-  void (*word)(void*, const XpGlyphTarget*, const XpUiSelectionWord*, int32_t x, int32_t y);
-} XpUiSelectionFonts;
 uint8_t xp_ui_selection_paint(const XpUiSelectionState*, const XpUiSelectionWord*, uint32_t count,
-                              const XpUiSelectionLayout*, const XpUiSelectionPainted*, const XpGlyphTarget*,
-                              const XpUiSelectionFonts*, uint8_t incremental);
+                              const XpUiSelectionLayout*, const XpGlyphTarget*);
 // Resources emitted by view: page, selected span, footer, handles and action
 // text. Geometry is emitted in Rust; C++ binds pages and existing text services.
 enum {
@@ -229,10 +223,6 @@ static_assert(offsetof(XpUiSelectionUpdate, kind) == 0);
 static_assert(offsetof(XpUiSelectionUpdate, invalidate) == 1);
 static_assert(offsetof(XpUiSelectionUpdate, action) == 2);
 static_assert(offsetof(XpUiSelectionUpdate, reserved) == 3);
-static_assert(sizeof(XpUiSelectionFonts) == (sizeof(void*) == 4 ? 8 : 16));
-static_assert(alignof(XpUiSelectionFonts) == (sizeof(void*) == 4 ? 4 : 8));
-static_assert(offsetof(XpUiSelectionFonts, context) == 0);
-static_assert(offsetof(XpUiSelectionFonts, word) == (sizeof(void*) == 4 ? 4 : 8));
 static_assert(sizeof(XpUiDefinitionState) == 24);
 static_assert(alignof(XpUiDefinitionState) == 4);
 static_assert(offsetof(XpUiDefinitionState, page) == 0);

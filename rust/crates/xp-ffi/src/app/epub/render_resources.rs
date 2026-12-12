@@ -665,7 +665,43 @@ impl Highlights {
     }
 }
 
+#[cfg(feature = "paired-gray")]
+struct GrayStorage {
+    data: core::cell::Cell<*mut u8>,
+    capacity: core::cell::Cell<usize>,
+}
+#[cfg(feature = "paired-gray")]
+impl GrayStorage {
+    fn reserve(&self, bytes: usize) -> Option<core::ptr::NonNull<u8>> {
+        if bytes > self.capacity.get() {
+            self.release();
+            // ESP-IDF MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT. Never fall back to internal RAM.
+            let data = core::ptr::NonNull::new(unsafe {
+                crate::heap_caps_malloc(bytes, (1 << 10) | (1 << 2)).cast::<u8>()
+            })?;
+            self.capacity.set(bytes);
+            self.data.set(data.as_ptr());
+        }
+        core::ptr::NonNull::new(self.data.get())
+    }
+    fn release(&self) {
+        let data = self.data.replace(core::ptr::null_mut());
+        self.capacity.set(0);
+        if !data.is_null() {
+            unsafe { crate::heap_caps_free(data.cast()) };
+        }
+    }
+}
+#[cfg(feature = "paired-gray")]
+impl Drop for GrayStorage {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 pub(crate) struct PageResources {
+    #[cfg(feature = "paired-gray")]
+    gray_storage: GrayStorage,
     frame: Frame,
     #[cfg(feature = "reader-strips")]
     strips: Strips,
@@ -679,6 +715,11 @@ impl PageResources {
     /// `out` is aligned, writable, uninitialized storage for Self. After this call
     /// it must be pinned before use and dropped before its allocation is released.
     pub(crate) unsafe fn initialize(out: *mut Self) {
+        #[cfg(feature = "paired-gray")]
+        ptr::addr_of_mut!((*out).gray_storage).write(GrayStorage {
+            data: core::cell::Cell::new(core::ptr::null_mut()),
+            capacity: core::cell::Cell::new(0),
+        });
         Frame::initialize(ptr::addr_of_mut!((*out).frame));
         #[cfg(feature = "reader-strips")]
         Strips::initialize(ptr::addr_of_mut!((*out).strips));
@@ -693,6 +734,8 @@ impl PageResources {
             assert!(!self.strips.loaned());
             self.strips.release_idle();
         }
+        #[cfg(feature = "paired-gray")]
+        self.gray_storage.release();
         self.idle_prewarm.close(physical);
     }
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
@@ -983,5 +1026,8 @@ const _: () = {
     } else {
         0
     };
-    assert!(core::mem::size_of::<PageResources>() == 160 - removed);
+    assert!(
+        core::mem::size_of::<PageResources>()
+            == 160 - removed + if cfg!(feature = "paired-gray") { 8 } else { 0 }
+    );
 };

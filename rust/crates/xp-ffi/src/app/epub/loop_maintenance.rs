@@ -73,29 +73,68 @@ impl EpubSession {
         };
         if unsafe { ReaderSection::building(section) }
             || !self.loop_framebuffer()
-            || self.model(|state| state.last_render_ms == 0)
-            || unsafe { (self.runtime.now_ms)() }
-                .wrapping_sub(self.model(|state| state.last_render_ms))
-                <= 400
+            || self.model(|s| {
+                s.last_render_ms == 0
+                    || !matches!(s.overlay, super::state::Overlay::Page)
+                    || s.manual_turn != 0
+            })
         {
             return;
+        }
+        let (page, offset, backward, completed) = self.model(|s| {
+            if s.idle_prewarm.spine != s.current.spine || s.idle_prewarm.page != s.current.page {
+                s.idle_backward = s.current.page > 0
+                    && (s.current.spine, s.current.page)
+                        < (s.idle_prewarm.spine, s.idle_prewarm.page);
+                s.idle_prewarm = s.current;
+                s.idle_offset = 0;
+            }
+            (
+                s.current.page,
+                s.idle_offset,
+                s.idle_backward,
+                s.last_render_ms,
+            )
+        });
+        #[cfg(feature = "vector-fonts")]
+        let vector = unsafe {
+            let owner = self.resources.font_owner.get();
+            !owner.is_null() && crate::font_vector::owns(owner.cast(), self.settings(true).font)
+        };
+        #[cfg(not(feature = "vector-fonts"))]
+        let vector = false;
+        if offset >= if vector { 5 } else { 1 }
+            || (!vector && unsafe { (self.runtime.now_ms)() }.wrapping_sub(completed) <= 400)
+        {
+            return;
+        }
+        #[cfg(not(feature = "app-test"))]
+        {
+            let mut facts = MaybeUninit::uninit();
+            let facts = unsafe {
+                self.leaves.input_facts(facts.as_mut_ptr());
+                facts.assume_init()
+            };
+            if facts.raw_held != 0
+                || facts.raw_edges != 0
+                || facts.touch != 0 && unsafe { (self.leaves.input_raw_contact)() } != 0
+            {
+                return;
+            }
         }
         if self.physical_query(&access, Query::FreeHeap) <= RENDER_MIN_FREE_HEAP
             || self.physical_query(&access, Query::MaxBlock) <= BACKGROUND_BUILD_MIN_MAX_ALLOC
         {
             return;
         }
-        let (spine, idle) = self.model(|state| (state.current.spine, state.idle_prewarm));
-        let page = self.model(|state| state.current.page);
-        if idle.spine == spine && idle.page == page {
-            return;
-        }
-        self.model(|state| state.idle_prewarm = super::state::Position { spine, page });
-        let next = page.wrapping_add(1);
-        if next >= i32::from(unsafe { ReaderSection::page_count(section) }) {
+        let step = i32::from(offset) + 1;
+        let next = if backward { page - step } else { page + step };
+        if next < 0 || next >= i32::from(unsafe { ReaderSection::page_count(section) }) {
+            self.model(|s| s.idle_offset = 5);
             return;
         }
         let Some(page) = (unsafe { self.load_page(section, next) }) else {
+            self.model(|s| s.idle_offset = 5);
             return;
         };
         if !self.loop_font_cache() {
@@ -108,6 +147,7 @@ impl EpubSession {
         page.borrow()
             .paint(self.leaves, self.settings(true).font, 0, 0);
         prewarm.finish_scan();
+        self.model(|s| s.idle_offset = offset + 1);
         if unsafe { (self.leaves.log_enabled)(0) } != 0 {
             let elapsed = unsafe { (self.runtime.now_ms)() }.wrapping_sub(started);
             self.loop_log(

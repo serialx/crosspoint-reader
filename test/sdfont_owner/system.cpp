@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <ReaderFontSizes.h>
 #include <SdCardFontSystem.h>
+#include <fontIds.h>
 #include <xp_sd_physical.h>
 
 #include <array>
@@ -183,7 +184,63 @@ static void select(const char* name, uint8_t points) {
   std::snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", name);
   SETTINGS.fontPointSize = points;
 }
+#ifndef XP_SYSTEM_PARENT
+static int freeQueriesBeforeRefusal = -1;
+extern "C" size_t heap_caps_get_free_size(uint32_t) {
+  return freeQueriesBeforeRefusal == 0
+             ? 50 * 1024 - 1
+             : (freeQueriesBeforeRefusal > 0 ? (--freeQueriesBeforeRefusal, 50 * 1024) : 200 * 1024);
+}
+
+static void checkUiBinding() {
+  GfxRenderer graphics;
+  SdCardFontSystem system;
+  const auto ids = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID};
+  auto* owner = graphics.getFontMap().raw();
+  const void* builtin = nullptr;
+  for (int id : ids) {
+    XpRegisteredFont entry{id, {&builtin}, 0, 0};
+    assert(xp_font_registry_update(owner, XP_FONT_REGISTER, &entry));
+  }
+  select("", 14);
+  system.begin(graphics);
+  auto verify = [&](bool custom) {
+    for (int id : ids) {
+      auto slot = xp_font_registry_query(owner, XP_FONT_SLOT, id, 0, nullptr).slot;
+      assert(slot && (slot != &builtin) == custom);
+    }
+  };
+  for (int i = 0; i < 3; ++i) {
+    freeQueriesBeforeRefusal = i;
+    assert(!system.applyUiFont(graphics, "F0"));
+    verify(false);
+  }
+  freeQueriesBeforeRefusal = 3;
+  assert(system.applyUiFont(graphics, "F0"));
+  freeQueriesBeforeRefusal = -1;
+  verify(true);
+  select("F1", 14);
+  system.ensureLoaded(graphics);
+  assert(system.resolveFontId("F1", 14));
+  verify(true);
+  select("", 14);
+  system.ensureLoaded(graphics);
+  verify(true);
+  assert(system.applyUiFont(graphics, ""));
+  verify(false);
+  assert(!system.applyUiFont(graphics, "Missing"));
+  verify(false);
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifndef XP_SYSTEM_PARENT
+  if (argc > 1 && std::strcmp(argv[1], "--ui") == 0) {
+    checkUiBinding();
+    for (const auto& entry : systemtest::live) assert(!entry.pointer);
+    return 0;
+  }
+#endif
   if (argc > 1 && std::strcmp(argv[1], "--hal-contract") == 0) {
     hal_contract::checkSlots([] { systemtest::failOperation = systemtest::operations + 1; });
     return 0;

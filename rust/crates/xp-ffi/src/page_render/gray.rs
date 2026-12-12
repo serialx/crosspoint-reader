@@ -832,6 +832,19 @@ struct Resident<'a> {
     provider: &'a Provider,
     missed: Cell<bool>,
 }
+// Shaping must select the same face as the scan. Glyph callbacks still use
+// the resident wrapper so a missing bitmap cannot trigger I/O during replay.
+#[cfg(feature = "complex-shaping")]
+pub(crate) unsafe fn shaping_provider(provider: &Provider) -> &Provider {
+    if core::ptr::fn_addr_eq(
+        provider.family,
+        family as unsafe extern "C" fn(*mut c_void, i32, *mut textm::native::Family),
+    ) {
+        (*provider.context.cast::<Resident>()).provider
+    } else {
+        provider
+    }
+}
 unsafe extern "C" fn family(ctx: *mut c_void, id: i32, out: *mut textm::native::Family) {
     let r = &*ctx.cast::<Resident>();
     (r.provider.family)(r.provider.context, id, out)

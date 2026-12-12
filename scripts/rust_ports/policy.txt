@@ -665,6 +665,8 @@ owned EPUB.child_definition_selection_child xp_dictionary_rows_drop DICTIONARY-W
 owned EPUB.child_definition_selection_child xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
 owned EPUB.child_definition_selection_child xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
 owned EPUB.child_definition_selection_child xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_definition_selection_child xp_font_screen_load_pixels font_runtime # Load missing SD glyphs after the popup painter returns.
+owned EPUB.child_definition_selection_child xp_font_screen_scan_pixels font_runtime # Scan the custom UI font during serialized popup capture.
 owned EPUB.child_definition_selection_child xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
 owned EPUB.child_selection xp_dictionary_capture_words DICTIONARY-WORDS # Capture the committed selection span and its logical page for the consumer.
 owned EPUB.child_selection xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
@@ -672,6 +674,8 @@ owned EPUB.child_selection xp_dictionary_rows_drop DICTIONARY-WORDS # Release th
 owned EPUB.child_selection xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
 owned EPUB.child_selection xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
 owned EPUB.child_selection xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_selection xp_font_screen_load_pixels font_runtime # Load missing SD glyphs after the popup painter returns.
+owned EPUB.child_selection xp_font_screen_scan_pixels font_runtime # Scan the custom UI font during serialized popup capture.
 owned EPUB.child_selection xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
 owned xp_native_dictionary_publish xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
 owned xp_native_dictionary_publish xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
@@ -688,6 +692,8 @@ owned xp_native_dictionary_publish xp_font_registry_query font_registry # Resolv
 owned xp_native_dictionary_publish xp_font_registry_source font_registry # Bind the glyph source.
 owned xp_native_dictionary_publish xp_font_scanning font_runtime # Validate the current glyph target.
 owned xp_native_dictionary_publish xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned xp_native_dictionary_publish xp_font_screen_load_pixels font_runtime # Load missing SD glyphs after the popup painter returns.
+owned xp_native_dictionary_publish xp_font_screen_scan_pixels font_runtime # Scan the custom UI font during serialized popup capture.
 owned xp_native_dictionary_publish xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
 owned xp_native_dictionary_publish xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
 owned xp_native_dictionary_publish xp_native_draw_pixels textm # Draw prepared label pixels.
@@ -701,12 +707,16 @@ owned xp_native_popup_band xp_font_record_text font_runtime # Draw the retained 
 owned xp_native_popup_band xp_font_registry_source font_registry # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_font_scanning font_runtime # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_font_screen_end font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_screen_load_pixels font_runtime # Load missing SD glyphs after the popup painter returns.
+owned xp_native_popup_band xp_font_screen_scan_pixels font_runtime # Scan the custom UI font during serialized popup capture.
 owned xp_native_popup_band xp_font_screen_pin_resident font_runtime # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_i18n_get i18n # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_native_draw_pixels textm # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_native_resolve textm # Draw the retained popup text and its underlay synchronously.
 owned xp_native_popup_band xp_sd_font_prewarm font_sd # Draw the retained popup text and its underlay synchronously.
 owned xp_settings_shell_theme_reload xp_font_screen_end font_runtime # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_font_screen_load_pixels font_runtime # Load missing SD glyphs after the popup painter returns.
+owned xp_settings_shell_theme_reload xp_font_screen_scan_pixels font_runtime # Scan the custom UI font during serialized popup capture.
 owned xp_settings_shell_theme_reload xp_font_screen_pin_resident font_runtime # Theme popup methods use the same source painter.
 owned xp_settings_shell_theme_reload xp_i18n_get i18n # Theme popup methods use the same source painter.
 import xp_native_home_band_handoff # End the Home visit after taking the last screen's book paths and navigation state.
@@ -1160,5 +1170,14 @@ owned xp_native_restore_navigation xp_app_column_damage app # Resolve the damage
 owned xp_native_simple_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
 owned xp_native_toolbar_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
 owned xp_native_wifi_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.
+
+# 472021cb. Rust selects the source and owns the visual run. Neither entry accepts callbacks.
+import xp_native_shape # Synchronously shape borrowed text and construct the result in caller storage.
+import xp_native_shape_drop # Destroy that result before returning the visual run loan.
+owned xp_native_shape xp_book_utf8_next textm # 472021cb uses the existing UTF-8 decoder for Indic syllables.
+owned xp_native_shape xp_utf8_encode textm # 472021cb encodes visual-order characters and position tokens.
+owned xp_native_shape __popcountsi2 textm # 472021cb GPOS counts value fields via the compiler bit-count helper.
+import xp_native_shape_scope # 472021cb scopes the last SD shaping face to incremental chapter or frame work. No callbacks.
+owned Legacy.create xp_sd_release_for_storage font_registry # 5c4e609c disconnects reader and UI file owners before font download or deletion under RenderLock.
 
 owned xp_keyboard_draw_key xp_ui_plan_image ui_plan # Preserve the keyboard icon mask during recording.

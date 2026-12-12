@@ -12,12 +12,14 @@ namespace {
 struct Face {
   freeink::font::FtFont font;
   XpFtSource source;
+  bool failed = false;
 };
 static_assert(sizeof(Face) <= sizeof(XpFtSlot));
 static_assert(alignof(Face) <= alignof(XpFtSlot));
 Face& face(XpFtSlot* slot) { return *std::launder(reinterpret_cast<Face*>(slot)); }
 unsigned long readSource(void* raw, unsigned long offset, unsigned char* out, unsigned long count) {
-  const auto& source = *static_cast<const XpFtSource*>(raw);
+  auto& f = *static_cast<Face*>(raw);
+  const auto& source = f.source;
   if (count == 0) return 0;
   unsigned long copied = 0;
   if (offset < source.length) {
@@ -26,18 +28,18 @@ unsigned long readSource(void* raw, unsigned long offset, unsigned char* out, un
     if (copied == count) return count;
   }
   auto& file = *static_cast<HalFile*>(source.file);
-  if (!file || !file.seek(offset + copied)) return copied;
-  const int got = file.read(out + copied, count - copied);
-  return copied + (got < 0 ? 0 : static_cast<unsigned long>(got));
+  const int got = file && file.seek(offset + copied) ? static_cast<int>(file.read(out + copied, count - copied)) : 0;
+  if (got > 0) copied += static_cast<unsigned long>(got);
+  if (copied < count && offset <= source.size && count <= source.size - offset) f.failed = true;
+  return copied;
 }
 }  // namespace
 extern "C" bool xp_native_ft_open(XpFtSlot* slot, const XpFtSource* source, const XpFtConfig* config) {
   auto* f = new (slot) Face{};
   f->source = *source;
-  const bool ok =
-      source->mode == 1
-          ? f->font.init(source->data, source->length, config->pixels, config->weight, config->italic)
-          : f->font.initStream(readSource, &f->source, source->size, config->pixels, config->weight, config->italic);
+  const bool ok = source->mode == 1
+                      ? f->font.init(source->data, source->length, config->pixels, config->weight, config->italic)
+                      : f->font.initStream(readSource, f, source->size, config->pixels, config->weight, config->italic);
   if (!ok) {
     f->~Face();
     return false;
@@ -52,6 +54,7 @@ extern "C" bool xp_native_ft_open(XpFtSlot* slot, const XpFtSource* source, cons
   f->font.setGsubByteBudget(config->gsubBudget);
   return true;
 }
+extern "C" bool xp_native_ft_failed(XpFtSlot* slot) { return face(slot).failed; }
 extern "C" void xp_native_ft_close(XpFtSlot* slot) { face(slot).~Face(); }
 extern "C" uint32_t xp_native_ft_glyph_id(XpFtSlot* slot, uint32_t cp) { return face(slot).font.glyphId(cp); }
 extern "C" void xp_native_ft_raster(XpFtSlot* slot, uint32_t gid, uint32_t size, XpFtRaster* out) {
@@ -67,7 +70,10 @@ extern "C" void xp_native_ft_raster(XpFtSlot* slot, uint32_t gid, uint32_t size,
     out->left = glyph->xoff;
     out->yoff = glyph->yoff;
     out->advance = glyph->advance;
+  } else {
+    face(slot).failed = true;
   }
+  if (!out->haveMetrics) face(slot).failed = true;
 }
 extern "C" int32_t xp_native_ft_kern(XpFtSlot* slot, uint32_t left, uint32_t right, uint32_t size) {
   return face(slot).font.kerning26_6(left, right, size);

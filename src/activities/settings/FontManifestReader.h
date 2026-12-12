@@ -1,49 +1,22 @@
 #pragma once
 
 #include <HalStorage.h>
+#include <Memory.h>
 #include <xp_json.h>
 
 #include <algorithm>
 #include <cstring>
 #include <memory>
-#include <new>
-#include <string>
 
 // Views refer to the downloaded manifest and remain valid until its file is closed.
 class FontManifestReader {
  public:
   explicit FontManifestReader(HalFile& file)
-      : input_{&file,
-               [](void* ctx, size_t offset, uint8_t* dest, size_t len) {
-                 auto& file = *static_cast<HalFile*>(ctx);
-                 return (file.position() == offset || file.seek(offset)) &&
-                        file.read(dest, len) == static_cast<int>(len);
-               },
-               file.fileSize()} {
-    constexpr size_t cacheLimit = 40 * 1024;
-    const size_t capacity = std::min(input_.size, cacheLimit);
-    if (capacity) cache_.reset(new (std::nothrow) uint8_t[capacity]);
-    if (cache_) {
-      size_t used = 0;
-      if (input_.size <= capacity) {
-        if (file.read(cache_.get(), input_.size) != static_cast<int>(input_.size)) return;
-        used = input_.size;
-      } else if (!compact(file, capacity, used)) {
-        return;
-      }
-      if (used <= capacity) {
-        input_.ctx = cache_.get();
-        input_.size = used;
-        input_.read = [](void* ctx, size_t offset, uint8_t* dest, size_t len) {
-          std::memcpy(dest, static_cast<const uint8_t*>(ctx) + offset, len);
-          return true;
-        };
-      } else {
-        cache_.reset();
-      }
-    }
+      : file_(file), input_{this, read, file.size()}, cache_(makeUniqueNoThrow<uint8_t[]>(WINDOW)) {
     good_ = xp_json_document(&input_, 10, &root);
   }
+  FontManifestReader(const FontManifestReader&) = delete;
+  FontManifestReader& operator=(const FontManifestReader&) = delete;
 
   XpJsonSpan root{};
   bool good() const { return good_; }
@@ -71,42 +44,29 @@ class FontManifestReader {
   }
 
  private:
-  // Remove only insignificant whitespace. Keep a separator between adjacent
-  // scalar fragments so malformed tokens cannot become valid after compaction.
-  bool compact(HalFile& file, size_t capacity, size_t& used) {
-    uint8_t block[128];
-    bool quoted = false, escaped = false, space = false;
-    auto punctuation = [](uint8_t c) {
-      return c == '{' || c == '}' || c == '[' || c == ']' || c == ':' || c == ',' || c == '"';
-    };
-    size_t remaining = input_.size;
-    while (remaining) {
-      const size_t count = std::min(remaining, sizeof(block));
-      if (file.read(block, count) != static_cast<int>(count)) return false;
-      remaining -= count;
-      for (size_t i = 0; i < count; ++i) {
-        const uint8_t c = block[i];
-        if (!quoted && (c == ' ' || c == '\n' || c == '\r' || c == '\t')) {
-          space = true;
-          continue;
-        }
-        if (space && used && !punctuation(cache_[used - 1]) && !punctuation(c)) {
-          if (++used > capacity) return true;
-          cache_[used - 1] = ' ';
-        }
-        space = false;
-        if (++used > capacity) return true;
-        cache_[used - 1] = c;
-        if (quoted && escaped)
-          escaped = false;
-        else if (quoted && c == '\\')
-          escaped = true;
-        else if (c == '"')
-          quoted = !quoted;
-      }
+  // Nearby field queries revisit the same bytes. Keep one SD sector's worth
+  // of input, independent of catalog size. Rust owns JSON parsing and spans.
+  static constexpr size_t WINDOW = 512;
+  static bool read(void* ctx, size_t offset, uint8_t* dest, size_t len) {
+    auto& self = *static_cast<FontManifestReader*>(ctx);
+    if (offset > self.input_.size || len > self.input_.size - offset) return false;
+    if (!self.cache_ || len > WINDOW) return self.readFile(offset, dest, len);
+    if (offset < self.start_ || offset + len > self.end_) {
+      const size_t count = std::min(WINDOW, self.input_.size - offset);
+      self.end_ = 0;
+      if (!self.readFile(offset, self.cache_.get(), count)) return false;
+      self.start_ = offset;
+      self.end_ = offset + count;
     }
+    std::memcpy(dest, self.cache_.get() + (offset - self.start_), len);
     return true;
   }
+  bool readFile(size_t offset, uint8_t* dest, size_t len) {
+    return (file_.position() == offset || file_.seek(offset)) && file_.read(dest, len) == static_cast<int>(len);
+  }
+  HalFile& file_;
+  size_t start_ = 0;
+  size_t end_ = 0;
   XpJsonInput input_;
   std::unique_ptr<uint8_t[]> cache_;
   bool good_ = false;

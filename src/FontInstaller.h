@@ -23,7 +23,7 @@ class FontInstaller {
     MAX_FAMILIES_REACHED,
   };
 
-  explicit FontInstaller(FontInstallCatalog& registry);
+  explicit FontInstaller(const FontInstallCatalog& registry);
 
   /// Validate a family name: alphanumeric + hyphen + underscore only, no path traversal.
   static bool isValidFamilyName(const char* name);
@@ -57,14 +57,11 @@ class FontInstaller {
   /// If the deleted family is the active reader font, clears the setting.
   static Error deleteFamily(const char* familyName);
 
-  /// Re-run registry discovery to pick up new/removed fonts.
-  void refreshRegistry();
-
   /// Check whether a family name already exists in the registry.
   bool isFamilyInstalled(const char* familyName) const;
 
  private:
-  FontInstallCatalog& registry_;
+  const FontInstallCatalog& registry_;
 
   static constexpr const char* CPFONT_MAGIC = "CPFONT\0";
   static constexpr size_t CPFONT_MAGIC_LEN = 8;

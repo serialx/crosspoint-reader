@@ -35,8 +35,7 @@ constexpr size_t kDefaultBudget = 1024 * 1024;
 constexpr size_t kInternalReserve = 0;
 constexpr size_t kMaxLiveFaces = 8;
 #else
-// An Indic face's 5-80 KB of layout tables are flash-mapped (see
-// FlashBlobCache.h); when they are not, they count here. When the budget runs
+// SD layout tables count against this budget. When the budget runs
 // out, appendShapedRun() drops every face and retries with just the one it
 // needs. The reserve is free heap left to the section build and page render.
 // It is counted against the total, not the largest block: shaping allocates
@@ -542,6 +541,8 @@ void releaseBuffer() {
 }
 
 }  // namespace
+
+std::recursive_mutex& ComplexShaper::mutex() { return shaperMutex(); }
 
 ComplexShaper::ComplexShaper() {
   std::lock_guard<std::recursive_mutex> lock(shaperMutex());

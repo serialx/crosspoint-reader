@@ -64,48 +64,55 @@ impl Glyphs {
                     let original = Owner::data(owner, word.fontId, 0).as_ref()?;
                     baseline += (i32::from(original.advance_y) - i32::from(regular.advance_y)) / 2;
                 }
-                xp_core::textm::native::with_visual(&provider, text, -1, |visual| {
-                    if font != word.fontId {
-                        crate::font_sd::resident(
-                            owner,
-                            font,
+                xp_core::textm::native::with_font_visual(
+                    &provider,
+                    font,
+                    word.style,
+                    text,
+                    -1,
+                    |visual| {
+                        if font != word.fontId {
+                            crate::font_sd::resident(
+                                owner,
+                                font,
+                                word.style,
+                                visual.as_ptr(),
+                                visual.len(),
+                                false,
+                            );
+                        }
+                        let slot = Owner::slot(owner, font, word.style);
+                        if slot.is_null() || (*slot).is_null() {
+                            return None;
+                        }
+                        let mut source = MaybeUninit::uninit();
+                        font_registry::xp_font_registry_source(owner, *slot, source.as_mut_ptr());
+                        let mut source = source.assume_init();
+                        let mut face = DrawingFace::new(slot, &provider, font);
+                        let mut ok = Some(());
+                        xp_core::textm::draw::walk(
+                            &mut face,
+                            Codepoints(visual),
                             word.style,
-                            visual.as_ptr(),
-                            visual.len(),
+                            word.characterSpacing,
                             false,
+                            &mut |p| {
+                                if ok.is_some() {
+                                    ok = runs.place(
+                                        owner,
+                                        slot,
+                                        &mut source,
+                                        font,
+                                        word.style,
+                                        baseline,
+                                        p,
+                                    );
+                                }
+                            },
                         );
-                    }
-                    let slot = Owner::slot(owner, font, word.style);
-                    if slot.is_null() || (*slot).is_null() {
-                        return None;
-                    }
-                    let mut source = MaybeUninit::uninit();
-                    font_registry::xp_font_registry_source(owner, *slot, source.as_mut_ptr());
-                    let mut source = source.assume_init();
-                    let mut face = DrawingFace::new(slot, &provider, font);
-                    let mut ok = Some(());
-                    xp_core::textm::draw::walk(
-                        &mut face,
-                        Codepoints(visual),
-                        word.style,
-                        word.characterSpacing,
-                        false,
-                        &mut |p| {
-                            if ok.is_some() {
-                                ok = runs.place(
-                                    owner,
-                                    slot,
-                                    &mut source,
-                                    font,
-                                    word.style,
-                                    baseline,
-                                    p,
-                                );
-                            }
-                        },
-                    );
-                    ok
-                })?;
+                        ok
+                    },
+                )?;
             }
             runs.ends.push(runs.placements.len());
         }

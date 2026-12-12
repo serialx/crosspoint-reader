@@ -8,7 +8,7 @@
 
 #include "CrossPointSettings.h"
 
-FontInstaller::FontInstaller(FontInstallCatalog& registry) : registry_(registry) {}
+FontInstaller::FontInstaller(const FontInstallCatalog& registry) : registry_(registry) {}
 
 bool FontInstaller::isValidFamilyName(const char* name) {
   if (name == nullptr || name[0] == '\0') return false;
@@ -160,7 +160,5 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
 
   return Error::OK;
 }
-
-void FontInstaller::refreshRegistry() { registry_.discover(); }
 
 bool FontInstaller::isFamilyInstalled(const char* familyName) const { return bool(registry_.findFamily(familyName)); }

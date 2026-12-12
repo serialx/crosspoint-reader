@@ -24,8 +24,45 @@ struct Block {
 std::map<void*, Block> blocks;
 size_t live, peak, allocations, pressureStart;
 bool forcingPressure;
+
+// Optional host-only PSRAM model. The firmware allocator receives these same
+// requests. The model isolates font allocations from unrelated host activity.
+constexpr size_t arenaSize = 8 * 1024 * 1024;
+alignas(16) uint8_t arena[arenaSize];
+bool measureArena;
+std::map<size_t, size_t> holes;
+size_t roundedSize(size_t n) { return (std::max<size_t>(1, n) + 15) & ~size_t(15); }
+void* arenaAllocate(size_t bytes) {
+  const size_t n = roundedSize(bytes);
+  for (auto it = holes.begin(); it != holes.end(); ++it) {
+    if (it->second < n) continue;
+    const auto [offset, space] = *it;
+    holes.erase(it);
+    if (n < space) holes.emplace(offset + n, space - n);
+    return arena + offset;
+  }
+  return nullptr;
+}
+void arenaRelease(void* p, size_t bytes) {
+  auto start = static_cast<uint8_t*>(p) - arena;
+  size_t length = roundedSize(bytes);
+  auto after = holes.lower_bound(start);
+  if (after != holes.begin()) {
+    const auto before = std::prev(after);
+    if (before->first + before->second == static_cast<size_t>(start)) {
+      start = before->first;
+      length += before->second;
+      holes.erase(before);
+    }
+  }
+  if (after != holes.end() && start + length == after->first) {
+    length += after->second;
+    holes.erase(after);
+  }
+  assert(holes.emplace(start, length).second);
+}
 void* allocate(size_t bytes, bool isFont) {
-  void* p = malloc(bytes ? bytes : 1);
+  void* p = measureArena && isFont ? arenaAllocate(bytes) : malloc(bytes ? bytes : 1);
   assert(p);
   if (isFont) {
     live += bytes;
@@ -40,8 +77,11 @@ void release(void* p) {
   const auto found = blocks.find(p);
   assert(found != blocks.end());
   if (found->second.font) live -= found->second.bytes;
+  if (measureArena && found->second.font)
+    arenaRelease(p, found->second.bytes);
+  else
+    free(p);
   blocks.erase(found);
-  free(p);
 }
 bool pressure(size_t bytes) {
   const size_t have = heap_caps_get_free_size(1 << 12);
@@ -57,6 +97,14 @@ void snapshot(const char* tag, SdCardFontSystem& system) {
   const int id = system.resolveFontId(SETTINGS.sdFontFamilyName, SETTINGS.fontPointSize);
   printf("STATE %s %s %u %d %u %zu %zu %zu %zu\n", tag, SETTINGS.sdFontFamilyName, SETTINGS.fontPointSize, id,
          renderer->getFontMap().size(), allocations, live, peak, opens);
+  if (measureArena) {
+    size_t available = 0, largest = 0;
+    for (const auto& hole : holes) {
+      available += hole.second;
+      largest = std::max(largest, hole.second);
+    }
+    printf("ARENA %s %zu %zu\n", tag, available, largest);
+  }
   printf("HAL %zu %zu %zu\n", impls, implPeak, implAllocations);
   for (auto entry : renderer->getFontMap())
     printf("ENTRY %d %d\n", entry.first, renderer->getFontMap().fallback(entry.first));
@@ -113,6 +161,12 @@ extern "C" void* fiFontRealloc(void* p, size_t bytes) {
   const auto found = blocks.find(p);
   assert(found != blocks.end() && found->second.font);
   const auto old = found->second.bytes;
+  if (measureArena) {
+    auto* next = fiFontMalloc(bytes);
+    memcpy(next, p, std::min(old, bytes));
+    fiFontFree(p);
+    return next;
+  }
   blocks.erase(found);
   void* next = realloc(p, bytes ? bytes : 1);
   assert(next);
@@ -152,7 +206,12 @@ extern "C" bool xp_native_sd_directory_next(XpSdFileSlot* p, char* name, bool* d
   return true;
 }
 extern "C" bool xp_native_sd_path_exists(const char* path) { return Storage.exists(path); }
+static bool unavailable = false;
 extern "C" bool xp_native_sd_inspect(const char*, uint16_t* weight, bool* italic) {
+  if (unavailable) {
+    *weight = UINT16_MAX;
+    return false;
+  }
   *weight = 400;
   *italic = false;
   return true;
@@ -215,7 +274,10 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  assert(argc == 3);
+  measureArena = argc == 4 && !strcmp(argv[3], "--arena");
+  unavailable = argc == 4 && !strcmp(argv[3], "--retry");
+  assert(argc == 3 || measureArena || unavailable);
+  if (measureArena) holes.emplace(0, arenaSize);
   setvbuf(stdout, nullptr, _IONBF, 0);
   std::ifstream input(argv[1], std::ios::binary);
   font.assign(std::istreambuf_iterator<char>(input), {});
@@ -238,6 +300,13 @@ int main(int argc, char** argv) {
     strcpy(SETTINGS.sdFontFamilyName, families[0]);
     SETTINGS.fontPointSize = 14;
     system.begin(graphics);
+    if (unavailable) {
+      assert(!strcmp(SETTINGS.sdFontFamilyName, families[0]));
+      assert(!system.resolveFontId(families[0], 14));
+      unavailable = false;
+      system.ensureLoaded(graphics);
+      assert(system.resolveFontId(families[0], 14));
+    }
     snapshot("BOOT", system);
     if (mode < 10) {
       int reader = system.resolveFontId(families[0], 14);

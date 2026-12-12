@@ -236,6 +236,18 @@ def main():
         expected = json.loads(gzip.decompress(args.golden.read_bytes()))
         if not private:
             expected = paths.production_expectation(expected, args.golden)
+            # 82e2ab0c changes post-build SD hit tests. bd663a13 changes scaled ink.
+            changes = json.loads(gzip.decompress((HERE / 'font-release-and-scale.json.gz').read_bytes()))
+            for key, pages in changes.items():
+                for index, records in pages.items():
+                    target = expected['cases'][key]['pages'][index]
+                    pixels = records.pop('pixels', {})
+                    for entry in target['pixels']:
+                        if entry[0] in pixels:
+                            entry[1:] = pixels.pop(entry[0])
+                    if pixels:
+                        raise ValueError('Unknown font pixel schedule')
+                    target.update(records)
         if args.case:
             expected['cases'] = {args.case: expected['cases'][args.case]}
         try:

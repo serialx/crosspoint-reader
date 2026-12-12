@@ -124,6 +124,8 @@ class FontDownloadActivity final : public UpdateUiActivity {
 
   void onWifiSelectionComplete(bool success);
   void refreshFontRegistry();
+  void suspendFontsForMutation(const char* name);
+  bool fontsSuspended_ = false;
   bool fetchAndParseManifest();
   bool parseManifest(HalFile& manifestFile);
   void checkInstalledFamilies();

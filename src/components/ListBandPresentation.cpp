@@ -463,6 +463,21 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
     }
   };
   OwnedPlan plan(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
+  // A custom UI face can need new glyphs even when the popup uses its primary font.
+  if (renderer.isSdCardFont(UI_12_FONT_ID)) {
+    if (!plan || !xp_font_screen_scan_pixels(fonts)) return false;
+    const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
+    paint(*plan);
+    const auto admission = xp_font_screen_load_pixels(fonts, true);
+    if (admission == XP_FONT_SCREEN_FAILED) return false;
+    if (admission == XP_FONT_SCREEN_RESIDENT && fontTableGeneration.load(std::memory_order_acquire) == scanned &&
+        xp_ui_plan_ready(plan.get())) {
+      popupPlans[index] = std::move(plan);
+      return true;
+    }
+    plan.reset();
+    plan.reset(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
+  }
   if (!plan || !xp_font_screen_pin_resident(fonts)) return false;
   const auto generation = fontTableGeneration.load(std::memory_order_acquire);
   paint(*plan);

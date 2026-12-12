@@ -17,3 +17,6 @@ path = "main.rs"
 [lib]
 name = "sdfont_owner_layout"
 path = "layout.rs"
+
+[features]
+psram-batch = ["xp-core/psram-prewarm"]

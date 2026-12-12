@@ -80,14 +80,39 @@ impl<'a, P: Rasterizer, M: Memory, E: Pressure> Registered<'a, P, M, E> {
     }
     /// # Safety
     /// Same owner/loan contract as initialize; previous registry loans have ended.
+    /// Master stays pinned and live until this variant is dropped. No sibling
+    /// may access it during a raster loan or pressure callback.
+    pub unsafe fn share_faces(owner: *const Self, master: *const Self) {
+        // Both registrations stay pinned. The manager destroys variants first
+        // and excludes the master from eviction while a variant holds a raster.
+        (*(*owner).family.get()).master = (*master).family.get();
+    }
+    /// # Safety
+    /// Same owner/loan contract as initialize; registry invalidates before this call.
     pub unsafe fn load(owner: *const Self, points: u16, cap: usize, maximum: u16) -> bool {
-        let loaded =
-            Pin::new_unchecked(&mut *(*owner).family.get()).load(points, true, cap, maximum);
+        // Registered faces survive page scans and retain the common glyph prefix.
+        (*(*owner).family.get()).retain_pages = true;
+        let loaded = Pin::new_unchecked(&mut *(*owner).family.get()).load_with_pressure(
+            points,
+            true,
+            cap,
+            maximum,
+            Some(&mut *(*owner).pressure.get()),
+        );
         Self::publish(owner);
         loaded
     }
     /// # Safety
     /// Same owner/loan contract as initialize; registry invalidates before this call.
+    pub unsafe fn failed(owner: *const Self) -> bool {
+        let family = &*(*owner).family.get();
+        family
+            .faces
+            .iter()
+            .any(|f| (f.inited && !f.ready) || f.cache.incomplete || f.ft.failed())
+    }
+    /// # Safety
+    /// Registry loans have ended and this registration is live.
     pub unsafe fn clear(owner: *const Self, resident: bool) {
         Pin::new_unchecked(&mut *(*owner).family.get()).clear(resident);
         Self::publish(owner);
@@ -127,10 +152,11 @@ impl<'a, P: Rasterizer, M: Memory, E: Pressure> Registered<'a, P, M, E> {
     }
     unsafe extern "C" fn kern(context: *mut c_void, left: u32, right: u32) -> i8 {
         let context = &*context.cast::<Context<'a, P, M, E>>();
-        let value = Pin::new_unchecked(&mut *(*context.owner).family.get()).kern(
+        let value = Pin::new_unchecked(&mut *(*context.owner).family.get()).kern_with_pressure(
             context.style,
             left,
             right,
+            Some(&mut *(*context.owner).pressure.get()),
         );
         Self::publish(context.owner);
         value

@@ -398,7 +398,13 @@ struct FontInstaller {
 };
 struct {
   int registry() { return 0; }
+  void refreshRegistry() { record("font.registry"); }
+  void releaseForStorage(GfxRenderer&) { record("font.suspend"); }
 } sdFontSystem;
+struct {
+  const char* sdFontFamilyName = "";
+  const char* uiFontFamilyName = "";
+} SETTINGS;
 struct HttpDownloader {
   enum { OK, ABORTED, FAIL };
   static constexpr unsigned MIN_TLS_FREE_HEAP = 40000, MIN_TLS_MAX_ALLOC = 20000;

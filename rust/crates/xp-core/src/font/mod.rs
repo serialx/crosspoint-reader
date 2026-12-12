@@ -405,6 +405,8 @@ pub mod cache;
 pub mod manager;
 pub mod registry;
 pub mod vector;
+#[cfg(any(test, feature = "vector-owner"))]
+pub mod vector_identity;
 
 #[cfg(any(test, feature = "vector-owner"))]
 pub mod vector_owned;

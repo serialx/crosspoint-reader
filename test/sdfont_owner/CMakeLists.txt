@@ -90,6 +90,10 @@ add_test(NAME HalContract.sd_system_slots COMMAND sdfont_system_candidate --hal-
 xp_rust_test(HalContract.sd_rust_slots ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
   CARGO ${XP_FFI_CARGO} ARGS --offline --locked --bin sdfont-owner)
 
+add_test(NAME SdFontUiBinding COMMAND sdfont_system_candidate --ui)
+
+xp_rust_test(SdFontPsramBatch ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
+  CARGO ${XP_FFI_CARGO} ARGS --offline --locked --features psram-batch --bin sdfont-owner)
 
 if(COMMAND xp_test_lanes)
   xp_test_lanes()

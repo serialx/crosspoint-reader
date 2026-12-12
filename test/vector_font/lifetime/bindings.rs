@@ -273,7 +273,10 @@ unsafe extern "C" fn xp_native_chapter_font_owner(context: *mut c_void) -> *cons
     context.cast()
 }
 #[no_mangle]
-unsafe extern "C" fn xp_native_bidi_acquire(_size: usize, _alignment: usize) -> *mut xp_core::bidi::Workspace {
+unsafe extern "C" fn xp_native_bidi_acquire(
+    _size: usize,
+    _alignment: usize,
+) -> *mut xp_core::bidi::Workspace {
     panic!("unused bidi leaf")
 }
 #[no_mangle]
@@ -317,6 +320,10 @@ unsafe extern "C" fn xp_native_ft_open(
     })));
     H.with_borrow_mut(|h| h.faces += 1);
     true
+}
+#[no_mangle]
+unsafe extern "C" fn xp_native_ft_failed(_: *mut c_void) -> bool {
+    H.with_borrow(|h| h.fail_read)
 }
 #[no_mangle]
 unsafe extern "C" fn xp_native_ft_close(p: *mut c_void) {
@@ -426,6 +433,7 @@ fn production_tables_streams_scan_pressure_and_stale_handles() {
             let data = Owner::slot(owner, variant, 0).read();
             assert!(!font::xp_font_lookup(data, 66).is_null());
         }
+        H.with_borrow(|h| assert_eq!(h.faces, 1, "all regular sizes share one SDK face"));
         assert!(!(*owner).registry.contains(first));
         assert!(font_vector::ensure(owner, first));
         assert_eq!(Owner::slot(owner, id, 0), stable);
@@ -586,4 +594,100 @@ fn resident_streamed_failed_and_empty_source_lifetimes() {
         assert_eq!(h.impls, 0);
         assert!(h.blocks.is_empty());
     });
+}
+
+#[test]
+fn publisher_faces_load_once_recover_evicted_ids_and_drop_before_sources() {
+    use font_vector::publisher::{self, Reader};
+    unsafe fn size(_: *mut c_void, index: usize) -> usize {
+        match index {
+            0 => 128,
+            2 => 4 * 1024 * 1024 + 1,
+            3 => 128,
+            _ => panic!("duplicate CSS face"),
+        }
+    }
+    unsafe fn read(raw: *mut c_void, index: usize, dest: &mut [u8]) -> bool {
+        *raw.cast::<usize>() += 1;
+        dest.fill(42);
+        index == 0
+    }
+    unsafe fn fallback(_: *mut c_void, points: u8) -> i32 {
+        1000 + i32::from(points)
+    }
+    let generation = AtomicU32::new(1);
+    let mut storage = Box::<Owner>::new_uninit();
+    let owner = storage.as_mut_ptr();
+    let mut reads = 0usize;
+    unsafe {
+        font_registry::xp_font_registry_init(owner, &generation, ptr::null_mut());
+        let reader = Reader {
+            context: ptr::addr_of_mut!(reads).cast(),
+            size,
+            read,
+            fallback,
+        };
+        assert!(publisher::open(
+            owner,
+            reader,
+            &[(7, 1), (7, 1), (8, 0), (9, 0)]
+        ));
+        assert_eq!(publisher::resolve(owner, 8, 14, 1.), 0);
+        assert_eq!(publisher::resolve(owner, 9, 14, 1.), 0);
+        assert_eq!(publisher::resolve(owner, 9, 14, 1.), 0);
+        assert_eq!(reads, 1);
+        let first = publisher::resolve(owner, 7, 14, 1.);
+        assert_ne!(first, 0);
+        assert_eq!(publisher::fallback(owner, first), Some(1014));
+        for size in 15..=19 {
+            assert_ne!(publisher::resolve(owner, 7, size, 1.), 0);
+        }
+        assert!(!(*owner).registry.contains(first));
+        assert!(Owner::ensure(owner, first));
+        assert_eq!(reads, 2);
+        H.with_borrow(|h| assert_eq!(h.faces, 5));
+        publisher::close(owner);
+        assert!((*owner).registry.is_empty());
+        font_registry::xp_font_registry_drop(owner);
+    }
+    H.with_borrow(|h| {
+        assert_eq!(h.faces, 0);
+        assert!(h.blocks.is_empty());
+    });
+}
+
+#[test]
+fn custom_ui_and_reader_share_streams_until_last_release() {
+    let generation = AtomicU32::new(1);
+    let mut storage = Box::<Owner>::new_uninit();
+    let owner = storage.as_mut_ptr();
+    unsafe {
+        font_registry::xp_font_registry_init(owner, &generation, ptr::null_mut());
+        H.with_borrow_mut(|h| h.registry = owner);
+        font_sd::catalog::xp_sd_catalog_dirty(owner, 2, true);
+        let family = font_sd::catalog::catalog(owner).find(c"PTVec").unwrap();
+        let ids = [7, 8, 9];
+        assert!(font_vector::custom_ui(owner, family, ids));
+        assert!(!font_vector::xp_sd_ui_failed(owner));
+        H.with_borrow_mut(|h| h.fail_read = true);
+        assert!(font_vector::xp_sd_ui_failed(owner));
+        H.with_borrow_mut(|h| h.fail_read = false);
+        let opens = H.with_borrow(|h| h.opens);
+        assert!(font_vector::load(owner, family, 14, [1, 2, 3], false));
+        H.with_borrow(|h| assert_eq!(h.opens, opens));
+        font_vector::remove_custom_ui(owner);
+        let id = font_vector::loaded_id(owner, b"PTVec");
+        assert!(!font::xp_font_lookup(Owner::data(owner, id, 0), 65).is_null());
+        assert!(font_vector::custom_ui(owner, family, ids));
+        H.with_borrow(|h| assert_eq!(h.opens, opens));
+        font_vector::unload(owner);
+        assert!(!font::xp_font_lookup(Owner::data(owner, 8, 0), 66).is_null());
+        font_vector::remove_custom_ui(owner);
+        font_registry::xp_font_registry_drop(owner);
+        H.with_borrow(|h| {
+            assert_eq!(h.opens, h.closes);
+            assert_eq!(h.handles, 0);
+            assert!(h.blocks.is_empty());
+        });
+    }
 }

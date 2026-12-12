@@ -210,6 +210,22 @@ impl<'a> Surface<'a> {
         self.draw_placed_bitmap::<false>(bytes, x, y, width, height, two_bit);
     }
 
+    fn ink(&self, two_bit: bool, state: bool) -> (u8, bool) {
+        let t = self.target;
+        let plane = if t.absolute != 0 { 0 } else { t.plane };
+        let levels = if !two_bit {
+            2
+        } else {
+            match plane {
+                0 => 0x0e,
+                2 => 0x06,
+                _ => 0x04,
+            }
+        };
+        let clear = if two_bit && plane != 0 { false } else { state };
+        (levels, clear)
+    }
+
     /// Draw a normal unscaled bitmap whose bearings were applied during placement.
     pub fn draw_placed_bitmap<const PACKED: bool>(
         &mut self,
@@ -305,17 +321,7 @@ impl<'a> Surface<'a> {
         if clip.left >= clip.right || clip.top >= clip.bottom {
             return;
         }
-        let plane = if t.absolute != 0 { 0 } else { t.plane };
-        let levels = if !two_bit {
-            2
-        } else {
-            match plane {
-                0 => 0x0e,
-                2 => 0x06,
-                _ => 0x04,
-            }
-        };
-        let clear = if two_bit && plane != 0 { false } else { state };
+        let (levels, clear) = self.ink(two_bit, state);
         let stride = t.stride * 8;
         let step_x = frame.dx_y * stride + frame.dx_x;
         let step_y = frame.dy_y * stride + frame.dy_x;
@@ -627,6 +633,12 @@ impl<'a> Surface<'a> {
                     self.fill(x, y, dw, dh, state);
                     return true;
                 }
+                let (levels, clear) = self.ink(true, state);
+                let area = den * den;
+                // The part beyond the right or bottom edge contributes white.
+                let overlap = |src: i32, dst: i32| {
+                    ((src + 1) * n).min((dst + 1) * den) - (src * n).max(dst * den)
+                };
                 for dy in 0..dh {
                     let sy0 = dy * den / n;
                     let sy1 = h.min((sy0 + 1).max(((dy + 1) * den + n - 1) / n));
@@ -634,27 +646,15 @@ impl<'a> Surface<'a> {
                         let sx0 = dx * den / n;
                         let sx1 = w.min((sx0 + 1).max(((dx + 1) * den + n - 1) / n));
                         let mut coverage = 0;
-                        let mut max_raw = 0;
-                        let mut samples = 0;
                         for sy in sy0..sy1 {
+                            let wy = overlap(sy, dy);
                             for sx in sx0..sx1 {
-                                let raw = sample(bitmap, sy * w + sx, two);
-                                coverage += raw;
-                                max_raw = max_raw.max(raw);
-                                samples += 1;
+                                coverage += sample(bitmap, sy * w + sx, two) * overlap(sx, dx) * wy;
                             }
                         }
-                        let ink = if n * 2 == den {
-                            if two {
-                                max_raw >= 2 || coverage >= 2
-                            } else {
-                                max_raw != 0
-                            }
-                        } else {
-                            samples > 0 && coverage * 2 >= samples * 3
-                        };
-                        if ink {
-                            self.pixel(x + dx, y + dy, state);
+                        let level = (2 * coverage + area) / (2 * area);
+                        if levels & (1 << level) != 0 {
+                            self.pixel(x + dx, y + dy, clear);
                         }
                     }
                 }

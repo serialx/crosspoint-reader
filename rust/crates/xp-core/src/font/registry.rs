@@ -84,6 +84,43 @@ pub fn vector_style(name: &[u8]) -> u8 {
         || name.windows(7).any(|s| s.eq_ignore_ascii_case(b"oblique"));
     u8::from(bold) | (u8::from(italic) << 1)
 }
+// Only a separated suffix overrides the font's metadata. A style word
+// inside a family name remains a hint.
+fn suffix_role(stem: &[u8]) -> Option<usize> {
+    let separator = |b: &u8| matches!(*b, b' ' | b'-' | b'_');
+    let at = stem.iter().rposition(separator)?;
+    let tail = &stem[at + 1..];
+    let previous = &stem[..at];
+    for word in [b"italic".as_slice(), b"oblique"] {
+        for weight in [b"bold".as_slice(), b"black"] {
+            if tail.len() == word.len() + weight.len()
+                && tail[..weight.len()].eq_ignore_ascii_case(weight)
+                && tail[weight.len()..].eq_ignore_ascii_case(word)
+            {
+                return Some(3);
+            }
+            if tail.eq_ignore_ascii_case(word)
+                && previous
+                    .iter()
+                    .rposition(separator)
+                    .is_some_and(|pos| previous[pos + 1..].eq_ignore_ascii_case(weight))
+            {
+                return Some(3);
+            }
+        }
+        if tail.eq_ignore_ascii_case(word) {
+            return Some(2);
+        }
+    }
+    if [b"regular".as_slice(), b"book", b"roman"]
+        .iter()
+        .any(|s| tail.eq_ignore_ascii_case(s))
+    {
+        return Some(0);
+    }
+    (tail.eq_ignore_ascii_case(b"bold") || tail.eq_ignore_ascii_case(b"black")).then_some(1)
+}
+
 fn tail(size: u8, out: &mut [u8; 11]) -> usize {
     out[0] = b'_';
     let mut n = 1;
@@ -165,63 +202,81 @@ pub unsafe fn select_faces(
     files: &Files,
     selected: *mut i32,
 ) -> bool {
-    let pick = |italic: bool, target: u16, exclude: i32| {
-        let mut best = -1;
-        for i in 0..count {
-            let c = &*candidates.add(i);
-            if c.italic != italic || i as i32 == exclude {
-                continue;
-            }
-            let replace = if best < 0 {
-                true
-            } else {
-                let b = &*candidates.add(best as usize);
-                let dc = c.weight.abs_diff(target);
-                let db = b.weight.abs_diff(target);
-                dc < db
-                    || (dc == db
-                        && (c.weight < b.weight
-                            || (c.weight == b.weight
-                                && string(files.at(c.index).name)
-                                    < string(files.at(b.index).name))))
-            };
-            if replace {
-                best = i as i32;
-            }
-        }
-        best
+    let candidates = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(candidates, count)
     };
-    let mut regular = pick(false, 400, -1);
-    if regular < 0 {
-        regular = pick(true, 400, -1);
-    }
-    if regular < 0 {
-        for i in 0..4 {
-            selected.add(i).write(-1);
-        }
-        return false;
-    }
-    let r = &*candidates.add(regular as usize);
-    let mut bold = pick(false, 700, regular);
-    if bold >= 0 && (*candidates.add(bold as usize)).weight <= r.weight {
-        bold = -1;
-    }
-    let italic = if r.italic { -1 } else { pick(true, 400, -1) };
-    let mut bi = pick(true, 700, if italic >= 0 { italic } else { regular });
-    if bi >= 0
-        && italic >= 0
-        && (*candidates.add(bi as usize)).weight <= (*candidates.add(italic as usize)).weight
-    {
-        bi = -1;
-    }
-    for (i, index) in [regular, bold, italic, bi].iter().enumerate() {
-        selected.add(i).write(if *index < 0 {
-            -1
+    let mut picks = [None; 4];
+    let pick = |role: usize, used: &[Option<usize>; 4]| {
+        let regular = used[0].map_or(400, |i| candidates[i].weight);
+        let target = if role & 1 != 0 {
+            regular.saturating_add(300)
         } else {
-            (*candidates.add(*index as usize)).index as i32
-        });
+            400
+        };
+        let base = if role == 3 {
+            used[2].or(used[0])
+        } else {
+            used[0]
+        };
+        candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                if used.contains(&Some(i)) {
+                    return None;
+                }
+                let name = string(files.at(c.index).name);
+                let stem = &name[..vector_name(name).unwrap_or(name.len())];
+                let explicit = suffix_role(stem);
+                if let Some(hint) = explicit {
+                    if hint != role {
+                        return None;
+                    }
+                } else {
+                    let hints = vector_style(stem);
+                    let italic = c.italic || hints & 2 != 0;
+                    let bold = c.weight >= 700 || hints & 1 != 0;
+                    if italic != (role & 2 != 0)
+                        || (!(401..700).contains(&c.weight) && bold != (role & 1 != 0))
+                        || (role & 1 != 0 && base.is_some_and(|b| c.weight < candidates[b].weight))
+                    {
+                        return None;
+                    }
+                }
+                let want = if role == 2 && explicit.is_none() {
+                    regular
+                } else {
+                    target
+                };
+                Some((
+                    (
+                        explicit.is_none(),
+                        c.weight.abs_diff(want),
+                        core::cmp::Reverse(c.weight),
+                        name,
+                    ),
+                    i,
+                ))
+            })
+            .min_by_key(|(key, _)| *key)
+            .map(|(_, i)| i)
+    };
+    picks[0] = pick(0, &picks);
+    let promoted = picks[0].is_none();
+    if promoted {
+        picks[0] = [2, 1, 3].into_iter().find_map(|role| pick(role, &picks));
     }
-    r.italic
+    for role in [2, 1, 3] {
+        picks[role] = pick(role, &picks);
+    }
+    for (role, index) in picks.into_iter().enumerate() {
+        selected
+            .add(role)
+            .write(index.map_or(-1, |i| candidates[i].index as i32));
+    }
+    promoted && picks[0].is_some()
 }
 
 #[repr(C)]
@@ -450,4 +505,59 @@ pub unsafe fn discover(
         (io.resize)(io.ctx, maximum);
     }
     (io.finish)(io.ctx) != 0
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    fn select<const N: usize>(faces: [(&CStr, u16, bool); N]) -> (bool, [i32; 4]) {
+        unsafe extern "C" fn at(ctx: *const c_void, index: usize) -> File {
+            File {
+                name: (*ctx.cast::<&CStr>().add(index)).as_ptr(),
+                size: 0,
+                style: 0,
+            }
+        }
+        let names = faces.map(|f| f.0);
+        let files = Files {
+            ctx: names.as_ptr().cast(),
+            count: N,
+            get: at,
+        };
+        let candidates: [Candidate; N] = core::array::from_fn(|index| Candidate {
+            index,
+            weight: faces[index].1,
+            italic: faces[index].2,
+        });
+        let mut selected = [-1; 4];
+        let promoted =
+            unsafe { select_faces(candidates.as_ptr(), N, &files, selected.as_mut_ptr()) };
+        (promoted, selected)
+    }
+
+    #[test]
+    fn explicit_suffix_overrides_metadata() {
+        assert_eq!(
+            select([
+                (c"Family_black-oblique.TTF", 400, false),
+                (c"Family Book.ttf", 700, true),
+                (c"Family-Italic.otf", 400, false),
+                (c"Family-Bold.ttf", 400, true)
+            ]),
+            (false, [1, 3, 2, 0])
+        );
+        assert_eq!(suffix_role(b"Boldface"), None);
+        assert_eq!(suffix_role(b"Family-BlackItalic"), Some(3));
+        assert_eq!(suffix_role(b"Family_roman"), Some(0));
+    }
+
+    #[test]
+    fn promote_single_style_only_once() {
+        assert_eq!(
+            select([(c"Family-Oblique.ttf", 400, true)]),
+            (true, [0, -1, -1, -1])
+        );
+        assert_eq!(select([]), (false, [-1; 4]));
+    }
 }

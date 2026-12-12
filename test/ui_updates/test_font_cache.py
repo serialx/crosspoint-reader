@@ -41,7 +41,7 @@ struct FontDownloadActivity {
     }
     Cache* getFontCacheManager() { return this; }
     void refreshRegistry() { releaseSdFontCaches(); }
-  } renderer{*this}, fontInstaller_{*this};
+  } renderer{*this}, sdFontSystem{*this};
   void refreshFontRegistry();
   void manifest() { MANIFEST }
   void family() { FAMILY }

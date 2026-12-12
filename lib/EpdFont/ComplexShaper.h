@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 // OpenType shaping of complex-script runs (the Indic scripts listed in
@@ -16,8 +17,7 @@
 // font's GSUB/GPOS tables in place.
 //
 // Memory: the layout tables (typically 5-80 KB for an Indic face) load on the
-// first run that needs them and stay until release(); on boards without
-// PSRAM they are memory-mapped from flash and cost no heap. Shapers whose
+// first run that needs them and stay until release(). Shapers whose
 // sources carry the same font share one face — every size of a family shapes
 // from a single copy of its tables — along with its shaping plan (the lookup
 // list for the script, a few KB). Loaded tables count against a budget
@@ -92,7 +92,7 @@ class ComplexShaper {
   static void* allocate(size_t size);
   static void deallocate(void* ptr);
   // Loaders call this when their source cannot be loaded now (a read failed,
-  // or it fits neither flash nor the budget), so the shaper retries later
+  // or it exceeds the budget), so the shaper retries later
   // instead of treating the source as malformed.
   static void noteSourceUnavailable();
 
@@ -123,6 +123,7 @@ class ComplexShaper {
   // and a text that failed to shape fails again rather than shaping once
   // memory frees up. Scopes nest; the memo is freed when the outermost one
   // ends (releaseAll() leaves it alone).
+  static std::recursive_mutex& mutex();
   static void beginMemo();
   static void endMemo();
 

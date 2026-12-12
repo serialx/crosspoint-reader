@@ -105,8 +105,15 @@ unsafe impl catalog::Directory for Directory {
         self.opened[usize::from(root)] = false;
         self.valid[usize::from(root)] = false;
     }
-    fn inspect(&mut self, _: &CStr) -> Option<(u16, bool)> {
-        None
+    fn inspect(&mut self, path: &CStr) -> Option<(u16, bool)> {
+        match path.to_bytes().rsplit(|&b| b == b'/').next()? {
+            b"Regular.ttf" => Some((400, false)),
+            b"Bold.ttf" => Some((700, false)),
+            b"Italic.ttf" => Some((400, true)),
+            b"BoldItalic.ttf" => Some((700, true)),
+            b"Medium.ttf" => Some((500, false)),
+            _ => None,
+        }
     }
     fn log(&mut self, _: u32, _: &CStr, _: Option<&CStr>, _: usize, _: usize) {}
 }

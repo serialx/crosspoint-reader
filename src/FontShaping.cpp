@@ -1,0 +1,188 @@
+#include <ComplexShaper.h>
+#include <HalStorage.h>
+#include <IndicReorder.h>
+#include <OtTable.h>
+#include <ShapingTokens.h>
+#include <Utf8.h>
+#include <VectorFontSupport.h>
+#include <xp_vector_physical.h>
+
+#include <cstring>
+#include <memory>
+#include <new>
+#include <string>
+
+namespace {
+struct Source {
+  const char* path;
+  uint32_t style;
+#if CROSSPOINT_VECTOR_FONTS
+  uint32_t scale;
+  XpFtSource vector;
+#endif
+};
+
+struct BlobSource {
+  char path[160]{};
+  uint32_t style = 0;
+  uint32_t offset = 0;
+  uint32_t length = 0;
+  ComplexShaper shaper;
+};
+
+// The shared lock serializes changes to the last used face with shaping.
+// Only the path is retained. No SD handle or borrowed source crosses calls.
+BlobSource* current = nullptr;
+unsigned depth = 0;
+
+bool loadBlob(void* context, ComplexShaper::Blob* out) {
+  auto& source = *static_cast<BlobSource*>(context);
+  if (source.length > ComplexShaper::memoryStats().maxHeapSource) return false;
+  auto* data = static_cast<uint8_t*>(ComplexShaper::allocate(source.length));
+  if (!data) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("SDCF", source.path, file) || !file.seek(source.offset) ||
+      file.read(data, source.length) != static_cast<int>(source.length)) {
+    ComplexShaper::deallocate(data);
+    ComplexShaper::noteSourceUnavailable();
+    return false;
+  }
+  *out = {data, source.length, nullptr};
+  return true;
+}
+
+uint32_t little32(const uint8_t* bytes) {
+  uint32_t value;
+  memcpy(&value, bytes, sizeof(value));
+  return value;
+}
+
+bool shapeBitmap(const Source& source, const char* text, std::string& out) {
+  std::lock_guard<std::recursive_mutex> lock(ComplexShaper::mutex());
+  if (current && current->style == source.style && strcmp(current->path, source.path) == 0) {
+    return current->shaper.shape(text, out);
+  }
+  HalFile file;
+  if (!Storage.openFileForRead("SDCF", source.path, file)) return false;
+  uint8_t header[32];
+  if (file.read(header, sizeof(header)) != sizeof(header) || memcmp(header, "CPFONT\0\0", 8) != 0 || header[8] != 4 ||
+      header[9] || header[12] > 4)
+    return false;
+  const auto styles = header[12];
+  for (unsigned i = 0; i < styles; ++i) {
+    if (file.read(header, sizeof(header)) != sizeof(header)) return false;
+    if (header[0] != source.style) continue;
+    const uint32_t offset = little32(header + 28);
+    const size_t size = file.size();
+    if (!offset || offset > size || size - offset < 20 || !file.seek(offset) || file.read(header, 20) != 20 ||
+        memcmp(header, "CPSH\x02\x00", 6))
+      return false;
+    const uint32_t scale = little32(header + 8);
+    const uint32_t length = little32(header + 12);
+    if (!scale || !length || length > ComplexShaper::memoryStats().maxHeapSource || length > size - offset - 20 ||
+        strlen(source.path) >= sizeof(BlobSource::path))
+      return false;
+    file.close();
+    delete current;
+    current = new (std::nothrow) BlobSource();
+    if (!current) return false;
+    memcpy(current->path, source.path, strlen(source.path) + 1);
+    current->style = source.style;
+    current->offset = offset + 20;
+    current->length = length;
+    current->shaper.setBlobSource(loadBlob, current, little32(header + 16) | 1u);
+    current->shaper.setScale(scale);
+    const bool shaped = current->shaper.shape(text, out);
+    if (!depth) {
+      delete current;
+      current = nullptr;
+    }
+    return shaped;
+  }
+  return false;
+}
+
+#if CROSSPOINT_VECTOR_FONTS
+uint8_t* loadTable(void* context, uint32_t tag, uint32_t* length) {
+  const auto& source = *static_cast<const XpFtSource*>(context);
+  auto read = [&](uint32_t offset, uint8_t* dest, uint32_t count) {
+    if (offset > source.size || count > source.size - offset) return false;
+    if (offset <= source.length && count <= source.length - offset) {
+      memcpy(dest, source.data + offset, count);
+      return true;
+    }
+    auto* file = static_cast<HalFile*>(source.file);
+    if (file && file->seek(offset) && file->read(dest, count) == static_cast<int>(count)) return true;
+    ComplexShaper::noteSourceUnavailable();
+    return false;
+  };
+  uint8_t bytes[16];
+  if (!read(0, bytes, 12)) return nullptr;
+  uint32_t base = 0;
+  if (ot::Table(bytes, 12).u32(0) == ot::tag("ttcf")) {
+    if (!read(12, bytes, 4)) return nullptr;
+    base = ot::Table(bytes, 4).u32(0);
+    if (!read(base, bytes, 12)) return nullptr;
+  }
+  const auto count = ot::Table(bytes, 12).u16(4);
+  if (count > 256 || count > (source.size - base - 12) / 16) return nullptr;
+  for (unsigned i = 0; i < count; ++i) {
+    if (!read(base + 12 + i * 16, bytes, 16)) return nullptr;
+    const ot::Table entry(bytes, 16);
+    if (entry.u32(0) != tag) continue;
+    const uint32_t size = entry.u32(12);
+    if (!size || size > ComplexShaper::memoryStats().budget) return nullptr;
+    auto* table = static_cast<uint8_t*>(ComplexShaper::allocate(size));
+    if (!table) return nullptr;
+    if (!read(entry.u32(8), table, size)) {
+      ComplexShaper::deallocate(table);
+      return nullptr;
+    }
+    *length = size;
+    return table;
+  }
+  return nullptr;
+}
+#endif
+}  // namespace
+
+// The Rust visual run lends aligned storage and destroys the result after its callback.
+extern "C" const char* xp_native_shape(void* storage, Source* source, const char* bytes, size_t length, size_t* size) {
+  static_assert(sizeof(std::string) <= 8 * sizeof(uintptr_t) && alignof(std::string) <= alignof(uintptr_t));
+  auto& output = *new (storage) std::string();
+  std::string text(bytes, length);
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (static_cast<uint8_t>(text[i]) < 0xf3) continue;
+    const auto* begin = reinterpret_cast<const uint8_t*>(text.c_str() + i);
+    auto* cursor = begin;
+    if (shaping::inTokenPlanes(utf8NextCodepoint(&cursor))) text.replace(i, cursor - begin, "\xef\xbf\xbd");
+  }
+  bool shaped = false;
+  if (indic::containsIndic(text.c_str())) {
+    if (source->path) shaped = shapeBitmap(*source, text.c_str(), output);
+#if CROSSPOINT_VECTOR_FONTS
+    if (source->scale) {
+      ComplexShaper shaper;
+      shaper.setTableSource(loadTable, &source->vector);
+      shaper.setScale(source->scale);
+      shaped = shaper.shape(text.c_str(), output);
+    }
+#endif
+    if (!shaped) shaped = indicReorderForDisplay(text.c_str(), output);
+  }
+  if (!shaped) output.swap(text);
+  *size = output.size();
+  return output.c_str();
+}
+
+extern "C" void xp_native_shape_drop(void* storage) { std::destroy_at(static_cast<std::string*>(storage)); }
+
+extern "C" void xp_native_shape_scope(bool begin) {
+  std::lock_guard<std::recursive_mutex> lock(ComplexShaper::mutex());
+  if (begin) {
+    ++depth;
+  } else if (--depth == 0) {
+    delete current;
+    current = nullptr;
+  }
+}

@@ -54,7 +54,7 @@ try:
 except (OSError, subprocess.CalledProcessError) as error:
     fail(f"cannot preprocess SDK panel selection: {error}\n{getattr(error, 'stderr', '')}")
 env.Append(CPPDEFINES=["XP_SD_FONT_CATALOG"])
-features = panel_features + ["sd-font-catalog"]
+features = panel_features + ["sd-font-catalog", "complex-shaping"]
 compare = "display-uc8253" in panel_features and any(
     d == "XP_FBF_COMPARE" or
     isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "XP_FBF_COMPARE" and str(d[1]) == "1"
@@ -64,16 +64,16 @@ env["XP_SIMPLE_BAND_COMPARE"] = compare
 env["XP_SSD1677_RESIDENT"] = "ssd1677-resident" in panel_features
 if compare:
     features.append("simple-band-compare")
-if mcu == "esp32c61" or any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
+# Sticky inherits BOARD_HAS_PSRAM from the board manifest.
+board_flags = env.BoardConfig().get("build.extra_flags", [])
+board_defines = env.ParseFlags(board_flags).get("CPPDEFINES", []) + defines
+has_psram = any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in board_defines)
+if mcu == "esp32c61" or has_psram:
     features.append("vector-fonts")
 if mcu == "esp32s3":
-    # Sticky inherits BOARD_HAS_PSRAM from the board manifest.
-    board_flags = env.BoardConfig().get("build.extra_flags", [])
-    image_defines = env.ParseFlags(board_flags).get("CPPDEFINES", []) + defines
-    has_psram = any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in image_defines)
     disabled = any(
         isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "CROSSPOINT_ACCELERATED_IMAGES" and str(d[1]) == "0"
-        for d in image_defines
+        for d in board_defines
     )
     if has_psram and not disabled:
         features.append("s3-images")

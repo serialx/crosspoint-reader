@@ -787,3 +787,16 @@ pub(crate) unsafe fn is_native_test_face(_: *const Owner, font: *const FontData)
         )
     })
 }
+
+#[cfg(feature = "vector-fonts")]
+#[no_mangle]
+unsafe fn xp_sd_batch_buffer(bytes: usize) -> *mut u8 {
+    xp_native_sd_allocate(bytes, 3)
+}
+#[cfg(feature = "vector-fonts")]
+#[no_mangle]
+unsafe fn xp_sd_batch_free(data: *mut u8) {
+    if !data.is_null() {
+        xp_native_sd_free(data, true);
+    }
+}

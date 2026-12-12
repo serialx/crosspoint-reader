@@ -737,6 +737,15 @@ pub(crate) unsafe fn miss(
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> Bitmap {
+    let primary = slot;
+    let slot = if resolved.is_null() {
+        fonts::paint_slot(owner, primary, cp)
+    } else {
+        primary
+    };
+    if slot.is_null() {
+        return Bitmap::MISS;
+    }
     let fallback = ptr::addr_of_mut!((*draw).glyph);
     let glyph = if !resolved.is_null() {
         resolved
@@ -767,7 +776,7 @@ pub(crate) unsafe fn miss(
             result = bitmap(owner, font, glyph);
         }
     }
-    fonts::xp_font_registry_source(owner, slot.read(), source);
+    fonts::xp_font_registry_source(owner, primary.read(), source);
     result
 }
 

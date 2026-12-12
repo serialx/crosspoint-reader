@@ -563,6 +563,8 @@ impl ReaderSection {
             );
             return false;
         };
+        #[cfg(feature = "complex-shaping")]
+        let _scope = crate::font_registry::ShapeScope::begin();
         loop {
             match unsafe { (*owner).build.as_mut().unwrap().step() } {
                 Step::Error => {
@@ -632,6 +634,7 @@ impl ReaderSection {
             (*owner).readable.pages = if committed { built } else { 0 };
             if committed {
                 (*owner).complete = true;
+                (*owner).leaves.font_release((*owner).resources.font_owner);
             }
         }
         committed

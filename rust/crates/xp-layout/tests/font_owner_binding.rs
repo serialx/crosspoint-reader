@@ -484,11 +484,20 @@ unsafe extern "C" fn xp_native_sd_path_exists(_: *const core::ffi::c_char) -> bo
 }
 #[no_mangle]
 unsafe extern "C" fn xp_native_sd_inspect(
-    _: *const core::ffi::c_char,
-    _: *mut u16,
-    _: *mut bool,
+    path: *const core::ffi::c_char,
+    weight: *mut u16,
+    italic: *mut bool,
 ) -> bool {
-    false
+    let path = core::ffi::CStr::from_ptr(path).to_bytes();
+    *weight = if path.ends_with(b"ShortFont-Bold.ttf") {
+        700
+    } else if path.ends_with(b"ShortFont-Regular.ttf") {
+        400
+    } else {
+        return false;
+    };
+    *italic = false;
+    true
 }
 
 #[cfg(feature = "sd-font-catalog")]

@@ -5,7 +5,8 @@ This target compares that owner with the frozen native implementation. The
 `vector-owner-test` and `XP_VECTOR_OWNER_TEST` gates also expose the owner and
 physical leaves to standalone host tests.
 
-`frozen/TtfEpdFont.cpp` and `frozen/vector.rs` are byte copies from `79dec412`.
+The native source is frozen at `79dec412`. The oracle in `frozen/vector.rs`
+uses the single advance conversion change from `d836ed4c`.
 The frozen header adds eight name aliases to keep the oracle independent of the
 candidate. `physical.h` and `native.rs` are host adapters that reuse the
 production physical contract.

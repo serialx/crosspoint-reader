@@ -1,5 +1,6 @@
 #pragma once
 namespace BoardConfig {
+inline bool isEegoA4() { return false; }
 struct ViewableInsets {
   int top, right, bottom, left;
 };

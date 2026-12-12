@@ -34,6 +34,12 @@ enum class SettingAction {
   KeyboardLayouts,
   HomeButton,
   About,
+  ControlsPower,
+  ControlsFront,
+  ControlsSide,
+  ControlsTouch,
+  UiFont,
+  RefreshLibrary,
 };
 
 struct SettingInfo {
@@ -183,10 +189,13 @@ struct SettingInfo {
   }
 };
 
+enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
+
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public SettingsUiActivity {
   const SettingsSection section;
+  const ControlsGroup controlsGroup;
   std::atomic<bool> entryReady{false};
   bool rowsNeedRebuild = false;
   SettingsRowsLock::State rowsState;
@@ -194,6 +203,9 @@ class SettingsActivity final : public SettingsUiActivity {
   std::vector<SettingInfo> settings;
 
   OptionPopup optionPopup;
+#if !FREEINK_UC8253_RESIDENT_ONLY
+  bool redrawFontPopupBackground = false;
+#endif
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every
@@ -205,6 +217,7 @@ class SettingsActivity final : public SettingsUiActivity {
   void rebuildRowItems();
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
+  void openUiFontPicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
@@ -221,7 +234,8 @@ class SettingsActivity final : public SettingsUiActivity {
   MappedInputManager::Labels footerLabels() const override;
 
  public:
-  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section);
+  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
+                   ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;
   void render(RenderLock&& lock) override;
 };

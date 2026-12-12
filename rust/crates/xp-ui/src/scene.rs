@@ -40,6 +40,7 @@ pub enum Kind {
     TextHandle,
     Triangle,
     HintText,
+    InkShade,
 }
 impl Kind {
     pub fn from_byte(value: u8) -> Option<Self> {
@@ -57,6 +58,7 @@ impl Kind {
             10 => Self::TextHandle,
             11 => Self::Triangle,
             12 => Self::HintText,
+            13 => Self::InkShade,
             _ => return None,
         })
     }

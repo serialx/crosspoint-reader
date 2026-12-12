@@ -106,7 +106,7 @@ class Epub {
   std::string getThumbBmpPath(int height) const;
   bool generateThumbBmp(int height, bool* outOfMemory = nullptr) const;
   // Locate the cover without building spine, TOC, or reading caches.
-  bool generateThumbBmpFromSource(int height);
+  bool generateThumbBmpFromSource(int height, bool* outOfMemory = nullptr);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize, bool allowEarlyStop = false,

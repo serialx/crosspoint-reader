@@ -256,6 +256,7 @@ class BaseTheme {
   static Rect drawBatteryLabelAndOutline(const GfxRenderer&, Rect, bool showPercentage, uint16_t percentage);
   static void paintBatteryFill(const GfxRenderer&, Rect, uint16_t percentage, bool charging, uint8_t style);
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
+  static bool buttonHintsHidden();
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
   // Shared by every theme's drawButtonHints(): centres a hint label in its box,
@@ -291,6 +292,9 @@ class BaseTheme {
                                       freeink::ui::HeaderProps& props);
   // Edge inset drawHeader uses for the clock/battery status line (detached
   // layouts hug the corner with a legacy 12px inset instead of the padding).
+  static constexpr int HEADER_STATUS_TOP = 10;
+  static constexpr int HEADER_STATUS_HEIGHT = 20;
+  static constexpr int HEADER_STATUS_EDGE_INSET = 22;
   static int headerStatusInset();
   virtual void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                              const char* rightLabel = nullptr) const;

@@ -38,9 +38,9 @@ assert "headerClockCentered = false" in lyra_metrics
 # Only the status row moves: title and buttons must land where the theme's
 # own strip height and topPadding put them, on every theme and board offset.
 assert "const int16_t contentStrip = static_cast<int16_t>(metrics.batteryBarHeight);" in base
-assert "opticalDrop - shift);" in base
+assert "opticalDrop - shift);" in re.sub(r"\s+", " ", base)
 assert ("props.titleOffsetY = static_cast<int16_t>(contentStrip / 2 + "
-        "(BoardConfig::ACTIVE.headerOffsetY - shift) / 2);") in base
+        "(BoardConfig::ACTIVE.headerOffsetY - shift) / 2);") in re.sub(r"\s+", " ", base)
 band_h, btn = 84, 48
 for padding, content_strip in ((5, 20), (10, 20), (13, 24)):
     for board_offset in (0, 6, -1):
@@ -67,8 +67,8 @@ assert "props.titleText.align == fui::TextAlign::Left" in base
 # Only a titled, left-aligned compact Home header with a visible clock gets
 # optical balancing. The clock, band, cover and menu remain untouched.
 assert "title && props.status.clockText && rect.height < UITheme::getInstance().getMetrics().headerHeight" in base
-assert "ui.target.inkBounds(props.status.battery.text.font, props.status.clockText" in base
-assert "ui.target.inkBounds(props.titleText.font, title, props.titleText)" in base
+assert "target.inkBounds(props.status.battery.text.font, props.status.clockText" in base
+assert "target.inkBounds(props.titleText.font, title, props.titleText)" in base
 assert "constexpr int clockTitleGap = 12;" in base
 assert "const int targetTop = std::min(clockTop + clockInk.height + clockTitleGap," in base
 assert "band.bottom() - titleInk.height - 6);" in base

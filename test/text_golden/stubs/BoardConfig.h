@@ -1,5 +1,7 @@
 #pragma once
 namespace BoardConfig {
+inline bool hasHorizontalKeys() { return true; }
+inline bool isEegoA4() { return false; }
 struct ViewableInsets {
   int top, right, bottom, left;
 };

@@ -88,7 +88,6 @@ pub union LaunchValue {
     pub keyboard: *const KeyboardLaunch,
     pub opds_server: u32,
     pub settings_section: u8,
-    pub plugins_show_opds: u8,
     pub transfer_join_network: u8,
     pub sleep_from_timeout: u8,
 }
@@ -114,7 +113,6 @@ pub enum LaunchPayload {
     Reader(ReaderLaunch),
     Opds(u32),
     Settings(u8),
-    Plugins(u8),
     Transfer(u8),
     Sleep(u8),
     // First production consumer: P17-L1 or S3.
@@ -135,14 +133,19 @@ impl Launch {
                     | (READER, Reader(_))
                     | (OPDS, Opds(_))
                     | (SETTINGS, Settings(_))
-                    | (PLUGINS, Plugins(_))
                     | (FILE_TRANSFER, Transfer(_))
                     | (SLEEP, Sleep(_))
                     | (DIALOG, Dialog(_))
                     | (KEYBOARD, Keyboard(_))
                     | (SETTINGS_SECTION, SettingsSection(0..=5))
                     | (
-                        LIBRARY | OPDS_PICKER | USB_DRIVE | BOOT | CRASH | FRONTLIGHT_PANEL,
+                        LIBRARY
+                            | OPDS_PICKER
+                            | PLUGINS
+                            | USB_DRIVE
+                            | BOOT
+                            | CRASH
+                            | FRONTLIGHT_PANEL,
                         None
                     )
             ),
@@ -155,7 +158,6 @@ impl Launch {
             Reader(reader) => LaunchValue { reader },
             Opds(opds_server) => LaunchValue { opds_server },
             Settings(settings_section) => LaunchValue { settings_section },
-            Plugins(plugins_show_opds) => LaunchValue { plugins_show_opds },
             Transfer(transfer_join_network) => LaunchValue {
                 transfer_join_network,
             },
@@ -498,6 +500,7 @@ pub struct Theme {
     pub columns: u8,
     pub touch: u8,
     pub body_bold: u8,
+    pub inverted: u8,
 }
 
 #[repr(C)]

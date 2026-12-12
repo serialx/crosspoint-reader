@@ -29,7 +29,7 @@
   out->horizontal_margin = metrics.statusBarHorizontalMargin;
   out->corner = BoardConfig::ACTIVE.bottomCornerRadius ? BoardConfig::ACTIVE.bottomCornerRadius
                                                        : BoardConfig::ACTIVE.cornerRadius;
-  out->offset_y = BoardConfig::ACTIVE.statusBarOffsetY;
+  out->offset_y = UITheme::getStatusBarOffsetY(renderer);
   out->battery_width = metrics.batteryWidth;
   out->battery_height = metrics.batteryHeight;
   out->font = SMALL_FONT_ID;

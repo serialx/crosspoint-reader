@@ -440,10 +440,9 @@ unsafe extern "C" fn capture_footnote(
             layout: frame.region.shown,
             margins: owner.margins,
             link: None,
-            digits: [0; 32],
         };
         if owner.count != 0 {
-            let [link_id, note_id] = *owner
+            let [link_id, _] = *owner
                 .links
                 .get(usize::try_from(frame.rendering_selected).ok()?)?;
             let page = owner.page.view();
@@ -454,9 +453,6 @@ unsafe extern "C" fn capture_footnote(
                 w: link.width,
                 h: link.height,
             });
-            marker
-                .digits
-                .copy_from_slice(page.footnote(note_id).ok()?.0);
         }
         let [x, y] = owner.margins;
         let recipe = Recipe {

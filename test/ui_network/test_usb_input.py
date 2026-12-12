@@ -21,7 +21,11 @@ with tempfile.TemporaryDirectory() as directory:
     stub = (ROOT/'test/ui_runtime/stubs/Activity.h').read_text()
     stub = stub.replace('return paintOk; }', 'return acceptScene; }')
     stub = stub.replace('  std::atomic<bool> refreshing', '  bool acceptScene = true;\n  std::atomic<bool> refreshing')
-    stub = stub.replace('  uint8_t touchFlags', '  bool home = false;\n  bool wasHomeGesture() const {return home;}\n  uint8_t touchFlags')
+    stub = stub.replace('  uint8_t touchFlags', '''  bool home = false;
+  bool wasHomeGesture() const { return home; }
+  bool powerSuppressed = false;
+  void setPowerSuppressed(bool enabled) { powerSuppressed = enabled; }
+  uint8_t touchFlags''')
     (out/'Activity.h').write_text(stub)
     (out/'input.cpp').write_text(source)
     subprocess.run(['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-pthread', '-I'+str(out), '-I'+str(ROOT/'test/ui_runtime/stubs'),

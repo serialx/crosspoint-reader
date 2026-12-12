@@ -8,8 +8,8 @@ from extract import definition
 
 theme = (root / "src/components/themes/BaseTheme.cpp").read_text()
 clock = (root / "src/activities/settings/ClockSettingsActivity.cpp").read_text()
-parts = []
-for signature in ("int BaseTheme::headerStatusInset(", "void BaseTheme::applyHeaderStatus(",
+parts = [definition(theme, "bool BaseTheme::buttonHintsHidden(").replace("BaseTheme::", "")]
+for signature in ("int headerBandTopShift(", "int BaseTheme::headerStatusInset(", "void BaseTheme::applyHeaderStatus(",
                   "freeink::ui::Rect BaseTheme::headerBand(", "static inline freeink::ui::Rect configureHeader(", "freeink::ui::Rect BaseTheme::prepareHeader("):
     parts.append(definition(theme, signature))
 parts += [definition(theme, "void BaseTheme::drawHintLabel(").replace("BaseTheme::", ""),

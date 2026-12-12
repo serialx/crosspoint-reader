@@ -204,8 +204,6 @@ pub fn footnote_view(
     link: Rect,
     margin_left: i16,
     margin_top: i16,
-    font: i32,
-    number_handle: u32,
 ) -> Result<Rect, Error> {
     if screen.x != 0
         || screen.y != 0
@@ -224,25 +222,25 @@ pub fn footnote_view(
         w: i16::try_from(i32::from(link.w) + 4 + (x - 2).min(0)).map_err(|_| Error::Invalid)?,
         h: i16::try_from(i32::from(link.h) + 4 + (y - 2).min(0)).map_err(|_| Error::Invalid)?,
     };
-    if rect.w > 0 && rect.h > 0 {
+    if link.w > 0 && link.h > 0 && rect.w > 0 && rect.h > 0 {
         arena.push(Command {
-            rect,
-            ..Command::default()
-        })?;
-    }
-    if number_handle != 0 {
-        arena.push(Command {
-            kind: Kind::TextHandle as u8,
-            resource: number_handle,
-            generation: 1,
+            kind: Kind::InkShade as u8,
             rect: Rect {
                 x: i16::try_from(x).map_err(|_| Error::Invalid)?,
-                y: i16::try_from(y - 1).map_err(|_| Error::Invalid)?,
-                w: 0,
-                h: 0,
+                y: i16::try_from(y).map_err(|_| Error::Invalid)?,
+                ..link
             },
-            paint: 1,
-            font,
+            ..Command::default()
+        })?;
+        arena.push(Command {
+            kind: Kind::Stroke as u8,
+            width: 1,
+            rect: Rect {
+                x: i16::try_from(x - 2).map_err(|_| Error::Invalid)?,
+                y: i16::try_from(y - 2).map_err(|_| Error::Invalid)?,
+                w: link.w.checked_add(4).ok_or(Error::Invalid)?,
+                h: link.h.checked_add(4).ok_or(Error::Invalid)?,
+            },
             ..Command::default()
         })?;
     }

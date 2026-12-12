@@ -11,6 +11,7 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -260,9 +261,11 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
   }
 }
 
+bool BaseTheme::buttonHintsHidden() { return gpio.hasTouch() || !BoardConfig::hasHorizontalKeys(); }
+
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4) const {
-  if (gpio.hasTouch()) {
+  if (buttonHintsHidden()) {
     return;
   }
 
@@ -381,7 +384,11 @@ void BaseTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
 // Slightly inside the side padding: the battery's boxed glyph and the clock
 // digits read wider than text/cover ink on the same line, so flush placement
 // looks like it overhangs the content columns.
-int BaseTheme::headerStatusInset() { return UITheme::getInstance().getMetrics().headerSidePadding + 4; }
+namespace {
+int headerBandTopShift() { return BaseTheme::HEADER_STATUS_TOP - UITheme::getInstance().getMetrics().topPadding; }
+}  // namespace
+
+int BaseTheme::headerStatusInset() { return HEADER_STATUS_EDGE_INSET; }
 
 void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props,
                                   const HeaderSample* sample) {
@@ -404,47 +411,46 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
     snprintf(percentText, sizeof(percentText), "%u%%", static_cast<unsigned>(percentage));
     status.battery.label = percentText;
   }
-  status.battery.glyphWidth = static_cast<int16_t>(metrics.batteryWidth);
-  status.battery.glyphHeight = static_cast<int16_t>(metrics.batteryHeight);
+  status.battery.glyphWidth = 16;
+  status.battery.glyphHeight = 12;
   status.battery.gap = batteryPercentSpacing;
-  status.batteryLeft = metrics.headerBatterySide == 1;
+  status.batteryLeft = false;
   status.edgeInset = static_cast<int16_t>(headerStatusInset());
 
-  // Header chrome geometry. Status lives on the theme's thin top strip in
-  // fixed corners — battery top-right, a corner clock (headerClockCentered =
-  // false) top-left, a centered clock top-center — and never repositions.
-  // The content row (title, back arrow, trailing action buttons) centers on
-  // the region between the strip and the band bottom, so its padding reads
-  // as balanced under the status line rather than against the full band.
-  // Text hangs low in its line cell by the font's internal leading; the icon
-  // buttons drop by that amount to align with the glyphs the user sees.
-  // Buttons keep a standard square (a band-8 button dwarfs its 24px icon);
-  // the boxes are invisible and minTouchSize pads the tap target.
   constexpr int16_t headerButtonSize = 48;
   const int16_t bandHeight = static_cast<int16_t>(metrics.headerHeight);
-  const int16_t strip = static_cast<int16_t>(metrics.batteryBarHeight);
+  const int16_t strip = HEADER_STATUS_HEIGHT;
   const int titleFontId = uiScaleSpec().titleFontId;
-  const int16_t opticalDrop =
-      static_cast<int16_t>((renderer.getLineHeight(titleFontId) - renderer.getTextHeight(titleFontId)) / 2);
+  int16_t opticalDrop = 0;
+  const auto* font = renderer.getFontMap().font(titleFontId, EpdFontFamily::REGULAR);
+  if (font && font->data && font->data->advanceY > 0) {
+    EpdGlyph decoded;
+    if (const auto* capital = font->getGlyph('H', decoded)) {
+      const auto* face = font->data;
+      // Align icons to the centre of a capital at the scaled line height.
+      const int drop2 = 2 * (face->ascender - capital->top) + capital->height - face->advanceY;
+      opticalDrop =
+          static_cast<int16_t>((drop2 * renderer.getLineHeight(titleFontId) + face->advanceY) / (2 * face->advanceY));
+    }
+  }
   props.leadingSize = headerButtonSize;
   props.trailingSize = headerButtonSize;
   props.leadingStyles = freeink::ui::plainStyles(freeink::ui::Paint::solid(freeink::ui::Color::Black));
-  props.actionOffsetY = static_cast<int16_t>(strip + (bandHeight - strip - headerButtonSize) / 2 - 4 + opticalDrop);
-  // Shift the title's band-centered box down by half the strip: its center
-  // lands on the below-strip region's midline with the buttons.
-  // headerBand lowers only the band's top edge, which moves a centered title
-  // half as far as the buttons; the second half keeps the title on their line.
-  props.titleOffsetY = static_cast<int16_t>(strip / 2 + BoardConfig::ACTIVE.headerOffsetY / 2);
+  const int16_t contentStrip = static_cast<int16_t>(metrics.batteryBarHeight);
+  const int shift = headerBandTopShift();
+  props.actionOffsetY =
+      static_cast<int16_t>(contentStrip + (bandHeight - contentStrip - headerButtonSize) / 2 - 4 + opticalDrop - shift);
+  // headerBand lowers only the band's top edge by headerOffsetY, which moves a
+  // centered title half as far as the buttons; the second half goes here.
+  props.titleOffsetY = static_cast<int16_t>(contentStrip / 2 + (BoardConfig::ACTIVE.headerOffsetY - shift) / 2);
   status.stripHeight = strip;
-  status.clockCentered = metrics.headerClockCentered;
+  status.clockCentered = false;
 
-  // Header clock, opposite the battery, on every screen that draws this band
-  // (SETTINGS.clockShowInHeader). Themes whose title layout has no room for
-  // the clock's left reserve opt out via headerShowsClock.
+  // The user's setting alone controls the clock; themes cannot hide or center it.
   static char clockText[10];
   if (sample) {
     status.clockText = sample->clock[0] ? sample->clock : nullptr;
-  } else if (metrics.headerShowsClock && SETTINGS.clockShowInHeader && halClock.isAvailable() &&
+  } else if (SETTINGS.clockShowInHeader && halClock.isAvailable() &&
              halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
     status.clockText = clockText;
   }
@@ -456,9 +462,11 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
   const auto l = static_cast<int16_t>(left);
   const auto r = static_cast<int16_t>(right);
-  const int16_t offset = BoardConfig::ACTIVE.headerOffsetY;
+  // Move the top edge to the shared status slot without moving the header's
+  // bottom edge or changing the available content area below it.
+  const int16_t shift = static_cast<int16_t>(headerBandTopShift());
+  const int16_t offset = static_cast<int16_t>(BoardConfig::ACTIVE.headerOffsetY + shift);
   props.bleed = freeink::ui::Insets{0, r, 0, l};
-  // Only the status line sits up in the rounded corners; it alone gets their clearance.
   const int corner = BoardConfig::ACTIVE.cornerRadius;
   props.status.edgeInset = static_cast<int16_t>(props.status.edgeInset + std::max(0, corner - std::min(left, right)));
   return freeink::ui::Rect{static_cast<int16_t>(rect.x + l), static_cast<int16_t>(rect.y + offset),
@@ -468,7 +476,8 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
 // Keep the ordinary header's properties in the SDK paint frame, as on the buffered path.
 [[gnu::always_inline]] static inline freeink::ui::Rect configureHeader(
     const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle, bool backButton,
-    const freeink::ui::ThemeTokens& tokens, freeink::ui::HeaderProps& props, const HeaderSample* sample = nullptr) {
+    const freeink::ui::GfxRendererTarget& target, const freeink::ui::ThemeTokens& tokens,
+    freeink::ui::HeaderProps& props, const HeaderSample* sample = nullptr) {
   namespace fui = freeink::ui;
   props.title = title;
   props.rightLabel = subtitle;  // firmware headers right-align the secondary text
@@ -504,9 +513,31 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
   props.borderEdges = fui::EdgeBottom;
   props.titleText = tokens.titleText;
   props.titleText.align = tokens.headerTitleAlign;
+  // Compact Home titles use a 12px visible gap below the clock. Centering
+  // font line boxes in the short band does not achieve this because the clock
+  // and title have different ink metrics, especially on inset panels.
+  // Adjust only the title, never the clock, band bottom, cover, or menu.
+  if (title && props.status.clockText && rect.height < UITheme::getInstance().getMetrics().headerHeight &&
+      props.titleText.align == fui::TextAlign::Left) {
+    const fui::Rect clockInk =
+        target.inkBounds(props.status.battery.text.font, props.status.clockText, props.status.battery.text);
+    const fui::Rect titleInk = target.inkBounds(props.titleText.font, title, props.titleText);
+    const int clockTop = band.y + (props.status.stripHeight - clockInk.height) / 2;
+    const int titleTop = band.y + (band.height - target.lineHeight(props.titleText.font)) / 2 + titleInk.y;
+    // Reserve six pixels under the visible title before the cover tile starts.
+    constexpr int clockTitleGap = 12;
+    const int targetTop = std::min(clockTop + clockInk.height + clockTitleGap, band.bottom() - titleInk.height - 6);
+    props.titleOffsetY = static_cast<int16_t>(std::max(0, targetTop - titleTop));
+  }
   props.subtitleText = tokens.smallText;
   props.styles = tokens.popup;
   props.sidePadding = tokens.headerSidePadding;
+  // Align compact Home book titles with the clock's actual left inset.
+  // Keep other headers and centered titles on their existing theme padding.
+  if (title && rect.height < UITheme::getInstance().getMetrics().headerHeight &&
+      props.titleText.align == fui::TextAlign::Left) {
+    props.sidePadding = props.status.edgeInset;
+  }
   // Underline only under a titled header: an untitled band (Lyra home screen)
   // historically drew no rule, and the old themes keyed the line on the title.
   if (title != nullptr && props.styles.normal.border.kind == fui::PaintKind::None && tokens.headerUnderline > 0) {
@@ -520,7 +551,7 @@ freeink::ui::Rect BaseTheme::prepareHeader(const GfxRenderer& renderer, Rect rec
                                            const char* subtitle, bool backButton,
                                            freeink::ui::GfxRendererTarget& target, freeink::ui::HeaderProps& props,
                                            const HeaderSample* sample) {
-  return configureHeader(renderer, rect, title, subtitle, backButton, refreshSharedUiThemeTokens(target), props,
+  return configureHeader(renderer, rect, title, subtitle, backButton, target, refreshSharedUiThemeTokens(target), props,
                          sample);
 }
 
@@ -536,7 +567,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
   ui.target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
   fui::HeaderProps props;
-  const auto band = configureHeader(renderer, rect, title, subtitle, backButton, tokens, props);
+  const auto band = configureHeader(renderer, rect, title, subtitle, backButton, ui.target, tokens, props);
   fui::header(ui.frame, band, props);
 }
 
@@ -775,10 +806,11 @@ void paintStatus(const Source& source, GfxRenderer& renderer, float bookProgress
   const bool showStatusBarTextLane = sb.textLaneVisible(
       source.sample(&PreparedStatusPreview::laneClockAvailable, [] { return halClock.isAvailable(); }));
   const auto screenHeight = renderer.getScreenHeight();
-  const int statusHeight =
-      source.sample(&PreparedStatusPreview::statusHeight, [] { return UITheme::getInstance().getStatusBarHeight(); });
+  const int statusHeight = source.sample(&PreparedStatusPreview::statusHeight, [fillMargin] {
+    return fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getStatusBarHeight();
+  });
   auto textY =
-      screenHeight - statusHeight - orientedMarginBottom - paddingBottom - 4 + BoardConfig::ACTIVE.statusBarOffsetY;
+      screenHeight - statusHeight - orientedMarginBottom - paddingBottom - 4 + UITheme::getStatusBarOffsetY(renderer);
 
   // The side clusters sit in the bottom corners: clear the panel's rounded corners too.
   const int corner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
@@ -826,11 +858,6 @@ void paintStatus(const Source& source, GfxRenderer& renderer, float bookProgress
 
   // Draw Progress Bar
   if (sb.showsProgressBar()) {
-    const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
-    const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
-    const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
-    const int progressBarY = renderer.getScreenHeight() - orientedMarginBottom - sb.progressBarHeightPx -
-                             paddingBottom + (fillMargin ? 1 : 0);
     size_t progress;
     if (sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS) {
       progress = static_cast<size_t>(bookProgress);
@@ -838,9 +865,31 @@ void paintStatus(const Source& source, GfxRenderer& renderer, float bookProgress
       // Chapter progress
       progress = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) * 100 : 0;
     }
-    const int barWidth = progressBarMaxWidth * progress / 100;
-    const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
-    renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
+    if (BoardConfig::isEegoA4() && fillMargin) {
+      // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling
+      // the bottom inset. Its top row sits edgeGap px above the panel edge and
+      // it fills down to the edge, so no gap shows under it at any viewing
+      // angle. Both ends stop where the rounded corners start to cut in.
+      constexpr int edgeGap = 7;
+      const int barY = screenHeight - edgeGap - sb.progressBarHeightPx - paddingBottom;
+      const int radius = corner;
+      const int d = std::max(0, radius - edgeGap);
+      const int intrusion =
+          radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
+      const int barLeft = std::max(orientedMarginLeft, intrusion + 1);
+      const int barRight = renderer.getScreenWidth() - std::max(orientedMarginRight, intrusion + 1);
+      const int barWidth = std::max(0, barRight - barLeft) * static_cast<int>(std::min<size_t>(progress, 100)) / 100;
+      renderer.fillRect(barLeft, barY, barWidth, sb.progressBarHeightPx + edgeGap, true);
+    } else {
+      const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
+      const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
+      const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
+      const int progressBarY = renderer.getScreenHeight() - orientedMarginBottom - sb.progressBarHeightPx -
+                               paddingBottom + (fillMargin ? 1 : 0);
+      const int barWidth = progressBarMaxWidth * progress / 100;
+      const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
+      renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
+    }
   }
 
   // Draw Battery

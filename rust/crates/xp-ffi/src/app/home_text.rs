@@ -19,12 +19,12 @@ pub struct PreparedTexts {
     pub keys: [u8; 6],
     pub count: usize,
     progress: [u8; 12],
-    pub grid: bool,
+    pub reading_progress: i32,
     pub body_bold: bool,
 }
 
 impl PreparedTexts {
-    pub fn new(progress: i32, grid: bool) -> Self {
+    pub fn new(progress: i32) -> Self {
         let mut text = [0; 12];
         if progress >= 0 {
             struct Writer<'a>(&'a mut [u8], usize);
@@ -48,7 +48,7 @@ impl PreparedTexts {
             keys: [0; 6],
             count: 0,
             progress: text,
-            grid,
+            reading_progress: progress,
             body_bold: false,
         }
     }
@@ -88,7 +88,7 @@ impl Texts<'_> {
                 return (usize::from(index) < self.prepared.count)
                     .then(|| self.prepared.menu[usize::from(index)].wire())
             }
-            TextResource::Progress if self.prepared.grid => {
+            TextResource::Progress if self.prepared.reading_progress >= 0 => {
                 let length = self
                     .prepared
                     .progress
@@ -147,6 +147,16 @@ impl view::Texts for Texts<'_> {
         self.is_empty(handle)
     }
 
+    fn progress(&self, font: i32, width: i16) -> Option<i32> {
+        let progress = self.prepared.reading_progress;
+        if progress < 0 {
+            return None;
+        }
+        let widest = abi::Text::from_terminated(b"100%\0");
+        let min_width = unsafe { self.services.text_width(widest, font, 1) };
+        (i32::from(width) >= min_width).then_some(progress.clamp(0, 100))
+    }
+
     fn wrap(
         &mut self,
         handle: TextResource,
@@ -155,8 +165,12 @@ impl view::Texts for Texts<'_> {
         max: u8,
         bold: bool,
     ) -> Result<view::Lines, Error> {
-        let TextResource::Title(book) = handle else {
-            return Err(Error::Invalid);
+        let book = match handle {
+            TextResource::Title(book) => book,
+            // Empty Home can reuse the first two title slots.
+            TextResource::NoOpenBook => 0,
+            TextResource::StartReading => 1,
+            _ => return Err(Error::Invalid),
         };
         let text = self.lookup(handle).ok_or(Error::Invalid)?;
         let book = usize::from(book);

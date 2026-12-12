@@ -107,7 +107,8 @@ struct Popup {
   std::atomic<bool> active{};
   std::atomic<int> selectedIndex{};
   std::vector<int> ownedStrings{0, 1, 2, 3};
-  static constexpr int MAX_OPTIONS = 4;
+  int pendingScroll = 0;
+  bool followSelection = false;
   std::function<void(int)> onSelectCallback;
   bool processRender(GfxRenderer&, int) { return active; }
   bool processOver(GfxRenderer&, int, const void*) { return active; }
@@ -137,6 +138,7 @@ struct SettingsActivity : SettingsUiActivity {
     assert(optionPopup.handleButtons(false, false, true, false, [] {}));
   }
 } section(renderer);
+#define FREEINK_UC8253_RESIDENT_ONLY 1
 #include "section.inc"
 
 // Run a single iteration of the production render task.

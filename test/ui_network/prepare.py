@@ -49,3 +49,22 @@ def generate(root=ROOT, frozen_usb=False, frozen_calibre=False, frozen_web=False
     return source.replace('// PRODUCTION_HELPERS', '\n\n'.join(helper(original, name) for name in ['stopDnsServer', 'restartMdns', 'barsForRssi']))
 if __name__ == '__main__':
     Path(sys.argv[1]).write_text(generate(Path(sys.argv[2]) if len(sys.argv)>2 else ROOT))
+
+
+def storage_effects(owner):
+    """Update only the server teardown and font release events from 5c4e609c."""
+    cases = (HERE / "effects.golden").read_text().split("CASE:")
+    for i, case in enumerate(cases):
+        before = (f"DBG:{owner}:Free heap before SD font cache release: 123456 bytes\n"
+                  "font-cache-release\n"
+                  f"DBG:{owner}:Free heap before server alloc: 123456 bytes\n")
+        if before not in case:
+            continue
+        case = case.replace(before, "font-storage-release\n")
+        if "\nexit\n" in case and case.rfind("server-delete\n") > case.rfind("\nexit\n"):
+            case = case.replace("server-delete\n", "").replace("\nexit\n", "\nexit\nserver-delete\n")
+        if owner == "CAL" and case.startswith("calibre-loop-"):
+            # 5058eb43 coalesces both 100 ms changes into the 6100 ms redraw.
+            case = case.replace("upload-status\npaint\n", "upload-status\n", 2)
+        cases[i] = case
+    return "CASE:".join(cases).encode()

@@ -130,8 +130,7 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
             case XP_APP_OPDS_PICKER:
               return makeUniqueNoThrow<OpdsServerListActivity>(renderer, input, true);
             case XP_APP_PLUGINS:
-              return makeUniqueNoThrow<PluginCatalogActivity>(renderer, input, launch->value.plugins_show_opds != 0,
-                                                              true);
+              return makeUniqueNoThrow<PluginCatalogActivity>(renderer, input, true);
             case XP_APP_FILE_TRANSFER:
               return makeUniqueNoThrow<CrossPointWebServerActivity>(renderer, input,
                                                                     launch->value.transfer_join_network != 0);
@@ -400,11 +399,7 @@ void ActivityManager::goToFileBrowser(std::string path) {
 }
 void ActivityManager::goToLibrary() { navigate({.kind = XP_APP_LIBRARY}); }
 void ActivityManager::goToBrowser() { navigate({.kind = XP_APP_OPDS_PICKER}); }
-void ActivityManager::goToPlugins(bool showOpds) {
-  XpAppLaunch launch{.kind = XP_APP_PLUGINS};
-  launch.value.plugins_show_opds = showOpds;
-  navigate(launch);
-}
+void ActivityManager::goToPlugins() { navigate({.kind = XP_APP_PLUGINS}); }
 void ActivityManager::goToReader(std::string path, bool fastInitial) {
   XpAppLaunch launch{.kind = XP_APP_READER};
   launch.value.reader = {text(path), static_cast<uint8_t>(fastInitial)};

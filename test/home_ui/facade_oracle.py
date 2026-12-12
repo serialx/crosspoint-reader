@@ -64,8 +64,9 @@ class FacadeRoutes(unittest.TestCase):
         source = (HERE / 'facade_file.cpp').read_text()
         popup = (ROOT / 'src/components/OptionPopup.h').read_text()
         methods = '\n'.join(method(popup, signature) for signature in [
-            'void show(StrId titleId, const StrId* optionIds',
-            'bool handleButtons(', 'void activate('])
+            'void show(const char* titleStr, const char* const* options',
+            'void show(const char* titleStr, const char* headlineStr',
+            'bool handleButtons(', 'void confirmSelection(', 'void activate('])
         source = source.replace('// POPUP_METHODS', methods)
         source += extracted('src/activities/home/FileBrowserActivity.cpp', [
             'void FileBrowserActivity::activateSelected()', 'void FileBrowserActivity::showEntryActions()',

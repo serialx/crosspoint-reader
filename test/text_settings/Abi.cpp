@@ -11,7 +11,7 @@ static_assert(offsetof(XpUiTextState, size) == 172);
 static_assert(offsetof(XpUiTextState, tab) == 176);
 static_assert(offsetof(XpUiTextState, started_on_tabs) == 177);
 static_assert(offsetof(XpUiTextState, language) == 178);
-static_assert(offsetof(XpUiTextState, reserved) == 179);
+static_assert(offsetof(XpUiTextState, publisher_enabled) == 179);
 static_assert(sizeof(XpUiTextLayout) == 92 && alignof(XpUiTextLayout) == 4);
 static_assert(offsetof(XpUiTextLayout, theme) == 0);
 static_assert(offsetof(XpUiTextLayout, bezel) == 72);

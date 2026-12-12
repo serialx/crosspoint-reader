@@ -76,6 +76,7 @@ pub struct Lines {
 }
 
 pub trait Texts {
+    fn progress(&self, font: i32, width: i16) -> Option<i32>;
     fn width(&mut self, handle: Text, font: i32, bold: bool) -> Result<i16, Error>;
     fn line(&mut self, font: i32) -> Result<i16, Error>;
     fn empty(&mut self, handle: Text) -> bool;
@@ -351,7 +352,13 @@ fn lyra(
     } else {
         i32::from(small_line) * 3 / 2
     };
-    let block = i32::from(title_line) * i32::from(title.count) + author_height;
+    let progress = t.progress(l.small_font, tw);
+    let progress_height = if progress.is_some() {
+        12 + i32::from(small_line) + 2 + 4
+    } else {
+        0
+    };
+    let block = i32::from(title_line) * i32::from(title.count) + author_height + progress_height;
     let ty = y + i32::from(r.h) / 2 - block / 2;
     let tx = x + 8 + cw + i32::from(l.spacing);
     lines(a, title, l.title_font, true, 0, tx, ty, title_line, None)?;
@@ -369,6 +376,25 @@ fn lyra(
             false,
             0,
         )?;
+    }
+    if let Some(percent) = progress {
+        let py = ty + block - progress_height + 12;
+        text(
+            a,
+            rect(tx, py, 0, 0)?,
+            Text::Progress,
+            l.small_font,
+            true,
+            0,
+        )?;
+        let bar = py + i32::from(small_line) + 2;
+        let width = i32::from(tw);
+        stroke(a, rect(tx, bar, width, 4)?, 0, 0)?;
+        fill(a, rect(tx + 1, bar + 1, width - 2, 2)?, 1, 0, 0)?;
+        let filled = (width - 2) * percent / 100;
+        if filled > 0 {
+            fill(a, rect(tx + 1, bar + 1, filled, 2)?, 0, 0, 0)?;
+        }
     }
     Ok(())
 }
@@ -582,17 +608,30 @@ fn classic(
     let title_line = t.line(l.title_font)?;
     let small_line = t.line(l.small_font)?;
     if s.books == 0 {
-        let ty = y + (h - i32::from(title_line) - i32::from(small_line)) / 2;
-        centered(a, t, l, Text::NoOpenBook, l.title_font, ty, 0)?;
-        return centered(
-            a,
-            t,
-            l,
-            Text::StartReading,
-            l.small_font,
-            ty + i32::from(title_line),
-            0,
-        );
+        let width = cv((w - 16).max(1))?;
+        let mut fit = |label, preferred, smaller| -> Result<_, Error> {
+            let (font, wrapped) = if t.width(label, preferred, false)? <= width {
+                (preferred, None)
+            } else if t.width(label, smaller, false)? <= width {
+                (smaller, None)
+            } else {
+                (smaller, Some(t.wrap(label, smaller, width, 3, false)?))
+            };
+            let line = t.line(font)?;
+            let height = i32::from(line) * wrapped.map_or(1, |v| i32::from(v.count));
+            Ok(((label, font, line, wrapped), height))
+        };
+        let (title, title_height) = fit(Text::NoOpenBook, l.title_font, l.small_font)?;
+        let (hint, hint_height) = fit(Text::StartReading, l.small_font, l.tiny_font)?;
+        let top = y + (h - title_height - hint_height) / 2;
+        for ((label, font, line, wrapped), ty) in [(title, top), (hint, top + title_height)] {
+            if let Some(rows) = wrapped {
+                lines(a, rows, font, false, 0, 0, ty, line, Some((l.screen.w, t)))?;
+            } else {
+                centered(a, t, l, label, font, ty, 0)?;
+            }
+        }
+        return Ok(());
     }
     let title = t.wrap(Text::Title(0), l.title_font, cv(w - 40)?, 3, false)?;
     let author = if t.empty(Text::Author(0)) {

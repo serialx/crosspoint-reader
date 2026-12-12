@@ -6,6 +6,13 @@
 #include <optional>
 
 #include "RustActivityAdapter.h"
+struct {
+  const char* uiFontFamilyName = "";
+} SETTINGS;
+struct {
+  void refreshIfDirty() {}
+  void applyUiFont(GfxRenderer&, const char*) {}
+} sdFontSystem;
 inline thread_local int resourceDepth = 0;
 using StaticSemaphore_t = std::mutex;
 using SemaphoreHandle_t = std::mutex*;

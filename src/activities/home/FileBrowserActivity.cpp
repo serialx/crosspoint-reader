@@ -84,6 +84,8 @@ void formatFileExtension(std::string_view filename, char* buffer, const size_t b
   buffer[0] = '\0';
   if (filename.empty() || filename.back() == '/') return;
   const auto dot = filename.rfind('.');
+  // Keep the extension when the stem would be blank.
+  if (!SETTINGS.showFileExtensions && filename.find_first_not_of(' ') < dot) return;
   if (dot != std::string_view::npos)
     snprintf(buffer, bufferSize, "%.*s", static_cast<int>(filename.size() - dot), filename.data() + dot);
 }
@@ -503,19 +505,24 @@ void FileBrowserActivity::showEntryActions() {
     return;
   }
 
-  const bool isDirectory = entryName(state.list.selected).back() == '/';
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
-  static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE};
-  optionPopup.show(StrId::STR_FILENAME, isDirectory ? DIRECTORY_OPTIONS : FILE_OPTIONS, isDirectory ? 2 : 3, 0,
-                   [this](const int index) {
-                     if (index == 0) {
-                       activateSelected();
-                     } else if (index == 1) {
-                       deleteSelected();
-                     } else if (index == 2) {
-                       startRename();
-                     }
-                   });
+  const auto entry = entryName(state.list.selected);
+  if (entry.empty() || !fileNameBuffer) return;
+  const bool isDirectory = entry.back() == '/';
+  const int length = static_cast<int>(entry.size() - isDirectory);
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", length, entry.data());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+  const char* options[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
+  RenderLock lock(*this);
+  optionPopup.show("", fileNameBuffer.get(), options, isDirectory ? 2 : 3, 0, [this](const int index) {
+    if (index == 0) {
+      activateSelected();
+    } else if (index == 1) {
+      deleteSelected();
+    } else if (index == 2) {
+      startRename();
+    }
+  });
+  lock.unlock();
   requestUpdate();
 }
 
@@ -616,6 +623,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
+  sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;

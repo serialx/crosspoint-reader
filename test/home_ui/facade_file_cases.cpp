@@ -20,6 +20,8 @@ int main() {
         browser.mappedInput.longPress = true;
         browser.loop();
         assert(browser.optionPopup.isActive());
+        assert(browser.optionPopup.headline == (directory ? "folder" : "second.epub"));
+        assert(browser.optionPopup.ownedStrings.size() == (directory ? 2 : 3));
         browser.mappedInput.longPress = false;
         // The input owner suppresses the release following a physical long press.
         browser.loop();

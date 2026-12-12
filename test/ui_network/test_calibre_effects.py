@@ -33,7 +33,7 @@ s='#include <optional>\n#include "xp_ui_network.h"\n'+s
 with tempfile.TemporaryDirectory() as directory:
  out=Path(directory);(out/'effects.cpp').write_text(s)
  subprocess.run(['c++','-std=c++20', '-DXP_SD_FONT_CATALOG','-pthread','-I'+str(out),'-I'+str(repo/'rust/crates/xp-ffi/include'),str(out/'effects.cpp'),str(repo/'test/cmake/xp_ffi_host.cpp'),sys.argv[1],'-o',str(out/'effects')],check=True)
- actual=subprocess.check_output([str(out/'effects')]);expected=(repo/'test/ui_network/effects.golden').read_bytes()
+ actual=subprocess.check_output([str(out/'effects')]);expected=prepare.storage_effects('CAL')
  if actual!=expected:
   import difflib
   sys.stderr.writelines(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True)))

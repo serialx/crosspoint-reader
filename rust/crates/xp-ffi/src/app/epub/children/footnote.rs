@@ -1,12 +1,7 @@
-use super::{
-    selection_owned::{terminated_bytes, Footnote},
-    selection_scene,
-};
+use super::{selection_owned::Footnote, selection_scene};
 use crate::app::{abi, epub::abi::XpEpubLeaves, resources::Buffer};
-use core::ffi::c_void;
-use xp_core::{glyph::GlyphTarget, i18n::ids::*};
+use xp_core::i18n::ids::*;
 use xp_ui::{
-    ffi::Paint,
     model::{Effect, EffectKind, Input, BACK},
     reader_chrome,
     scene::{Arena, Command, Error, Kind, Rect, Refresh},
@@ -31,42 +26,6 @@ pub(super) struct Layout {
     pub font: i32,
 }
 
-struct Number<'a> {
-    services: &'a abi::Resources,
-    text: abi::Text,
-}
-impl Number<'_> {
-    unsafe fn paint(
-        services: &abi::Resources,
-        commands: &[Command],
-        digits: &[u8],
-    ) -> Result<(), Error> {
-        let mut number = Number {
-            services,
-            text: abi::Text::from_terminated(&digits[..=terminated_bytes(digits).len()]),
-        };
-        let paint = Paint {
-            context: core::ptr::from_mut(&mut number).cast(),
-            clear: None,
-            text: None,
-            resource_valid: Some(Number::valid),
-            resource: Some(Number::draw),
-        };
-        selection_scene::paint(services, commands, &paint)
-    }
-    unsafe extern "C" fn valid(_: *mut c_void, handle: u32, generation: u32) -> u8 {
-        u8::from(handle == 1 && generation == 1)
-    }
-    unsafe extern "C" fn draw(
-        context: *mut c_void,
-        _: *const GlyphTarget,
-        command: *const Command,
-        clip: Rect,
-    ) {
-        let this = unsafe { &*context.cast::<Self>() };
-        unsafe { (this.services.text_draw)(command, clip, this.text) };
-    }
-}
 #[cfg(all(
     feature = "display-uc8253",
     not(feature = "reader-strips"),
@@ -76,7 +35,6 @@ pub(super) struct Marker {
     pub layout: Layout,
     pub margins: [i32; 2],
     pub link: Option<Rect>,
-    pub digits: [u8; 32],
 }
 #[cfg(all(
     feature = "display-uc8253",
@@ -99,13 +57,11 @@ impl Marker {
                 link,
                 self.margins[0] as i16,
                 self.margins[1] as i16,
-                self.layout.font,
-                u32::from(self.digits[0] != 0),
             )?;
-            Number::paint(
+            selection_scene::paint(
                 services,
                 arena.finish(Refresh::None, 1)?.commands,
-                &self.digits,
+                &selection_scene::empty(),
             )?;
         }
         Footnote::hints(services, crate::app::app().ok_or(Error::Invalid)?.epub);
@@ -158,7 +114,7 @@ impl Footnote {
         })
     }
 
-    /// Caller holds the render lock. All Page and number loans end before return.
+    /// Caller holds the render lock. All page loans end before return.
     pub(super) unsafe fn render(
         &self,
         services: &'static abi::Resources,
@@ -221,7 +177,7 @@ impl Footnote {
                 if self.count == 0 {
                     return Ok(Rect::default());
                 }
-                self.highlight::<false>(services, leaves, screen, font)?;
+                self.highlight::<false>(services, leaves, screen)?;
                 Ok((*self.frame.get()).region.snapshot)
             };
             if super::lookup_bands::footnote(
@@ -255,7 +211,7 @@ impl Footnote {
                 snapshot.write(frame.region.snapshot, 0, 4096);
             }
             // A failed differential snapshot follows native full-page repaint.
-            let differential = unsafe { self.highlight::<true>(services, leaves, screen, font) };
+            let differential = unsafe { self.highlight::<true>(services, leaves, screen) };
             if differential.is_err() {
                 self.model.with(|model| model.gate.reject());
             }
@@ -283,7 +239,7 @@ impl Footnote {
             .borrow()
             .paint(leaves, font, self.margins[0], self.margins[1]);
         if self.count != 0 {
-            unsafe { self.highlight::<true>(services, leaves, screen, font) }?;
+            unsafe { self.highlight::<true>(services, leaves, screen) }?;
         }
         unsafe {
             Self::hints(services, leaves);
@@ -297,13 +253,11 @@ impl Footnote {
         services: &abi::Resources,
         leaves: &XpEpubLeaves,
         screen: Rect,
-        font: i32,
     ) -> Result<bool, Error> {
         let frame = unsafe { &mut *self.frame.get() };
-        let [link_index, footnote_index] = self.links[frame.rendering_selected as usize];
+        let [link_index, _] = self.links[frame.rendering_selected as usize];
         let view = self.page.view();
         let link = view.link(link_index).map_err(|_| Error::Invalid)?;
-        let (number, _) = view.footnote(footnote_index).map_err(|_| Error::Invalid)?;
         let mut arena = Arena::new(&mut frame.commands, &mut [], &mut [])?;
         let rect = reader_chrome::footnote_view(
             &mut arena,
@@ -316,8 +270,6 @@ impl Footnote {
             },
             self.margins[0] as i16,
             self.margins[1] as i16,
-            font,
-            u32::from(number[0] != 0),
         );
         let Ok(rect) = rect else {
             unsafe {
@@ -342,7 +294,7 @@ impl Footnote {
         if SAVE {
             frame.snapshot_index = if saved { frame.rendering_selected } else { -1 };
         }
-        if Number::paint(services, scene.commands, number).is_err() {
+        if selection_scene::paint(services, scene.commands, &selection_scene::empty()).is_err() {
             unsafe {
                 (leaves.log)(
                     1,

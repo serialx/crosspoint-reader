@@ -51,6 +51,8 @@ class UITheme {
   static UIIcon getFileIcon(std::string_view filename);
   static int getStatusBarHeight();
   static int getProgressBarHeight();
+  static int getReaderStatusBarHeight();
+  static int getStatusBarOffsetY(const GfxRenderer& renderer);
 
  private:
   BaseTheme fallbackTheme;
@@ -58,7 +60,7 @@ class UITheme {
   std::unique_ptr<BaseTheme> currentTheme;
   mutable ThemeMetrics adjustedMetrics;
   mutable bool metricsValid = false;
-  mutable bool metricsForTouch = false;
+  mutable bool metricsForHiddenHints = false;
   std::atomic<bool> changingTheme{false};
 };
 

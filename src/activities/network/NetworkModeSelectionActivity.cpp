@@ -2,50 +2,49 @@
 
 #include <I18n.h>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "OpdsServerStore.h"
 #include "activities/OwnedLegacyActivity.h"
+#include "components/RecordingUiTarget.h"
 #include "components/SleepListSource.h"
 #include "components/UiAppHelpers.h"
 namespace fui = freeink::ui;
 namespace {
-constexpr StrId menuItems[NetworkModeSelectionActivity::MENU_ITEM_COUNT] = {
-    StrId::STR_JOIN_NETWORK,
-    StrId::STR_CALIBRE_WIRELESS,
-    StrId::STR_CREATE_HOTSPOT,
+struct ModeRow {
+  NetworkMode mode;
+  StrId label;
+  StrId desc;
+  UIIcon icon;
+};
+
+constexpr ModeRow MODE_ROWS[] = {
+    {NetworkMode::JOIN_NETWORK, StrId::STR_JOIN_NETWORK, StrId::STR_JOIN_DESC, UIIcon::Wifi},
+    {NetworkMode::CONNECT_CALIBRE, StrId::STR_CALIBRE_WIRELESS, StrId::STR_CALIBRE_DESC, UIIcon::Library},
+    {NetworkMode::CREATE_HOTSPOT, StrId::STR_CREATE_HOTSPOT, StrId::STR_HOTSPOT_DESC, UIIcon::Hotspot},
+    {NetworkMode::OPDS_BROWSER, StrId::STR_OPDS_BROWSER, StrId::STR_OPDS_DESC, UIIcon::Book},
 #if FREEINK_CAP_USB_MSC
-    StrId::STR_USB_DRIVE,
+    {NetworkMode::USB_DRIVE, StrId::STR_USB_DRIVE, StrId::STR_USB_DRIVE_DESC, UIIcon::Usb},
 #endif
 };
-constexpr StrId menuDescs[NetworkModeSelectionActivity::MENU_ITEM_COUNT] = {
-    StrId::STR_JOIN_DESC,
-    StrId::STR_CALIBRE_DESC,
-    StrId::STR_HOTSPOT_DESC,
-#if FREEINK_CAP_USB_MSC
-    StrId::STR_USB_DRIVE_DESC,
-#endif
-};
-constexpr UIIcon menuIcons[NetworkModeSelectionActivity::MENU_ITEM_COUNT] = {
-    UIIcon::Wifi,
-    UIIcon::Library,
-    UIIcon::Hotspot,
-#if FREEINK_CAP_USB_MSC
-    UIIcon::Usb,
-#endif
-};
+static_assert(sizeof(MODE_ROWS) / sizeof(MODE_ROWS[0]) == NetworkModeSelectionActivity::MAX_ITEM_COUNT);
 }  // namespace
 NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& input)
     : Activity("NetworkModeSelection", renderer, input), textTarget(makeUiTarget(renderer)) {
-  for (int i = 0; i < MENU_ITEM_COUNT; ++i)
-    rows[i] = {I18N.get(menuItems[i]), I18N.get(menuDescs[i]), nullptr, static_cast<uint32_t>(i + 1), 0, 0, 1, 0};
+  const bool opdsOnHome = !SETTINGS.pluginsEnabled && OPDS_STORE.hasServers();
+  for (uint8_t i = 0; i < MAX_ITEM_COUNT; ++i) {
+    if (opdsOnHome && MODE_ROWS[i].mode == NetworkMode::OPDS_BROWSER) continue;
+    rows[rowCount++] = i;
+  }
 }
 const char* NetworkModeSelectionActivity::text(uint32_t handle) const {
-  if (handle == 0 || (handle - 1) / 4 >= MENU_ITEM_COUNT) return nullptr;
-  const auto& row = rows[(handle - 1) / 4];
+  if (handle == 0 || (handle - 1) / 4 >= rowCount) return nullptr;
+  const auto& row = MODE_ROWS[rows[(handle - 1) / 4]];
   switch ((handle - 1) % 4) {
     case 0:
-      return row.label;
+      return I18N.get(row.label);
     case 1:
-      return row.subtitle;
+      return I18N.get(row.desc);
     default:
       return nullptr;
   }
@@ -53,8 +52,10 @@ const char* NetworkModeSelectionActivity::text(uint32_t handle) const {
 XpUiSettingsResources NetworkModeSelectionActivity::resources() {
   return {this,
           [](void* context, uint16_t index, XpUiSettingsRow* out) -> uint8_t {
-            if (index >= MENU_ITEM_COUNT) return 0;
-            *out = static_cast<NetworkModeSelectionActivity*>(context)->rows[index];
+            const auto& self = *static_cast<NetworkModeSelectionActivity*>(context);
+            if (index >= self.rowCount) return 0;
+            const auto& row = MODE_ROWS[self.rows[index]];
+            *out = {I18N.get(row.label), I18N.get(row.desc), nullptr, static_cast<uint32_t>(index + 1), 0, 0, 1, 0};
             return 1;
           },
           [](void* context, const char* value, int32_t font, uint8_t bold) -> int32_t {
@@ -73,7 +74,7 @@ XpUiSettingsResources NetworkModeSelectionActivity::resources() {
           [](void* context, int32_t font) -> int32_t {
             return static_cast<NetworkModeSelectionActivity*>(context)->renderer.getLineHeight(font);
           },
-          MENU_ITEM_COUNT,
+          rowCount,
           0};
 }
 void NetworkModeSelectionActivity::physicalLayout(XpUiSettingsLayout& layout) {
@@ -112,9 +113,16 @@ void NetworkModeSelectionActivity::paint(const XpUiCommand& command, XpUiRect cl
   } else if (command.kind == XP_UI_BITMAP) {
     const auto old = renderer.getClipRect();
     renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-    textTarget.bitmap({r.x, r.y, r.w, r.h}, listIconFor(menuIcons[(command.resource - 1) / 4], 32),
-                      fui::BitmapMode::Contain,
-                      fui::Paint::solid(command.paint == 1 ? fui::Color::White : fui::Color::Black));
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    RecordingUiTarget recording(textTarget, renderer);
+    fui::DrawTarget& target =
+        renderer.recordingPlan() ? static_cast<fui::DrawTarget&>(recording) : static_cast<fui::DrawTarget&>(textTarget);
+#else
+    auto& target = textTarget;
+#endif
+    target.bitmap({r.x, r.y, r.w, r.h}, listIconFor(MODE_ROWS[rows[(command.resource - 1) / 4]].icon, 32),
+                  fui::BitmapMode::Contain,
+                  fui::Paint::solid(command.paint == 1 ? fui::Color::White : fui::Color::Black), fui::Rotation::None);
     renderer.setClipRect(old[0], old[1], old[2], old[3]);
   } else
     renderer.drawUiText(command, clip, text(command.resource));
@@ -127,9 +135,9 @@ bool NetworkModeSelectionActivity::describeSleepRow(const XpUiCommand& command, 
     return leaf.labels[0] != nullptr;
   }
   const unsigned row = (command.resource - 1) / 4;
-  if (row >= MENU_ITEM_COUNT || command.resource % 4 != 0) return false;
+  if (row >= rowCount || command.resource % 4 != 0) return false;
   leaf.kind = SleepListLeaf::Kind::Icon;
-  leaf.icon = listIconFor(menuIcons[row], 32);
+  leaf.icon = listIconFor(MODE_ROWS[rows[row]].icon, 32);
   return true;
 }
 #endif
@@ -140,7 +148,7 @@ void NetworkModeSelectionActivity::prepareResult(bool cancelled, uint8_t mode) {
     result.isCancelled = true;
     setResult(std::move(result));
   } else {
-    setResult(NetworkModeResult{static_cast<NetworkMode>(mode)});
+    setResult(NetworkModeResult{MODE_ROWS[rows[mode]].mode});
   }
 }
 
@@ -165,5 +173,5 @@ const XpNetworkModesPhysical XP_NETWORK_MODES_PHYSICAL = {
     [](void* object, uint8_t cancelled, uint8_t mode) { modes(object).prepareResult(cancelled != 0, mode); }};
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-static_assert(sizeof(NetworkModeSelectionActivity) == 224);
+static_assert(sizeof(NetworkModeSelectionActivity) <= 224);
 #endif

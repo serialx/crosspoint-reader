@@ -91,7 +91,7 @@ typedef struct {
   int32_t revealed;
   uint32_t last_repeat;
   uint8_t active_tab, descending_tabs, sort, degraded, collapsed, queried;
-  uint8_t suppress_confirm, suppress_back, started_on_tabs, reserved[3];
+  uint8_t suppress_confirm, suppress_back, started_on_tabs, opened_only, reserved[2];
 } XpUiLibraryState;
 typedef struct {
   uint16_t count, books;
@@ -248,7 +248,8 @@ XP_HOME_OFFSET(XpUiLibraryState, queried, 173);
 XP_HOME_OFFSET(XpUiLibraryState, suppress_confirm, 174);
 XP_HOME_OFFSET(XpUiLibraryState, suppress_back, 175);
 XP_HOME_OFFSET(XpUiLibraryState, started_on_tabs, 176);
-XP_HOME_OFFSET(XpUiLibraryState, reserved, 177);
+XP_HOME_OFFSET(XpUiLibraryState, opened_only, 177);
+XP_HOME_OFFSET(XpUiLibraryState, reserved, 178);
 XP_HOME_SIZE(XpUiLibraryFacts, 8, 2);
 XP_HOME_OFFSET(XpUiLibraryFacts, count, 0);
 XP_HOME_OFFSET(XpUiLibraryFacts, books, 2);

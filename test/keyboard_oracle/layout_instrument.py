@@ -19,7 +19,8 @@ def bindings(root):
     header = header.replace('#include <I18n.h>', '#include <I18nKeys.h>').replace('#pragma once\n', '')
     source = (root / 'src/activities/util/KeyboardEntryActivity.cpp').read_text()
     callback = function(source, 'XpUiKeyboardLayouts KeyboardEntryActivity::layouts(')
-    return ('#include <xp_ui_keyboard.h>\n' + header + '\nnamespace fui = freeink::ui;\n'
+    board = root / 'test/text_golden/stubs/BoardConfig.h'
+    return (f'#include "{board}"\n#include <xp_ui_keyboard.h>\n' + header + '\nnamespace fui = freeink::ui;\n'
             'struct ProductionKeyboardLayouts { static XpUiKeyboardLayouts layouts(); };\n' +
             callback.replace('KeyboardEntryActivity::', 'ProductionKeyboardLayouts::') + '\n')
 

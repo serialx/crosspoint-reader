@@ -1569,6 +1569,7 @@ Legacy.create xp_png_overlay
 Legacy.create xp_png_render
 Legacy.create xp_png_scratch_size
 Legacy.create xp_png_sleep_header
+Legacy.create xp_sd_bind_ui
 Legacy.create xp_sd_catalog_dirty
 Legacy.create xp_sd_catalog_query
 Legacy.create xp_sd_font_chapter
@@ -1846,11 +1847,13 @@ Modes.paint xp_native_draw_pixels
 Modes.paint xp_native_resolve
 Modes.paint xp_native_width
 Modes.paint xp_sd_font_prewarm
+Modes.paint xp_ui_plan_image
 Modes.paint xp_ui_plan_shape
 Modes.paint xp_ui_plan_text
 Modes.paint xp_ui_plan_triangle
 Modes.resources xp_font_registry_provider
 Modes.resources xp_font_registry_query
+Modes.resources xp_i18n_get
 Modes.resources xp_native_width
 Runtime.console_service xp_epub_frozen_rows
 Runtime.console_service xp_hal_power_lock
@@ -2158,6 +2161,7 @@ XP_NETWORK_MODES_PHYSICAL xp_native_draw_pixels
 XP_NETWORK_MODES_PHYSICAL xp_native_resolve
 XP_NETWORK_MODES_PHYSICAL xp_native_width
 XP_NETWORK_MODES_PHYSICAL xp_sd_font_prewarm
+XP_NETWORK_MODES_PHYSICAL xp_ui_plan_image
 XP_NETWORK_MODES_PHYSICAL xp_ui_plan_shape
 XP_NETWORK_MODES_PHYSICAL xp_ui_plan_text
 XP_NETWORK_MODES_PHYSICAL xp_ui_plan_triangle

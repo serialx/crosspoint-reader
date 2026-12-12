@@ -1,7 +1,6 @@
 #include "CalibreConnectActivity.h"
 
 #include <ESPmDNS.h>
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -10,8 +9,10 @@
 #endif
 #include <WiFi.h>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "NetworkUiBinding.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "components/UITheme.h"
@@ -20,7 +21,7 @@
 namespace {
 constexpr const char* HOSTNAME = "crosspoint";
 }
-static_assert(sizeof(XpUiCalibreState) == 24 && alignof(XpUiCalibreState) == 4);
+static_assert(sizeof(XpUiCalibreState) == 28 && alignof(XpUiCalibreState) == 4);
 static_assert(sizeof(XpUiCalibreUpload) == 16 && alignof(XpUiCalibreUpload) == 4);
 static_assert(sizeof(XpUiCalibreLayout) == 40 && alignof(XpUiCalibreLayout) == 4);
 static_assert(sizeof(XpUiCalibreServices) == 4 * sizeof(void*));
@@ -30,7 +31,13 @@ void CalibreConnectActivity::onEnter() {
 }
 void CalibreConnectActivity::onExit() {
   Activity::onExit();
+  const bool restoreFonts = webServer != nullptr;
+  webServer.reset();
   run(XP_UI_NETWORK_EXIT);
+  if (restoreFonts) {
+    sdFontSystem.refreshIfDirty();
+    sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   forgetListPresentation();
   extendedTransferLabels.reset();
@@ -82,13 +89,10 @@ uint32_t CalibreConnectActivity::service(void* context, uint32_t operation, uint
     case XP_UI_CALIBRE_MDNS_BEGIN:
       if (MDNS.begin(HOSTNAME)) LOG_DBG("CAL", "mDNS started: http://%s.local/", HOSTNAME);
       break;
-    case XP_UI_CALIBRE_CACHE_RELEASE:
-      if (auto* fcm = self.renderer.getFontCacheManager()) {
-        LOG_DBG("CAL", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
-        fcm->releaseSdFontCaches();
-        LOG_DBG("CAL", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
-      }
-      break;
+    case XP_UI_CALIBRE_CACHE_RELEASE: {
+      RenderLock lock;
+      sdFontSystem.releaseForStorage(self.renderer);
+    } break;
     case XP_UI_CALIBRE_SERVER_BEGIN:
       self.webServer.reset(new CrossPointWebServer());
       self.webServer->begin();

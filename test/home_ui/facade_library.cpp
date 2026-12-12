@@ -167,6 +167,7 @@ class LibraryListActivity {
   const char* headerTitle() const;
   int listCount() const { return filteredCount; }
   int pinnedCount() const { return 0; }
+  const DummyBook* storeBook(int) const { return nullptr; }
   void openSelectedBook() {}
   void onGoHome() {}
   void showRecentBookOptions(int) {}

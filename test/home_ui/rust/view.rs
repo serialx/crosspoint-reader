@@ -59,10 +59,11 @@ impl home::view::Texts for Texts {
         self.strings.push((resource, s));
         Ok(resource)
     }
+    fn progress(&self, _: i32, _: i16) -> Option<i32> { None }
     fn wrap(&mut self, h: Text, f: i32, w: i16, max: u8, b: bool) -> Result<Lines, Error> {
         let text = self.get(h);
         let chars = (i32::from(w) / (f / 2 + i32::from(b))).max(1) as usize;
-        let Text::Title(book) = h else { panic!("wrap") };
+        let book = match h { Text::Title(book) => book, Text::NoOpenBook => 0, Text::StartReading => 1, _ => panic!("wrap") };
         let mut lines = Lines {
             book,
             ..Lines::default()

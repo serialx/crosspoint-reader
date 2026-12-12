@@ -19,6 +19,14 @@ std::unique_ptr<T> makeUniqueNoThrow(Args&&... args) {
 #define LOG_DBG(...) ((void)0)
 enum class UsbDriveState : uint8_t { Unsupported, WaitingForHost, Connected, Ejected, Disconnected, IoError };
 bool navigationPending();
+struct {
+  const char* uiFontFamilyName = "";
+} SETTINGS;
+struct {
+  void releaseForStorage(GfxRenderer&) {}
+  void refreshIfDirty() {}
+  void applyUiFont(GfxRenderer&, const char*) {}
+} sdFontSystem;
 struct StorageMock {
   int begin = 0, end = 0, disconnect = 0;
   int beginWithPendingNavigation = 0;
@@ -210,6 +218,7 @@ int main(int argc, char** argv) {
     }
     activityManager.loop();
     assert(Storage.end == 1 && restarts == 1);
+    assert(input.powerSuppressed == (action == "active-power"));
     // Restart is terminal on hardware; a returning host restart must still not navigate.
     assert(activityManager.currentName() == "UsbDrive");
     assert(activityManager.pendingAction() == ActivityManager::PendingAction::Pop);

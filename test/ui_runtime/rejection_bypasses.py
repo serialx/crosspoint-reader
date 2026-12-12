@@ -57,7 +57,7 @@ class BleSettingsActivity:public SettingsUiActivity {
  public:
  using SettingsUiActivity::SettingsUiActivity;
  XpUiSettingsBle state{};
- uint32_t radioVisit=0;
+ uint32_t radioVisit=0, lastStatusRepaintMs=0;
  unsigned cleared=0,polled=0;
  void loop() override;
  void clearMapping(int){++cleared;}

@@ -12,7 +12,7 @@ typedef struct {
   uint32_t last_repeat;
   uint16_t font_count, size_count;
   int32_t family, size;
-  uint8_t tab, started_on_tabs, language, reserved;
+  uint8_t tab, started_on_tabs, language, publisher_enabled;
 } XpUiTextState;
 typedef struct {
   XpUiReaderTheme theme;
@@ -43,7 +43,13 @@ typedef struct {
   int32_t value;
   uint8_t kind, field, count, selected;
 } XpUiTextEdit;
-enum { XP_UI_TEXT_FAMILY = 4, XP_UI_TEXT_SIZE = 5, XP_UI_TEXT_SAVE = 6, XP_UI_TEXT_OPTIONS = 7 };
+enum {
+  XP_UI_TEXT_FAMILY = 4,
+  XP_UI_TEXT_SIZE = 5,
+  XP_UI_TEXT_SAVE = 6,
+  XP_UI_TEXT_OPTIONS = 7,
+  XP_UI_TEXT_PUBLISHER = 8
+};
 #define XP_UI_TEXT_PREVIEW 0x80000020u
 #define XP_UI_TEXT_TAB_BASE 0x80000030u
 void xp_ui_text_init(XpUiTextState*, uint8_t tab, int32_t family, int32_t size, uint16_t fonts, uint16_t sizes,

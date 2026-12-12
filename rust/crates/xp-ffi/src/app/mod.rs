@@ -9,14 +9,14 @@ pub(crate) mod ble_ports;
 mod clippings;
 #[path = "clippings/facade.rs"]
 mod clippings_facade;
-#[path = "clippings/wire.rs"]
-mod clippings_wire;
 #[allow(dead_code)]
 #[path = "clippings/native.rs"]
 mod clippings_native;
 #[allow(dead_code)]
 #[path = "clippings/service.rs"]
 mod clippings_service;
+#[path = "clippings/wire.rs"]
+mod clippings_wire;
 mod cover_cache;
 mod dialog;
 mod driver;
@@ -210,7 +210,7 @@ struct App {
     input: RefCell<HomeInput>,
     driver: Cell<driver::State>,
     signals: ModelCell<Signals>,
-    widths: UnsafeCell<xp_ui::home::view::Widths>,
+    home_cache: UnsafeCell<home::RenderCache>,
     legacy: &'static abi::Legacy,
     epub: &'static epub::abi::XpEpubLeaves,
     #[cfg(feature = "app-test")]
@@ -225,7 +225,7 @@ struct App {
 }
 
 struct Storage(UnsafeCell<Option<App>>);
-// Init precedes task creation. Render uses the lifetime-locked target and widths;
+// Init precedes task creation. Render uses the lifetime-locked target and Home cache;
 // signals use the model critical section. Loop input polling precedes the render
 // lock: paint must use synchronized publications instead of live input queries.
 unsafe impl Sync for Storage {}
@@ -543,6 +543,18 @@ impl App {
     }
 
     fn activity_loop(&self) {
+        // Radio shutdown can defer a transition after the outgoing activity released its resources.
+        // USB must keep servicing its host until it relinquishes exclusive storage.
+        if self.navigation.pending_kind() != TransitionKind::None
+            && !self
+                .target_facts()
+                .is_some_and(|f| f.exclusive_storage != 0)
+        {
+            if self.navigation.drain(self) {
+                self.flush_update();
+            }
+            return;
+        }
         let full_buttons = match self.navigation.current() {
             Some(
                 Target::Home(_)
@@ -651,7 +663,15 @@ impl App {
                     keyboard::input_complete(self, unsafe { keyboard.as_ref() }, frame.input)
                 }
                 Target::ReaderChild { child, parent } => {
-                    if unsafe { child.input(parent.as_ref(), frame.input, false) } {
+                    let mut input = frame.input;
+                    if matches!(child, ChildTarget::Footnote(_)) {
+                        // The second release of a double click must not follow the link.
+                        input.released &= !xp_ui::model::POWER;
+                        if self.input.borrow().power.frame.single {
+                            input.released |= xp_ui::model::POWER;
+                        }
+                    }
+                    if unsafe { child.input(parent.as_ref(), input, false) } {
                         self.input.borrow_mut().reset();
                         self.navigation.queue(Transition::Pop);
                     }
@@ -689,10 +709,9 @@ impl App {
                                 };
                                 let payload = match menu {
                                     Menu::Files => LaunchPayload::Files(abi::Text::from_bytes(b"")),
-                                    Menu::Library | Menu::Opds => LaunchPayload::None,
-                                    Menu::Plugins => LaunchPayload::Plugins(u8::from(
-                                        unsafe { (self.resources.opds_count)() } != 0,
-                                    )),
+                                    Menu::Library | Menu::Opds | Menu::Plugins => {
+                                        LaunchPayload::None
+                                    }
                                     Menu::Transfer => LaunchPayload::Transfer(0),
                                     Menu::Settings => LaunchPayload::Settings(6),
                                 };
@@ -854,7 +873,7 @@ impl Services<Owner> for App {
     }
     fn exit(&self, target: Target) {
         match target {
-            Target::Home(home) => unsafe { home.as_ref().exit(&*self.widths.get()) },
+            Target::Home(home) => unsafe { home.as_ref().exit(&(*self.home_cache.get()).widths) },
             Target::Dialog(dialog) => dialog.exit(),
             Target::NetworkModes(modes) => network_modes::exit(modes),
             Target::Wifi(wifi) => wifi::exit(wifi),
@@ -1120,7 +1139,7 @@ pub unsafe extern "C" fn xp_app_init(
         ),
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         list_history: UnsafeCell::default(),
-        widths: UnsafeCell::new(xp_ui::home::view::Widths::default()),
+        home_cache: UnsafeCell::new(home::RenderCache::default()),
         #[cfg(feature = "app-test")]
         clipping_loaded_observer: Cell::new(None),
         #[cfg(feature = "app-test")]
@@ -1169,7 +1188,7 @@ pub unsafe extern "C" fn xp_app_render(token: *mut abi::RenderToken) {
     let (target, visit) = app.signals.with(|signals| (signals.target, signals.visit));
     let painted = match target {
         Some(Target::Home(home)) => {
-            unsafe { home.as_ref().render(&mut *app.widths.get()) }.is_some()
+            unsafe { home.as_ref().render(&mut *app.home_cache.get()) }.is_some()
         }
         Some(Target::Legacy(target) | Target::SettingsSection(target)) => {
             unsafe { (app.legacy.render)(target.as_ptr(), token) };

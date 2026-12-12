@@ -76,7 +76,7 @@ pub struct Row {
     pub count: u8,
     pub inset: u8,
     pub independent: u8,
-    pub reserved: u8,
+    pub linear: u8,
 }
 #[repr(C)]
 pub struct Layouts {
@@ -172,6 +172,9 @@ impl Layouts {
         if state.input_type == URL_INPUT && state.symbols == 0 {
             return url_row(state, row);
         }
+        self.device_row(state, row)
+    }
+    fn device_row(&self, state: &State, row: u8) -> Row {
         let value = self.row.map_or(Row::default(), |f| unsafe {
             f(
                 self.context,
@@ -259,7 +262,7 @@ fn url_row(s: &State, r: u8) -> Row {
         count,
         inset,
         independent: 0,
-        reserved: 0,
+        linear: 0,
     }
 }
 const fn key(
@@ -392,9 +395,17 @@ impl State {
             return;
         }
         let old = i16::from(layouts.row(self, self.row as u8).count);
+        // The built-in URL grid also uses the board's physical key layout.
+        let linear = layouts.device_row(self, 0).linear != 0;
+        if linear && (0..old).contains(&(self.col + delta)) {
+            self.col += delta;
+            return;
+        }
         self.row = (self.row + delta + rows) % rows;
         let new = i16::from(layouts.row(self, self.row as u8).count);
-        if old > 0 && new > 0 && old != new {
+        if linear {
+            self.col = if delta > 0 { 0 } else { new - 1 };
+        } else if old > 0 && new > 0 && old != new {
             self.col = self.col * new / old;
         }
         self.clamp(layouts);
@@ -1071,6 +1082,35 @@ mod tests {
             context: core::ptr::null_mut(),
             row: Some(row),
             key: Some(key),
+        }
+    }
+    #[test]
+    fn linear_buttons_reach_every_key_and_wrap_in_both_directions() {
+        unsafe extern "C" fn linear(_: *mut c_void, _: u8, _: u8, _: u8, _: u8, r: u8) -> Row {
+            Row {
+                count: [3, 2, 0, 0, 0][usize::from(r)],
+                linear: 1,
+                ..Row::default()
+            }
+        }
+        let layout = Layouts {
+            row: Some(linear),
+            ..layouts()
+        };
+        for (input_type, count) in [(0, 5), (URL_INPUT, 44)] {
+            let mut state = State {
+                input_type,
+                ..State::default()
+            };
+            for index in 0..count {
+                assert_eq!(state.logical_index(&layout), index);
+                state.move_row(&layout, 1);
+            }
+            assert_eq!((state.row, state.col), (0, 0));
+            for index in (0..count).rev() {
+                state.move_row(&layout, -1);
+                assert_eq!(state.logical_index(&layout), index);
+            }
         }
     }
     #[test]

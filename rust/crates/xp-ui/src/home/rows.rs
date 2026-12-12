@@ -113,7 +113,7 @@ impl list::Rows for Content<'_> {
                 0
             })
         .max(0);
-        let label_height = if self.file && label_width > 0 {
+        let label_height = if label_width > 0 {
             self.resources
                 .height(row.label, style.font, style.bold, 2, cv(label_width)?)?
                 .max(line)
@@ -263,7 +263,7 @@ impl list::Rows for Content<'_> {
             fg,
             s.bold,
             0,
-            if self.file { 2 } else { 1 },
+            2,
         )?;
         if row.subtitle != 0 {
             text(

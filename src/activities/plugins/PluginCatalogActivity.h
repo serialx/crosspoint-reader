@@ -42,8 +42,7 @@ class PluginCatalogActivity final : public CatalogActivity {
   friend bool uiOraclePluginEnter(PluginCatalogActivity&);
 #endif
   // Out-of-line construction/destruction needs the complete SecureHttpClient type.
-  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool = false,
-                                 bool rootMode = false);
+  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false);
   ~PluginCatalogActivity() override;
 
   void onEnter() override;

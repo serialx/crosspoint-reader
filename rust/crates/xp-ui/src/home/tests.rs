@@ -6,6 +6,20 @@ use crate::{
 };
 
 #[test]
+fn grid_publishes_once_and_standard_home_defers_covers() {
+    let mut grid = HomeState::new(3, true, false, false, true);
+    assert_eq!(grid.painted(), AfterPaint::Idle);
+    assert!(grid.first_render && grid.covers_loaded && !grid.loading);
+    assert_eq!(grid.painted(), AfterPaint::Idle);
+
+    let mut standard = HomeState::new(1, false, false, false, true);
+    assert_eq!(standard.painted(), AfterPaint::Repaint);
+    assert_eq!(standard.painted(), AfterPaint::LoadCovers);
+    standard.loaded();
+    assert_eq!(standard.painted(), AfterPaint::Idle);
+}
+
+#[test]
 fn malformed_published_grid_never_divides_by_zero_or_wraps_counts() {
     for books in [0, 1, 7, 8, 255] {
         for tabs in [0, 1, 2, 6, 255] {

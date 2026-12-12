@@ -161,7 +161,7 @@ fn app_fixture() -> app::App {
             },
             runtime,
         ),
-        widths: UnsafeCell::new(Default::default()),
+        home_cache: UnsafeCell::new(Default::default()),
         legacy: &LEGACY,
         epub: leaves,
         legacy_entry_fixture: Cell::new(None),

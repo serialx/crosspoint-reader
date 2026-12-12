@@ -37,7 +37,7 @@ parts.append(definition((root / 'src/components/themes/lyra/LyraTheme.cpp').read
                         'void LyraTheme::fillBatteryIcon('))
 source = (root / 'src/components/UITheme.cpp').read_text()
 parts.extend(definition(source, signature) for signature in
-             ('int UITheme::getStatusBarHeight()', 'int UITheme::getProgressBarHeight()'))
+             ('int UITheme::getStatusBarHeight()', 'int UITheme::getProgressBarHeight()', 'int UITheme::getReaderStatusBarHeight()', 'int UITheme::getStatusBarOffsetY('))
 parts.append(definition((root / 'src/components/StatusLayout.h').read_text(), 'inline void captureStatusLayout('))
 parts.append('static auto readFacts = ' + native_leaf(
     (root / 'src/activities/reader/RustEpubResources.cpp').read_text(), 'status_facts') + ';')

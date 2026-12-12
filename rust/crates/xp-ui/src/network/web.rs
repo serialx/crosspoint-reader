@@ -80,6 +80,7 @@ pub enum Call {
     UsbSupported = 49,
     ApErrorLog = 50,
     ClearConnection = 51,
+    OpdsActivity = 52,
 }
 #[repr(C)]
 pub struct Services {
@@ -153,7 +154,7 @@ impl State {
             3 => {
                 if value == 255 {
                     c.call(Call::Home, 0);
-                } else if value <= 3 {
+                } else if value <= 4 {
                     self.mode_selected(c, value);
                 }
             }
@@ -184,6 +185,10 @@ impl State {
             c.call(Call::RestartJoin, 0);
         }
         c.call(Call::LogMode, u32::from(mode));
+        if mode == 4 {
+            c.call(Call::OpdsActivity, 0);
+            return;
+        }
         if mode == 3 && c.call(Call::UsbSupported, 0) != 0 {
             c.call(Call::UsbActivity, 0);
             return;
@@ -419,6 +424,7 @@ const _: () = {
     assert!(Call::UsbSupported as u32 == 49);
     assert!(Call::ApErrorLog as u32 == 50);
     assert!(Call::ClearConnection as u32 == 51);
+    assert!(Call::OpdsActivity as u32 == 52);
     assert!(core::mem::offset_of!(State, last_handle) == 0);
     assert!(core::mem::offset_of!(State, first_disconnect) == 4);
     assert!(core::mem::offset_of!(State, disconnects) == 8);

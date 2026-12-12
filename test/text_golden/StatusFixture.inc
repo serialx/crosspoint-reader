@@ -13,8 +13,10 @@ struct UITheme {
     return singleton;
   }
   const ThemeMetrics& getMetrics() const { return metrics; }
-  int getStatusBarHeight();
-  int getProgressBarHeight();
+  static int getStatusBarHeight();
+  static int getProgressBarHeight();
+  static int getReaderStatusBarHeight();
+  static int getStatusBarOffsetY(const GfxRenderer& renderer);
 };
 struct {
   bool charging = false;

@@ -95,6 +95,8 @@ class TextSettingsActivity:public SettingsUiActivity {
  public:
  using SettingsUiActivity::SettingsUiActivity;
  XpUiTextState state{};
+ struct Registry { bool findFamily(const std::string&) const { return true; } };
+ Registry* registry_ = nullptr;
  struct Font {std::string name;bool isBuiltin;uint8_t settingIndex;};
  struct Size {uint8_t pointSize;};
  std::vector<Font> fonts_{{"first",true,0},{"second",true,1}};

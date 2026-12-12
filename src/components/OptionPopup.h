@@ -66,11 +66,10 @@ class OptionPopup {
     message = messageStr ? messageStr : "";
   }
 
-  void show(StrId titleId, const std::vector<std::string>& options, int currentIndex,
-            std::function<void(int)> onSelect) {
+  void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
     headline.clear();
-    ownedStrings = options;
+    ownedStrings = std::move(options);
     activate(currentIndex, std::move(onSelect));
   }
 
@@ -97,9 +96,8 @@ class OptionPopup {
         const freeink::ui::ActionEvent event = interactions.routePublished(snap);
         if (event && event.action == ACTION_OPTION) {
           // Tap released on an option: select it, fire, dismiss.
-          selectedIndex.store(event.value);
-          active.store(false);
-          if (onSelectCallback) onSelectCallback(selectedIndex.load());
+          selectedIndex = event.value;
+          confirmSelection();
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
@@ -111,7 +109,7 @@ class OptionPopup {
         if (snap.touchReleased && snap.touchX >= 0) {
           // Tap released outside the dialog: dismiss without firing. Swipe-end
           // releases arrive with -1,-1 coords and fall through (no dismiss).
-          active.store(false);
+          active = false;
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
@@ -122,13 +120,21 @@ class OptionPopup {
           const int16_t idx = interactions.activeIndex();
           if (idx >= 0) {
             const freeink::ui::Interaction& hit = interactions.publishedData()[idx];
-            if (hit.action == ACTION_OPTION && selectedIndex.load() != hit.value) {
-              selectedIndex.store(hit.value);
+            if (hit.action == ACTION_OPTION && selectedIndex != hit.value) {
+              selectedIndex = hit.value;
               requestUpdate();
             }
           }
         }
       }
+      if (!snap.touchReleased || snap.touchX >= 0) return true;
+    }
+
+    const auto swipe = input.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+      const int rows = visibleOptions.load();
+      pendingScroll.fetch_add(swipe == MappedInputManager::SwipeDir::Up ? rows : -rows);
+      requestUpdate();
       return true;
     }
 
@@ -141,18 +147,21 @@ class OptionPopup {
   bool handleButtons(const bool previous, const bool next, const bool confirm, const bool back,
                      const std::function<void()>& requestUpdate) {
     if (!active.load()) return false;
-    const int count = std::min<int>(ownedStrings.size(), MAX_OPTIONS);
+    const int count = static_cast<int>(ownedStrings.size());
     if (previous) {
       selectedIndex.store((selectedIndex.load() - 1 + count) % count);
+      pendingScroll = 0;
+      followSelection = true;
       requestUpdate();
       return true;
     } else if (next) {
       selectedIndex.store((selectedIndex.load() + 1) % count);
+      pendingScroll = 0;
+      followSelection = true;
       requestUpdate();
       return true;
     } else if (confirm) {
-      active.store(false);
-      if (onSelectCallback) onSelectCallback(selectedIndex.load());
+      confirmSelection();
       requestUpdate();
       return true;
     } else if (back) {
@@ -205,7 +214,6 @@ class OptionPopup {
  private:
   friend class SavedOptionDialog;
   size_t optionCount() const { return ownedStrings.size(); }
-  const char* optionLabel(unsigned i) const { return ownedStrings[i].c_str(); }
   const char* caption() const { return title.empty() ? nullptr : title.c_str(); }
   const char* subject() const { return headline.empty() ? nullptr : headline.c_str(); }
   const char* body() const { return message.empty() ? nullptr : message.c_str(); }
@@ -248,17 +256,8 @@ class OptionPopup {
 #endif
 
     const auto& metrics = UITheme::getInstance().getMetrics();
-    const int totalOptions = static_cast<int>(content.optionCount());
-    const uint8_t count = static_cast<uint8_t>(totalOptions > MAX_OPTIONS ? MAX_OPTIONS : totalOptions);
-
-    fui::DialogOption options[MAX_OPTIONS];
-    for (uint8_t i = 0; i < count; ++i) {
-      options[i].label = content.optionLabel(i);
-      options[i].action = ACTION_OPTION;
-      options[i].value = static_cast<int16_t>(i);
-      options[i].state =
-          (i == (frozen ? selection : live->selectedIndex.load())) ? fui::StateFocused : fui::StateNormal;
-    }
+    const int count = static_cast<int>(content.optionCount());
+    if (!count) return;
 
     fui::OptionDialogProps props;
     props.title = content.caption();
@@ -269,8 +268,6 @@ class OptionPopup {
       props.messageText.align = fui::TextAlign::Center;
       props.messageText.maxLines = 6;
     }
-    props.options = options;
-    props.optionCount = count;
     props.verticalOptions = true;
     // Touch only: physical buttons stay on the legacy wrap/confirm path above,
     // so the buffer never competes with it for focus/confirm dispatch.
@@ -308,16 +305,56 @@ class OptionPopup {
 
     // Fixed fraction of the screen, clamped by the theme's side margins; the
     // old max-text-width sizing is gone, long labels wrap inside the buttons.
-    const fui::Rect screen = device.screen();
+    const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+    const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
+                           fui::clampI16(safe.height)};
     const int16_t width =
         fui::clampI16(std::min<int>(screen.width * 3 / 4, screen.width - metrics.optionPopupDialogSideMargin * 2));
-    const int16_t height = fui::clampI16(fui::optionDialogHeight(target, props, width), 0, screen.height);
+    // The SDK adds one gap before each vertical button, including the first.
+    const int captionHeight = fui::optionDialogHeight(target, props, width);
+    const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
+    const int visibleCount =
+        std::clamp((maxHeight - captionHeight) / (props.buttonHeight + props.gap), 1, std::min(count, MAX_OPTIONS));
+    const int selected = !frozen && live ? live->selectedIndex.load() : selection;
+    int firstOption = content.firstOption;
+    if (live && (!frozen || selected == live->selectedIndex.load())) {
+      if (live->followSelection.exchange(false)) {
+        firstOption = fui::listTopIndexFor(selected, firstOption, visibleCount, count);
+      }
+      const int scroll = std::clamp(live->pendingScroll.exchange(0), -count, count);
+      firstOption = std::clamp(firstOption + scroll, 0, count - visibleCount);
+      live->firstOption = firstOption;
+      live->visibleOptions = visibleCount;
+    }
+    fui::DialogOption options[MAX_OPTIONS];
+    for (int row = 0; row < visibleCount; ++row) {
+      const int index = firstOption + row;
+      options[row].label = content.optionLabel(index);
+      options[row].action = ACTION_OPTION;
+      options[row].value = index;
+      options[row].state = index == selected ? fui::StateFocused : fui::StateNormal;
+    }
+    props.options = options;
+    props.optionCount = static_cast<uint8_t>(visibleCount);
+    const int16_t height = fui::optionDialogHeight(target, props, width);
     const fui::Rect dialogRect = fui::centeredRect(screen, fui::Size{width, height});
 
     // Chrome guard first, options after: route() scans newest-first, so the
     // option buttons win inside the dialog and the guard absorbs the rest.
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
+    if (visibleCount < count) {
+      constexpr int16_t barWidth = 4;
+      const int trackHeight = visibleCount * (props.buttonHeight + props.gap) - props.gap;
+      const int trackY = dialogRect.bottom() - props.padding.bottom - trackHeight;
+      const int16_t barX = fui::clampI16(dialogRect.right() - props.padding.right / 2 - barWidth / 2);
+      const int thumbHeight = std::max<int>(barWidth, trackHeight * visibleCount / count);
+      const int thumbY = trackY + (trackHeight - thumbHeight) * firstOption / (count - visibleCount);
+      frame.target().fill({barX, fui::clampI16(trackY), barWidth, fui::clampI16(trackHeight)},
+                          fui::Paint::dither(fui::Color::LightGray));
+      frame.target().fill({barX, fui::clampI16(thumbY), barWidth, fui::clampI16(thumbHeight)},
+                          fui::Paint::solid(fui::Color::Black));
+    }
     // Atomically make this generation the one handleInput() reads, now that
     // every hit() call for this frame is done.
     if constexpr (!frozen) {
@@ -327,6 +364,7 @@ class OptionPopup {
   }
 
  public:
+  const char* optionLabel(unsigned i) const { return ownedStrings[i].c_str(); }
   bool isActive() const { return active.load(); }
 
   // Close without firing the callback (the surface under the popup is going
@@ -337,17 +375,26 @@ class OptionPopup {
   }
 
  private:
-  // The dialog has no scrolling, so options past MAX_OPTIONS would render off
-  // screen anyway; a fixed cap keeps the DialogOption array on the stack and
-  // the interaction table small. +1 slot for the chrome guard rect.
+  // Bound the visible rows and touch table independently of the option count.
   static constexpr int MAX_OPTIONS = 16;
   static constexpr size_t INTERACTION_CAPACITY = MAX_OPTIONS + 1;
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
 
+  void confirmSelection() {
+    active = false;
+    // A selection can open another popup, for example to display an error.
+    auto callback = std::move(onSelectCallback);
+    if (callback) callback(selectedIndex.load());
+  }
+
   void activate(int currentIndex, std::function<void(int)> onSelect) {
-    const int count = std::min<int>(ownedStrings.size(), MAX_OPTIONS);
+    const int count = static_cast<int>(ownedStrings.size());
     selectedIndex.store(currentIndex >= 0 && currentIndex < count ? currentIndex : 0);
+    firstOption = 0;
+    visibleOptions = 1;
+    pendingScroll = 0;
+    followSelection = true;
     onSelectCallback = std::move(onSelect);
     message.clear();
     uiReady = false;
@@ -360,13 +407,18 @@ class OptionPopup {
   std::string message;
   std::vector<std::string> ownedStrings;
   std::atomic<int> selectedIndex{0};
+  // Only rendering moves the viewport; input queues scroll/follow requests.
+  mutable int firstOption = 0;
+  mutable std::atomic<int> visibleOptions{1};
+  mutable std::atomic<int> pendingScroll{0};
+  mutable std::atomic<bool> followSelection{true};
   std::function<void(int)> onSelectCallback;
   // Written by the render task (frame registration), routed by the loop task;
   // uiReady gates routing until the current popup data has been published.
   mutable freeink::ui::InteractionBuffer<INTERACTION_CAPACITY> interactions;
   mutable std::atomic<bool> uiReady{false};
 #if FREEINK_UC8253_RESIDENT_ONLY
-  int8_t paintedSelection = 0;
+  int16_t paintedSelection = 0;
   uint8_t paintedOrientation = 0;
 #endif
 };
@@ -383,8 +435,9 @@ class SavedOptionDialog {
   const char* subject() const { return texts[1]; }
   const char* body() const { return texts[2]; }
   size_t optionCount() const { return count; }
-  const char* optionLabel(unsigned i) const { return texts[3 + i]; }
+  const char* optionLabel(unsigned i) const { return texts[3 + i - firstOption]; }
   const char* texts[3 + OptionPopup::MAX_OPTIONS]{};
+  int firstOption = 0;
   size_t count = 0;
   std::unique_ptr<char[]> storage;
 };

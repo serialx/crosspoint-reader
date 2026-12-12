@@ -11,7 +11,9 @@ pub struct State {
     pub processed_at: u32,
     pub phase: u8,
     pub exit_requested: u8,
-    pub reserved: [u8; 2],
+    pub repaint_pending: u8,
+    pub reserved: u8,
+    pub last_repaint: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -141,6 +143,15 @@ impl State {
         }
         leaves.publish(self, 0);
     }
+    fn repaint_due(&mut self, changed: bool) -> bool {
+        self.repaint_pending |= u8::from(changed);
+        if self.repaint_pending == 0 || self.last_handle.wrapping_sub(self.last_repaint) < 5000 {
+            return false;
+        }
+        self.repaint_pending = 0;
+        self.last_repaint = self.last_handle;
+        true
+    }
     fn tick(&mut self, leaves: &mut Services, input: Input) {
         self.exit_requested |= u8::from(input.pressed & BACK != 0);
         if leaves.call(Call::ServerRunning, 0) != 0 {
@@ -197,7 +208,7 @@ impl State {
                 leaves.publish(self, CLEAR_COMPLETED);
                 changed = true;
             }
-            if changed {
+            if self.repaint_due(changed) {
                 self.paint(leaves);
             }
             leaves.call(Call::DropUpload, 0);
@@ -245,17 +256,34 @@ const _: () = {
     assert!(core::mem::offset_of!(State, processed_at) == 16);
     assert!(core::mem::offset_of!(State, phase) == 20);
     assert!(core::mem::offset_of!(State, exit_requested) == 21);
-    assert!(core::mem::offset_of!(State, reserved) == 22);
+    assert!(core::mem::offset_of!(State, repaint_pending) == 22);
+    assert!(core::mem::offset_of!(State, reserved) == 23);
+    assert!(core::mem::offset_of!(State, last_repaint) == 24);
     assert!(core::mem::offset_of!(Upload, received) == 0);
     assert!(core::mem::offset_of!(Upload, total) == 4);
     assert!(core::mem::offset_of!(Upload, completed_at) == 8);
     assert!(core::mem::offset_of!(Upload, in_progress) == 12);
     assert!(core::mem::offset_of!(Upload, filename_changed) == 13);
     assert!(core::mem::offset_of!(Upload, reserved) == 14);
-    assert!(core::mem::size_of::<State>() == 24);
+    assert!(core::mem::size_of::<State>() == 28);
     assert!(core::mem::align_of::<State>() == 4);
     assert!(core::mem::offset_of!(State, phase) == 20);
     assert!(core::mem::size_of::<Upload>() == 16);
     assert!(core::mem::align_of::<Upload>() == 4);
     assert!(core::mem::size_of::<Services>() == 4 * core::mem::size_of::<usize>());
 };
+
+#[test]
+fn pending_update_survives_unchanged_ticks_and_timer_wrap() {
+    let mut state = State {
+        last_handle: u32::MAX - 100,
+        ..State::default()
+    };
+    assert!(state.repaint_due(true));
+    state.last_handle = state.last_repaint.wrapping_add(4999);
+    assert!(!state.repaint_due(true));
+    state.last_handle += 1;
+    assert!(state.repaint_due(false));
+    state.last_handle += 5000;
+    assert!(!state.repaint_due(false));
+}

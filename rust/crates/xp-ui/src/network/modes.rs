@@ -40,7 +40,7 @@ pub fn view(
     resources: &mut dyn Resources,
     count: u16,
 ) -> Result<ListState, Error> {
-    if !(3..=4).contains(&count)
+    if !(3..=5).contains(&count)
         || l.touch > 1
         || l.top_padding < 0
         || l.header_height < 0
@@ -90,7 +90,7 @@ pub fn view(
         ..Command::default()
     })?;
     let mut content = Content::new(resources, count, l.small_font, padding as i16, 1, 0);
-    content.capacity = 4;
+    content.capacity = 5;
     content.subtitle_lines = 2;
     let next = list::view_rows(arena, state, style, count, 1, l.touch != 0, &mut content)?;
     arena.push(Command {

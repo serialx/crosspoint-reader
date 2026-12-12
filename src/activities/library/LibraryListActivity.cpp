@@ -71,6 +71,7 @@ void LibraryListActivity::onEnter() {
   RenderLock lock(*this);
   Activity::onEnter();
   xp_ui_library_init(&state);
+  state.opened_only = SETTINGS.libraryRecentOpenedOnly;
   refreshSharedUiThemeTokens(textTarget);
   requestUpdate();
 
@@ -131,12 +132,11 @@ class LibraryListActivity::ReplayWindow {
 
   bool read(int entry, const char*& titleText, const char*& authorText, const char*& fileName) {
     if (entry < list.pinnedCount()) {
-      const auto& books = RECENT_BOOKS.getBooks();
-      if (static_cast<unsigned>(entry) >= books.size()) return false;
-      const auto& book = books[entry];
-      titleText = book.title.c_str();
-      authorText = book.author.c_str();
-      fileName = book.path.c_str();
+      const auto* book = list.storeBook(entry);
+      if (!book) return false;
+      titleText = book->title.c_str();
+      authorText = book->author.c_str();
+      fileName = book->path.c_str();
       return true;
     }
     library::ClixRecord rec{};
@@ -364,10 +364,15 @@ void LibraryListActivity::swallowHeldReleases() {
 
 int LibraryListActivity::selectedEntry() const { return xp_ui_library_entry(&state); }
 
-// The pinned overlay applies only to the shelf that reads as "what am I up
-// to": the unfiltered Recent sort, newest first. A search result is a flat
-// list the reader narrowed down on purpose, and the ascending toggle asks for
-// oldest-first, which pinned fresh reads would contradict.
+// Ascending Recent reverses the store when it is the entire shelf.
+const RecentBook* LibraryListActivity::storeBook(int entry, const XpUiLibraryState* model) const {
+  const auto& books = RECENT_BOOKS.getBooks();
+  const int count = std::min<int>(books.size(), pinnedTotal);
+  if (entry < 0 || entry >= count) return nullptr;
+  const bool descending = (xp_ui_library_flags(model ? model : &state, 0) & 32) != 0;
+  return &books[descending ? entry : count - 1 - entry];
+}
+
 int LibraryListActivity::pinnedCount(const XpUiLibraryState* model) const {
   return xp_ui_library_pinned(model ? model : &state, pinnedTotal);
 }
@@ -410,9 +415,9 @@ void LibraryListActivity::refreshOverlap() {
 void LibraryListActivity::openSelectedBook() {
   std::string path;
   if (selectedEntry() < pinnedCount()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (selectedEntry() >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(selectedEntry())].path;
+    const auto* book = storeBook(selectedEntry());
+    if (!book) return;
+    path = book->path;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(static_cast<library::SortOrder>(state.sort),
@@ -444,10 +449,10 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
   std::string title;
   const bool isStoreRow = entry < pinnedCount();
   if (isStoreRow) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(entry)].path;
-    title = books[static_cast<size_t>(entry)].title;
+    const auto* book = storeBook(entry);
+    if (!book) return;
+    path = book->path;
+    title = book->title;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal =
@@ -583,7 +588,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
       if (!result.isCancelled) {
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
-        if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
+        RECENT_BOOKS.removeByPath(path);
         if (rebuildIndex() == Rebuild::AwaitInput) return;  // cppcheck-suppress knownConditionTrueFalse
       }
       if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
@@ -773,12 +778,11 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
   author.clear();
   if (fileName) fileName->clear();
   if (entry < pinnedCount(model)) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry < 0 || entry >= static_cast<int>(books.size())) return false;
-    const auto& book = books[static_cast<size_t>(entry)];
-    title = book.title;
-    author = book.author;
-    if (fileName) *fileName = book.path;
+    const auto* book = storeBook(entry, model);
+    if (!book) return false;
+    title = book->title;
+    author = book->author;
+    if (fileName) *fileName = book->path;
     return true;
   }
   const uint16_t ordinal = index.ordinalForRow(static_cast<library::SortOrder>((model ? model : &state)->sort),
@@ -949,8 +953,7 @@ void LibraryListActivity::applyRustEffect(const XpUiEffect& effect) {
       break;
     case XP_UI_LIBRARY_DELETE:
       if ((xp_ui_library_flags(&state, 0) & 8) && effect.value < pinnedCount()) {
-        const auto& book = RECENT_BOOKS.getBooks()[static_cast<size_t>(effect.value)];
-        promptDeleteBookByPath(book.path, book.title);
+        if (const auto* book = storeBook(effect.value)) promptDeleteBookByPath(book->path, book->title);
       } else
         promptDeleteBook(effect.value);
       break;
@@ -1080,6 +1083,8 @@ const char* LibraryListActivity::text(uint32_t h) const {
     case XP_UI_LIBRARY_POSITION:
       return frame.position;
     case XP_UI_LIBRARY_EMPTY:
+      if (frame.snapshot.opened_only && frame.snapshot.active_tab == 0 && index.bookCount() > 0)
+        return tr(STR_LIBRARY_NO_OPENED);
       return tr(STR_LIBRARY_EMPTY);
     case XP_UI_LIBRARY_NO_RESULTS:
       return tr(STR_LIBRARY_NO_RESULTS);

@@ -10,7 +10,7 @@ typedef struct {
   uint8_t kind, units;
 } XpUiKeyboardKey;
 typedef struct {
-  uint8_t count, inset, independent, reserved;
+  uint8_t count, inset, independent, linear;
 } XpUiKeyboardRow;
 typedef struct {
   void* context;

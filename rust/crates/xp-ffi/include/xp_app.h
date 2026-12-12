@@ -115,7 +115,6 @@ typedef struct {
     const XpAppKeyboardLaunch* keyboard;
     uint32_t opds_server;
     uint8_t settings_section;
-    uint8_t plugins_show_opds;
     uint8_t transfer_join_network;
     uint8_t sleep_from_timeout;
   } value;
@@ -328,7 +327,7 @@ typedef struct {
   int16_t side_padding, spacing, menu_top, menu_height, menu_gap, hints_height;
   int16_t scroll_width, scroll_offset, header_side, battery_height, corner;
   int16_t tab_height, tab_height_pct, tab_width_pct, tab_offset;
-  uint8_t theme, continue_in_menu, columns, touch, body_bold;
+  uint8_t theme, continue_in_menu, columns, touch, body_bold, inverted;
 } XpAppTheme;
 typedef struct {
   int32_t width, height;

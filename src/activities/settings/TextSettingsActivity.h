@@ -35,6 +35,9 @@ class TextSettingsActivity final : public RustActivityAdapter {
   std::vector<SizeEntry> sizes_;
   textsettings::PreviewLayout previewLayout_;
   XpUiTextState state{}, rendering{}, next{};
+#if CROSSPOINT_VECTOR_FONTS
+  uint8_t publisher = 0;
+#endif
   XpUiTextValues values{};
   XpUiTextLayout layout{};
   XpUiReaderHitLayout publishedHits{};

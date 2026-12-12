@@ -311,11 +311,7 @@ pub fn extra(section: u8, caps: u8, index: u8) -> u8 {
         } else {
             ACTION_NONE
         },
-        if caps & 16 == 0 {
-            ACTION_REMAP_FRONT_BUTTONS
-        } else {
-            ACTION_NONE
-        },
+        ACTION_NONE,
         SHARED_ROWS,
         ACTION_NONE,
         ACTION_NONE,

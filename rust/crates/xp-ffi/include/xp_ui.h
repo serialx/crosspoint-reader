@@ -26,7 +26,8 @@ typedef enum {
   XP_UI_CLEAR,
   XP_UI_TEXT_HANDLE,
   XP_UI_TRIANGLE,
-  XP_UI_HINT_TEXT
+  XP_UI_HINT_TEXT,
+  XP_UI_INK_SHADE
 } XpUiCommandKind;
 
 typedef enum { XP_UI_NONE, XP_UI_FAST, XP_UI_HALF, XP_UI_FULL } XpUiRefresh;

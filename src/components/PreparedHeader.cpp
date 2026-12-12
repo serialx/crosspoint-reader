@@ -13,7 +13,11 @@ void PreparedHeader::capture(const GfxRenderer& renderer, Rect rect, const char*
                              bool backButton, const HeaderSample* sample) {
   const auto fonts = uiScaleSpec();
   fui::GfxRendererTarget target(renderer);
+  // Compact headers measure clock and title ink before the first strip is painted.
+  target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
   target.setFont(fui::GfxRendererTarget::FONT_BODY, fonts.bodyFontId);
+  target.setFont(fui::GfxRendererTarget::FONT_TITLE, fonts.titleFontId);
+  target.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
 #if XP_UI_PREPARED_TEXT
   device = target.deviceContext();
 #endif

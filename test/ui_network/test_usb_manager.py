@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as directory:
     stub = stub.replace('return paintOk; }', 'return acceptScene; }')
     stub = stub.replace('  std::atomic<bool> refreshing', '  bool acceptScene = true;\n  std::atomic<bool> refreshing')
     stub = stub.replace('  uint8_t touchFlags', '''  bool home = false;
+  bool powerSuppressed = false;
+  void setPowerSuppressed(bool enabled) { powerSuppressed = enabled; }
   bool wasHomeGesture() const { return home; }
   void resetHomeButtonInput() { home = false; }
   bool consumeSuppressedRelease() { return false; }

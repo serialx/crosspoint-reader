@@ -136,8 +136,8 @@ impl Model {
         InputResult::Update(update)
     }
 
-    pub fn painted(&mut self, changed: bool) -> super::AfterPaint {
-        self.state.painted(changed)
+    pub fn painted(&mut self) -> super::AfterPaint {
+        self.state.painted()
     }
 
     pub fn loaded(&mut self) {

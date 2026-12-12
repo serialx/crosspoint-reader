@@ -76,7 +76,8 @@ const _: () = {
     assert!(offset_of!(library::State, suppress_confirm) == 174);
     assert!(offset_of!(library::State, suppress_back) == 175);
     assert!(offset_of!(library::State, started_on_tabs) == 176);
-    assert!(offset_of!(library::State, reserved) == 177);
+    assert!(offset_of!(library::State, opened_only) == 177);
+    assert!(offset_of!(library::State, reserved) == 178);
     assert!(size_of::<library::Facts>() == 8 && align_of::<library::Facts>() == 2);
     assert!(offset_of!(library::Facts, count) == 0);
     assert!(offset_of!(library::Facts, books) == 2);

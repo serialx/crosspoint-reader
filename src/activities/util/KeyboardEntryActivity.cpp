@@ -6,6 +6,8 @@
 #include <PreparedScreenText.h>
 #endif
 
+#include <BoardConfig.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
@@ -59,7 +61,8 @@ XpUiKeyboardLayouts KeyboardEntryActivity::layouts() {
         const auto& layout = fui::builtinKeyboardLayout(keyboard_layouts::ALL[id].id, shift, symbols, true, language);
         if (row >= layout.rowCount) return {};
         const auto& value = layout.rows[row];
-        return {value.count, value.insetUnits, static_cast<uint8_t>(value.independentKeyWidth), 0};
+        return {value.count, value.insetUnits, static_cast<uint8_t>(value.independentKeyWidth),
+                static_cast<uint8_t>(!BoardConfig::hasHorizontalKeys())};
       },
       [](void*, uint8_t id, uint8_t shift, uint8_t symbols, uint8_t language, uint8_t row,
          uint8_t col) -> XpUiKeyboardKey {

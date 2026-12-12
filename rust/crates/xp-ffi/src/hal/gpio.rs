@@ -97,7 +97,10 @@ pub struct WakeServices {
     delay: unsafe extern "C" fn(u32),
 }
 #[no_mangle]
-pub unsafe extern "C" fn xp_hal_verify_wake(services: *const WakeServices) -> bool {
+pub unsafe extern "C" fn xp_hal_verify_wake(
+    services: *const WakeServices,
+    minimum_hold_ms: u32,
+) -> bool {
     let Some(s) = services.as_ref() else {
         return false;
     };
@@ -108,7 +111,16 @@ pub unsafe extern "C" fn xp_hal_verify_wake(services: *const WakeServices) -> bo
         (s.delay)(1);
         (s.update)(s.ctx);
     }
-    held && (s.pressed)(s.ctx)
+    if !held || !(s.pressed)(s.ctx) {
+        return false;
+    }
+    if minimum_hold_ms == 0 {
+        return true;
+    }
+    while (s.millis)() < minimum_hold_ms && (s.pressed)(s.ctx) {
+        (s.delay)(5);
+    }
+    (s.pressed)(s.ctx)
 }
 
 const _: () = assert!(core::mem::size_of::<Input>() == 4);

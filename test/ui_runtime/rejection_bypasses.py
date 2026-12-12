@@ -104,6 +104,8 @@ int main(){
   assert(remap.finished==1 && SETTINGS.writes==writes);
   input={};remap.buildOk=renderer.paintOk=true;paint(remap);
   input.pressed=1u<<unsigned(MappedInputManager::Button::Up);remap.loop();
+  assert(SETTINGS.writes==writes);
+  input={};input.released=1u<<unsigned(MappedInputManager::Button::Up);remap.loop();
   assert(SETTINGS.writes==writes+1);
   input={};
   BleSettingsActivity ble("ble",renderer,input);ble.state.view=XP_UI_SETTINGS_BLE_VIEW_MAPPING;

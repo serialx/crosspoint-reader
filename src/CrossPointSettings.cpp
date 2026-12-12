@@ -1,6 +1,7 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <BoardConfig.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
@@ -18,6 +19,27 @@
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
+#include "util/PowerButtonInput.h"
+
+bool CrossPointSettings::fadingFixSupported() {
+  const auto board = BoardConfig::ACTIVE.board;
+  return board == BoardConfig::Board::XteinkX4 || board == BoardConfig::Board::XteinkX3 ||
+         board == BoardConfig::Board::XteinkX3Uc8279;
+}
+
+bool CrossPointSettings::hasPowerDoubleClick() {
+  return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
+}
+
+uint8_t CrossPointSettings::defaultDoublePwrBtn() {
+  return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
+}
+
+uint16_t CrossPointSettings::getPowerButtonDuration() const {
+  if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;
+  // EEGO A4: the hold must last 400 ms longer.
+  return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
+}
 
 namespace {
 XpStoreSettings view(CrossPointSettings& s) {
@@ -50,7 +72,13 @@ XpStoreSettings view(CrossPointSettings& s) {
           },
           BoardConfig::hasHomeKey(),
           CrossPointSettings::LONG_PRESS_MENU_FUNCTION_COUNT,
-          CrossPointSettings::SHORT_PWRBTN_COUNT};
+          CrossPointSettings::SHORT_PWRBTN_COUNT,
+          &s.doublePwrBtn,
+          CrossPointSettings::defaultDoublePwrBtn(),
+          &s.sideButtonFollowOrientation,
+          BoardConfig::hasHorizontalKeys(),
+          reinterpret_cast<uint8_t*>(s.uiFontFamilyName),
+          sizeof(s.uiFontFamilyName)};
 }
 
 struct FieldCodec {
@@ -185,10 +213,12 @@ void CrossPointSettings::clearSdFontFamily() {
   saveToFile();
 }
 
-int CrossPointSettings::getReaderFontId() const {
+int CrossPointSettings::getReaderFontId() const { return getReaderFontId(fontPointSize); }
+
+int CrossPointSettings::getReaderFontId(uint8_t pointSize) const {
   // Check SD card font first
   if (sdFontFamilyName[0] != '\0' && sdFontIdResolver) {
-    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, fontPointSize);
+    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, pointSize);
     if (id != 0) return id;
     // Fall through to built-in if SD font not found
   }
@@ -198,7 +228,7 @@ int CrossPointSettings::getReaderFontId() const {
   // normally persists the snap; snap again here (without allocating — this runs
   // in the page render loop) so rendering is correct even before it has run.
   const uint8_t pt =
-      snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), fontPointSize);
+      snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), pointSize);
   switch (pt) {
     case 12:
       return NOTOSANS_12_FONT_ID;

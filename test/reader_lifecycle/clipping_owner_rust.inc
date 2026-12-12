@@ -140,9 +140,8 @@ static XpUiReaderRenderServices renderServices{
     if (query == XP_UI_READER_RENDER_IS_A4) {
       a4Read = true; return BoardConfig::isEegoA4();
     }
-    assert(query == XP_UI_READER_RENDER_IS_BW && a4Read && BoardConfig::a4);
-    a4Read = false;
-    return active->renderer.getRenderMode() == GfxRenderer::BW;
+    assert(false);
+    return 0;
   },
   &Unexpected<uint32_t (*)(void*, const XpUiReaderRenderOp*)>::call,
 };
@@ -277,7 +276,12 @@ static const XpEpubLeaves leaves = [] {
   UNUSED_LEAF(framebuffer_lend);
   UNUSED_LEAF(framebuffer_restore);
   UNUSED_LEAF(font_ascent);
-  UNUSED_LEAF(render_physical_query);
+  table.render_physical_query = [](uint8_t query) -> uint32_t {
+    leaf();
+    assert(query == XP_EPUB_RENDER_MODE && a4Read && BoardConfig::a4);
+    a4Read = false;
+    return active->renderer.getRenderMode();
+  };
   UNUSED_LEAF(render_physical_operation);
   UNUSED_LEAF(image_read_window);
   UNUSED_LEAF(display_source);

@@ -1,6 +1,10 @@
 #include "HalSystem.h"
 
+#include <BoardConfig.h>
 #include <xp_hal.h>
+#if FREEINK_DEVICE_EEGO_A4
+#include <esp_mac.h>
+#endif
 
 #include <string>
 
@@ -128,6 +132,20 @@ size_t systemCall(void* raw, XpHalSystemOp op) {
   return 0;
 }
 }  // namespace
+
+bool getEegoUid([[maybe_unused]] uint32_t& uid) {
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t mac[6] = {};
+  if (esp_efuse_mac_get_default(mac) != ESP_OK) {
+    LOG_ERR("SYS", "Failed to read EEGO factory UID");
+    return false;
+  }
+  uid = static_cast<uint32_t>(mac[3]) << 16 | static_cast<uint32_t>(mac[4]) << 8 | mac[5];
+  return true;
+#else
+  return false;
+#endif
+}
 
 void begin() { xp_hal_system_begin(nullptr, systemCall); }
 

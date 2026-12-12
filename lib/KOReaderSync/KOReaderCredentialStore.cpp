@@ -34,6 +34,8 @@ XpSyncValue get(void* raw, uint32_t field) {
       return number(2, s.getSendMetadata());
     case XP_SYNC_STORE_SYNC_CLIPPINGS:
       return number(2, s.getSyncClippings());
+    case XP_SYNC_STORE_SYNC_ON_SLEEP:
+      return number(2, s.getSyncOnSleep());
     case XP_SYNC_STORE_BEHAVIOR:
       return number(1, static_cast<uint8_t>(s.getSyncBehavior()));
     case XP_SYNC_STORE_HEADER0_NAME:
@@ -111,6 +113,9 @@ bool KOReaderCredentialStore::fromJson(const XpStoreJsonOps& doc) {
             break;
           case XP_SYNC_STORE_SYNC_CLIPPINGS:
             s.setSyncClippings(v.number != 0);
+            break;
+          case XP_SYNC_STORE_SYNC_ON_SLEEP:
+            s.setSyncOnSleep(v.number != 0);
             break;
           case XP_SYNC_STORE_BEHAVIOR:
             s.setSyncBehavior(static_cast<KOReaderSyncBehavior>(v.number));

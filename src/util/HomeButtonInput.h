@@ -16,5 +16,6 @@ enum class HomeButtonAction : uint8_t {
   ReaderMenu,
   ToggleFrontlight,
   CreateClipping,
+  FileBrowser,
   Count
 };

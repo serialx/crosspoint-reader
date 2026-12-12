@@ -135,7 +135,7 @@ typedef struct {
 } XpAppRemoteTurn;
 typedef struct {
   uint32_t allow_sleep_at;
-  uint8_t wake_release_pending;
+  uint8_t suppress_power, power_held;
 } XpAppBootInput;
 typedef uint8_t XpAppEventKind;
 enum {
@@ -304,18 +304,18 @@ typedef struct {
 typedef struct {
   XpUiInput input;
   uint32_t power_held_ms;
-  uint8_t power_pressed, power_released, power_held, physical_down;
+  uint8_t power_physical, power_released, power_held, physical_down;
   uint8_t any_pressed, any_released, touch_activity;
   uint8_t home_key_pressed, home_key_tapped, home_key_long_pressed, has_home_key;
   uint8_t has_switch, switch_on, usb_changed;
   uint8_t home_gesture, light_panel_gesture, status_bar_tap;
-  uint8_t suppressed_release, cpu_hold;
+  uint8_t suppressed_release, cpu_hold, shared_confirm_release;
 } XpAppMappedSnapshot;
 typedef struct {
   uint32_t power_duration, sleep_minutes, idle_power_saving;
-  uint8_t home_tap, home_double, home_long, short_power, double_power_light;
+  uint8_t home_tap, home_double, home_long, short_power, double_power;
   uint8_t slide_action, tilt, reader_orientation, fading_fix;
-  uint8_t screen_inverted, touch_reader, frontlight_on, is_x4pro, is_papermono;
+  uint8_t screen_inverted, touch_reader, frontlight_on, can_double_power, is_papermono;
 } XpAppSettings;
 typedef struct {
   int32_t width, height, orientation;
@@ -430,13 +430,14 @@ typedef struct {
 #ifdef XP_APP_TEST
   void (*input_mapped_snapshot)(uint8_t poll, uint8_t full, uint8_t consume_release, XpAppMappedSnapshot* frame);
   void (*input_shared_power_mode)(uint8_t enabled);
+  void (*input_power_confirm)(uint8_t enabled);
 #else
   // Queries the current frame only; Home action belongs to the calling Rust owner.
   void (*input_mapped_query)(uint8_t physical, uint8_t full, uint8_t consume_release, uint8_t home,
                              XpAppMappedSnapshot* frame);
   XpHalInputPoll (*input_poll)(uint8_t phase, uint8_t shared_power);
+  void (*input_power_suppressed)(uint8_t suppressed);
 #endif
-  void (*input_power_confirm)(uint8_t enabled);
   uint8_t (*input_remote_click)(uint8_t button);
   void (*loop_settings)(XpAppSettings* settings);
   XpAppDisplayGeometry (*display_geometry)(void);

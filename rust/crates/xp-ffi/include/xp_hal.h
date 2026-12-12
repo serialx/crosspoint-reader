@@ -170,7 +170,7 @@ typedef struct {
   uint32_t (*millis)(void);
   void (*delay)(uint32_t);
 } XpHalWakeServices;
-bool xp_hal_verify_wake(const XpHalWakeServices*);
+bool xp_hal_verify_wake(const XpHalWakeServices*, uint32_t minimum_hold_ms);
 
 typedef enum {
   XP_HAL_DISPLAY_X3,

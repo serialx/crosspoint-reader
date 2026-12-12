@@ -210,6 +210,7 @@ def physical_fixture(fixture):
                   'bool MappedInputManager::wasReleased(const Button button) const',
                   'bool MappedInputManager::wasReleased(const Button button,',
                   'bool MappedInputManager::isNavDirectionSwapped(',
+                  'bool MappedInputManager::areSidePageButtonsSwapped(',
                   'MappedInputManager::Button MappedInputManager::mapScreenDirection(',
                   'bool MappedInputManager::decodeSwipe(', 'MappedInputManager::SwipeDir MappedInputManager::wasSwipe(')
     methods = '\n'.join(definition(mapped, signature) for signature in signatures)

@@ -43,12 +43,12 @@ MUTANTS = (
                 if !visible(&word) {
                     continue;
                 }'''),
-    ('eager-bw-query', None,
-     b'''if self.owner.render_is_a4(self.access)
-            && self.owner.physical_query(self.access, PhysicalQuery::IsBw) == 0''',
-     b'''let a4 = self.owner.render_is_a4(self.access);
-        let bw = self.owner.physical_query(self.access, PhysicalQuery::IsBw);
-        if a4 && bw == 0'''),
+    ('eager-mode-query', None,
+     b'''let mode = if self.owner.render_is_a4(self.access) {
+            self.owner.physical_query(self.access, PhysicalQuery::Mode)''',
+     b'''let value = self.owner.physical_query(self.access, PhysicalQuery::Mode);
+        let mode = if self.owner.render_is_a4(self.access) {
+            value'''),
     ('release-end-clock', None,
      b'''if unsafe { (self.leaves.log_enabled)(0) } != 0 {
             let elapsed = unsafe { (self.runtime.now_ms)() }.wrapping_sub(started);''',
@@ -130,6 +130,15 @@ def main():
         gzip_sha, trace_sha, size, lines = GOLDENS[mode]
         assert digest(compressed[mode]) == gzip_sha and digest(expected[mode]) == trace_sha
         assert len(expected[mode]) == size and len(expected[mode].splitlines()) == lines
+        # b9c23473 removes only the low-plane dots from A4 highlights.
+        low_plane = False
+        trace = []
+        for line in expected[mode].splitlines(keepends=True):
+            if line.startswith(b'case '):
+                low_plane = line.startswith(b'case 1 1 ')
+            if not (low_plane and line.startswith(b'pixel ')):
+                trace.append(line)
+        expected[mode] = b''.join(trace)
     counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected[release].splitlines())
     assert counts['case'] == counts['has-clips'] == 144 and counts['hit'] == 3024
     assert counts['element'] == 12192 and counts['a4'] == 198 and counts['mode'] == 99
@@ -176,7 +185,7 @@ def main():
             assert facts.stdout == b'clipping real facts: 17 signatures / 68 counts; hooks disabled\n'
             print(json.dumps({
                 'test_name': test_name, 'cases': 144, 'hits': 3024, 'release_log': release,
-                'trace_lines': GOLDENS[release][3], 'trace_bytes': GOLDENS[release][2],
+                'trace_lines': len(baseline.stdout.splitlines()), 'trace_bytes': len(baseline.stdout),
                 'original_gzip_sha256': GOLDENS[release][0], 'original_trace_sha256': GOLDENS[release][1],
                 'actual_trace_sha256': digest(baseline.stdout), 'event_counts': counts,
                 'candidate_source_sha256': digest(production), 'fixture_sha256': fixture_hashes,

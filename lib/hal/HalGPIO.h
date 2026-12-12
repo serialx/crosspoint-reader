@@ -45,6 +45,15 @@ class HalGPIO {
 #endif
 
   XpHalInput state{};
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
+  float tapNx = 0.0f;
+  float tapNy = 0.0f;
+  uint8_t tapPhase = 0;
+  unsigned long tapDownMs = 0;
+  unsigned long tapHoldMs = 0;
+  bool tapPressEdge = false;
+#endif
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };
@@ -75,6 +84,13 @@ class HalGPIO {
   // Poll the SDK once; the caller applies Rust edge policy before reading HAL edges.
   XpHalInputPoll pollRaw();
   bool isPressed(uint8_t buttonIndex) const;
+  bool isPowerButtonPhysicallyPressed() const {
+#if CROSSPOINT_EMULATED == 0
+    return inputMgr.isPowerButtonPhysicallyPressed();
+#else
+    return isPressed(BTN_POWER);
+#endif
+  }
   bool wasPressed(uint8_t buttonIndex) const;
   bool wasAnyPressed() const;
   bool wasReleased(uint8_t buttonIndex) const;
@@ -86,6 +102,7 @@ class HalGPIO {
   // expander key, one I2C read), without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  bool consumeTouchEdge();
   // Raw power and either the T5S3 auxiliary contact or the ADC ladders.
   XpHalRawInput rawInputSample();
   bool hasTouch() const;
@@ -121,12 +138,26 @@ class HalGPIO {
   unsigned long lastTouchHeldMs() const;
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
   bool wasTouchActivity() const;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Serial test hook: touch down at normalized panel coordinates, held for
+  // holdMs (at least this loop pass), then lifted as a tap.
+  bool injectTap(float nx, float ny, unsigned long holdMs) {
+    if (tapPhase != 0) return false;
+    tapNx = nx;
+    tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+    return true;
+  }
+#endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
   // Verify that the physical power button remains held through input debounce.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs = 0);
 
   // Check if USB is connected
   bool isUsbConnected() const;

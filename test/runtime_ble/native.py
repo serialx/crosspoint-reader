@@ -16,7 +16,8 @@ source = r'''
 #include "xp_app.h"
 static bool deepSleepInProgress;
 static uint32_t silentRebootTarget, silentRebootPayload, silentRebootMagic;
-static constexpr uint32_t SILENT_REBOOT_TARGET_READER=2, SILENT_REBOOT_LIGHT_ON=1, SILENT_REBOOT_MAGIC=0x1234;
+static constexpr uint32_t SILENT_REBOOT_TARGET_READER=2, SILENT_REBOOT_LIGHT_ON=1, SILENT_REBOOT_MAGIC=0x1234, SILENT_REBOOT_SUPPRESS_POWER=2;
+struct { bool suppressPowerAfterRestart() { return false; } } mappedInputManager;
 static std::vector<int> calls;
 #define LOG_DBG(...) calls.push_back(1)
 struct { void restart() { calls.push_back(2); } } ESP;

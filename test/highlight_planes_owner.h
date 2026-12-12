@@ -101,8 +101,12 @@ inline void fill(GfxRenderer& renderer, int x, int y, int width, int height) {
   renderServices.read = [](void* p, uint8_t query) -> uint32_t {
     assert(p == active);
     if (query == XP_UI_READER_RENDER_IS_A4) return BoardConfig::isEegoA4();
-    assert(query == XP_UI_READER_RENDER_IS_BW);
-    return active->renderer.getRenderMode() == GfxRenderer::BW;
+    assert(false);
+    return 0;
+  };
+  leaves.render_physical_query = [](uint8_t query) -> uint32_t {
+    assert(query == XP_EPUB_RENDER_MODE);
+    return active->renderer.getRenderMode();
   };
   renderServices.execute = &Unexpected<decltype(renderServices.execute)>::call;
   legacySection.page.render_services = [](void* p) -> const XpUiReaderRenderServices* {

@@ -78,18 +78,19 @@ uint8_t categoryIdentity(const SettingInfo& setting) {
 }
 uint8_t fieldIdentity(const SettingInfo& setting) {
   const auto field = setting.valuePtr;
-  if (field == &CrossPointSettings::libraryUseMetadata || field == &CrossPointSettings::removeReadBooksFromRecents ||
+  if (field == &CrossPointSettings::libraryRecentOpenedOnly || field == &CrossPointSettings::libraryUseMetadata ||
+      field == &CrossPointSettings::removeReadBooksFromRecents ||
       field == &CrossPointSettings::moveFinishedToReadFolder)
     return 1;
   if (field == &CrossPointSettings::sleepTimeoutMinutes) return 2;
   if (field == &CrossPointSettings::fadingFix) return 3;
-  if (field == &CrossPointSettings::pwrBtnFootnoteBack) return 4;
   if (home_button::isSetting(field)) return 5;
   return 0;
 }
 uint8_t capabilities() {
-  return ((BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? 1 : 0) | (halClock.isAvailable() ? 2 : 0) |
-         (BoardConfig::isPicco() ? 4 : 0) | (BoardConfig::hasHomeKey() ? 8 : 0) | (BoardConfig::hasTouch() ? 16 : 0) |
+  return (CrossPointSettings::fadingFixSupported() ? 0 : 1) | (halClock.isAvailable() ? 2 : 0) |
+         (BoardConfig::isPicco() ? 4 : 0) | (BoardConfig::hasHomeKey() ? 8 : 0) |
+         ((BoardConfig::hasTouch() || !BoardConfig::hasHorizontalKeys()) ? 16 : 0) |
          (bleturner::status().compiledIn ? 32 : 0);
 }
 SettingsSection sectionFor(const SettingInfo& setting) {

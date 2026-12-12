@@ -87,6 +87,7 @@ impl EpubSession {
             let old = match query {
                 Query::FreeHeap => xp_ui::reader::render::Query::FreeHeap,
                 Query::MaxBlock => xp_ui::reader::render::Query::MaxBlock,
+                Query::Mode => return self.leaves.query(query),
                 Query::IsBw => xp_ui::reader::render::Query::IsBw,
                 _ => panic!("legacy physical query"),
             };

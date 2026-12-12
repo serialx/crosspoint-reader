@@ -23,11 +23,8 @@ class HalStorage {
  public:
   HalStorage();
   bool begin();
-  bool ready() const;
-  // Stop the SD card for deep sleep: unmount, stop the SDMMC host, and release
-  // the bus pads (no-op on SPI boards). Call only after all file users have
-  // stopped; open HalFiles become invalid. A deep-sleep wake resets the MCU and
-  // mounts storage again through begin().
+  // Flush the volume after all users stop. SDMMC also releases the host and pads
+  // on success. A failed flush is logged and sleep still proceeds.
   void prepareForDeepSleep();
   // USB Drive exclusively owns the SD card while active. Callers must stop
   // all filesystem work before beginUsbDrive(), then reboot after endUsbDrive().
@@ -36,19 +33,20 @@ class HalStorage {
   void endUsbDrive();
   UsbDriveState usbDriveState() const;
   bool usbDriveHostSuspended() const;
-  std::vector<String> listFiles(const char* path = "/", int maxFiles = 200);
+  // Card capacity and used space (the first used-space call scans the FAT; the SDK caches it ~20 s).
+  uint64_t sdTotalBytes();
+  // False means unavailable, including a failed scan; zero can also be a valid result.
+  bool sdUsedBytes(uint64_t& usedBytes);
   // Read the entire file at `path` into a String. Returns empty string on failure.
   String readFile(const char* path);
   // Low-memory helpers:
   // Stream the file contents to a `Print` (e.g. `Serial`, or any `Print`-derived object).
   // Returns true on success, false on failure.
   bool readFileToStream(const char* path, Print& out, size_t chunkSize = 256);
-  // Read up to `bufferSize-1` bytes into `buffer`, null-terminating it. Returns bytes read.
-  size_t readFileToBuffer(const char* path, char* buffer, size_t bufferSize, size_t maxBytes = 0);
   // Read the whole file at `path` into `out`. Fails (without allocating) on
   // missing, directory, empty, above-`cap`, or short-read files.
   bool readFileToString(const char* moduleName, const std::string& path, size_t cap, std::string& out);
-  // Write a string to `path` on the SD card. Overwrites existing file.
+  // Replacements reserve the .tmp and .bak siblings for staging and rollback.
   // Returns true on success.
   bool writeFile(const char* path, const String& content);
   // SDK text transaction over borrowed encoded bytes; retains StorageLock throughout.
@@ -63,14 +61,13 @@ class HalStorage {
   bool isDirectory(const char* path);
   bool remove(const char* path);
   bool rename(const char* oldPath, const char* newPath);
-  // Move a fully written temp file over `path`, replacing any existing file.
+  // Publish a closed temporary using the reserved .bak sibling of the destination.
   bool replaceFile(const char* tmpPath, const char* path);
   bool rmdir(const char* path);
 
   // Read/write opens return false and leave a default handle if the handle allocation fails.
   bool openFileForRead(const char* moduleName, const char* path, HalFile& file);
   bool openFileForRead(const char* moduleName, const std::string& path, HalFile& file);
-  bool openFileForRead(const char* moduleName, const String& path, HalFile& file);
   bool openFileForWrite(const char* moduleName, const char* path, HalFile& file);
   bool openFileForWrite(const char* moduleName, const std::string& path, HalFile& file);
   bool openFileForWrite(const char* moduleName, const String& path, HalFile& file);
@@ -83,7 +80,6 @@ class HalStorage {
  private:
   static HalStorage instance;
 
-  bool initialized = false;
   SemaphoreHandle_t storageMutex = nullptr;
 };
 

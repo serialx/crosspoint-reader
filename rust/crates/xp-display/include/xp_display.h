@@ -19,7 +19,11 @@ enum {
   XP_DISPLAY_STATE_ALIGN = 8,
   // Factory capacities are checked against each Rust state on the target.
   XP_DISPLAY_UC8253_X3_STATE_BYTES = 20 + 2 * sizeof(void*),
+#if CONFIG_IDF_TARGET_ESP32C3
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
+#else
+  XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 6 * sizeof(void*),
+#endif
   XP_DISPLAY_UC8279_X3_STATE_BYTES = 24,
   XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),
   XP_DISPLAY_UC8279_X4_STATE_BYTES = XP_DISPLAY_UC8179_STATE_BYTES,
@@ -112,6 +116,34 @@ typedef struct {
 } XpDisplaySsd1677Config;
 // Writes version 1 X4 defaults, with borrowed Rust-owned immutable LUTs.
 uint32_t xp_display_ssd1677_default_config(XpDisplaySsd1677Config* out);
+
+// SSD buffered shim. TEXT borrows this descriptor in request.data for one call.
+typedef struct {
+  void* context;
+  uint32_t size;
+  const uint8_t* high;
+  const uint8_t* low;
+  const uint8_t* base;
+  void (*finish)(void*, int32_t, int32_t, int32_t, int32_t);
+  void (*mask)(void*, uint8_t*);
+} XpDisplaySsdText;
+enum {
+  XP_DISPLAY_TAG_SSD_OPM_FILL = 69,
+  XP_DISPLAY_TAG_SSD_OPM_WHITE = 70,
+  XP_DISPLAY_TAG_SSD_PICCO_GRAY = 71,
+  XP_DISPLAY_TAG_SSD_TEXT = 72,
+  XP_DISPLAY_DIAG_SSD_RAM = 167,
+  XP_DISPLAY_DIAG_SSD_LUT = 168,
+  XP_DISPLAY_OP_SSD_TEXT_BEGIN = 160,
+  XP_DISPLAY_OP_SSD_TEXT = 161,
+  XP_DISPLAY_OP_SSD_TEXT_FAILED = 162,
+  XP_DISPLAY_OP_SSD_TEXT_CLEANUP = 163,
+  XP_DISPLAY_OP_SSD_RESTORE_INK = 164,
+  XP_DISPLAY_OP_SSD_OVERLAY = 165,
+  XP_DISPLAY_OP_SSD_GRAY_PENDING = 166,
+  XP_DISPLAY_OP_SSD2677_INIT = 168,
+  XP_DISPLAY_OP_SSD2677_HISTORY = 169,
+};
 
 // SSD1677 board selection and mount/debug flags. A custom descriptor supersedes board defaults.
 enum {

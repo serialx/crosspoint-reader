@@ -11,6 +11,7 @@ source = (ROOT / "src/MappedInputManager.cpp").read_text()
 methods = []
 for signature, following in (
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
+    ("bool MappedInputManager::wasHomeGesture()", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
@@ -72,6 +73,7 @@ struct HalHaptics {
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
+bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -103,6 +105,20 @@ int main() {
     assert(!input.wasPressed(button) && !input.wasReleased(button));
     assert(input.getHeldTime() == 900);
   }
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  assert(input.injectRemoteClick(RemoteButton::Home));
+  assert(input.wasHomeGesture());
+  assert(!input.injectRemoteClick(RemoteButton::Back));
+  input.update();
+  assert(!input.wasHomeGesture());
+#endif
+  gpio.released = true;
+  gpio.button = static_cast<uint8_t>(Button::Power);
+  SETTINGS.doublePwrBtn = 10;
+  assert(!input.wasReleased(Button::Power));
+  SETTINGS.doublePwrBtn = 0;
+  assert(input.wasReleased(Button::Power));
+  gpio.released = false;
   // Physical edges and held Confirm/Back must win over a simultaneous remote click.
   gpio.pressed = true;
   assert(!input.injectRemoteClick(RemoteButton::Confirm));
@@ -226,9 +242,10 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = directory / "remote_input.cpp"
     executable = directory / "remote_input"
     cpp.write_text("#include <initializer_list>\n" + harness)
-    subprocess.run([
-        "c++", "-std=c++20", "-DFREEINK_CAP_TOUCH=0", "-I", str(directory),
-        "-I", str(ROOT / "src"), "-I", str(ROOT / "test/ui_runtime"), str(cpp), *rust_link_flags(), "-o", str(executable),
-    ], check=True)
-    subprocess.run([str(executable)], check=True)
+    for flags in ([], ["-DCROSSPOINT_SERIAL_TEST_HOOKS"]):
+        subprocess.run([
+            "c++", "-std=c++20", "-DFREEINK_CAP_TOUCH=0", *flags, "-I", str(directory),
+            "-I", str(ROOT / "src"), "-I", str(ROOT / "test/ui_runtime"), str(cpp), *rust_link_flags(), "-o", str(executable),
+        ], check=True)
+        subprocess.run([str(executable)], check=True)
 print("Remote button input regression checks passed")

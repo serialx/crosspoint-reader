@@ -121,6 +121,7 @@ int digitalRead(int pin) {
   trace::event("pin.read " + std::to_string(pin) + " " + std::to_string(value));
   return value;
 }
+void gpio_set_level(int pin, unsigned level) { digitalWrite(pin, level); }
 void gpio_hold_dis(int pin) { trace::event("pin.hold_dis " + std::to_string(pin)); }
 void attachInterrupt(int pin, void (*callback)(), int mode) {
   trace::event("irq.attach " + std::to_string(pin) + " " + std::to_string(mode));

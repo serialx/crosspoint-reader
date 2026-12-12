@@ -150,7 +150,7 @@ unsafe fn execute(
         | OP_GRAY_PREPARE
         | OP_GRAY_REVERT
         | OP_SKIP_INITIAL_RESYNC
-        | OP_BACKGROUND
+        | OP_READER_REFRESH | OP_BACKGROUND
         | OP_BEGIN_WORK
         | OP_ABORT_POST
         | OP_QUERY

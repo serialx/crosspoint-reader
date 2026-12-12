@@ -242,8 +242,8 @@ impl Ssd1677 {
             return None;
         }
         let cfg = match variant {
-            SSD1677_X4 => &X4,
-            SSD1677_STICKY => &STICKY,
+            SSD1677_X4 | SSD1677_ONEPAGE => &X4,
+            SSD1677_STICKY | SSD1677_WS397 => &STICKY,
             SSD1677_METALIO => &METALIO,
             SSD1677_PICCO_YRD => &YRD,
             SSD1677_PICCO_DEPG => &DEPG,

@@ -54,7 +54,7 @@ panel_run() {
 }
 ```
 
-The frozen base is the ordinary X3 `default` firmware at reader `5caf54ee92866801067edfd8a271b0aee8bb0319` and SDK `50ba72b70d7556563bb869f2b1cf0714b244c8f6`. The exact app and matching ELF are in `render-lab/fbf/fbf1/base-x3-5caf54ee9.tar.gz` in the evidence archive. Its SHA-256 is `a896e3a5627b6c203d3126501a0c97be2323e8a467e8b0f0e6e5994f9f748af3`. Set `BASE_ARCHIVE` to its location. Regenerate the seven references in a new directory using two independent base runs per scenario.
+The frozen base is the ordinary X3 `default` firmware at reader `5caf54ee92866801067edfd8a271b0aee8bb0319` and SDK `50ba72b70d7556563bb869f2b1cf0714b244c8f6`. The exact app and matching ELF are in `render-lab/fbf/fbf1/base-x3-5caf54ee9.tar.gz` in the evidence archive. Its SHA-256 is `a896e3a5627b6c203d3126501a0c97be2323e8a467e8b0f0e6e5994f9f748af3`. Set `BASE_ARCHIVE` to its location. Regenerate the six references from that image in a new directory using two independent runs per scenario.
 
 ```sh
 set -e
@@ -63,7 +63,7 @@ BASE_FW="$RUN/frozen-firmware"
 GOLDENS="$RUN/goldens"
 mkdir -p "$BASE_FW" "$RUN/base-a" "$RUN/base-b"
 tar -xzf "$BASE_ARCHIVE" -C "$BASE_FW"
-for scenario in settings-popup keyboard reader toolbar image sleep file-transfer; do
+for scenario in settings-popup keyboard reader toolbar image sleep; do
   panel_run "$scenario" --base --source "$BASE_SOURCE" --firmware "$BASE_FW" --out "$RUN/base-a/$scenario"
   panel_run "$scenario" --base --source "$BASE_SOURCE" --firmware "$BASE_FW" --out "$RUN/base-b/$scenario" \
     --pack-with "$RUN/base-a/$scenario" --goldens "$GOLDENS"
@@ -77,10 +77,27 @@ CANDIDATE_SOURCE=$(git rev-parse HEAD)
 python3 "$ref/build_candidate.py" --out "$RUN/candidate-build" --addr2line "$ADDR2LINE"
 CANDIDATE_FW="$RUN/candidate-build/build/default"
 mkdir -p "$RUN/candidate"
-for scenario in settings-popup keyboard reader toolbar image sleep file-transfer; do
+for scenario in settings-popup keyboard reader toolbar image sleep; do
   panel_run "$scenario" --source "$CANDIDATE_SOURCE" --firmware "$CANDIDATE_FW" --out "$RUN/candidate/$scenario" \
     --goldens "$GOLDENS"
 done
+```
+
+File Transfer uses a framebuffer-free reference at firmware `985bbf9a461da205bc1c0103a36c28f70082fa2e` and SDK
+`8b82aeff245de12006e041eeddf1292812a32b9d`. The Network Mode selection window first appears at zero-based record
+111. It writes 10,560 bytes to each plane, with the same ten refreshes for the scenario. Its metadata pins
+the matching binary, ELF and capture tools. Use those tools and the retained banner-matched build to pack
+two independent runs. The image is in `sync-head/unit1/file-transfer/reference-image/` in the evidence archive.
+The tool paths and digests are recorded in `harness/tools/emulator-identity.json`. Set `TRANSFER_FW` to the
+image directory and `TRANSFER_SOURCE` to the full commit above.
+
+```sh
+panel_run file-transfer --base --permanent 0 --source "$TRANSFER_SOURCE" --firmware "$TRANSFER_FW" \
+  --out "$RUN/transfer-a"
+panel_run file-transfer --base --permanent 0 --source "$TRANSFER_SOURCE" --firmware "$TRANSFER_FW" \
+  --out "$RUN/transfer-b" --pack-with "$RUN/transfer-a" --goldens "$GOLDENS"
+panel_run file-transfer --permanent 0 --source "$CANDIDATE_SOURCE" --firmware "$CANDIDATE_FW" \
+  --out "$RUN/candidate/file-transfer" --goldens "$GOLDENS"
 ```
 
 Offline validation recomposes flash from the supplied firmware directory with `--cli "$EINK_CLI"` (or `EINK_CLI` in the environment, or `eink-qemu` on PATH) and checks its digest against the recorded boot. Keep the bootloader, partition table and boot_app0 inputs with the application and ELF.
@@ -95,11 +112,11 @@ Add `--check-only` to validate an existing capture against the supplied source, 
 | toolbar | Toolbar open and dismissal over a reader page | 361 | 14 |
 | image | Cold EPUB page with a decoded 96 × 128 PNG | 250 | 11 |
 | sleep | Sleep paint, deep sleep, new boot and wake to Home | 238 | 12 |
-| file-transfer | Access-point mode and running File Transfer server | 164 | 10 |
+| file-transfer | Access-point mode and running File Transfer server | 173 | 10 |
 
-Together these scenarios cover 3,088 chip-select intervals and 120 refresh triggers. Accounting for output enables reveals one empty interval at each of the eight boots. The earlier observer recorded the same bytes in every other interval.
+Together these scenarios cover 3,097 chip-select intervals and 120 refresh triggers. Accounting for output enables reveals one empty interval at each of the eight boots. For the original seven captures, the earlier observer recorded the same bytes in every non-empty interval.
 
-The baseline has one 52,272-byte framebuffer per boot. The toolbar backup consists of six 8,000-byte blocks and one 4,272-byte tail. Dismissing it frees all seven. The PNG decoder allocates and frees 32,768 bytes. The heap check reports every request of at least 26,136 bytes, and additionally tracks smaller blocks with the known backup owner. Sleep ends the first framebuffer lifetime at reset. All named scenarios were reachable. Glass appearance and real wake hardware require a device.
+The original buffered reference has one 52,272-byte framebuffer per boot. The toolbar backup consists of six 8,000-byte blocks and one 4,272-byte tail. Dismissing it frees all seven. The PNG decoder allocates and frees 32,768 bytes. The heap check reports every request of at least 26,136 bytes, and additionally tracks smaller blocks with the known backup owner. Sleep ends the first framebuffer lifetime at reset. All named scenarios were reachable. Glass appearance and real wake hardware require a device.
 
 Each wire record contains the command bytes, total byte count and SHA-256 over the ordered D/C and byte pairs for one chip-select interval. An empty interval counts. The observer tracks GPIO output enables and pull-ups, FIFO refills and reads of the hardware completion bit. It rejects a selected busy launch, stale FIFO, early CS or D/C transition, unsupported DMA, partial byte and unfinished transfer. Reset markers align the wire observer and heap plugin clocks. Packed references normalize only reset timestamps.
 

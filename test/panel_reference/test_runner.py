@@ -104,7 +104,7 @@ class RunnerTest(unittest.TestCase):
         return SimpleNamespace(returncode=0)
 
     def expected(self, a):
-        return run.identity(a.firmware, a.source, a.base, a.addr2line)
+        return run.identity(a.firmware, a.source, a.base, a.addr2line, a.scenario)
 
     def capture(self, a):
         run.capture(a, self.expected(a))
@@ -130,6 +130,21 @@ class RunnerTest(unittest.TestCase):
         self.qualify(self.a)
         for file in self.c.goldens.iterdir():
             self.assertEqual(file.read_bytes(), (self.a.goldens / file.name).read_bytes())
+
+    def test_file_transfer_reference_uses_its_pinned_artifact(self):
+        self.enter_patch("HERE", self.root)
+        self.a.scenario = "file-transfer"
+        reference = {"source": "2" * 40, "firmware": run.image_hashes(self.a.firmware)}
+        metadata = self.root / "goldens" / "file-transfer.json"
+        metadata.parent.mkdir()
+        run.save(metadata, reference)
+        with self.assertRaisesRegex(ValueError, "expected frozen base"):
+            self.expected(self.a)
+        self.a.source = reference["source"]
+        self.assertEqual(self.expected(self.a), reference)
+        self.a.base = False
+        with self.assertRaisesRegex(ValueError, "independent"):
+            self.expected(self.a)
 
     def test_base_relabelled_candidate(self):
         self.a.base = False

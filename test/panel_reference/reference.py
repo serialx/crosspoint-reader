@@ -46,7 +46,7 @@ def pack(first, repeat, output):
     frames, _, _ = wire(first)
     data = "\n".join("RESET 0" if frame == "RESET" else frame for frame in frames) + "\nEND\n"
     with output.open("xb") as dest:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=dest, mtime=0) as stream:
+        with gzip.GzipFile(filename="", mode="wb", compresslevel=9, fileobj=dest, mtime=0) as stream:
             stream.write(data.encode())
 
 

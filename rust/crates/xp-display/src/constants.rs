@@ -105,3 +105,19 @@ pub const SSD1677_FAST_DU: u32 = 4;
 
 pub const SSD1677_DIAGNOSTICS: u32 = 8;
 pub const DIAG_SSD_REFRESH: u32 = 68;
+
+pub const OP_SSD_TEXT_BEGIN: u32 = 160;
+pub const OP_SSD_TEXT: u32 = 161;
+pub const OP_SSD_TEXT_FAILED: u32 = 162;
+pub const OP_SSD_TEXT_CLEANUP: u32 = 163;
+pub const OP_SSD_RESTORE_INK: u32 = 164;
+pub const OP_SSD_OVERLAY: u32 = 165;
+pub const OP_SSD_GRAY_PENDING: u32 = 166;
+pub const OP_SSD2677_INIT: u32 = 168;
+pub const OP_SSD2677_HISTORY: u32 = 169;
+pub const TAG_SSD_OPM_FILL: u32 = 69;
+pub const TAG_SSD_OPM_WHITE: u32 = 70;
+pub const TAG_SSD_PICCO_GRAY: u32 = 71;
+pub const TAG_SSD_TEXT: u32 = 72;
+pub const DIAG_SSD_RAM: u32 = 167;
+pub const DIAG_SSD_LUT: u32 = 168;

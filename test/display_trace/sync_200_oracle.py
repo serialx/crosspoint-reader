@@ -32,6 +32,10 @@ class Sync200Oracle:
         if name.startswith(("c3-uc8253-", "x3-single-", "x3-dual-")):
             path = self.directory.parent / "x3-goldens" / (name + ".trace.xz")
             return lzma.decompress(path.read_bytes())
+        if name.startswith(("sticky-ssd2677-", "metalio-ssd1677-", "picco-yrd-", "picco-depg-",
+                            "picco-opm-", "picco-ssd2677-", "sticky-fail-", "picco-fail-")):
+            path = self.directory.parent / "ssd-goldens" / (name + ".trace.xz")
+            return lzma.decompress(path.read_bytes())
         trace = self._apply(name, historical)
         if name.startswith(("c3-uc", "x4pro-", "x4c-")):
             return xteink_clock(trace)

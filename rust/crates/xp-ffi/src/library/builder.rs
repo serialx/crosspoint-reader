@@ -840,7 +840,7 @@ impl Walk<'_, '_> {
             reuse = old.size == size
                 && mtime != 0
                 && r.mtime == mtime
-                && previous.head.fold == 4
+                && previous.head.fold == 5
                 && previous.head.metadata == u8::from(self.metadata)
                 && r.metadata == u8::from(expected);
             if reuse {

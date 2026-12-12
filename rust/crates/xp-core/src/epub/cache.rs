@@ -740,7 +740,7 @@ impl Cache {
             .iter()
             .fold(29u32, |sum, v| sum.wrapping_add(v.len() as u32));
         let lut_size = (u32::from(self.spine_count) + u32::from(self.toc_count)) * 4;
-        io.write(BOOK, &[10])?;
+        io.write(BOOK, &[11])?;
         io.write(BOOK, &lut_offset.to_le_bytes())?;
         io.write(BOOK, &self.spine_count.to_le_bytes())?;
         io.write(BOOK, &self.toc_count.to_le_bytes())?;

@@ -1,6 +1,6 @@
 //! CSS cache and resident-store limits shared by the codec and book I/O.
 pub const READ_BUFFER_BYTES: usize = 512;
-pub const CACHE_VERSION: u8 = 19;
+pub const CACHE_VERSION: u8 = 22;
 pub const WIRE_BYTES: usize = 93;
 pub const MAX_RULES: usize = 1500;
 pub const SELECTOR_CAP: usize = 32768;

@@ -256,7 +256,7 @@ pub unsafe extern "C" fn xp_book_metadata_load(services: *const Services) -> u8 
     let mut version = [0];
     s.read(0, &mut version);
     let version = u32::from(version[0]);
-    if version != 10 {
+    if version != 11 {
         s.log(0, version);
         s.get(Close);
         return 0;

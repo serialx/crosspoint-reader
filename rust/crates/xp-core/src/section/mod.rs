@@ -1,4 +1,4 @@
-//! Section cache wire format, version 73.
+//! Section cache wire format, version 80.
 //!
 //! Integers are little-endian, without padding; booleans occupy one byte.
 //! Floating-point fields carry IEEE-754 binary32 bits. Strings are a u32 byte
@@ -14,8 +14,8 @@
 //! Page count starts at byte 23. The five table offsets start at byte 25.
 //!
 //! Version 0 denotes an uncommitted build. Final commit patches the count and
-//! offsets before stamping version 73. A suspended build stamps
-//! `0xfe - (73 - 28) = 209`, invalidating partial caches alongside final caches.
+//! offsets before stamping version 80. A suspended build stamps
+//! `0xfe - (80 - 28) = 202`, invalidating partial caches alongside final caches.
 //! It appends bytesConsumed:u32 and totalBytes:u32 after the visible-offset LUT.
 //! Version changes can invalidate pagination without changing the binary layout.
 //!
@@ -135,7 +135,7 @@ impl Kind {
     }
 }
 
-pub const VERSION: u8 = 73;
+pub const VERSION: u8 = 80;
 pub const PARTIAL_VERSION: u8 = 0xfe - (VERSION - 28);
 pub const HEADER_SIZE: usize = 45;
 pub const FIELD_COUNT: usize = 21;
@@ -668,7 +668,7 @@ mod tests {
         };
         header.values[0] = u32::from(PARTIAL_VERSION);
         header.values[15..].copy_from_slice(&[2, 84, 92, 94, 100, 104]);
-        assert_eq!(PARTIAL_VERSION, 209);
+        assert_eq!(PARTIAL_VERSION, 202);
         assert_eq!(partial_trailer(&header, 120), Some(112));
         assert_eq!(partial_trailer(&header, 119), None);
         header.values[20] = u32::MAX;

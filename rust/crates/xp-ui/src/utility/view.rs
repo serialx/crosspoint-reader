@@ -83,7 +83,7 @@ pub struct Layout {
     pub html_description: u8,
     pub switch_owns_night: u8,
     pub switch_owns_touch: u8,
-    pub reserved: u8,
+    pub screen_orientation: u8,
 }
 pub trait Texts {
     fn present(&self, handle: u32) -> Result<bool, Error>;
@@ -419,6 +419,7 @@ impl View<'_, '_> {
                 } else {
                     self.stroke(control, 2, l.control_radius)?
                 }
+                let rotation = l.screen_orientation.wrapping_sub(self.state.orientation) % 4;
                 let icon = rect(control.x + 12, control.y + 12, 32, 32);
                 self.arena.push(Command {
                     kind: Kind::Bitmap as u8,
@@ -426,15 +427,11 @@ impl View<'_, '_> {
                     resource: handle,
                     generation: 1,
                     paint: u8::from(enabled),
-                    style: if i == 2 {
-                        self.state.orientation % 4
-                    } else {
-                        0
-                    },
+                    style: if i == 2 { rotation } else { 0 },
                     ..Command::default()
                 })?;
                 if i == 2 {
-                    let r = match self.state.orientation % 4 {
+                    let r = match rotation {
                         0 => rect(4, 29, 24, 3),
                         1 => rect(0, 4, 3, 24),
                         2 => rect(4, 0, 24, 3),

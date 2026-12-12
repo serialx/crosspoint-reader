@@ -6,28 +6,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/settings/ButtonRemapActivity.cpp").read_text()
-header = (ROOT / "src/activities/settings/ButtonRemapActivity.h").read_text()
-exit_action = "enum class ExitAction" + header.split("enum class ExitAction", 1)[1].split(";", 1)[0] + ";"
-loop = "void ButtonRemapActivity::loop() {" + source.split(
-    "void ButtonRemapActivity::loop() {", 1
-)[1].split("void ButtonRemapActivity::render(", 1)[0]
-apply_mapping = "void ButtonRemapActivity::applyTempMapping() {" + source.split(
-    "void ButtonRemapActivity::applyTempMapping() {", 1
-)[1].split("bool ButtonRemapActivity::validateUnassigned(", 1)[0]
-validate_unassigned = "bool ButtonRemapActivity::validateUnassigned(" + source.split(
-    "bool ButtonRemapActivity::validateUnassigned(", 1
-)[1].split("const char* ButtonRemapActivity::getRoleName(", 1)[0]
-error_duration = "constexpr unsigned long kErrorDisplayMs" + source.split(
-    "constexpr unsigned long kErrorDisplayMs", 1
-)[1].split(";", 1)[0] + ";"
+from rust_host import rust_link_flags
 
+loop = source[source.index("void ButtonRemapActivity::loop()"):source.index("const char* ButtonRemapActivity::roleName")]
 harness = r"""
+#include <xp_ui_settings.h>
 #include <cassert>
-#include <cstdint>
-#include <string>
-""" + error_duration + r"""
-enum StrId { STR_ALREADY_ASSIGNED };
-const char* tr(StrId id) { assert(id == STR_ALREADY_ASSIGNED); return "already assigned"; }
+#include <initializer_list>
+constexpr unsigned long kErrorDisplayMs = 1500;
 unsigned long now = 2000;
 unsigned long millis() { return now; }
 constexpr uint8_t kRoleCount = 4;
@@ -48,22 +34,19 @@ struct MappedInputManager {
   int getPressedFrontButton() const { return rawFront; }
 };
 struct ButtonRemapActivity {
-""" + exit_action + r"""
-  ExitAction exitAction = ExitAction::None;
-  uint8_t currentStep = 0;
-  uint8_t tempMapping[4] = {255, 255, 255, 255};
-  unsigned long errorUntil = 0;
-  std::string errorMessage;
+  XpUiSettingsRemap remap{};
+  ButtonRemapActivity() { xp_ui_settings_remap_init(&remap); }
+  bool consumeRejectedInput() { return false; }
+  bool rustSceneRejected() { return false; }
+  void selectIndex(uint8_t) {}
   MappedInputManager mappedInput;
   int finishes = 0, updates = 0;
   void finish() { ++finishes; }
   void requestUpdate() { ++updates; }
-  void applyTempMapping();
-  bool validateUnassigned(uint8_t raw);
   void loop();
 };
 struct RenderLock { explicit RenderLock(ButtonRemapActivity&) {} };
-""" + loop + apply_mapping + validate_unassigned + r"""
+""" + loop + r"""
 void expectMapping(int back, int confirm, int left, int right) {
   assert(SETTINGS.frontButtonBack == back);
   assert(SETTINGS.frontButtonConfirm == confirm);
@@ -103,7 +86,7 @@ int main() {
       wizard.mappedInput.rawFront = -1;
       if (raw < 3) wizard.mappedInput.held[logical] = false;
     }
-    assert(wizard.currentStep == 4 && wizard.finishes == 0);
+    assert(wizard.remap.step == 4 && wizard.finishes == 0);
     expectMapping(1, 0, 3, 2);
     for (int i = 0; i < 100; ++i) wizard.loop();
     assert(SETTINGS.saves == 0 && wizard.finishes == 0);
@@ -114,7 +97,7 @@ int main() {
     assert(SETTINGS.saves == 1 && wizard.finishes == 1);
     expectMapping(0, 1, 2, 3);
     // A valid completed mapping has four distinct raw indices.
-    for (int i = 0; i < 4; ++i) assert(wizard.tempMapping[i] == i);
+    for (int i = 0; i < 4; ++i) assert(wizard.remap.mapping[i] == i);
   }
   // Side actions must survive either release order, before or after the last assignment.
   for (const auto side : {Button::Up, Button::Down}) {
@@ -142,8 +125,8 @@ int main() {
           wizard.mappedInput.held[int(side)] = false;
           wizard.mappedInput.released[int(side)] = true;
           // A warning expiring in the same frame must not discard the side action.
-          wizard.errorUntil = now - 1;
-          wizard.errorMessage = "duplicate";
+          wizard.remap.error_until = now - 1;
+          wizard.remap.error = 1;
           wizard.loop();
           wizard.mappedInput.released[int(side)] = false;
           expectMapping(1, 0, 3, 2);
@@ -170,23 +153,23 @@ int main() {
   duplicate.mappedInput.rawFront = 2;
   duplicate.loop();
   duplicate.loop();
-  assert(duplicate.currentStep == 1 && duplicate.finishes == 0);
-  assert(duplicate.errorMessage == "already assigned");
-  assert(duplicate.errorUntil == now + kErrorDisplayMs);
-  assert(duplicate.errorUntil > now);
+  assert(duplicate.remap.step == 1 && duplicate.finishes == 0);
+  assert(duplicate.remap.error == 1);
+  assert(duplicate.remap.error_until == now + kErrorDisplayMs);
+  assert(duplicate.remap.error_until > now);
   ButtonRemapActivity sameRole;
-  sameRole.currentStep = 2;
-  sameRole.tempMapping[2] = 3;
-  assert(sameRole.validateUnassigned(3));
-  assert(sameRole.errorMessage.empty() && sameRole.errorUntil == 0);
-  assert(sameRole.validateUnassigned(1));
+  sameRole.remap.step = 2;
+  sameRole.remap.mapping[2] = 3;
+  sameRole.mappedInput.rawFront = 3;
+  sameRole.loop();
+  assert(sameRole.remap.step == 3 && !sameRole.remap.error);
 }
 """
 
 with tempfile.TemporaryDirectory(prefix="button-remap-release-") as directory:
     path = Path(directory)
     (path / "test.cpp").write_text(harness)
-    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                    str(path / "test.cpp"), "-o", str(path / "test")], check=True)
+    subprocess.run(["c++", "-std=c++20",
+                    str(path / "test.cpp"), *rust_link_flags(), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)
 print("Button remapping release tests passed")

@@ -19,5 +19,3 @@ void I18n::setLanguage(Language lang) {
 const char* I18n::getLanguageName(Language lang) const { return xp_i18n_language_name(static_cast<uint8_t>(lang)); }
 
 Language I18n::languageFromCode(const char* code) { return static_cast<Language>(xp_i18n_language_from_code(code)); }
-
-const char* I18n::getCharacterSet(Language lang) { return xp_i18n_character_set(static_cast<uint8_t>(lang)); }

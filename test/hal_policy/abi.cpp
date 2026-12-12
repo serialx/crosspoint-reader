@@ -16,6 +16,24 @@ static_assert(sizeof(XpHalInput) == 4);
 static uint32_t clockNow;
 static unsigned clockReads;
 
+static void checkWakeHold() {
+  uint32_t releaseAt = 399;
+  XpHalWakeServices wake{&releaseAt,
+                         [](void* ctx) { return clockNow < *static_cast<uint32_t*>(ctx); },
+                         [](void*) { return false; },
+                         [](void*) {},
+                         [] { return clockNow; },
+                         [](uint32_t ms) { clockNow += ms; }};
+  clockNow = 100;
+  assert(!xp_hal_verify_wake(&wake, 400));
+  releaseAt = 401;
+  clockNow = 100;
+  assert(xp_hal_verify_wake(&wake, 400) && clockNow == 400);
+  releaseAt = 520;
+  clockNow = 500;
+  assert(xp_hal_verify_wake(&wake, 400) && clockNow == 510);
+}
+
 static void checkCachedClock() {
   XpHalClock state{60, 100, true, true};
   XpHalClockServices services{nullptr, nullptr, [] { return clockNow; }};
@@ -53,6 +71,7 @@ static void checkCachedClock() {
 }
 
 int main() {
+  checkWakeHold();
   checkCachedClock();
   assert(!xp_hal_secret(nullptr, nullptr, nullptr));
   assert(!xp_hal_tilt_wake(nullptr, nullptr));

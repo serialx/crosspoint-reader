@@ -135,7 +135,8 @@ pub struct Remap {
     pub mapping: [u8; 4],
     pub step: u8,
     pub error: u8,
-    pub reserved: [u8; 2],
+    pub exit_action: u8,
+    pub reserved: u8,
 }
 impl Default for Remap {
     fn default() -> Self {
@@ -144,13 +145,23 @@ impl Default for Remap {
             mapping: [255; 4],
             step: 0,
             error: 0,
-            reserved: [0; 2],
+            exit_action: 0,
+            reserved: 0,
         }
     }
 }
 impl Remap {
     pub fn update(&mut self, input: crate::model::Input, front: i32) -> crate::model::Effect {
         use crate::model::{Effect, DOWN, UP};
+        const SAVE: u8 = 5;
+        const RESET: u8 = 4;
+        if matches!(self.exit_action, 0 | SAVE) {
+            if input.released & UP != 0 {
+                self.exit_action = RESET;
+            } else if input.released & DOWN != 0 {
+                self.exit_action = 1;
+            }
+        }
         if self.error_until > 0 && input.now_ms > self.error_until {
             self.error = 0;
             self.error_until = 0;
@@ -159,15 +170,9 @@ impl Remap {
                 ..Effect::default()
             };
         }
-        if input.pressed & UP != 0 {
+        if self.exit_action != 0 {
             return Effect {
-                kind: 4,
-                ..Effect::default()
-            };
-        }
-        if input.pressed & DOWN != 0 {
-            return Effect {
-                kind: 1,
+                kind: if input.held == 0 { self.exit_action } else { 0 },
                 ..Effect::default()
             };
         }
@@ -186,10 +191,7 @@ impl Remap {
             self.mapping[usize::from(self.step)] = front as u8;
             self.step += 1;
             if self.step == 4 {
-                return Effect {
-                    kind: 5,
-                    ..Effect::default()
-                };
+                self.exit_action = SAVE;
             }
         }
         Effect {
@@ -385,5 +387,55 @@ pub fn setting_edit(
         kind: operation,
         value: i32::from(next),
         ..Effect::default()
+    }
+}
+
+#[test]
+fn remap_waits_for_all_releases_and_first_side_override_wins() {
+    use crate::model::{Input, DOWN, LEFT, UP};
+    for (side, expected) in [(0, 5), (UP, 4), (DOWN, 1)] {
+        let mut state = Remap::default();
+        for key in [3, 2, 1, 0] {
+            let e = state.update(
+                Input {
+                    held: LEFT,
+                    ..Default::default()
+                },
+                key,
+            );
+            assert_eq!(e.kind, 0);
+            assert_eq!(e.invalidate, 1);
+        }
+        assert_eq!(state.mapping, [3, 2, 1, 0]);
+        assert_eq!(
+            state
+                .update(
+                    Input {
+                        released: side,
+                        held: LEFT,
+                        ..Default::default()
+                    },
+                    -1
+                )
+                .kind,
+            0
+        );
+        let other = match side {
+            UP => DOWN,
+            DOWN => UP,
+            _ => 0,
+        };
+        assert_eq!(
+            state
+                .update(
+                    Input {
+                        released: other,
+                        ..Default::default()
+                    },
+                    -1
+                )
+                .kind,
+            expected
+        );
     }
 }

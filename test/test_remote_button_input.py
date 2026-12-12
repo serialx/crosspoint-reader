@@ -57,6 +57,8 @@ bool send(XpAppEvent event) { return xp_app_event(&event) == XP_APP_ACCEPTED; }
 unsigned long millis() { return 1000; }
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
 struct CrossPointSettings {
+  static bool hasPowerDoubleClick() { return true; }
+  int doublePwrBtn = 0;
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   enum { IGNORE = 0, PWR_BOOKMARK = 7, PWR_SYNC = 8, PWR_READER_MENU = 9 };
   int shortPwrBtn = IGNORE;

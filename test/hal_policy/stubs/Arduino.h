@@ -54,7 +54,7 @@ inline bool setCpuFrequencyMhz(int mhz) {
   return cpuOk;
 }
 
-constexpr int HIGH = 1;
+constexpr int LOW = 0, HIGH = 1, INPUT_PULLUP = 2;
 inline int digitalValue = 0;
 inline int digitalRead(int p) {
   printf("digital %d\n", p);

@@ -26,7 +26,7 @@ XpAppMappedSnapshot eventFrame{};
 unsigned updates = 0, mappedReads = 0, touchReads = 0, keyReads = 0, releases = 0;
 uint32_t millis() { return 100; }
 struct HalGPIO {
-  enum { BTN_POWER, BTN_DOWN };
+  enum { BTN_POWER, BTN_DOWN, BTN_CONFIRM };
   bool wasReleased(int) { return true; }
   bool wasPressed(int) { return true; }
   bool isPressed(int) { return true; }
@@ -46,6 +46,7 @@ struct MappedInputManager {
   enum class Button { Back, Confirm, NavNext, NavPrevious, Left, Right, Up, Down, Power,
                       PageBack, PageForward, ScreenLeft, ScreenRight, ScreenUp, ScreenDown };
   enum class SwipeDir { None, Up, Down, Left, Right };
+  bool isPowerHeld() { return true; }
   bool injected = false;
   void update(bool defer) {
     assert(!defer);
@@ -78,14 +79,14 @@ struct Settings {
   uint32_t getPowerButtonDuration() const { reads.push_back(1); return 700; }
   SettingField sleepTimeoutMinutes{2};
   SettingField homeButtonTapAction{3}, homeButtonDoubleTapAction{4}, homeButtonLongPressAction{5},
-    shortPwrBtn{6}, doubleClickPwrLight{7}, slideSwitchAction{8}, tiltPageTurn{9}, orientation{10},
+    shortPwrBtn{6}, doublePwrBtn{7}, slideSwitchAction{8}, tiltPageTurn{9}, orientation{10},
     fadingFix{11}, screenInverted{12}, touchReaderControls{13}, frontlightOn{14};
 } storedSettings;
 Settings& settingsInstance() { ++settingsLookups; return storedSettings; }
 #define SETTINGS settingsInstance()
 #define FREEINK_DEVICE_PAPERMONO 0
 struct HalPowerManager { static constexpr uint32_t IDLE_POWER_SAVING_MS = 100; };
-struct BoardConfig { static bool isX4Pro() { return false; } };
+struct CrossPointSettings { static bool hasPowerDoubleClick() { return true; } static bool fadingFixSupported() { return true; } };
 #define LOG_ERR(...) ((void)0)
 template <typename T, typename... Args>
 std::unique_ptr<T> makeUniqueNoThrow(Args&&... args) {
@@ -184,9 +185,9 @@ int main() {
   assert(eventFrame.home_key_pressed && eventFrame.home_key_tapped && eventFrame.home_key_long_pressed);
   assert(eventFrame.has_home_key && eventFrame.power_released && eventFrame.cpu_hold);
   assert(!eventFrame.input.pressed && !eventFrame.input.released && !eventFrame.input.held);
-  assert(!eventFrame.power_held && !eventFrame.has_switch && !eventFrame.home_gesture);
+  assert(eventFrame.power_held && eventFrame.power_physical && !eventFrame.has_switch && !eventFrame.home_gesture);
   assert(driver.input.released == XP_UI_POWER && !driver.input.pressed && !driver.input.held);
-  assert(driver.power_held_ms == 700 && !driver.power_pressed && driver.power_released && driver.power_held);
+  assert(driver.power_held_ms == 700 && !driver.power_physical && driver.power_released && driver.power_held);
   assert(driver.physical_down && driver.any_pressed && driver.any_released && driver.touch_activity);
   assert(driver.has_switch && driver.switch_on && driver.usb_changed && driver.cpu_hold);
   assert(!driver.home_key_pressed && !driver.home_key_tapped && !driver.home_key_long_pressed && !driver.has_home_key);
@@ -197,7 +198,7 @@ int main() {
   assert(updates == 1 && mappedReads == 1 && touchReads == 0 && keyReads == 4 && releases == 1);
   assert(legacy.home_gesture && legacy.light_panel_gesture && legacy.status_bar_tap && legacy.cpu_hold);
   assert(!legacy.input.pressed && !legacy.input.released && !legacy.input.held && !legacy.input.touch_flags);
-  assert(!legacy.power_pressed && !legacy.power_released && !legacy.power_held && !legacy.home_key_tapped);
+  assert(!legacy.power_physical && !legacy.power_released && !legacy.power_held && !legacy.home_key_tapped);
   // Activity input must see an injection that arrives after the hardware poll.
   mappedInputManager.injected = true;
   XpAppMappedSnapshot home;
@@ -206,7 +207,7 @@ int main() {
   assert(home.input.pressed == 0x7fff && home.input.released == 0x7fff && home.input.held == 0x7fff);
   assert(home.input.now_ms == 100 && home.input.held_ms == 800 && home.input.swipe == XP_UI_SWIPE_DOWN);
   assert(home.input.touch_x == 17 && home.input.touch_y == 23 && home.input.touch_flags == 7);
-  assert(!home.power_pressed && !home.power_released && !home.power_held && !home.home_key_tapped);
+  assert(!home.power_physical && !home.power_released && !home.power_held && !home.home_key_tapped);
   assert(home.home_gesture && home.light_panel_gesture && home.status_bar_tap && home.cpu_hold);
 }
 '''

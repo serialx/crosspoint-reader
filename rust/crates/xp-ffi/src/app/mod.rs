@@ -1371,7 +1371,10 @@ pub unsafe extern "C" fn xp_app_event(event: *const abi::Event) -> abi::EventRes
             let input = unsafe { event.value.boot_input };
             let mut state = app.driver.get();
             state.allow_sleep_at = input.allow_sleep_at;
-            state.wake_release_pending = input.wake_release_pending != 0;
+            app.input
+                .borrow_mut()
+                .power
+                .begin(input.power_held != 0, input.suppress_power != 0);
             app.driver.set(state);
             true
         }

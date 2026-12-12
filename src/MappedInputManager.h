@@ -2,6 +2,8 @@
 
 #include <HalGPIO.h>
 
+#include <array>
+
 #include "util/HomeButtonInput.h"
 #include "util/RemoteButtonInput.h"
 
@@ -50,11 +52,9 @@ class MappedInputManager {
   XpHalInputPoll pollRaw() const;
   void pollFeedback() const;
   void pollFinish() const;
-#if FREEINK_CAP_TOUCH
-  // X4 Pro delays a single power click until its frontlight double-click window
-  // expires. The main loop supplies that one-frame event here.
-  void setPowerConfirmClickFrame(const bool clicked) { powerConfirmClickFrame = clicked; }
-#endif
+  void setPowerSuppressed(bool suppressed) { powerSuppressed = suppressed; }
+  bool isPowerHeld() const;
+  bool suppressPowerAfterRestart() const { return powerSuppressed && isPowerHeld(); }
   bool injectRemoteClick(RemoteButton button);
   bool hasRemoteClick() const { return remoteInput.button != RemoteButton::None; }
   // Explicit Home arguments replace the native compatibility lookup with the Rust owner's result.
@@ -128,6 +128,8 @@ class MappedInputManager {
   // True when the control axis is flipped relative to the physical buttons: always on touch boards,
   // or when button-only boards opt in, while the screen is currently INVERTED / LANDSCAPE_CCW.
   [[nodiscard]] bool isNavDirectionSwapped() const;
+  [[nodiscard]] bool areSidePageButtonsSwapped() const;
+  static std::array<uint8_t, 4> frontButtonsInPhysicalOrder();
 
  private:
   HalGPIO& gpio;
@@ -162,7 +164,5 @@ class MappedInputManager {
   mutable unsigned long touchHeldOverrideAt = 0;
   mutable uint16_t longPressFiredButtons = 0;
   mutable uint16_t suppressedReleaseButtons = 0;
-#if FREEINK_CAP_TOUCH
-  bool powerConfirmClickFrame = false;
-#endif
+  bool powerSuppressed = false;
 };

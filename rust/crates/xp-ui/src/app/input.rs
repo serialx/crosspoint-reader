@@ -16,6 +16,7 @@ pub enum HomeAction {
     ReaderMenu = 9,
     ToggleFrontlight = 10,
     CreateClipping = 11,
+    FileBrowser = 12,
 }
 
 impl TryFrom<u8> for HomeAction {
@@ -35,6 +36,7 @@ impl TryFrom<u8> for HomeAction {
             9 => Self::ReaderMenu,
             10 => Self::ToggleFrontlight,
             11 => Self::CreateClipping,
+            12 => Self::FileBrowser,
             _ => return Err(()),
         })
     }
@@ -139,6 +141,7 @@ pub enum Feedback {
 
 #[derive(Default)]
 pub struct HomeInput {
+    pub power: super::power::PowerButton,
     button: HomeButton,
     deferred: Option<HomeAction>,
     action: HomeAction,
@@ -188,6 +191,12 @@ impl HomeInput {
             }
         }
         feedback
+    }
+
+    pub fn classified_action(&mut self, action: HomeAction) {
+        if action != HomeAction::Ignore {
+            self.action = action;
+        }
     }
 
     pub fn finish_frame(&mut self, power_action: HomeAction, defer: bool) {
@@ -352,10 +361,10 @@ mod tests {
             assert_eq!(input.update(now, contact, bindings), expected, "at {now}");
         }
         assert_eq!(A::ToggleFrontlight as u8, 10);
-        for value in 0..=11 {
+        for value in 0..=12 {
             assert_eq!(A::try_from(value).unwrap() as u8, value);
         }
-        assert!(A::try_from(12).is_err());
+        assert!(A::try_from(13).is_err());
         assert!(A::try_from(255).is_err());
     }
 

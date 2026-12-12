@@ -186,7 +186,8 @@ pub struct RemoteTurn {
 #[derive(Clone, Copy)]
 pub struct BootInput {
     pub allow_sleep_at: u32,
-    pub wake_release_pending: u8,
+    pub suppress_power: u8,
+    pub power_held: u8,
 }
 
 pub type EventKind = u8;
@@ -389,7 +390,7 @@ pub struct Compatibility {
 pub struct MappedSnapshot {
     pub input: xp_ui::model::Input,
     pub power_held_ms: u32,
-    pub power_pressed: u8,
+    pub power_physical: u8,
     pub power_released: u8,
     pub power_held: u8,
     pub physical_down: u8,
@@ -408,6 +409,7 @@ pub struct MappedSnapshot {
     pub status_bar_tap: u8,
     pub suppressed_release: u8,
     pub cpu_hold: u8,
+    pub shared_confirm_release: u8,
 }
 
 #[repr(C)]
@@ -420,7 +422,7 @@ pub struct Settings {
     pub home_double: u8,
     pub home_long: u8,
     pub short_power: u8,
-    pub double_power_light: u8,
+    pub double_power: u8,
     pub slide_action: u8,
     pub tilt: u8,
     pub reader_orientation: u8,
@@ -428,7 +430,7 @@ pub struct Settings {
     pub screen_inverted: u8,
     pub touch_reader: u8,
     pub frontlight_on: u8,
-    pub is_x4pro: u8,
+    pub can_double_power: u8,
     pub is_papermono: u8,
 }
 
@@ -641,7 +643,10 @@ pub struct Runtime {
     pub input_shared_power_mode: unsafe extern "C" fn(u8),
     #[cfg(not(feature = "app-test"))]
     pub input_poll: unsafe extern "C" fn(u8, u8) -> crate::hal::gpio::Poll,
+    #[cfg(feature = "app-test")]
     pub input_power_confirm: unsafe extern "C" fn(u8),
+    #[cfg(not(feature = "app-test"))]
+    pub input_power_suppressed: unsafe extern "C" fn(u8),
     pub input_remote_click: unsafe extern "C" fn(u8) -> u8,
     pub loop_settings: unsafe extern "C" fn(*mut Settings),
     pub display_geometry: unsafe extern "C" fn() -> DisplayGeometry,

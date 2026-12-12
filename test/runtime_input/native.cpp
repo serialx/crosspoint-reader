@@ -14,7 +14,9 @@ struct {
   }
 } activityManager;
 struct CrossPointSettings {
-  enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
+  static bool hasPowerDoubleClick() { return true; }
+  int doublePwrBtn = 0;
+  enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE, IGNORE = 0 };
   int vibration = VIBRATION_TOUCH_PAGE, hapticIntensity = 1;
 } SETTINGS;
 struct HalHaptics {

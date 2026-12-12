@@ -1,10 +1,9 @@
 #![allow(dead_code)]
 #[path = "../../rust/crates/xp-ffi/src/hal/mod.rs"]
 mod hal;
-#[path = "../../rust/crates/xp-ui/src/app/input.rs"]
-mod input;
 use input::{Feedback, HomeAction, HomeBindings, HomeContact, HomeInput};
 use std::cell::RefCell;
+use xp_ui::app::input;
 mod abi {
     pub(crate) type XpEpubLeaves = crate::Leaves;
     pub struct XpEpubInputFacts;
@@ -21,10 +20,16 @@ mod abi {
         pub home_key_long_pressed: u8,
         pub home_key_pressed: u8,
         pub power_released: u8,
+        pub power_held: u8,
+        pub power_physical: u8,
+        pub power_held_ms: u32,
+        pub physical_down: u8,
+        pub shared_confirm_release: u8,
     }
     pub struct Runtime {
         pub input_poll: unsafe extern "C" fn(u8, u8) -> crate::hal::gpio::Poll,
         pub input_mapped_query: unsafe extern "C" fn(u8, u8, u8, u8, *mut MappedSnapshot),
+        pub input_power_suppressed: unsafe extern "C" fn(u8),
         pub touch_feedback: unsafe extern "C" fn(u8),
     }
 }
@@ -33,6 +38,9 @@ struct Settings {
     home_double: u8,
     home_long: u8,
     short_power: u8,
+    double_power: u8,
+    can_double_power: u8,
+    power_duration: u32,
 }
 struct App {
     runtime: abi::Runtime,
@@ -46,6 +54,9 @@ impl App {
             home_double: 10,
             home_long: 9,
             short_power: 7,
+            double_power: 0,
+            can_double_power: 1,
+            power_duration: 400,
         }
     }
 }
@@ -115,6 +126,9 @@ unsafe extern "C" fn query(
     }
     ACTION.with_borrow_mut(|value| *value = home);
 }
+unsafe extern "C" fn suppressed(value: u8) {
+    assert_eq!(value, 0);
+}
 unsafe extern "C" fn feedback(long: u8) {
     assert_eq!(long, 1);
     TRACE.with_borrow_mut(|trace| trace.push("long-feedback"));
@@ -127,6 +141,7 @@ fn shipping_poll_composes_edges_home_and_next_snapshot_once() {
         runtime: abi::Runtime {
             input_poll: poll,
             input_mapped_query: query,
+            input_power_suppressed: suppressed,
             touch_feedback: feedback,
         },
         input: RefCell::new(HomeInput::default()),
@@ -257,6 +272,7 @@ fn native_transfer_defers_home_until_next_poll_without_repeating_feedback() {
         runtime: abi::Runtime {
             input_poll: poll,
             input_mapped_query: query,
+            input_power_suppressed: suppressed,
             touch_feedback: feedback,
         },
         input: RefCell::new(HomeInput::default()),

@@ -64,6 +64,7 @@ const char* FrontlightPanelActivity::utilityText(const uint32_t h) const {
 void FrontlightPanelActivity::utilityLayout(XpUiUtilityLayout& l) const {
   l.light_present = Frontlight.present();
   l.has_warmth = Frontlight.hasColorTemperature();
+  l.screen_orientation = renderer.getOrientation();
   l.switch_owns_night = slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
   l.switch_owns_touch = slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
 }

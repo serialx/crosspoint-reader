@@ -105,7 +105,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                 | OP_GRAY_REVERT
                 | OP_RESYNC
                 | OP_SKIP_INITIAL_RESYNC
-                | OP_BACKGROUND
+                | OP_OVERLAY_FULL_TONE | OP_READER_REFRESH | OP_BACKGROUND
                 | OP_BEGIN_WORK
                 | OP_ABORT_POST
                 | OP_QUERY

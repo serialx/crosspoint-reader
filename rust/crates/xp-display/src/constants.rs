@@ -1,7 +1,7 @@
 // Values shared with include/xp_display.h.
 pub const ABI_VERSION: u32 = 1;
 pub const BUS_VERSION: u32 = 2;
-pub const STATE_BYTES: u32 = 64;
+pub const STATE_BYTES: u32 = if cfg!(target_pointer_width = "64") { 88 } else { 64 };
 pub const STATE_ALIGN: u32 = 8;
 pub const UC8253_X3: u32 = 1;
 pub const OK: u32 = 0;
@@ -56,6 +56,17 @@ pub const OP_FAST_CUTOFF: u32 = 29;
 pub const OP_HOLD_FULL: u32 = 30;
 pub const OP_CUSTOM_LUT: u32 = 31;
 pub const OP_POWER_OFF_BETWEEN_FRAMES: u32 = 32;
+pub const OP_READER_REFRESH: u32 = 33;
+pub const OP_OVERLAY_FULL_TONE: u32 = 34;
+pub const OP_GRAY_BASE_START: u32 = 35;
+pub const OP_REFRESH_VCOM: u32 = 36;
+pub const OP_SET_VCOM: u32 = 37;
+pub const OP_CAN_GRAY_WINDOW: u32 = 38;
+pub const OP_GRAY_WINDOW: u32 = 39;
+pub const RESULT_GRAY_IN_FLIGHT: u32 = 16;
+pub const PROBE_A4_IDLE_HOOK: u32 = 1;
+pub const SSD1677_WS397: u32 = 6;
+pub const SSD1677_ONEPAGE: u32 = 7;
 pub const TAG_NONE: u32 = 0;
 pub const TAG_X3_PON: u32 = 1;
 pub const TAG_X3_POF: u32 = 2;

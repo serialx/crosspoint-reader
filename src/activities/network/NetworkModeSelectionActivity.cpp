@@ -165,5 +165,5 @@ const XpNetworkModesPhysical XP_NETWORK_MODES_PHYSICAL = {
     [](void* object, uint8_t cancelled, uint8_t mode) { modes(object).prepareResult(cancelled != 0, mode); }};
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-static_assert(sizeof(NetworkModeSelectionActivity) == 208);
+static_assert(sizeof(NetworkModeSelectionActivity) == 224);
 #endif

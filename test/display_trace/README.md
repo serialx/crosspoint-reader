@@ -27,9 +27,11 @@ with standard-library gzip/lzma, and the initialized SDK; no device or PlatformI
 
 Traces from the 2.0.0 SDK sync use the scoped replacements in
 [sync-200-goldens](sync-200-goldens/README.md) over the historical fixtures.
+The [X3 native traces](x3-goldens/README.md) supersede those fragments for UC8253.
+The standard Xteink clock is now 16 MHz.
 Configure with `-DDISPLAY_TRACE_STRIPS=ON` to register the strip recovery test.
 It injects failures during streamed grayscale cleanup and compares controller RAM
-and the subsequent X3 Half scrub and settle with the buffered path.
+and the subsequent X3 differential Half settle with the buffered path.
 
 ## Controller and board coverage
 

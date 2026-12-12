@@ -523,6 +523,9 @@ pub unsafe extern "C" fn xp_display_execute(
     {
         return INVALID;
     }
+    if matches!(request.operation, OP_READER_REFRESH | OP_OVERLAY_FULL_TONE) && request.arg > 1 {
+        return INVALID;
+    }
     let mut bus = &*bus;
     dispatch(
         controller,

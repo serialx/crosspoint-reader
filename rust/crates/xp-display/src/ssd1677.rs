@@ -242,8 +242,8 @@ impl Ssd1677 {
             return None;
         }
         let cfg = match variant {
-            SSD1677_X4 => &X4,
-            SSD1677_STICKY => &STICKY,
+            SSD1677_X4 | SSD1677_ONEPAGE => &X4,
+            SSD1677_STICKY | SSD1677_WS397 => &STICKY,
             SSD1677_METALIO => &METALIO,
             SSD1677_PICCO_YRD => &YRD,
             SSD1677_PICCO_DEPG => &DEPG,
@@ -983,12 +983,12 @@ mod tests {
             (799, 480, 0, 0),
             (800, 0, 0, 0),
             (800, 656, 0, 0),
-            (800, 480, 6, 0),
+            (800, 480, 8, 0),
             (800, 480, 0, 16),
         ] {
             assert!(Ssd1677::new(w, h, v, f).is_none());
         }
-        for variant in 0..6 {
+        for variant in 0..8 {
             for flags in 0..8 {
                 let panel = Ssd1677::new(800, 480, variant, flags).unwrap();
                 assert_eq!(panel.frame_size(), 48_000);

@@ -70,8 +70,7 @@ const STATE_PENDING: u16 = 1 << 8;
 const STATE_PENDING_OFF: u16 = 1 << 9;
 const STATE_PENDING_FULL: u16 = 1 << 10;
 const STATE_PENDING_FAST: u16 = 1 << 11;
-// RAM cleanup restores the B/W planes while the glass still holds AA gray.
-const STATE_GRAY_ON_GLASS: u16 = 1 << 12;
+const STATE_WAITED: u16 = 1 << 12;
 const STATE_FINISHED_SOURCE: u16 = 1 << 13;
 
 use crate::HomeUpdate;
@@ -389,11 +388,18 @@ impl Uc8253 {
             self.set(STATE_SCREEN_ON, true);
         }
         bus.cmd(0x12);
-        if full || !fast {
-            self.set(STATE_GRAY_ON_GLASS, false);
-        }
         let start = bus.clock_ms();
-        while bus.busy_level() == 1 && bus.clock_ms().wrapping_sub(start) < 50 {
+        self.set(STATE_WAITED, false);
+        while bus.busy_level() == 1 {
+            if bus.clock_ms().wrapping_sub(start) >= 50 {
+                // FINISH can only wait for release once we have seen assertion.
+                bus.busy_wait(2, TAG_X3_DRF);
+                if bus.busy_level() == 0 {
+                    return Err(INVALID);
+                }
+                self.set(STATE_WAITED, true);
+                break;
+            }
             bus.delay_ms(1);
         }
         self.set(STATE_PENDING_OFF, off);
@@ -414,7 +420,9 @@ impl Uc8253 {
         self.set(STATE_PENDING, false);
         let off = self.has(STATE_PENDING_OFF);
         let full = self.has(STATE_PENDING_FULL);
-        bus.refresh_wait(TAG_X3_DRF);
+        if !self.has(STATE_WAITED) {
+            bus.refresh_wait(TAG_X3_DRF);
+        }
         if (guard_busy || fb.columns.is_some()) && bus.busy_level() == 0 {
             return Err(INVALID);
         }
@@ -490,7 +498,6 @@ impl Uc8253 {
             || self.has(STATE_LSB_VALID)
             || self.has(STATE_FORCE_SYNC)
             || self.initial_syncs > 0
-            || (mode != Refresh::Fast && self.has(STATE_GRAY_ON_GLASS))
         {
             self.display(bus, fb, mode, false)?;
             self.load_cdi(bus, 0xa9, Bank::PreBwMid);
@@ -596,7 +603,6 @@ impl Uc8253 {
         );
         self.trigger(bus, off, TAG_X3_DRF);
         self.set(STATE_RED_SYNCED, false);
-        self.set(STATE_GRAY_ON_GLASS, true);
         self.set(STATE_FORCE_SYNC, false);
         self.condition_passes = 0;
         self.set(STATE_LSB_VALID, false);
@@ -665,7 +671,6 @@ impl Uc8253 {
         self.trigger(bus, false, TAG_X3_DRF);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_RED_SYNCED, true);
-        self.set(STATE_GRAY_ON_GLASS, false);
     }
     pub fn execute(&mut self, bus: &mut impl Bus, r: Request<'_>) -> Result<u32, u32> {
         self.execute_source(bus, r, None)
@@ -697,8 +702,9 @@ impl Uc8253 {
         }
         let generation = core::mem::take(&mut self.generation);
         let synced = if pending { 0 } else { generation };
-        if pending && generation != 0 && r.operation != OP_DISPLAY_FINISH {
+        if pending && r.operation != OP_DISPLAY_FINISH {
             Self::wait_ready(bus)?;
+            self.set(STATE_PENDING, false);
         }
         let mut frame = match source {
             Some(source) => Frame::streamed(source)?,
@@ -711,7 +717,6 @@ impl Uc8253 {
             OP_BEGIN => self.begin(bus),
             OP_SLEEP => {
                 self.set(STATE_LSB_VALID, false);
-                self.set(STATE_GRAY_ON_GLASS, false);
                 self.set(STATE_ABSOLUTE, false);
                 self.set(STATE_DIRECT_PASS, false);
                 if self.has(STATE_SCREEN_ON) {
@@ -893,12 +898,11 @@ impl Panel for Uc8253 {
         self.generation = 0;
         bus.reset(50);
         self.set(STATE_RED_SYNCED, false);
-        self.initial_syncs = 1;
+        self.initial_syncs = 2;
         self.set(STATE_FORCE_SYNC, false);
         self.condition_passes = 0;
         self.set(STATE_IN_GRAY, false);
         self.set(STATE_LSB_VALID, false);
-        self.set(STATE_GRAY_ON_GLASS, false);
         self.set(STATE_ABSOLUTE, false);
         self.set(STATE_DIRECT_PASS, false);
         self.set(STATE_DIRECT_ON_PANEL, false);

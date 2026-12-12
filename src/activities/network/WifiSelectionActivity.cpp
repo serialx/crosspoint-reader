@@ -12,5 +12,5 @@ void WifiSelectionActivity::releaseResources() {
 }
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-static_assert(sizeof(WifiSelectionActivity) == 248);
+static_assert(sizeof(WifiSelectionActivity) == 264);
 #endif

@@ -1,0 +1,44 @@
+--- a/libs/hardware/BoardConfig/include/BoardConfig.h
++++ b/libs/hardware/BoardConfig/include/BoardConfig.h
+@@ -1005,3 +1005,3 @@
+ // Shared display SPI default for every Xteink board and controller variant.
+-constexpr uint32_t XTEINK_DISPLAY_SPI_HZ = 10000000u;
++constexpr uint32_t XTEINK_DISPLAY_SPI_HZ = 16000000u;
+
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8253X3Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8253X3Driver.cpp
+@@ -169,3 +169,3 @@
+   // which is what the initial forced clean is for.
+-  _initialFullSyncsRemaining = 1;
++  _initialFullSyncsRemaining = 2;
+   _forceFullSyncNext = false;
+@@ -257,3 +257,12 @@
+     const unsigned long t0 = millis();
+-    while (digitalRead(busyPin) == HIGH && millis() - t0 < 50) delay(1);
++    _waited = false;
++    while (digitalRead(busyPin) == HIGH) {
++      if (millis() - t0 >= 50) {
++        bus.waitBusy(" X3_DRF");
++        if (digitalRead(busyPin) == LOW) return false;
++        _waited = true;
++        break;
++      }
++      delay(1);
++    }
+   }
+@@ -276,3 +285,3 @@
+   // completion edge rather than polling at 1 ms granularity.
+-  bus.waitRefreshComplete(" X3_DRF");
++  if (!_waited) bus.waitRefreshComplete(" X3_DRF");
+   if (turnOff) {
+@@ -382,3 +391,3 @@
+                                _initialFullSyncsRemaining > 0 ||
+-                               (_grayOnGlass && fallback != RefreshMode::Fast);
++                               (false);
+   if (cleanBaseNeeded) {
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8253X3Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8253X3Driver.h
+@@ -144,2 +144,3 @@
+   bool _pendingRefresh = false;
++  bool _waited = false;
+   bool _pendingTurnOff = false;

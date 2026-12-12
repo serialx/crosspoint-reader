@@ -790,11 +790,6 @@ enum TokenOp {
     Allowed,
     Read,
     Extract,
-    Open,
-    Flush,
-    Close,
-    Remove,
-    Short,
 }
 /// # Safety
 /// The callback borrows the token path, document and output synchronously.
@@ -821,58 +816,37 @@ pub unsafe extern "C" fn xp_plugin_save_token(
         return false;
     }
     let mut bytes = Vec::new();
-    if token_bytes(path.bytes(), value.bytes(), &mut |part| {
+    let mut emit = |part: &[u8]| {
+        if part.len() > 2048 - bytes.len() {
+            return Err(());
+        }
         bytes.try_reserve(part.len()).map_err(|_| ())?;
         bytes.extend_from_slice(part);
         Ok(())
-    })
-    .is_err()
-        || s.simple(TokenOp::Open as u32) == 0
-    {
+    };
+    if token_bytes(path.bytes(), value.bytes(), &mut emit).is_err() {
         return false;
     }
-    let size = bytes.len() as u64;
-    let written = write(s.ctx, Span::new(&bytes)) as u64;
-    s.simple(TokenOp::Flush as u32);
-    if written != size {
-        (s.call)(s.ctx, TokenOp::Short as u32, written);
-        s.simple(TokenOp::Close as u32);
-        s.simple(TokenOp::Remove as u32);
-        return false;
-    }
-    true
+    write(s.ctx, Span::new(&bytes)) == bytes.len()
 }
+
 fn token_bytes(
     path: &[u8],
     value: &[u8],
     emit: &mut impl FnMut(&[u8]) -> Result<(), ()>,
 ) -> Result<(), ()> {
+    use xp_core::json::write_string;
     let mut depth = 0;
-    let mut complete = true;
-    const MAX_KEY_VALUE_PAIRS: usize = (u16::MAX as usize) / 2;
-    use xp_core::json::{reader::MAX_RETAINED_STRING_BYTES, write_string};
     for key in path.split(|&b| b == b'.').filter(|p| !p.is_empty()) {
-        if key.len() > MAX_RETAINED_STRING_BYTES || depth == MAX_KEY_VALUE_PAIRS {
-            // The released writer serialized the empty object left at an unsavable key.
-            emit(b"{}")?;
-            complete = false;
-            break;
-        }
         emit(b"{")?;
         write_string(key, &mut *emit)?;
         emit(b":")?;
         depth += 1;
     }
-    if complete {
-        if depth == 0 {
-            return Err(());
-        }
-        if value.len() > MAX_RETAINED_STRING_BYTES {
-            emit(b"null")?;
-        } else {
-            write_string(value, &mut *emit)?;
-        }
+    if depth == 0 {
+        return Err(());
     }
+    write_string(value, &mut *emit)?;
     for _ in 0..depth {
         emit(b"}")?;
     }

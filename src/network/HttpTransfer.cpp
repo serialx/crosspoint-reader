@@ -15,13 +15,16 @@ namespace {
 const std::string& string(const XpHttpNativeText& value) {
   return *static_cast<const std::string*>(value.native_string);
 }
-freeink::SecureHttpClient& client(void* storage) { return *static_cast<freeink::SecureHttpClient*>(storage); }
+freeink::SecureHttpClient& client(void* storage) {
+  return *std::launder(
+      reinterpret_cast<freeink::SecureHttpClient*>(static_cast<httptransfer::ClientStorage*>(storage)->bytes));
+}
 // cppcheck-suppress passedByValueCallback // Rust's C ABI passes XpHttpNativeText by value.
 bool acquire(void* storage, XpHttpNativeText url) {
-  auto* http = new (storage) freeink::SecureHttpClient;
+  auto* http = new (static_cast<httptransfer::ClientStorage*>(storage)->bytes) freeink::SecureHttpClient;
   return http->begin(string(url));
 }
-void release(void* storage) { std::destroy_at(static_cast<freeink::SecureHttpClient*>(storage)); }
+void release(void* storage) { std::destroy_at(&client(storage)); }
 void configure(void* storage, const XpHttpSdkConfiguration* configuration) {
   auto& http = client(storage);
   http.setTimeout(configuration->timeout_ms);
@@ -46,16 +49,27 @@ XpHttpResponseFacts facts(const freeink::SecureHttpClient& http) {
 int32_t send(void* storage, const char* method, XpHttpBytes body, const XpHttpAttemptCallbacks* callbacks,
              XpHttpResponseFacts* output) {
   auto& http = client(storage);
-  // Two pointers fit the target std::function inline storage. No owner is copied.
-  const auto onChunk = [&http, callbacks](const uint8_t* bytes, size_t length) {
-    const auto response = facts(http);
-    return callbacks->chunk(callbacks->context, {bytes, length}, &response);
+  struct Attempt {
+    freeink::SecureHttpClient& http;
+    std::string* disposition;
+    const XpHttpAttemptCallbacks* callbacks;
+  } attempt{http, static_cast<httptransfer::ClientStorage*>(storage)->disposition, callbacks};
+  const auto onChunk = [&attempt](const uint8_t* bytes, size_t length) {
+    const auto response = facts(attempt.http);
+    if (attempt.disposition && attempt.http.getStatus() >= 200 && attempt.http.getStatus() < 300) {
+      auto value = attempt.http.getCombinedHeader("content-disposition");
+      if (!value.empty() || attempt.http.getStatus() != 206) *attempt.disposition = std::move(value);
+      attempt.disposition = nullptr;
+    }
+    return attempt.callbacks->chunk(attempt.callbacks->context, {bytes, length}, &response);
   };
   freeink::SecureHttpClient::AbortCallback shouldAbort;
   if (callbacks->should_abort) {
     shouldAbort = [callbacks] { return callbacks->should_abort(callbacks->context); };
   }
   const int status = http.sendRequest(method, body.data, body.length, onChunk, shouldAbort);
+  if (auto* challenge = static_cast<httptransfer::ClientStorage*>(storage)->challenge)
+    *challenge = http.getCombinedHeader("www-authenticate");
   *output = facts(http);
   return status;
 }

@@ -40,6 +40,9 @@ class CatalogActivity : public CatalogUiActivity {
   std::string errorMessage, statusMessage;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
+  // Error status the server sent to the last downloadFile() GET; 0 when it
+  // sent none (success, no answer, or a local failure). Read it right after the call.
+  int lastDownloadStatus = 0;
 
   virtual void startBrowse() = 0;
   virtual void retryBrowse() { startBrowse(); }
@@ -57,13 +60,13 @@ class CatalogActivity : public CatalogUiActivity {
   // Settled screens (lists, pickers, errors, done, not signed in) may auto-sleep.
   bool preventAutoSleep() override { return xp_ui_catalog_awake(&ui); }
   static bool wifiConnected();
-  void fail(StrId message);
+  void fail(StrId message, const std::string& detail = {});
   void beginLoading();
   void checkAndConnectWifi();
   void launchWifiSelection();
   void launchSearch();
   void beginDownload(const std::string& title);
-  void finishDownload(HttpDownloader::DownloadError result);
+  void finishDownload(HttpDownloader::DownloadError result, const std::string& detail = {});
   // postBody non-null turns the transfer into a POST of that body (e.g. an
   // LCP license to the fulfillment service), with postContentType as its
   // Content-Type. Same heap gating and cancel/progress pump either way.
@@ -71,7 +74,7 @@ class CatalogActivity : public CatalogUiActivity {
                                              const std::string& user = {}, const std::string& password = {},
                                              const std::vector<HttpDownloader::Header>& headers = {},
                                              const std::string* postBody = nullptr,
-                                             const char* postContentType = nullptr);
+                                             const char* postContentType = nullptr, std::string* disposition = nullptr);
 
  private:
   void onDownloadProgress(size_t downloaded, size_t total);

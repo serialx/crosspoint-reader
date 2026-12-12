@@ -1,4 +1,4 @@
-//! Fixed browser-executed job queue. The server loans inline storage for its lifetime.
+//! Fixed browser-executed job queue. Storage is acquired on the first valid submission.
 use super::{c_bytes, component, Output, Request, Services, Span};
 use core::ffi::{c_char, c_ulong, c_void, CStr};
 
@@ -139,7 +139,7 @@ impl JobRequest<'_> {
         root
     }
 
-    fn submit(&self, q: &mut Queue) {
+    fn submit(&self, allocate: unsafe extern "C" fn(*mut c_void) -> *mut Queue) {
         let Some(root) = self.document() else {
             return;
         };
@@ -183,6 +183,10 @@ impl JobRequest<'_> {
             self.send(400, c"{\"error\":\"bad plugin/action/args\"}");
             return;
         }
+        let Some(q) = (unsafe { allocate(self.r.ctx).as_mut() }) else {
+            self.send(503, c"{\"error\":\"out of memory\"}");
+            return;
+        };
         let mut best: Option<(usize, u32)> = None;
         for (i, job) in q.jobs.iter().enumerate() {
             if job.state == State::Empty {
@@ -214,10 +218,14 @@ impl JobRequest<'_> {
         out.add(b"}\0");
         unsafe { (self.s.send)(self.r.ctx, 200, bytes.as_ptr().cast()) }
     }
-    fn claim(&self, q: &mut Queue) {
+    fn claim(&self, q: Option<&mut Queue>) {
         let plugin = self.arg(c"plugin");
         let plugin = c_bytes(unsafe { plugin.bytes() });
         let now = self.time();
+        let Some(q) = q else {
+            self.send(200, c"{\"id\":0}");
+            return;
+        };
         for job in &mut q.jobs {
             if job.state == State::Running && now.wrapping_sub(job.updated_at) > 600_000 {
                 job.state = State::Pending;
@@ -236,7 +244,7 @@ impl JobRequest<'_> {
         }
         self.send(200, c"{\"id\":0}");
     }
-    fn complete(&self, q: &mut Queue) {
+    fn complete(&self, q: Option<&mut Queue>) {
         let Some(root) = self.document() else {
             return;
         };
@@ -248,7 +256,7 @@ impl JobRequest<'_> {
         };
         let id = int(b"id");
         let claim = int(b"claim");
-        for job in &mut q.jobs {
+        for job in q.into_iter().flat_map(|queue| &mut queue.jobs) {
             if job.id != id {
                 continue;
             }
@@ -291,9 +299,9 @@ impl JobRequest<'_> {
         }
         self.send(404, c"{\"error\":\"no such running job\"}");
     }
-    fn status(&self, q: &Queue) {
+    fn status(&self, q: Option<&Queue>) {
         let id = status_id(unsafe { self.arg(c"id").bytes() });
-        for job in &q.jobs {
+        for job in q.into_iter().flat_map(|queue| &queue.jobs) {
             if job.id == id && job.state != State::Empty {
                 self.describe(job, false);
                 return;
@@ -355,9 +363,10 @@ pub unsafe extern "C" fn xp_web_job_route(
     ctx: *mut c_void,
     services: *const JobServices,
     queue: *mut Queue,
+    allocate: unsafe extern "C" fn(*mut c_void) -> *mut Queue,
     route: u32,
 ) {
-    let (Some(s), Some(q)) = (unsafe { services.as_ref() }, unsafe { queue.as_mut() }) else {
+    let Some(s) = (unsafe { services.as_ref() }) else {
         return;
     };
     let Some(files) = (unsafe { s.files.as_ref() }) else {
@@ -375,10 +384,10 @@ pub unsafe extern "C" fn xp_web_job_route(
         return;
     }
     match route {
-        0 => r.submit(q),
-        1 => r.claim(q),
-        2 => r.complete(q),
-        3 => r.status(q),
+        0 => r.submit(allocate),
+        1 => r.claim(unsafe { queue.as_mut() }),
+        2 => r.complete(unsafe { queue.as_mut() }),
+        3 => r.status(unsafe { queue.as_ref() }),
         _ => {}
     }
 }

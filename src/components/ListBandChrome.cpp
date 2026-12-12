@@ -195,16 +195,47 @@ extern "C" void xp_native_home_band_forget(const void* owner) {
   if (source && source->owner == owner) renderer.forgetPresentation(source);
 }
 
-extern "C" void xp_app_home_damage(void* history, const uint32_t columns[99], XpDisplayHomeWindow* window);
+extern "C" void xp_app_column_damage(void* history, uint8_t screen, const XpUiPlan* plan, uint32_t seed,
+                                     const uint32_t pixels[99], XpDisplayHomeWindow* window);
+
+void ListBandPresentation::setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, const uint32_t* pixels) {
+  const uint32_t seed = 2166136261u ^ static_cast<uint32_t>(wireInverted != invert);
+  homeSource.window = {};
+  xp_app_column_damage(history, static_cast<uint8_t>(screen), plan, seed, pixels, &homeSource.window);
+  if (homeSource.window.current) homeSource.source.struct_size = sizeof(homeSource);
+}
+
+bool ListBandPresentation::listWindow(WindowScreen screen, void* history) {
+  if (target.orientation != GfxRenderer::Portrait || display.getController() != HalDisplay::Controller::UC8253)
+    return true;
+  if (recording) recording->listWindows = true;
+  if (screen == WindowScreen::PopupUnderlay) {
+    setWindow(screen, nullptr, nullptr, nullptr);
+    return true;
+  }
+  if (listPlan && !raster && !popupCount && !immediateMessages) {
+    setWindow(screen, history, listPlan.get(), nullptr);
+    return true;
+  }
+  // Include the frozen underlay and every popup when hashing a composite source.
+  uint32_t columns[99];
+  std::fill_n(columns, 99, 2166136261u ^ static_cast<uint32_t>(wireInverted));
+  for (int y = 0; y < residentpanel::height(); y += residentpanel::bandRows) {
+    const int rows = std::min(residentpanel::bandRows, residentpanel::height() - y);
+    if (!paintRows(strip(), y, rows)) return false;
+    const auto* pixel = strip();
+    for (int row = 0; row < rows; ++row)
+      for (auto& column : columns) column = (column ^ *pixel++) * 16777619u;
+  }
+  // The UC8253 consumes its bottom band first, which was painted last above.
+  setWindow(screen, history, nullptr, columns);
+  return true;
+}
 
 void ListBandPresentation::homeWindow(void* history) {
-  if (!listPlan || target.orientation != GfxRenderer::Portrait ||
-      (display.getController() != HalDisplay::Controller::UC8253 && !BoardConfig::usesUc8279dBandPath()))
-    return;
-  uint32_t columns[99];
-  if (!xp_ui_plan_home_columns(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(wireInverted), columns)) return;
-  xp_app_home_damage(history, columns, &homeSource.window);
-  if (homeSource.window.current) homeSource.source.struct_size = sizeof(homeSource);
+  if (listPlan && target.orientation == GfxRenderer::Portrait &&
+      (display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath()))
+    setWindow(WindowScreen::List, history, listPlan.get(), nullptr);
 }
 
 extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiPaint* resources, void* owner,

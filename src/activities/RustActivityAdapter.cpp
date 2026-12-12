@@ -183,14 +183,17 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
 
 [[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
                                                         ListBandPresentation::Receipt* receipt,
-                                                        PresentationSource::Replay replay, bool recordOperations) {
+                                                        PresentationSource::Replay replay, bool recordOperations,
+                                                        WindowScreen screen) {
   if (!receipt) return tryBandList(scene, freeze, recordOperations);
   ListBandPresentation::Receipt committed{{this, replay}, {}, 0, scene.command_count};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
   frame->useListPlan(recordOperations);
   if (receipt) frame->record(committed);
-  if (!frame->prepare(rustResources(), freeze, true) || !frame->install()) return false;
+  if (!frame->prepare(rustResources(), freeze, true) || !frame->install() ||
+      (screen != WindowScreen::None && !frame->listWindow(screen)))
+    return false;
   finishPaintedScene(scene, true);
   if (receipt) {
     ::new (receipt) ListBandPresentation::Receipt(committed);
@@ -277,6 +280,7 @@ void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze, Li
       replay = replayRecordedList;
     }
   }
-  if (!tryBandList(scene, freeze, receipt, replay, recordOperations)) paintRustScene(scene);
+  const auto windows = commands ? WindowScreen::PopupUnderlay : WindowScreen::List;
+  if (!tryBandList(scene, freeze, receipt, replay, recordOperations, windows)) paintRustScene(scene);
 }
 #endif

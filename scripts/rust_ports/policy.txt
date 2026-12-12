@@ -1369,5 +1369,18 @@ owned xp_native_reader_source xp_epub_toolbar_image_state RUNTIME-READER # Match
 owned EPUB.child_text_settings xp_ui_plan_page_source ui_plan # The child constructor references the render vtable. A later Text Settings render freezes the preview page.
 owned Legacy.create xp_ui_plan_page_source ui_plan # Creating an OPDS activity references its vtable. Only a later Details render freezes the HTML page.
 import freeink_x3_reverse_columns # X3 transfer copies the requested columns of each borrowed native row before return.
-owned xp_native_home_band_prepare xp_app_home_damage home # Compare resolved columns against the render-locked Home history.
-owned xp_native_home_band_prepare xp_ui_plan_home_columns ui_plan # Hash selected immutable plan records into their native byte columns.
+# Recorded presentations hand their immutable drawing operands to the visit-owned column history.
+owned EPUB.child_sync xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.child_text_settings xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.end_close xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.end_paint xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned Legacy.create xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_dialog_begin xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_home_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_home_band_replay xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_join_network_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_popup_band xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_restore_navigation xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_simple_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_toolbar_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_wifi_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.

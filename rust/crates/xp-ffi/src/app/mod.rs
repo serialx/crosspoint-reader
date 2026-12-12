@@ -199,7 +199,12 @@ struct Signals {
     requested: bool,
 }
 
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+mod column_damage;
+
 struct App {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    list_history: UnsafeCell<column_damage::Visit>,
     clippings: clippings_facade::ClippingService,
     navigation: Application<Owner>,
     input: RefCell<HomeInput>,
@@ -791,6 +796,10 @@ impl Services<Owner> for App {
         unsafe { self.runtime.ble_before_screen_change(u8::from(reader)) != 0 }
     }
     fn publish(&self, target: Option<Target>, visit: u32) {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            *self.list_history.get() = Default::default()
+        };
         self.signals.with(|signals| {
             signals.target = target;
             signals.visit = visit;
@@ -1109,6 +1118,8 @@ pub unsafe extern "C" fn xp_app_init(
             },
             runtime,
         ),
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        list_history: UnsafeCell::default(),
         widths: UnsafeCell::new(xp_ui::home::view::Widths::default()),
         #[cfg(feature = "app-test")]
         clipping_loaded_observer: Cell::new(None),

@@ -784,6 +784,10 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
   }
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
   if (!owner->frame.prepare(bindings, SimpleBands::freeze, true) || !owner->frame.install()) return nullptr;
+#ifndef XP_HOME_BAND_TEST
+  using Screen = ListBandPresentation::WindowScreen;
+  if (screen == XP_SIMPLE_KEYBOARD && !owner->frame.listWindow(Screen::Keyboard)) return nullptr;
+#endif
   return owner.release();
 }
 

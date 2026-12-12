@@ -11,7 +11,12 @@ class Sync200Oracle:
         self.directory = Path(__file__).resolve().parent / "sync-200-goldens"
         self.cases = json.loads((self.directory / "manifest.json").read_text())["cases"]
 
+        self.a4 = self.directory.parent / "a4-native"
+        self.a4_cases = json.loads((self.a4 / "manifest.json").read_text())["cases"]
+
     def expected(self, name, historical):
+        if name in self.a4_cases:
+            return lzma.decompress((self.a4 / self.a4_cases[name]).read_bytes())
         if name not in self.cases:
             return historical
         blocks = [block for block in re.split(rb"(?m)(?=^step )", historical) if block]

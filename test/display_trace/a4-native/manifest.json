@@ -1,0 +1,23 @@
+{
+  "sdk": "ebbd3f59a2d3488bc64797193b599ef754ec8fe1",
+  "cases": {
+    "a4-uc8279c-dual-fail--1": "a4-uc8279c-dual-fail--1.trace.xz",
+    "a4-uc8279c-dual-fail--2": "a4-uc8279c-dual-fail--2.trace.xz",
+    "a4-uc8279c-dual-fail-0": "a4-uc8279c-dual-fail--2.trace.xz",
+    "a4-uc8279c-dual-fail-1": "a4-uc8279c-dual-fail-1.trace.xz",
+    "a4-uc8279c-dual-fail-2": "a4-uc8279c-dual-fail-2.trace.xz",
+    "a4-uc8279c-dual-fail-3": "a4-uc8279c-dual-fail-3.trace.xz",
+    "a4-uc8279c-dual-fail-4": "a4-uc8279c-dual-fail-4.trace.xz",
+    "a4-uc8279c-dual-fail-5": "a4-uc8279c-dual-fail-5.trace.xz",
+    "a4-uc8279c-dual": "a4-uc8279c-dual.trace.xz",
+    "a4-uc8279c-single-fail--1": "a4-uc8279c-dual-fail--1.trace.xz",
+    "a4-uc8279c-single-fail--2": "a4-uc8279c-dual-fail--2.trace.xz",
+    "a4-uc8279c-single-fail-0": "a4-uc8279c-dual-fail--2.trace.xz",
+    "a4-uc8279c-single-fail-1": "a4-uc8279c-dual-fail-1.trace.xz",
+    "a4-uc8279c-single-fail-2": "a4-uc8279c-dual-fail-2.trace.xz",
+    "a4-uc8279c-single-fail-3": "a4-uc8279c-dual-fail-3.trace.xz",
+    "a4-uc8279c-single-fail-4": "a4-uc8279c-dual-fail-4.trace.xz",
+    "a4-uc8279c-single-fail-5": "a4-uc8279c-dual-fail-5.trace.xz",
+    "a4-uc8279c-single": "a4-uc8279c-single.trace.xz"
+  }
+}

@@ -102,8 +102,18 @@ impl Services {
     }
 }
 fn hidden(path: &[u8]) -> bool {
-    path.split(|&b| b == b'/')
-        .any(|s| s.starts_with(b".") || crate::system_items::hidden_name(s))
+    // DAV already resolved parent segments and refuses every dot directory.
+    // Only short aliases can reach a store without a visible dot.
+    let mut depth = 0;
+    for segment in path.split(|&b| b == b'/') {
+        let (name, dot) = super::paths::fat_segment(segment);
+        if dot || crate::system_items::hidden_name(name) || (depth < 2 && super::paths::alias(name))
+        {
+            return true;
+        }
+        depth += usize::from(!name.is_empty());
+    }
+    false
 }
 fn mime(path: &[u8]) -> &'static [u8] {
     let ext = path
@@ -198,6 +208,10 @@ unsafe fn multiend(s: &Services) {
 }
 unsafe fn propfind(s: &Services) {
     s.event(1, s.depth as usize, 0);
+    if hidden(s.path()) {
+        s.text(403, b"Forbidden\0");
+        return;
+    }
     if s.path_op(Op::Exists, s.path) == 0 && s.path() != b"/" {
         s.text(404, b"Not Found\0");
         return;

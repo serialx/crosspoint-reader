@@ -16,8 +16,10 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/settings_rebuild_methods.i
     ${CMAKE_CURRENT_BINARY_DIR}/settings_rebuild_methods.inc
   DEPENDS settings_rebuild_methods.py ${REPO_ROOT}/src/activities/settings/SettingsActivity.h ${REPO_ROOT}/src/activities/settings/SettingsActivity.cpp
     ${REPO_ROOT}/src/activities/settings/SettingsUiActivity.cpp VERBATIM)
+include(../cmake/golden_fonts.cmake)
 add_executable(SettingsTarget SettingsTarget.cpp RowsDuringPaint.cpp ${CMAKE_CURRENT_BINARY_DIR}/settings_rebuild_methods.inc
   ${SETTINGS_RENDER_SOURCES})
+use_golden_fonts(SettingsTarget SettingsTarget.cpp)
 set_source_files_properties(RowsDuringPaint.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
 target_include_directories(SettingsTarget PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REPO_ROOT}/test/text_golden $<TARGET_PROPERTY:UiSceneTarget,INCLUDE_DIRECTORIES>)
 target_compile_definitions(SettingsTarget PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_DEFINITIONS>)

@@ -95,7 +95,8 @@ original = frozen.decode().replace("sampleReaderChromeTheme", "nativeReaderChrom
 definitions.extend([
     original,
     definition(physical, "void sampleReaderChildTheme("),
-    definition(read("src/activities/reader/ReaderChromeListActivity.cpp"), "void sampleReaderChromeTheme("),
+    # The live sampler supplies the body line height used for SDK spacing.
+    definition((ROOT / "src/activities/reader/ReaderChromeListActivity.cpp").read_text(), "void sampleReaderChromeTheme("),
     definition(physical, "const char* text("),
     *[definition(physical, signature) for signature in (
         "bool sampleReaderUtilityLayout(",

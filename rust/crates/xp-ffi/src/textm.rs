@@ -508,7 +508,7 @@ type Prepare = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> *const *co
 pub(crate) type Miss = unsafe extern "C" fn(
     *mut c_void,
     u32,
-    *const RasterGlyph,
+    *const core::ffi::c_void,
     *mut Draw,
     *mut BitmapSource,
 ) -> Bitmap;
@@ -578,7 +578,7 @@ unsafe fn resolve_glyph(
             && (*source.generation).load(core::sync::atomic::Ordering::Relaxed)
                 == source.captured_generation
         {
-            draw.glyph = *placement.glyph;
+            draw.glyph = (*source.font).decode(placement.glyph);
             draw.ascender = (*source.font).ascender;
             draw.two_bit = u8::from((*source.font).is2_bit);
             if matches!(kind, Kind::Normal | Kind::Rotated) {
@@ -617,7 +617,7 @@ unsafe fn resolve_glyph(
                     return;
                 }
             }
-            source.resolve(placement.glyph)
+            source.resolve_record(placement.glyph)
         } else {
             None
         }

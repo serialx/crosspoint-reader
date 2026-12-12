@@ -121,9 +121,16 @@ pub unsafe extern "C" fn xp_font_apply_ligatures(
 /// Same table loan contract as xp_font_glyph. The result expires at the next owner mutation.
 #[no_mangle]
 pub unsafe extern "C" fn xp_font_resident_glyph(data: *const FontData, cp: u32) -> *const Glyph {
+    if (*data).compact {
+        return core::ptr::null();
+    }
+    resident(data, cp).cast()
+}
+
+unsafe fn resident(data: *const FontData, cp: u32) -> *const c_void {
     Font::new(&*data)
         .glyph_index(cp)
-        .map_or(core::ptr::null(), |i| (*data).glyph.add(i))
+        .map_or(core::ptr::null(), |i| (*data).record(i))
 }
 #[cfg(feature = "chapter-test")]
 use xp_core::font::cache::{Cache, Services};
@@ -160,31 +167,28 @@ pub unsafe extern "C" fn xp_font_cache_prewarm(
 }
 /// Dynamic lookup may mutate the resident tables: each immutable loan ends
 /// before invoking an owner callback.
-unsafe fn lookup(data: *const FontData, cp: u32) -> *const Glyph {
+#[no_mangle]
+pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *const c_void {
     if (*data).interval_count == 0 && (*data).glyph_miss_handler.is_none() {
         return core::ptr::null();
     }
-    let resident = xp_font_resident_glyph(data, cp);
+    let resident = resident(data, cp);
     if !resident.is_null() {
         return resident;
     }
     if let Some(miss) = (*data).glyph_miss_handler {
         let loaded = miss((*data).glyph_miss_ctx, cp);
         if !loaded.is_null() {
-            return loaded;
+            return loaded.cast();
         }
     }
     if cp == 0x02bb && xp_font_coverage(data, 0x2018) {
-        return lookup(data, 0x2018);
+        return xp_font_lookup(data, 0x2018);
     }
     if cp != 0xfffd {
-        return lookup(data, 0xfffd);
+        return xp_font_lookup(data, 0xfffd);
     }
     core::ptr::null()
-}
-#[no_mangle]
-pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *const Glyph {
-    lookup(data, cp)
 }
 #[no_mangle]
 pub unsafe extern "C" fn xp_font_coverage(data: *const FontData, cp: u32) -> bool {
@@ -209,21 +213,25 @@ pub unsafe extern "C" fn xp_font_metrics(
     data: *const FontData,
     cp: u32,
     out: *mut Glyph,
-) -> *const Glyph {
+) -> *const c_void {
     if (cp != 0x2588 && cp != 0x25a0) || xp_font_coverage(data, cp) {
-        return lookup(data, cp);
+        return xp_font_lookup(data, cp);
     }
     let em = if xp_font_coverage(data, 77) {
-        lookup(data, 77)
+        xp_font_lookup(data, 77)
     } else {
         core::ptr::null()
     };
     out.write(xp_core::font::solid_metrics(
         cp,
         (*data).ascender,
-        Some(if em.is_null() { 0 } else { (*em).advance_x }),
+        Some(if em.is_null() {
+            0
+        } else {
+            (*data).decode(em).advance_x
+        }),
     ));
-    out
+    out.cast()
 }
 #[no_mangle]
 pub extern "C" fn xp_font_style(style: u8, bold: bool, italic: bool, bold_italic: bool) -> u8 {

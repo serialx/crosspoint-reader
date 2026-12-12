@@ -3,6 +3,7 @@
 #include <FontTableGeneration.h>
 #include <xp_font_registry.h>
 
+#include <optional>
 #include <utility>
 
 // Native UI clients query the Rust owner. Dereferences copy one descriptor;
@@ -18,9 +19,13 @@ class FontRegistry {
   struct FamilyView {
     const FontRegistry* owner;
     int id;
-    const EpdGlyph* getGlyph(uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const {
+    std::optional<EpdGlyph> getGlyph(uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const {
       const auto* selected = owner->font(id, style);
-      return selected ? selected->getGlyph(cp) : nullptr;
+      if (selected) {
+        EpdGlyph decoded;
+        if (const auto* glyph = selected->getGlyph(cp, decoded)) return *glyph;
+      }
+      return std::nullopt;
     }
     bool hasCodepoint(uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const {
       const auto* selected = owner->font(id, style);

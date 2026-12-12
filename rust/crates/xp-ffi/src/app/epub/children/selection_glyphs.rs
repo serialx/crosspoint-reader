@@ -147,8 +147,8 @@ impl Glyphs {
                     state: 1,
                     solid: 0,
                 };
-                let bitmap = if let Some(bitmap) = source.resolve(p.glyph) {
-                    draw.glyph = *p.glyph;
+                let bitmap = if let Some(bitmap) = source.resolve_record(p.glyph) {
+                    draw.glyph = (*source.font).decode(p.glyph);
                     draw.two_bit = (*source.font).is2_bit.into();
                     bitmap
                 } else {

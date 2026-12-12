@@ -3,7 +3,6 @@
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <GfxRenderer.h>
-#include <builtinFonts/all.h>
 #include <fontIds.h>
 #include <xp_ui_settings.h>
 
@@ -13,6 +12,7 @@
 
 #include "BandComparison.h"
 #include "ChromeFixture.h"
+#include "OwnerFonts.h"
 #include "Trace.h"
 void textGoldenGlyph(const EpdFontFamily&, uint32_t, int, int, EpdFontFamily::Style) {}
 void textGoldenScaled(int, uint32_t, int, int, EpdFontFamily::Style) {}
@@ -28,6 +28,8 @@ void testSettingsBands(Owner& owner, HalDisplay& display, XpUiSettingsLayout lay
   static constexpr const char* names[] = {"Settings",   "KOReader",   "About",       "Bluetooth",        "Remap",
                                           "Clock",      "Clock sync", "Home button", "Keyboard layouts", "Language",
                                           "Status bar", "Timezone"};
+  // Match the logical clip used by comparePhysicalRows after the SDK list paint.
+  owner.renderer.setClipRect(0, 0, owner.renderer.getScreenWidth(), owner.renderer.getScreenHeight());
   const auto listRows = owner.rows;
   for (uint8_t kind = XP_UI_SETTINGS_ROOT; kind <= XP_UI_SETTINGS_TIMEZONE; ++kind) {
     owner.rows = listRows;
@@ -76,8 +78,9 @@ int main() {
   HalDisplay display;
   GfxRenderer renderer(display);
   renderer.begin();
-  static EpdFont small(&ubuntu_10_regular), smallBold(&ubuntu_10_bold);
-  static EpdFont body(&ubuntu_12_regular), bodyBold(&ubuntu_12_bold);
+  const auto faces = ownerFonts();
+  static EpdFont small(faces.small), smallBold(faces.smallBold);
+  static EpdFont body(faces.body), bodyBold(faces.bodyBold);
   renderer.insertFont(UI_10_FONT_ID, EpdFontFamily(&small, &smallBold));
   renderer.insertFont(SMALL_FONT_ID, EpdFontFamily(&small, &smallBold));
   renderer.insertFont(UI_12_FONT_ID, EpdFontFamily(&body, &bodyBold));

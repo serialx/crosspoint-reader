@@ -12,7 +12,7 @@ use crate::{
 #[repr(C)]
 pub struct Placement {
     pub codepoint: u32,
-    pub glyph: *const crate::font::raw::Glyph,
+    pub glyph: *const core::ffi::c_void,
     pub x: i32,
     pub y: i32,
     pub scale_num: u8,

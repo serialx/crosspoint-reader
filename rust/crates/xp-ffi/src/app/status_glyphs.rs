@@ -7,7 +7,7 @@ use core::{
     ptr, slice,
 };
 use xp_core::{
-    font::{raw::Glyph, Font},
+    font::Font,
     glyph::{GlyphTarget, Surface},
     textm::to_pixel,
 };
@@ -27,8 +27,14 @@ fn index(b: u8) -> usize {
     }
 }
 
+struct Ink {
+    width: u8,
+    height: u8,
+    left: i8,
+    top: i8,
+}
 struct Digit {
-    glyph: *const Glyph,
+    glyph: Ink,
     pixels: *const u8,
     steps: [i16; 16],
 }
@@ -57,9 +63,14 @@ impl Alphabet {
             (*p).two_bit = data.is2_bit;
         })?;
         for (i, &ch) in CHARS.iter().enumerate() {
-            let g = &*data.glyph.add(font.glyph_index(u32::from(ch))?);
+            let g = data.glyph_at(font.glyph_index(u32::from(ch))?);
             let digit = &mut table.digits[i];
-            digit.glyph = g;
+            digit.glyph = Ink {
+                width: g.width,
+                height: g.height,
+                left: g.left.try_into().ok()?,
+                top: g.top.try_into().ok()?,
+            };
             digit.pixels = data.bitmap.add(g.data_offset as usize);
             for (j, &next) in CHARS.iter().enumerate() {
                 if font.ligature(ch.into(), next.into()) != 0 {
@@ -73,7 +84,7 @@ impl Alphabet {
         }
         Some(table)
     }
-    fn label(&self, text: &[u8], mut glyph: impl FnMut(&Digit, &Glyph, i32)) -> i32 {
+    fn label(&self, text: &[u8], mut glyph: impl FnMut(&Digit, &Ink, i32)) -> i32 {
         let (mut min, mut max, mut x) = (0, 0, 0);
         let mut prev: Option<&Digit> = None;
         for &ch in text.iter().take_while(|&&b| b != 0) {
@@ -82,7 +93,7 @@ impl Alphabet {
                 x += i32::from(p.steps[i]);
             }
             let digit = &self.digits[i];
-            let g = unsafe { &*digit.glyph };
+            let g = &digit.glyph;
             let left = x + i32::from(g.left);
             min = left.min(min);
             max = (left + i32::from(g.width)).max(max);
@@ -123,7 +134,7 @@ impl Alphabet {
         let (mut left, mut right) = (0, 0);
         for digit in &self.digits {
             step = step.max(i32::from(*digit.steps.iter().max().unwrap()));
-            let g = unsafe { &*digit.glyph };
+            let g = &digit.glyph;
             left = left.min(i32::from(g.left));
             right = right.max(i32::from(g.left) + i32::from(g.width));
         }
@@ -152,7 +163,16 @@ impl Alphabet {
     }
     pub(crate) fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
         self.label(text, |digit, g, left| {
-            let bytes = unsafe { slice::from_raw_parts(digit.pixels, usize::from(g.data_length)) };
+            let bytes = unsafe {
+                slice::from_raw_parts(
+                    digit.pixels,
+                    (usize::from(g.width) * usize::from(g.height)).div_ceil(if self.two_bit {
+                        4
+                    } else {
+                        8
+                    }),
+                )
+            };
             surface.draw_bitmap_at(
                 bytes,
                 (x + left) as i16,

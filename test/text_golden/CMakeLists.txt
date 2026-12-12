@@ -23,6 +23,7 @@ add_custom_command(OUTPUT ${OBSERVED_UI}/FreeInkUICore.h ${INSTRUMENTED}/Prepare
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/instrument.py ${REPO_ROOT} ${INSTRUMENTED}
   DEPENDS instrument.py ${UI_HEADERS}/FreeInkUICore.h ${REPO_ROOT}/src/components/PreparedHeader.cpp ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp ${REPO_ROOT}/lib/GfxRenderer/PreparedScreenText.cpp ${REPO_ROOT}/lib/GfxRenderer/RustUiRenderer.cpp ${REPO_ROOT}/lib/GfxRenderer/GfxRenderer.cpp ${REPO_ROOT}/lib/GfxRenderer/GfxRenderer.h
   VERBATIM)
+include(../cmake/golden_fonts.cmake)
 add_executable(TextGolden TextGolden.cpp ${INSTRUMENTED}/GfxRenderer.cpp
 
   ${INSTRUMENTED}/EpdFont.cpp ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
@@ -33,6 +34,7 @@ add_executable(TextGolden TextGolden.cpp ${INSTRUMENTED}/GfxRenderer.cpp
   ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
   ${FONT_SDK}/src/FtFont.cpp ${FONT_SDK}/src/FontAlloc.c ${FONT_SDK}/src/Gsub.cpp ${FONT_SDK}/src/Gpos.cpp
   ${FT_SOURCES})
+use_golden_fonts(TextGolden TextGolden.cpp)
 target_include_directories(TextGolden PRIVATE ${INSTRUMENTED} stubs .
   ${REPO_ROOT}/src ${REPO_ROOT}/lib/GfxRenderer ${REPO_ROOT}/test/sdfont_legacy ${REPO_ROOT}/lib/EpdFont
   ${REPO_ROOT}/lib/MiniBidi ${REPO_ROOT}/lib/Memory ${REPO_ROOT}/lib/Utf8
@@ -69,6 +71,7 @@ add_test(NAME UiSceneTarget COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE
 add_executable(BootSplashPixels ../boot_ui/SplashPixels.cpp ${CMAKE_CURRENT_BINARY_DIR}/splash_owner.inc
   ${TEXT_GOLDEN_SOURCES}
   ${INSTRUMENTED}/RustUiRenderer.cpp ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
+use_golden_fonts(BootSplashPixels ../boot_ui/SplashPixels.cpp)
 set(PREPARED_TEXT_SOURCES
   ${REPO_ROOT}/lib/GfxRenderer/PreparedTextLines.cpp
   ${REPO_ROOT}/lib/GfxRenderer/PreparedUiLabel.cpp
@@ -266,6 +269,7 @@ add_test(NAME ReaderErrorDispatch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_
 
 add_executable(AppScreenOwners AppScreenOwners.cpp ../boot_ui/CrashBands.cpp ${TEXT_GOLDEN_SOURCES}
   ${INSTRUMENTED}/RustUiRenderer.cpp ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
+use_golden_fonts(AppScreenOwners AppScreenOwners.cpp)
 target_include_directories(AppScreenOwners PRIVATE $<TARGET_PROPERTY:ScreenBandChromeX3,INCLUDE_DIRECTORIES>
   ${REPO_ROOT}/test/ui_runtime)
 target_compile_definitions(AppScreenOwners PRIVATE $<TARGET_PROPERTY:ScreenBandChromeX3,COMPILE_DEFINITIONS>)

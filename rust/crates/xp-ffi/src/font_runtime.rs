@@ -651,12 +651,25 @@ pub(crate) unsafe fn record_resolved(owner: *const Owner, font: i32, style: u8, 
 pub(crate) unsafe fn bitmap(
     owner: *const Owner,
     font: *const FontData,
-    glyph: *const Glyph,
+    record: *const c_void,
 ) -> Bitmap {
+    let decoded;
+    let glyph = if !(*font).compact {
+        record.cast::<Glyph>()
+    } else {
+        decoded = (*font).decode(record);
+        &decoded
+    };
     let data = if let Some(vector) = (*font).vector_bitmap_handler {
         vector((*font).glyph_miss_ctx, glyph)
     } else if !(*font).groups.is_null() {
-        let index = glyph.offset_from((*font).glyph) as u32;
+        let index = if !(*font).compact {
+            glyph.offset_from((*font).glyph) as u32
+        } else {
+            record
+                .cast::<xp_core::font::raw::BuiltinGlyph>()
+                .offset_from((*font).glyph.cast()) as u32
+        };
         (*(*owner).cache.get()).bitmap(&*font, &*glyph, index, physical())
     } else if !(*font).glyph_miss_ctx.is_null() {
         #[cfg(feature = "app-test")]
@@ -709,7 +722,7 @@ pub struct GlyphContext {
 pub unsafe extern "C" fn xp_font_glyph_miss(
     context: *mut c_void,
     cp: u32,
-    resolved: *const Glyph,
+    resolved: *const c_void,
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> Bitmap {
@@ -720,7 +733,7 @@ pub(crate) unsafe fn miss(
     owner: *const Owner,
     slot: *const *const FontData,
     cp: u32,
-    resolved: *const Glyph,
+    resolved: *const c_void,
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> Bitmap {
@@ -743,9 +756,9 @@ pub(crate) unsafe fn miss(
             );
         }
     } else {
-        let solid = resolved.is_null() && ptr::eq(glyph, fallback);
+        let solid = resolved.is_null() && ptr::eq(glyph, fallback.cast());
         if !solid {
-            (*draw).glyph = glyph.read();
+            (*draw).glyph = (*font).decode(glyph);
         }
         (*draw).ascender = (*font).ascender;
         (*draw).two_bit = u8::from((*font).is2_bit);
@@ -844,6 +857,6 @@ mod test_adapter {
         font: *const FontData,
         glyph: *const Glyph,
     ) -> *const u8 {
-        bitmap(owner, font, glyph).data
+        bitmap(owner, font, glyph.cast()).data
     }
 }

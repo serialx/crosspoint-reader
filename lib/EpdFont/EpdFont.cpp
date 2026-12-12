@@ -8,7 +8,8 @@ void EpdFont::getTextDimensions(const char* text, int* w, int* h) const {
   const XpTextmFace face{
       const_cast<EpdFont*>(this),
       [](void* ctx, uint32_t cp, uint8_t, XpTextmGlyph* out) -> uint8_t {
-        const auto* glyph = static_cast<EpdFont*>(ctx)->getGlyph(cp);
+        EpdGlyph decoded;
+        const auto* glyph = static_cast<EpdFont*>(ctx)->getGlyph(cp, decoded);
         if (!glyph) return false;
         *out = {glyph->advanceX, glyph->width, glyph->height, glyph->left, glyph->top};
         return true;
@@ -43,8 +44,19 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
   return result;
 }
 
-const EpdGlyph* EpdFont::getGlyph(uint32_t cp) const { return static_cast<const EpdGlyph*>(xp_font_lookup(data, cp)); }
+const EpdGlyph* EpdFont::getGlyph(uint32_t cp, EpdGlyph& decoded) const {
+  const auto* record = xp_font_lookup(data, cp);
+  if (!record || !data->is2Bit.compact) return static_cast<const EpdGlyph*>(record);
+  return &data->decodeBuiltin(*static_cast<const EpdBuiltinGlyph*>(record), decoded);
+}
+
+const EpdGlyph* EpdFont::getGlyph(uint32_t cp) const {
+  if (data->is2Bit.compact) return nullptr;
+  return static_cast<const EpdGlyph*>(xp_font_lookup(data, cp));
+}
 bool EpdFont::hasCodepoint(uint32_t cp) const { return xp_font_coverage(data, cp); }
-const EpdGlyph* EpdFont::getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback) const {
-  return static_cast<const EpdGlyph*>(xp_font_metrics(data, cp, reinterpret_cast<XpFontGlyph*>(&solidFallback)));
+const EpdGlyph* EpdFont::getGlyphMetrics(uint32_t cp, EpdGlyph& scratch) const {
+  const auto* record = xp_font_metrics(data, cp, reinterpret_cast<XpFontGlyph*>(&scratch));
+  if (!record || record == &scratch || !data->is2Bit.compact) return static_cast<const EpdGlyph*>(record);
+  return &data->decodeBuiltin(*static_cast<const EpdBuiltinGlyph*>(record), scratch);
 }

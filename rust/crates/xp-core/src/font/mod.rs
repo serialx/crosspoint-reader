@@ -166,10 +166,10 @@ impl<'a> Font<'a> {
     /// The pointer is borrowed from this loan and must be consumed before any
     /// cache mutation. Metrics remain a value for callers that need no bitmap.
     #[inline(always)]
-    pub fn glyph_with_pointer(&self, cp: u32) -> (GlyphResult, *const Glyph) {
+    pub fn glyph_with_pointer(&self, cp: u32) -> (GlyphResult, *const core::ffi::c_void) {
         if let Some(index) = self.glyph_index(cp) {
-            let ptr = unsafe { self.data.glyph.add(index) };
-            return (GlyphResult::Resident(unsafe { *ptr }), ptr);
+            let ptr = unsafe { self.data.record(index) };
+            return (GlyphResult::Resident(unsafe { self.data.decode(ptr) }), ptr);
         }
         if self.data.glyph_miss_handler.is_some() {
             return (GlyphResult::NotResident, core::ptr::null());

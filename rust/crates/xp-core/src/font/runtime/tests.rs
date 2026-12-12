@@ -214,6 +214,56 @@ fn request(text: &CStr, styles: u8, accumulate: bool) -> Prewarm<'_> {
 }
 
 #[test]
+fn compact_records_keep_their_address_through_hot_and_prewarmed_reads() {
+    use crate::font::{raw::BuiltinGlyph, Font, GlyphResult};
+
+    reset(0);
+    let records = GLYPHS.map(|g| BuiltinGlyph {
+        width: g.width,
+        height: g.height,
+        advance_x: g.advance_x,
+        left: -2,
+        top: -1,
+        data_offset: g.data_offset as u16,
+    });
+    let font = FontData {
+        compact: true,
+        glyph: records.as_ptr().cast(),
+        ..compressed()
+    };
+    let slot = &font as *const _;
+    let epoch = AtomicU32::new(0);
+    let mut r = registry(&epoch);
+    register(&mut r, 7, &slot);
+    let o = owner();
+    let io = physical();
+    let mut sd = Sd::default();
+    unsafe {
+        for warm in [false, true] {
+            if warm {
+                assert_eq!(o.prewarm(&r, 7, request(c"AB", 1, true), &io, &mut sd), 0);
+            }
+            let (result, record) = Font::new(&font).glyph_with_pointer(66);
+            let GlyphResult::Resident(g) = result else {
+                panic!()
+            };
+            assert_eq!(record, ptr::addr_of!(records[1]).cast());
+            assert_eq!(
+                (g.left, g.top, g.data_length, g.data_offset),
+                (-2, -1, 2, 2)
+            );
+            assert_eq!(
+                core::slice::from_raw_parts(o.bitmap(&font, &g, 1, &io), 2),
+                [0x55, 0xaa]
+            );
+        }
+        assert_eq!(o.cache().stats.hits, 1);
+        o.clear(&r, ClearKind::Frame, &io, &mut sd);
+    }
+    HEAP.with(|h| assert!(h.borrow().live.is_empty()));
+}
+
+#[test]
 fn direct_decoder_preserves_glyph_bytes_and_allocation_order() {
     reset(0);
     let font = compressed();

@@ -38,7 +38,6 @@ unsafe extern "C" fn xp_app_column_damage(
     screen: u8,
     plan: Option<&Plan>,
     seed: u32,
-    pixels: Option<&[u32; 99]>,
     out: &mut Window,
 ) {
     let history = match history {
@@ -48,29 +47,23 @@ unsafe extern "C" fn xp_app_column_damage(
             (&mut *app.list_history.get()).screen(screen)
         }
     };
-    let mut records = [0; 99];
-    let columns = if let Some(plan) = plan {
-        if !plan_columns(plan, seed, &mut records) {
-            return;
-        }
-        &records
-    } else if let Some(pixels) = pixels {
-        pixels
-    } else {
+    let Some(plan) = plan else { return };
+    let mut columns = [0; 99];
+    if !plan_columns(plan, seed, &mut columns) {
         return;
-    };
+    }
     let mut first = 99;
     let mut end = 0;
     if let Some(previous) = history.columns.as_mut() {
-        for (i, (old, new)) in previous.iter().zip(columns).enumerate() {
+        for (i, (old, new)) in previous.iter().zip(&columns).enumerate() {
             if old != new {
                 first = first.min(i.saturating_sub(1));
                 end = (i + 2).min(99);
             }
         }
-        **previous = *columns;
+        **previous = columns;
     } else {
-        history.columns = super::stable_owner::allocate(|p: *mut [u32; 99]| p.write(*columns));
+        history.columns = super::stable_owner::allocate(|p: *mut [u32; 99]| p.write(columns));
         if history.columns.is_none() {
             return;
         }

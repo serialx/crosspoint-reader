@@ -244,6 +244,10 @@ impl EpubSession {
                 };
             let screen = self.model(|state| state.overlay as u8) * 2 + u8::from(popup.is_some());
             let damage = (&mut *toolbar.as_ref().damage.get()).screen(screen);
+            // Only a loan from the pending toolbar proves that its frozen page is unchanged.
+            if loan.is_none() {
+                *damage = Default::default();
+            }
             let mut frame = ptr::null_mut();
             self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(

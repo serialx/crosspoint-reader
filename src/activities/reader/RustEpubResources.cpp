@@ -1196,6 +1196,7 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
   const bool direct = display.getController() == HalDisplay::Controller::UC8253;
   auto frame = makeUniqueNoThrow<ToolbarUpdate>(direct ? XpUiScene{} : *scene, deferred);
   if (!frame) return nullptr;
+  const XpUiPlan* overlay = nullptr;
   if (direct) {
     struct Layers {
       XpFrozenEpubPage* page;
@@ -1220,6 +1221,7 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
     auto* item = ToolbarReceipt::save(owner, *scene, *paint, labels, popup, xp_epub_toolbar_image_state(page));
     if (!item) return nullptr;
     layers->page = page;
+    overlay = layers->overlay.plan.get();
     if (!frame->prepareRaster(
             [](void* owner, const XpGlyphTarget& band) {
               auto& layers = *static_cast<Layers*>(owner);
@@ -1236,7 +1238,7 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
     if (auto* item = ToolbarPresentation::describeScene(owner, *scene, *paint, popup)) frame->record(item->receipt);
     if (!frame->install()) return nullptr;
   }
-  if (!frame->listWindow(ListBandPresentation::WindowScreen::Toolbar, history)) return nullptr;
+  if (!frame->listWindow(ListBandPresentation::WindowScreen::Toolbar, history, overlay)) return nullptr;
   if (popup) popup->publishGeometry();
   frame->page.reset(page);
   frame->open.record(owner, page);

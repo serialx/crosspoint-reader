@@ -81,7 +81,7 @@ class ListBandPresentation {
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
   static bool usesRecordedPainter();
   enum class WindowScreen : uint8_t { None, PopupUnderlay, List, Keyboard, ReaderMenu, Popup, Toolbar };
-  bool listWindow(WindowScreen screen, void* history = nullptr);
+  bool listWindow(WindowScreen screen, void* history = nullptr, const XpUiPlan* toolbar = nullptr);
   uint32_t homePlanSignature() const;
   void homeWindow(void* history);
 
@@ -108,7 +108,7 @@ class ListBandPresentation {
   void accountUnderlay(size_t bytes) { underlayPlanBytes = bytes < 24 * 1024 ? bytes : 24 * 1024; }
   size_t planBytes() const;
   bool prepareOverlay(Raster paint, ListBandPresentation* owner, XpUiPaint bindings, Release release) {
-    legacyUnderlay = owner->popupMasks != nullptr;
+    hasActionUnderlay = true;
     accountUnderlay(owner->planBytes());
     return prepareOverlay(paint, static_cast<void*>(owner), bindings, release);
   }
@@ -180,7 +180,7 @@ class ListBandPresentation {
   const bool invert;
   bool wireInverted = false;
 #ifndef XP_HOME_BAND_TEST
-  void setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, const uint32_t* pixels);
+  void setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, uint32_t underlay = 0);
   uint8_t planCapacity = 0;
   const DetachedRows* detachedUnderlay = nullptr;
   Raster raster = nullptr;
@@ -196,7 +196,7 @@ class ListBandPresentation {
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
   OwnedPlan listPlan;
-  bool preferListPlan = true, preparingList = false, legacyUnderlay = false;
+  bool preferListPlan = true, preparingList = false, hasActionUnderlay = false;
   bool nativePageRefused = false;
   bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;

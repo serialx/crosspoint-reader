@@ -1296,7 +1296,8 @@ bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint
 }
 
 bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, unsigned index) {
-  checkedPopups = UINT_MAX;
+  // Adding an overlay preserves the verified prefix below it.
+  if (checkedPopups > index) checkedPopups = UINT_MAX;
   if (!reservePopupPlans(index + 1)) return false;
   popupPlans[index].reset();
   const size_t used = planBytes();
@@ -1525,7 +1526,11 @@ bool ListBandPresentation::operationSignature(uint32_t& value) const {
   // UC8279d can reopen a recorded list using legacy leaves after a plan refusal.
   if (BoardConfig::usesUc8279dBandPath() || !listPlan || raster || immediateMessages || (popupCount && !popupPlans))
     return false;
-  value = xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
+  // A verified list remains frozen while the popup is recorded.
+  if (popupCount && checkedPopups == 0 && original && original->operationDigest)
+    value = original->pixelDigest;
+  else
+    value = xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
   for (unsigned i = 0; i < popupCount; ++i) {
     if (!popupPlans[i]) return false;
     value = xp_ui_plan_signature(popupPlans[i].get(), value);

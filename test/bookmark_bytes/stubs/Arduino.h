@@ -26,6 +26,10 @@ class String {
     value.append(s, n);
     return true;
   }
+  bool reserve(unsigned int n) {
+    value.reserve(n);
+    return true;
+  }
   const char* c_str() const { return value.c_str(); }
   unsigned int length() const { return value.size(); }
   bool isEmpty() const { return value.empty(); }

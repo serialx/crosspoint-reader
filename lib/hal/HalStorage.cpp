@@ -52,7 +52,7 @@ class HalStorage::StorageLock {
 
 void HalStorage::prepareForDeepSleep() {
   StorageLock lock;
-  SDCard.shutdown();
+  SDCard.shutdown();  // Sleep still proceeds if the final filesystem sync fails.
 }
 
 bool HalStorage::beginUsbDrive() {
@@ -104,7 +104,7 @@ bool HalStorage::usbDriveHostSuspended() const {
 void HalStorage::endUsbDrive() {
 #if FREEINK_CAP_USB_MSC
   StorageLock lock;
-  usbMassStorage.end();
+  usbMassStorage.end();  // The USB owner still restarts if the drain fails.
 #endif
 }
 

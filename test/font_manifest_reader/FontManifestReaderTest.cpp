@@ -13,17 +13,19 @@ TEST(FontManifestReader, RevisitsOnlyRootFamiliesAcrossBufferBoundaries) {
   HalFile file;
   ASSERT_TRUE(file.open(path.c_str(), "rb"));
   FontManifestReader reader(file);
-  ASSERT_FALSE(reader.locateFamilies());
-  JsonDocument family, filter;
-  filter["name"] = true;
+  ASSERT_TRUE(reader.good());
+  const auto families = reader.field(reader.root, "families");
   for (int pass = 0; pass < 2; ++pass) {
-    ASSERT_TRUE(reader.rewindFamilies());
+    size_t cursor = 0;
+    XpJsonSpan family{};
     for (const char* name : {"A,]", "B"}) {
-      ASSERT_FALSE(reader.nextFamily(family, filter));
-      EXPECT_STREQ(name, family["name"].as<const char*>());
+      ASSERT_TRUE(reader.next(families, cursor, family));
+      char actual[8]{};
+      EXPECT_EQ(reader.string(reader.field(family, "name"), actual, sizeof(actual)), strlen(name));
+      EXPECT_STREQ(name, actual);
     }
-    ASSERT_FALSE(reader.nextFamily(family, filter));
-    EXPECT_TRUE(family.isNull());
+    EXPECT_FALSE(reader.next(families, cursor, family));
+    EXPECT_TRUE(reader.good());
   }
 }
 
@@ -34,9 +36,5 @@ TEST(FontManifestReader, RejectsTruncatedArrayAfterValidFamily) {
   HalFile file;
   ASSERT_TRUE(file.open(path.c_str(), "rb"));
   FontManifestReader reader(file);
-  ASSERT_FALSE(reader.locateFamilies());
-  JsonDocument family, filter;
-  filter["name"] = true;
-  ASSERT_FALSE(reader.nextFamily(family, filter));
-  EXPECT_TRUE(reader.nextFamily(family, filter));
+  EXPECT_FALSE(reader.good());
 }

@@ -17,6 +17,7 @@ struct Loaded<'a> {
     face: Option<FaceOwner<'a>>,
     id: i32,
     size: u8,
+    ui: bool,
 }
 #[repr(C)]
 struct Variant {
@@ -107,7 +108,7 @@ impl<'a> Control<'a> {
         self.loaded
             .values()
             .iter()
-            .find(|f| size == 0 || f.size == size)
+            .find(|f| !f.ui && (size == 0 || f.size == size))
             .map_or(0, |f| f.id)
     }
     /// # Safety
@@ -121,11 +122,16 @@ impl<'a> Control<'a> {
         } else {
             self.variants.clear();
             (*registry).clear_fallbacks();
-            for font in self.loaded.values_mut() {
-                (*registry).remove(font.id);
-                drop(font.face.take());
+            let mut index = 0;
+            while index < self.loaded.values().len() {
+                let font = &self.loaded.values()[index];
+                if font.ui {
+                    index += 1;
+                } else {
+                    (*registry).remove(font.id);
+                    drop(self.loaded.remove(index));
+                }
             }
-            self.loaded.clear();
             let _ = self.name.assign(b"", self.memory);
             self.size = 0;
         }
@@ -200,6 +206,7 @@ impl<'a> Control<'a> {
                     face: Some(face),
                     id,
                     size: file.size,
+                    ui: false,
                 },
                 self.memory,
             )
@@ -222,6 +229,11 @@ impl<'a> Control<'a> {
             self.size = file.size;
         }
         Ok(id)
+    }
+    pub fn mark_ui(&mut self, id: i32) {
+        if let Some(font) = self.loaded.values_mut().iter_mut().find(|f| f.id == id) {
+            font.ui = true;
+        }
     }
     pub fn end_first_page_records(&mut self) {
         for entry in self.loaded.values_mut() {

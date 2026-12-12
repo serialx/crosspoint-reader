@@ -4,6 +4,9 @@
 #include <xp_sd_physical.h>
 
 #include <memory>
+#if defined(BOARD_HAS_PSRAM) && defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
+#endif
 
 using freeink::font::psramDeleteArray;
 using freeink::font::psramNewArray;
@@ -273,6 +276,12 @@ extern "C" uint8_t* xp_native_sd_allocate(size_t bytes, uint8_t domain) {
       return new (std::nothrow) uint8_t[bytes];
     case XP_SD_RESIDENT:
       return psramNewArray<uint8_t>(bytes);
+    case XP_SD_PSRAM_ONLY:
+#if defined(BOARD_HAS_PSRAM) && defined(ESP_PLATFORM)
+      return static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
+#else
+      return nullptr;
+#endif
     case XP_SD_REQUIRED:
       return new uint8_t[bytes];
   }

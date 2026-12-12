@@ -1,4 +1,4 @@
-//! Immutable flash glyphs for the battery and RTC formats.
+//! Immutable glyphs for the battery and RTC formats.
 extern crate alloc;
 use crate::{app::stable_owner, font_registry::Owner};
 use alloc::boxed::Box;
@@ -37,41 +37,98 @@ struct Digit {
     glyph: Ink,
     pixels: *const u8,
     steps: [i16; 16],
+    two_bit: bool,
+}
+
+impl Digit {
+    fn size(&self) -> usize {
+        (usize::from(self.glyph.width) * usize::from(self.glyph.height)).div_ceil(if self.two_bit {
+            4
+        } else {
+            8
+        })
+    }
 }
 
 pub(crate) struct Alphabet {
     digits: [Digit; 16],
     ascender: i32,
-    two_bit: bool,
+    pixels: alloc::vec::Vec<u8>,
 }
 impl Alphabet {
-    // Sensor labels are ASCII in SMALL_FONT_ID. That face is always the built-in Ubuntu 8.
-    // Resolve its bitmap addresses and pair spacing before taking the presentation pin.
+    // The clock and battery may change after the scan. Prepare the complete
+    // alphabet and detach mutable bitmap bytes before releasing the font loan.
     pub(crate) unsafe fn from_fonts(fonts: *const Owner, id: i32) -> Option<Box<Self>> {
+        #[cfg(all(
+            feature = "sd-font-catalog",
+            any(feature = "display-uc8253", feature = "app-test")
+        ))]
+        let fallback = (*fonts)
+            .builtin_ui
+            .iter()
+            .find(|e| e.id != 0 && e.id == id)
+            .and_then(|e| e.slot(0).read().as_ref());
+        #[cfg(not(all(
+            feature = "sd-font-catalog",
+            any(feature = "display-uc8253", feature = "app-test")
+        )))]
+        let fallback: Option<&xp_core::font::raw::FontData> = None;
+        #[cfg(feature = "sd-font-catalog")]
+        if fallback.is_some() {
+            crate::font_sd::resident(fonts, id, 0, CHARS.as_ptr(), CHARS.len(), false);
+        }
         let data = Owner::data(fonts, id, 0).as_ref()?;
-        if data.bitmap.is_null()
-            || data.glyph.is_null()
-            || !data.groups.is_null()
-            || data.vector_bitmap_handler.is_some()
-        {
+        if !data.groups.is_null() || data.vector_bitmap_handler.is_some() {
             return None;
         }
-        let font = Font::new(data);
         let mut table = stable_owner::allocate(|p: *mut Self| {
             p.write_bytes(0, 1);
+            ptr::addr_of_mut!((*p).pixels).write(alloc::vec::Vec::new());
             (*p).ascender = data.ascender;
-            (*p).two_bit = data.is2_bit;
         })?;
+        let mut total = 0;
         for (i, &ch) in CHARS.iter().enumerate() {
-            let g = data.glyph_at(font.glyph_index(u32::from(ch))?);
+            let (face, index) = if let Some(index) = Font::new(data).glyph_index(ch.into()) {
+                (data, index)
+            } else {
+                let saved = fallback?;
+                (saved, Font::new(saved).glyph_index(ch.into())?)
+            };
+            let font = Font::new(face);
+            let g = face.glyph_at(index);
             let digit = &mut table.digits[i];
+            digit.two_bit = face.is2_bit;
             digit.glyph = Ink {
                 width: g.width,
                 height: g.height,
                 left: g.left.try_into().ok()?,
                 top: g.top.try_into().ok()?,
             };
-            digit.pixels = data.bitmap.add(g.data_offset as usize);
+            let bytes = digit.size();
+            if bytes > usize::from(g.data_length) {
+                return None;
+            }
+            digit.pixels = if bytes == 0 {
+                ptr::NonNull::<u8>::dangling().as_ptr()
+            } else if !face.glyph_miss_ctx.is_null() {
+                #[cfg(not(feature = "sd-font-catalog"))]
+                return None;
+                #[cfg(feature = "sd-font-catalog")]
+                {
+                    let sd = crate::font_sd::control(fonts).face(id)?;
+                    sd.screen_glyph_bitmap(
+                        face.glyph_miss_ctx.addr() & 3,
+                        face,
+                        face.record(index).cast(),
+                    )?
+                }
+            } else {
+                if face.bitmap.is_null() {
+                    return None;
+                }
+                face.bitmap.add(g.data_offset as usize)
+            };
+            total += bytes;
             for (j, &next) in CHARS.iter().enumerate() {
                 if font.ligature(ch.into(), next.into()) != 0 {
                     return None;
@@ -80,6 +137,19 @@ impl Alphabet {
                 digit.steps[j] = to_pixel(i32::from(g.advance_x) + i32::from(kern))
                     .try_into()
                     .ok()?;
+            }
+        }
+        if fallback.is_some() {
+            table.pixels.try_reserve_exact(total).ok()?;
+            for digit in &mut table.digits {
+                table
+                    .pixels
+                    .extend_from_slice(slice::from_raw_parts(digit.pixels, digit.size()));
+            }
+            let mut start = 0;
+            for digit in &mut table.digits {
+                digit.pixels = table.pixels.as_ptr().add(start);
+                start += digit.size();
             }
         }
         Some(table)
@@ -156,30 +226,21 @@ impl Alphabet {
                     digit.pixels,
                     g.width,
                     g.height,
-                    self.two_bit,
+                    digit.two_bit,
                 );
             }
         });
     }
     pub(crate) fn draw(&self, surface: &mut Surface<'_>, x: i32, y: i32, text: &[u8]) {
         self.label(text, |digit, g, left| {
-            let bytes = unsafe {
-                slice::from_raw_parts(
-                    digit.pixels,
-                    (usize::from(g.width) * usize::from(g.height)).div_ceil(if self.two_bit {
-                        4
-                    } else {
-                        8
-                    }),
-                )
-            };
+            let bytes = unsafe { slice::from_raw_parts(digit.pixels, digit.size()) };
             surface.draw_bitmap_at(
                 bytes,
                 (x + left) as i16,
                 (y + self.ascender - i32::from(g.top)) as i16,
                 g.width,
                 g.height,
-                self.two_bit,
+                digit.two_bit,
             );
         });
     }

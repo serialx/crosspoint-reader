@@ -26,6 +26,7 @@ struct alignas(void*) XpFtSlot {
   uintptr_t words[40];
 };
 bool xp_native_ft_open(XpFtSlot*, const XpFtSource*, const XpFtConfig*);
+bool xp_native_ft_failed(XpFtSlot*);
 void xp_native_ft_close(XpFtSlot*);
 uint32_t xp_native_ft_glyph_id(XpFtSlot*, uint32_t);
 void xp_native_ft_raster(XpFtSlot*, uint32_t, uint32_t, XpFtRaster*);

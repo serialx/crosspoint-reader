@@ -1,16 +1,7 @@
-// Frozen from 11be2799; independent C++ raster oracle.
+// Frozen from 11be2799 except for scaled coverage from bd663a13.
+#include <ScaledGlyph.h>
 enum class TextRotation { None, Rotated90CW };
 
-// Shared glyph rendering logic for normal and rotated text.
-// Coordinate mapping and cursor advance direction are selected at compile time via the template parameter.
-// Render a glyph scaled by scaleNum/scaleDen: 1/2 for SUP/SUB, 3/4 for small caps.
-//
-// Each destination pixel samples the source block it covers. At 1/2, any ink in
-// the block draws, preserving thin strokes that nearest-neighbor sampling can skip;
-// milder reductions need majority coverage so stems don't thicken.
-//
-// drawText() scales the advance width by the same factor so layout reserves exactly
-// the right horizontal space for the scaled glyph.
 static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
                              const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
                              const bool pixelState, const EpdFontFamily::Style style, const int scaleNum,
@@ -38,35 +29,21 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // pixel offset from the (already-shifted) cursor position.
   const int baseX = cursorX + glyph->left * scaleNum / scaleDen;
   const int baseY = cursorY - glyph->top * scaleNum / scaleDen;
-  const bool halving = scaleNum * 2 == scaleDen;
   const bool is2Bit = fontData->is2Bit;
 
   // Raw sample value: 1-bit fonts read 0 or 3, 2-bit fonts 0 (white) .. 3 (black).
-  const auto sample = [&](const int pos) -> uint8_t {
+  const auto sample = [&](int x, int y) -> uint8_t {
+    const int pos = y * srcW + x;
     if (is2Bit) return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
     return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
   };
 
   for (int dstY = 0; dstY < dstH; dstY++) {
-    const int srcY0 = dstY * scaleDen / scaleNum;
-    const int srcY1 = std::min(srcH, std::max(srcY0 + 1, ((dstY + 1) * scaleDen + scaleNum - 1) / scaleNum));
+    const auto rows = scaledGlyph::srcSpan(dstY, srcH, scaleNum, scaleDen);
     for (int dstX = 0; dstX < dstW; dstX++) {
-      const int srcX0 = dstX * scaleDen / scaleNum;
-      const int srcX1 = std::min(srcW, std::max(srcX0 + 1, ((dstX + 1) * scaleDen + scaleNum - 1) / scaleNum));
-      int coverage = 0;
-      uint8_t maxRaw = 0;
-      int samples = 0;
-      for (int y = srcY0; y < srcY1; y++) {
-        for (int x = srcX0; x < srcX1; x++) {
-          const uint8_t raw = sample(y * srcW + x);
-          coverage += raw;
-          maxRaw = std::max(maxRaw, raw);
-          samples++;
-        }
-      }
-      const bool ink = halving ? (is2Bit ? (maxRaw >= 2 || coverage >= 2) : maxRaw != 0)
-                               : samples > 0 && coverage * 2 >= samples * 3;
-      if (ink) renderer.drawPixel(baseX + dstX, baseY + dstY, pixelState);
+      const int level = scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaleNum, scaleDen);
+      const uint8_t packed = level << 6;
+      renderer.drawGlyphBitmap(&packed, 1, 1, {baseX + dstX, baseY + dstY, 1, 0, 0, 1}, true, renderMode, pixelState);
     }
   }
 }

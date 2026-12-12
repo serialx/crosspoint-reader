@@ -27,8 +27,9 @@ int32_t xp_native_sd_directory_open(XpSdFileSlot*, const char* path);
 bool xp_native_sd_directory_next(XpSdFileSlot*, char* name, bool* directory, bool name_directories);
 bool xp_native_sd_path_exists(const char* path);
 // Optional native FreeType metadata; no face, selection or font ownership escapes.
+// On transient failure set weight to UINT16_MAX. Other failures preserve outputs.
 bool xp_native_sd_inspect(const char* path, uint16_t* weight, bool* italic);
-typedef enum { XP_SD_INTERNAL, XP_SD_RESIDENT, XP_SD_REQUIRED } XpSdAllocation;
+typedef enum { XP_SD_INTERNAL, XP_SD_RESIDENT, XP_SD_REQUIRED, XP_SD_PSRAM_ONLY } XpSdAllocation;
 uint8_t* xp_native_sd_allocate(size_t, uint8_t domain);
 #else
 uint8_t* xp_native_sd_allocate(size_t, bool resident);

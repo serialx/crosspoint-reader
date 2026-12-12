@@ -6,7 +6,9 @@ publish = false
 
 [features]
 s3-images = []
+complex-shaping = []
 vector-owner = []
+psram-prewarm = []
 vector-owner-test = ["vector-owner"]
 sd-font-catalog = []
 package-trace = []

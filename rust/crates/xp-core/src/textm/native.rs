@@ -148,7 +148,7 @@ impl Engine {
                 None
             } else {
                 Some(unsafe {
-                    if family.sd != 0 {
+                    if family.sd == 1 {
                         Font::from_sd(view)
                     } else {
                         Font::new(&*view.data)
@@ -186,9 +186,6 @@ impl Engine {
         }
         super::resolve_stream(self, id, Codepoints(text), style)
     }
-    fn visual<T>(&self, text: &[u8], direction: i32, f: impl FnOnce(&[u8]) -> T) -> T {
-        with_visual(&self.provider, text, direction, f)
-    }
     pub fn advance(
         &self,
         id: i32,
@@ -204,7 +201,7 @@ impl Engine {
                 .report(DiagnosticEvent::MissingFont, id as u32);
             return 0;
         }
-        self.visual(text, direction, |visual| {
+        with_font_visual(&self.provider, id, style, text, direction, |visual| {
             let direct = self.with_flash(id, style, |face| {
                 super::advance_stream(
                     face,
@@ -283,8 +280,8 @@ impl Engine {
             }
             return 0;
         }
-        self.visual(text, direction, |visual| {
-            if resolved != id {
+        with_font_visual(&self.provider, resolved, style, text, direction, |visual| {
+            if resolved != id || self.family_value(id, |f| f.sd == 2) {
                 unsafe {
                     (self.provider.prewarm)(
                         self.provider.context,
@@ -474,6 +471,41 @@ pub fn needs_bidi_workspace(text: &[u8], direction: i32) -> bool {
             .iter()
             .take_while(|&&b| b != 0)
             .any(|&b| bidi_workspace_byte(b))
+}
+
+#[cfg(feature = "complex-shaping")]
+pub fn needs_shaping(bytes: &[u8]) -> bool {
+    bytes
+        .windows(2)
+        .any(|s| matches!(s, [0xe0, 0xa4..=0xb7] | [0xf3, 0xb0..=0xbf] | [0xf4, _]))
+}
+
+pub fn with_font_visual<T>(
+    provider: &Provider,
+    font: i32,
+    style: u8,
+    text: &[u8],
+    direction: i32,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    with_visual(provider, text, direction, |bytes| {
+        with_shaping(provider, font, style, bytes, f)
+    })
+}
+
+pub fn with_shaping<T>(
+    provider: &Provider,
+    font: i32,
+    style: u8,
+    bytes: &[u8],
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    #[cfg(feature = "complex-shaping")]
+    if needs_shaping(bytes) {
+        return super::shaping::rewrite(provider, font, style, bytes, f);
+    }
+    let _ = (provider, font, style);
+    f(bytes)
 }
 
 pub fn with_visual<T>(

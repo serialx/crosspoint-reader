@@ -16,6 +16,7 @@
 #include <limits>
 #include <numeric>
 
+#include "CrossPointSettings.h"
 #include "FontManifestReader.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
@@ -129,7 +130,7 @@ void FontDownloadActivity::clearManifest() {
 
 void FontDownloadActivity::refreshFontRegistry() {
   RenderLock lock(*this);
-  fontInstaller_.refreshRegistry();
+  sdFontSystem.refreshRegistry();
 }
 
 bool FontDownloadActivity::fetchAndParseManifest() {
@@ -257,11 +258,16 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   stringArena_[0] = '\0';
   arenaUsed_ = 1;
   arenaCapacity_ = static_cast<uint32_t>(arenaBytes);
+  bool overflow = false;
   auto intern = [&](const XpJsonSpan& value) -> StrRef {
     char* dest = stringArena_.get() + arenaUsed_;
     const size_t capacity = arenaCapacity_ - arenaUsed_;
     const size_t size = doc.string(value, dest, capacity ? capacity - 1 : 0);
     if (!size) return 0;
+    if (size >= capacity) {
+      overflow = true;
+      return 0;
+    }
     dest[size] = '\0';
     const auto offset = arenaUsed_;
     arenaUsed_ += static_cast<uint32_t>(size + 1);
@@ -305,7 +311,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 
     families_.push_back(family);
   }
-  if (!doc.good()) {
+  if (overflow || !doc.good() || families_.size() != manifestFamilyCount || fileEntryCount_ != manifestFileCount) {
     errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
     return false;
   }
@@ -480,6 +486,15 @@ bool FontDownloadActivity::computeFileCrc32(const char* path, uint32_t& outCrc) 
   return true;
 }
 
+void FontDownloadActivity::suspendFontsForMutation(const char* name) {
+  if (fontsSuspended_ ||
+      (strcasecmp(name, SETTINGS.uiFontFamilyName) != 0 && strcasecmp(name, SETTINGS.sdFontFamilyName) != 0))
+    return;
+  RenderLock lock(*this);
+  sdFontSystem.releaseForStorage(renderer);
+  fontsSuspended_ = true;
+}
+
 void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   {
     notify(XP_UI_UPDATE_FONT_BEGIN, static_cast<uint32_t>(&family - families_.data()));
@@ -495,6 +510,8 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     fcm->releaseSdFontCaches();
     LOG_DBG("FONT", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
+
+  suspendFontsForMutation(str(family.name));
 
   // Check before touching the family directory so a failed update leaves the
   // installed family unchanged.
@@ -637,6 +654,7 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
   }
   auto& family = families_[familyIndex];
 
+  suspendFontsForMutation(str(family.name));
   if (fontInstaller_.deleteFamily(str(family.name)) != FontInstaller::Error::OK) {
     RenderLock lock(*this);
     notify(XP_UI_UPDATE_FONT_ERROR);

@@ -19,10 +19,11 @@ xp-display = { path = "../xp-display", optional = true, default-features = false
 
 [features]
 s3-images = ["xp-core/s3-images"]
+complex-shaping = ["sd-font-catalog", "xp-core/complex-shaping"]
 band-only = ["display-uc8253"]
 simple-band-compare = []
 sd-font-catalog = ["xp-layout/sd-font-catalog", "xp-core/sd-font-catalog", "xp-ui/sd-font-catalog"]
-vector-fonts = ["sd-font-catalog", "xp-core/vector-owner"]
+vector-fonts = ["sd-font-catalog", "xp-core/vector-owner", "xp-core/psram-prewarm"]
 app-test = ["xp-ui/legacy-reader-oracles", "xp-ui/legacy-keyboard-oracles", "xp-ui/legacy-network-oracles"]
 reader-strips = ["strip-spike", "display-api", "xp-core/reader-strips"]
 strip-spike = ["xp-core/strip-spike", "dep:embedded-graphics-core"]

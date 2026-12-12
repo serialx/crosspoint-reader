@@ -40,6 +40,7 @@ pub fn walk_glyphs(
     rotated: bool,
     emit: &mut impl FnMut(Placement),
 ) {
+    let mut pending = super::Pending::default();
     let mut cursor = 0i32;
     let mut base = Glyph::default();
     let mut previous = 0;
@@ -48,7 +49,14 @@ pub fn walk_glyphs(
         if cp == 0 {
             break;
         }
+        if pending.consume(cp) {
+            continue;
+        }
         if cp >= 0x300 && (combining(cp) || bidi::is_transparent_mark(cp)) {
+            // A missing mark must not paint the replacement glyph over its base.
+            if !face.has_codepoint(cp, style) {
+                continue;
+            }
             let Some(mark) = face.glyph(cp, style) else {
                 continue;
             };
@@ -86,7 +94,7 @@ pub fn walk_glyphs(
             apply_ligatures(face, cp, &mut text, style)
         };
         if previous != 0 {
-            let kern = i32::from(face.kerning(previous, mapped, style));
+            let kern = super::pair_kern(face, previous, mapped, style);
             cursor += to_pixel(advance + kern)
                 + if rotated {
                     0
@@ -107,16 +115,26 @@ pub fn walk_glyphs(
         } else {
             (1, 1)
         };
+        let position = core::mem::take(&mut pending);
+        let own = position.advance.unwrap_or(i32::from(base.advance));
         advance = if rotated {
-            i32::from(base.advance)
+            own
         } else {
-            scaled(i32::from(base.advance), style, upper != cp)
+            scaled(own, style, upper != cp)
         };
         emit(Placement {
             codepoint: mapped,
             glyph: face.glyph_pointer(mapped),
-            x: if rotated { 0 } else { cursor },
-            y: if rotated { -cursor } else { 0 },
+            x: if rotated {
+                position.dy
+            } else {
+                cursor + position.dx / i32::from(den)
+            },
+            y: if rotated {
+                -cursor - position.dx
+            } else {
+                position.dy / i32::from(den)
+            },
             scale_num: num,
             scale_den: den,
         });

@@ -109,7 +109,7 @@ unsafe impl Rasterizer for Fake {
             left: -2,
             yoff: -3,
             advance: 8,
-            metrics: Some(129),
+            metrics: Some(131),
         }
     }
     fn kern(self: Pin<&mut Self>, _: u32, _: u32, _: u32) -> i32 {
@@ -208,11 +208,11 @@ fn flush_retains_then_release_frees_and_reopens_lazy_styles() {
     for cp in [65, 66, 67] {
         f.as_mut().glyph(1, cp, &mut e).unwrap();
     }
-    assert_eq!(f.faces[1].cps.values(), [67]);
+    assert_eq!(f.faces[1].cache.cps.values(), [67]);
     let allocated = heap.live.get();
     f.as_mut().clear(false);
     assert_eq!(heap.live.get(), allocated);
-    assert!(f.faces[1].glyphs.values().is_empty());
+    assert!(f.faces[1].cache.glyphs.values().is_empty());
     f.as_mut().clear(true);
     assert_eq!(heap.live.get(), 0);
     assert!(!f.faces[1].ft.live);
@@ -300,16 +300,16 @@ fn prewarm_ligatures_kerning_and_reload() {
     assert_eq!({ f.ligatures(0)[0].ligature_cp }, 0xfb01);
     assert_eq!(f.metrics(0).descent, 4);
     assert!(f.as_mut().prewarm(Some(b"ab"), false, &mut e));
-    assert_eq!(f.faces[0].glyphs.values().len(), 2);
+    assert_eq!(f.faces[0].cache.glyphs.values().len(), 2);
     assert!(!f.as_mut().prewarm(None, true, &mut e));
-    assert!(f.faces[0].glyphs.values().is_empty());
+    assert!(f.faces[0].cache.glyphs.values().is_empty());
     assert_eq!(f.as_mut().kern(0, 65, 86), -2);
     assert_eq!(f.as_mut().kern(0, 65, 86), -2);
-    assert_eq!(f.faces[0].kern_keys.values().len(), 1);
+    assert_eq!(f.faces[0].cache.kern_keys.values().len(), 1);
     let generation = f.generation();
     f.as_mut().load(18, true, 4096, 3);
     assert!(f.generation() > generation);
-    assert!(f.faces[0].kern_keys.values().is_empty());
+    assert!(f.faces[0].cache.kern_keys.values().is_empty());
 }
 
 #[test]
@@ -362,12 +362,12 @@ fn kern_cache_flushes_at_512_and_zero_limit_still_admits_one_glyph() {
     for left in 1..=513 {
         assert_eq!(f.as_mut().kern(0, left, 86), -2);
     }
-    assert_eq!(f.faces[0].kern_keys.values().len(), 1);
+    assert_eq!(f.faces[0].cache.kern_keys.values().len(), 1);
     for cp in [65, 66] {
         f.as_mut().glyph(0, cp, &mut Evict::default()).unwrap();
     }
-    assert_eq!(f.faces[0].cps.values(), [66]);
-    assert!(f.faces[0].kern_keys.values().is_empty());
+    assert_eq!(f.faces[0].cache.cps.values(), [66]);
+    assert!(f.faces[0].cache.kern_keys.values().is_empty());
 }
 
 #[test]
@@ -459,7 +459,7 @@ fn render_pressure_clears_active_metadata_after_returning_the_raster_loan() {
     for cp in 32..96 {
         family.as_mut().glyph(0, cp, &mut quiet).unwrap();
     }
-    assert_eq!(family.faces[0].cps.values().len(), 64);
+    assert_eq!(family.faces[0].cache.cps.values().len(), 64);
     heap.psram.set(1);
     let mut render = Render {
         heap: &heap,
@@ -469,9 +469,9 @@ fn render_pressure_clears_active_metadata_after_returning_the_raster_loan() {
     let loan = pinned.as_mut().glyph(0, 96, &mut render).unwrap();
     assert_eq!(loan.glyph.data_offset, 0);
     assert_eq!(loan.bitmap, [0x05, 0xaf]);
-    assert_eq!(family.faces[0].cps.values(), [96]);
+    assert_eq!(family.faces[0].cache.cps.values(), [96]);
     for style in 1..4 {
-        assert!(family.faces[style].cps.values().is_empty());
+        assert!(family.faces[style].cache.cps.values().is_empty());
     }
     drop(family);
     assert_eq!(heap.live.get(), 0);
@@ -491,4 +491,25 @@ fn missing_replacement_caches_notdef_but_other_missing_characters_fall_back() {
         assert_eq!(replacement.bitmap, [0x05, 0xaf]);
     }
     assert_eq!(font.faces[0].ft.rasters, 1);
+}
+
+#[test]
+fn registered_page_cache_keeps_the_prefix_and_recycles_tail_slots() {
+    let heap = Heap::default();
+    let mut font = family(&heap);
+    let mut pressure = Evict::default();
+    unsafe {
+        font.as_mut().get_unchecked_mut().retain_pages = true;
+    }
+    assert!(font.as_mut().load(14, true, 4096, 4));
+    for cp in [66, 65, 68, 69, 67] {
+        assert!(font.as_mut().glyph(0, cp, &mut pressure).is_some());
+    }
+    assert_eq!(font.faces[0].cache.cps.values(), [65, 66, 67, 68]);
+    assert_eq!(font.faces[0].cache.slots.values(), [1, 0, 3, 2]);
+    font.as_mut().clear(false);
+    assert!(font.as_mut().prewarm(Some(b"ABCD"), true, &mut pressure));
+    assert_eq!(font.faces[0].ft.rasters, 5);
+    font.as_mut().clear(true);
+    assert_eq!(heap.live.get(), 0);
 }

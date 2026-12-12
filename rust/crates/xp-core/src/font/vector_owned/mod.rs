@@ -54,6 +54,9 @@ pub unsafe trait Rasterizer: Default {
     /// Source bytes and its pinned file slot outlive this face's next open/drop.
     unsafe fn open(self: Pin<&mut Self>, source: Source<'_>, config: Config) -> bool;
     fn close(self: Pin<&mut Self>);
+    fn failed(&self) -> bool {
+        false
+    }
     fn glyph_id(self: Pin<&mut Self>, cp: u32) -> u32;
     fn raster(self: Pin<&mut Self>, gid: u32, size: u32) -> Raster<'_>;
     fn kern(self: Pin<&mut Self>, left: u32, right: u32, size: u32) -> i32;
@@ -84,13 +87,8 @@ pub struct GlyphLoan<'a> {
 }
 struct Face<P: Rasterizer, M: Memory> {
     ft: P,
-    bitmap: Buffer<u8, M>,
-    glyphs: Buffer<Glyph, M>,
-    cps: Buffer<u32, M>,
-    slots: Buffer<u16, M>,
-    kern_keys: Buffer<u64, M>,
-    kern_values: Buffer<i8, M>,
-    used: usize,
+    cache: Cache<M>,
+    failures: u8,
     inited: bool,
     ready: bool,
     lig_gids: [u32; 5],
@@ -102,13 +100,19 @@ impl<P: Rasterizer, M: Memory> Face<P, M> {
     fn new(memory: M) -> Self {
         Self {
             ft: P::default(),
-            bitmap: Buffer::new(memory),
-            glyphs: Buffer::new(memory),
-            cps: Buffer::new(memory),
-            slots: Buffer::new(memory),
-            kern_keys: Buffer::new(memory),
-            kern_values: Buffer::new(memory),
-            used: 0,
+            cache: Cache {
+                bitmap: Buffer::new(memory),
+                glyphs: Buffer::new(memory),
+                cps: Buffer::new(memory),
+                slots: Buffer::new(memory),
+                kern_keys: Buffer::new(memory),
+                kern_values: Buffer::new(memory),
+                used: 0,
+                core_count: 0,
+                core_full: false,
+                incomplete: false,
+            },
+            failures: 0,
             inited: false,
             ready: false,
             lig_gids: [0; 5],
@@ -120,6 +124,20 @@ impl<P: Rasterizer, M: Memory> Face<P, M> {
             metrics: Metrics::default(),
         }
     }
+}
+struct Cache<M: Memory> {
+    bitmap: Buffer<u8, M>,
+    glyphs: Buffer<Glyph, M>,
+    cps: Buffer<u32, M>,
+    slots: Buffer<u16, M>,
+    kern_keys: Buffer<u64, M>,
+    kern_values: Buffer<i8, M>,
+    used: usize,
+    core_count: u16,
+    core_full: bool,
+    incomplete: bool,
+}
+impl<M: Memory> Cache<M> {
     fn flush(&mut self) {
         self.glyphs.clear();
         self.cps.clear();
@@ -127,6 +145,34 @@ impl<P: Rasterizer, M: Memory> Face<P, M> {
         self.kern_keys.clear();
         self.kern_values.clear();
         self.used = 0;
+        self.core_count = 0;
+        self.core_full = false;
+        self.incomplete = false;
+    }
+    fn trim_tail(&mut self) {
+        if self.incomplete {
+            self.flush();
+            return;
+        }
+        // Bitmap and glyph order coincide. The two lookup columns are sorted
+        // by codepoint instead, so compact them together by slot number.
+        let mut write = 0;
+        for read in 0..self.slots.values().len() {
+            let slot = self.slots.values()[read];
+            if slot < self.core_count {
+                self.slots.values_mut()[write] = slot;
+                self.cps.values_mut()[write] = self.cps.values()[read];
+                write += 1;
+            }
+        }
+        self.cps.truncate(write);
+        self.slots.truncate(write);
+        self.glyphs.truncate(write);
+        self.used = self
+            .glyphs
+            .values()
+            .last()
+            .map_or(0, |g| g.data_offset as usize + usize::from(g.data_length));
     }
     fn release(&mut self) {
         self.flush();
@@ -143,10 +189,12 @@ impl<P: Rasterizer, M: Memory> Face<P, M> {
 pub struct Family<'a, P: Rasterizer, M: Memory> {
     sources: [Source<'a>; 4],
     faces: [Face<P, M>; 4],
+    master: *mut Self,
     size: u32,
     pixels: u16,
     cap: usize,
     maximum: u16,
+    retain_pages: bool,
     two_bit: bool,
     loaded: bool,
     generation: u64,
@@ -157,6 +205,7 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
     /// Out is exclusive uninitialized storage, pinned through destruction.
     /// Sources obey new's lifetime and serialization contract.
     pub unsafe fn initialize(out: *mut Self, sources: [Source<'a>; 4], memory: M) {
+        ptr::addr_of_mut!((*out).master).write(ptr::null_mut());
         ptr::addr_of_mut!((*out).sources).write(sources);
         for i in 0..4 {
             ptr::addr_of_mut!((*out).faces)
@@ -168,6 +217,7 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         ptr::addr_of_mut!((*out).pixels).write(0);
         ptr::addr_of_mut!((*out).cap).write(0);
         ptr::addr_of_mut!((*out).maximum).write(0);
+        ptr::addr_of_mut!((*out).retain_pages).write(false);
         ptr::addr_of_mut!((*out).two_bit).write(true);
         ptr::addr_of_mut!((*out).loaded).write(false);
         ptr::addr_of_mut!((*out).generation).write(0);
@@ -179,11 +229,13 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
     pub unsafe fn new(sources: [Source<'a>; 4], memory: M) -> Self {
         Self {
             sources,
+            master: ptr::null_mut(),
             faces: core::array::from_fn(|_| Face::new(memory)),
             size: 0,
             pixels: 0,
             cap: 0,
             maximum: 0,
+            retain_pages: false,
             two_bit: true,
             loaded: false,
             generation: 0,
@@ -205,12 +257,33 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
     pub fn bitmap(&self, style: usize, glyph: &Glyph) -> Option<&[u8]> {
         let start = glyph.data_offset as usize;
         self.faces[style]
+            .cache
             .bitmap
             .values()
             .get(start..start.checked_add(usize::from(glyph.data_length))?)
     }
     // All callers have a pinned Family; these helpers never move a face or its FT slot.
-    fn init(&mut self, style: usize) {
+    fn init(&mut self, style: usize, pressure: Option<&mut dyn Pressure>) {
+        if self.faces[style].failures >= 2 {
+            return;
+        }
+        // A size variant owns its bitmap cache but borrows the pinned SDK face.
+        // Resident eviction can close a styled face between two variant calls.
+        if let Some(master) = unsafe { self.master.as_mut() } {
+            if self.faces[style].ready && master.faces[style].ready {
+                return;
+            }
+            master.init(style, pressure);
+            let source = &master.faces[style];
+            let face = &mut self.faces[style];
+            face.inited = source.inited;
+            face.ready = source.ready;
+            face.lig_gids = source.lig_gids;
+            face.lig_pairs = source.lig_pairs;
+            face.lig_count = source.lig_count;
+            self.setup(style);
+            return;
+        }
         if self.faces[style].inited {
             return;
         }
@@ -224,22 +297,40 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         let (source, weight, italic) = vector::source(style as u8, present);
         let face = &mut self.faces[style];
         face.inited = true;
-        face.ready = !matches!(self.sources[usize::from(source)], Source::Missing)
-            && unsafe {
-                Pin::new_unchecked(&mut face.ft).open(
-                    self.sources[usize::from(source)],
-                    Config {
-                        size_px: self.pixels,
-                        weight,
-                        italic,
-                        auto_hint: true,
-                        stem_darkening: true,
-                        gpos_budget: 0,
-                        gsub_budget: 48 * 1024,
-                    },
-                )
-            };
-        if face.ready {
+        let src = self.sources[usize::from(source)];
+        if matches!(src, Source::Missing) {
+            face.ready = false;
+            return;
+        }
+        let mut open = || unsafe {
+            Pin::new_unchecked(&mut face.ft).open(
+                src,
+                Config {
+                    size_px: self.pixels,
+                    weight,
+                    italic,
+                    auto_hint: true,
+                    stem_darkening: true,
+                    gpos_budget: 0,
+                    gsub_budget: 48 * 1024,
+                },
+            )
+        };
+        face.ready = open();
+        if !face.ready && self.retain_pages {
+            if let Some(pressure) = pressure {
+                reclaim(pressure);
+                face.ready = open();
+            }
+        }
+        if !face.ready {
+            // Standalone owners have no registered eviction sinks.
+            if self.retain_pages {
+                face.failures += 1;
+                face.inited = false;
+            }
+        } else {
+            face.failures = 0;
             let mut ft = unsafe { Pin::new_unchecked(&mut face.ft) };
             for (i, cps) in [
                 &[102, 102][..],
@@ -282,7 +373,8 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
     }
     fn setup(&mut self, style: usize) {
         let target = if self.faces[style].ready { style } else { 0 };
-        let (ascent, height) = unsafe { Pin::new_unchecked(&mut self.faces[target].ft) }
+        let faces = unsafe { self.master.as_mut() }.map_or(&mut self.faces, |root| &mut root.faces);
+        let (ascent, height) = unsafe { Pin::new_unchecked(&mut faces[target].ft) }
             .line_metrics(self.size, self.pixels);
         self.faces[style].metrics = Metrics {
             ascent,
@@ -297,6 +389,16 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         cap: usize,
         maximum: u16,
     ) -> bool {
+        self.load_with_pressure(points, two_bit, cap, maximum, None)
+    }
+    fn load_with_pressure(
+        self: Pin<&mut Self>,
+        points: u16,
+        two_bit: bool,
+        cap: usize,
+        maximum: u16,
+        pressure: Option<&mut dyn Pressure>,
+    ) -> bool {
         let this = unsafe { self.get_unchecked_mut() };
         this.changed();
         this.loaded = false;
@@ -309,13 +411,14 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         this.maximum = maximum;
         this.two_bit = two_bit;
         for face in &mut this.faces {
+            face.failures = 0;
             face.inited = false;
             face.ready = false;
-            face.flush();
+            face.cache.flush();
             face.lig_count = 0;
             face.lig_gids.fill(0);
         }
-        this.init(0);
+        this.init(0, pressure);
         if !this.faces[0].ready {
             return false;
         }
@@ -330,20 +433,25 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         this.changed();
         for (i, face) in this.faces.iter_mut().enumerate() {
             if resident {
-                face.release();
+                face.failures = 0;
+                face.cache.release();
                 if i != 0 && face.inited {
                     unsafe { Pin::new_unchecked(&mut face.ft) }.close();
                     face.inited = false;
                     face.ready = false;
                 }
-            } else if face.inited {
-                face.flush();
+            } else if face.inited && (!this.retain_pages || face.cache.incomplete) {
+                face.cache.flush();
             }
         }
     }
     pub fn coverage(self: Pin<&mut Self>, cp: u32) -> bool {
+        if crate::textm::shaping::glyph(cp).is_some() {
+            return true;
+        }
         let this = unsafe { self.get_unchecked_mut() };
-        unsafe { Pin::new_unchecked(&mut this.faces[0].ft) }.glyph_id(cp) != 0
+        let root = unsafe { this.master.as_mut() }.unwrap_or(this);
+        unsafe { Pin::new_unchecked(&mut root.faces[0].ft) }.glyph_id(cp) != 0
             || ((0xfb00..=0xfb04).contains(&cp)
                 && this.faces[0].lig_gids[(cp - 0xfb00) as usize] != 0)
     }
@@ -354,24 +462,27 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         pressure: &mut impl Pressure,
     ) -> Option<GlyphLoan<'_>> {
         let this = unsafe { self.get_unchecked_mut() };
-        this.init(style);
+        this.init(style, Some(pressure));
         let (before, tail) = this.faces.split_at_mut(style);
         let (face, after) = tail.split_first_mut().unwrap();
         if !face.ready {
             return None;
         }
-        let pos = face.cps.values().partition_point(|&v| v < cp);
-        if face.cps.values().get(pos) == Some(&cp) {
-            let g = &face.glyphs.values()[usize::from(face.slots.values()[pos])];
+        let pos = face.cache.cps.values().partition_point(|&v| v < cp);
+        if face.cache.cps.values().get(pos) == Some(&cp) {
+            let g = &face.cache.glyphs.values()[usize::from(face.cache.slots.values()[pos])];
             return Some(GlyphLoan {
                 glyph: g,
-                bitmap: &face.bitmap.values()
+                bitmap: &face.cache.bitmap.values()
                     [g.data_offset as usize..g.data_offset as usize + usize::from(g.data_length)],
             });
         }
         this.generation = this.generation.wrapping_add(1);
-        let mut ft = unsafe { Pin::new_unchecked(&mut face.ft) };
-        let mut gid = ft.as_mut().glyph_id(cp);
+        let sdk =
+            unsafe { this.master.as_mut() }.map_or(&mut face.ft, |root| &mut root.faces[style].ft);
+        let mut ft = unsafe { Pin::new_unchecked(sdk) };
+        let token = crate::textm::shaping::glyph(cp);
+        let mut gid = token.unwrap_or_else(|| ft.as_mut().glyph_id(cp));
         if gid == 0 && (0xfb00..=0xfb04).contains(&cp) {
             gid = face.lig_gids[(cp - 0xfb00) as usize];
         }
@@ -390,29 +501,62 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         } else {
             pixels.div_ceil(8)
         };
-        if bytes > this.cap {
+        let styled = this.retain_pages && style != 0;
+        let cap = if styled {
+            this.cap.min(64 * 1024)
+        } else {
+            this.cap
+        };
+        let maximum = if styled {
+            this.maximum.min(512)
+        } else {
+            this.maximum
+        };
+        let core = this.retain_pages && style == 0 && this.master.is_null();
+        let core_bytes = if core { cap / 4 * 3 } else { 0 };
+        let core_limit = if core { maximum / 4 * 3 } else { 0 };
+        if bytes > cap {
             bytes = 0;
             pixels = 0;
+            face.cache.incomplete = true;
         }
-        if face.glyphs.values().len() >= usize::from(this.maximum) || face.used + bytes > this.cap {
-            face.glyphs.clear();
-            face.cps.clear();
-            face.slots.clear();
-            face.kern_keys.clear();
-            face.kern_values.clear();
-            face.used = 0;
+        if !face.cache.core_full
+            && (face.cache.core_count >= core_limit || face.cache.used + bytes > core_bytes)
+        {
+            face.cache.core_full = true;
+        }
+        if face.cache.core_full {
+            let used = face
+                .cache
+                .glyphs
+                .values()
+                .get(usize::from(face.cache.core_count))
+                .map_or(0, |g| face.cache.used - g.data_offset as usize);
+            if face.cache.glyphs.values().len() - usize::from(face.cache.core_count)
+                >= usize::from(maximum - core_limit)
+                || used + bytes > cap - core_bytes
+            {
+                if this.retain_pages {
+                    face.cache.trim_tail();
+                } else {
+                    face.cache.flush();
+                }
+                if bytes > cap - core_bytes {
+                    bytes = 0;
+                    pixels = 0;
+                    face.cache.incomplete = true;
+                }
+                face.cache.core_full =
+                    face.cache.core_count >= core_limit || face.cache.used + bytes > core_bytes;
+            }
         }
         macro_rules! flush_active {
             () => {{
-                face.glyphs.clear();
-                face.cps.clear();
-                face.slots.clear();
-                face.kern_keys.clear();
-                face.kern_values.clear();
-                face.used = 0;
+                face.cache.flush();
+                face.cache.core_full = !core;
                 for other in before.iter_mut().chain(after.iter_mut()) {
                     if other.inited {
-                        other.flush();
+                        other.cache.flush();
                     }
                 }
                 this.generation = this.generation.wrapping_add(1);
@@ -420,18 +564,19 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         }
         macro_rules! tables {
             () => {{
-                face.glyphs.reserve(
-                    face.glyphs.values().len() + 1,
+                face.cache.glyphs.reserve(
+                    face.cache.glyphs.values().len() + 1,
                     64,
-                    usize::from(this.maximum),
-                ) && face
-                    .cps
-                    .reserve(face.cps.values().len() + 1, 64, usize::from(this.maximum))
-                    && face.slots.reserve(
-                        face.slots.values().len() + 1,
-                        64,
-                        usize::from(this.maximum),
-                    )
+                    usize::from(maximum),
+                ) && face.cache.cps.reserve(
+                    face.cache.cps.values().len() + 1,
+                    64,
+                    usize::from(maximum),
+                ) && face.cache.slots.reserve(
+                    face.cache.slots.values().len() + 1,
+                    64,
+                    usize::from(maximum),
+                )
             }};
         }
         if !tables!() {
@@ -440,20 +585,31 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
                 flush_active!();
             }
             if !tables!() {
+                face.cache.incomplete = true;
                 return None;
             }
         }
-        if pixels != 0 && !face.bitmap.reserve(face.used + bytes, 4096, this.cap) {
+        if pixels != 0
+            && !face
+                .cache
+                .bitmap
+                .reserve(face.cache.used + bytes, 4096, cap)
+        {
             reclaim(pressure);
             if pressure.clear_active_frame() {
                 flush_active!();
             }
-            if !face.bitmap.reserve(face.used + bytes, 4096, this.cap) {
+            if !face
+                .cache
+                .bitmap
+                .reserve(face.cache.used + bytes, 4096, cap)
+            {
                 bytes = 0;
                 pixels = 0;
+                face.cache.incomplete = true;
             }
         }
-        let advance = raster.metrics.map_or(raster.advance << 4, |m| (m + 2) >> 2);
+        let advance = raster.metrics.map_or(raster.advance << 4, |m| m >> 2);
         let mut glyph = Glyph {
             width: 0,
             height: 0,
@@ -461,13 +617,13 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
             left: 0,
             top: 0,
             data_length: 0,
-            data_offset: face.used as u32,
+            data_offset: face.cache.used as u32,
         };
         if pixels != 0 {
-            if face.bitmap.values().len() < face.used + bytes {
-                face.bitmap.resize(face.used + bytes, 0);
+            if face.cache.bitmap.values().len() < face.cache.used + bytes {
+                face.cache.bitmap.resize(face.cache.used + bytes, 0);
             }
-            let dst = &mut face.bitmap.values_mut()[face.used..face.used + bytes];
+            let dst = &mut face.cache.bitmap.values_mut()[face.cache.used..face.cache.used + bytes];
             dst.fill(0);
             for (i, &alpha) in raster.pixels[..pixels].iter().enumerate() {
                 if this.two_bit {
@@ -481,45 +637,61 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
             glyph.left = raster.left;
             glyph.top = raster.yoff.wrapping_neg();
             glyph.data_length = bytes as u16;
-            face.used += bytes;
+            face.cache.used += bytes;
         }
-        let index = face.glyphs.values().len();
-        face.glyphs.insert(index, glyph);
-        let pos = face.cps.values().partition_point(|&v| v < cp);
-        face.cps.insert(pos, cp);
-        face.slots.insert(pos, index as u16);
-        let g = &face.glyphs.values()[index];
+        if !face.cache.core_full {
+            face.cache.core_count += 1;
+        }
+        let index = face.cache.glyphs.values().len();
+        face.cache.glyphs.insert(index, glyph);
+        let pos = face.cache.cps.values().partition_point(|&v| v < cp);
+        face.cache.cps.insert(pos, cp);
+        face.cache.slots.insert(pos, index as u16);
+        let g = &face.cache.glyphs.values()[index];
         Some(GlyphLoan {
             glyph: g,
-            bitmap: &face.bitmap.values()
+            bitmap: &face.cache.bitmap.values()
                 [g.data_offset as usize..g.data_offset as usize + usize::from(g.data_length)],
         })
     }
     pub fn kern(self: Pin<&mut Self>, style: usize, left: u32, right: u32) -> i8 {
+        self.kern_with_pressure(style, left, right, None)
+    }
+    fn kern_with_pressure(
+        self: Pin<&mut Self>,
+        style: usize,
+        left: u32,
+        right: u32,
+        pressure: Option<&mut dyn Pressure>,
+    ) -> i8 {
         if left == 0 || right == 0 {
             return 0;
         }
         let this = unsafe { self.get_unchecked_mut() };
-        this.init(style);
+        this.init(style, pressure);
         let face = &mut this.faces[style];
         if !face.ready {
             return 0;
         }
         let key = (u64::from(left) << 32) | u64::from(right);
-        let pos = face.kern_keys.values().partition_point(|&v| v < key);
-        if face.kern_keys.values().get(pos) == Some(&key) {
-            return face.kern_values.values()[pos];
+        let pos = face.cache.kern_keys.values().partition_point(|&v| v < key);
+        if face.cache.kern_keys.values().get(pos) == Some(&key) {
+            return face.cache.kern_values.values()[pos];
         }
-        let k = unsafe { Pin::new_unchecked(&mut face.ft) }.kern(left, right, this.size);
+        let sdk =
+            unsafe { this.master.as_mut() }.map_or(&mut face.ft, |root| &mut root.faces[style].ft);
+        let k = unsafe { Pin::new_unchecked(sdk) }.kern(left, right, this.size);
         let value = ((k + if k < 0 { -2 } else { 2 }) / 4).clamp(-128, 127) as i8;
-        if face.kern_keys.values().len() >= 512 {
-            face.kern_keys.clear();
-            face.kern_values.clear();
+        if face.cache.kern_keys.values().len() >= 512 {
+            face.cache.kern_keys.clear();
+            face.cache.kern_values.clear();
         }
-        if face.kern_keys.reserve(512, 512, 512) && face.kern_values.reserve(512, 512, 512) {
-            let pos = face.kern_keys.values().partition_point(|&v| v < key);
-            face.kern_keys.insert(pos, key);
-            face.kern_values.insert(pos, value);
+        if face.cache.kern_keys.reserve(512, 512, 512)
+            && face.cache.kern_values.reserve(512, 512, 512)
+        {
+            let pos = face.cache.kern_keys.values().partition_point(|&v| v < key);
+            face.cache.kern_keys.insert(pos, key);
+            face.cache.kern_values.insert(pos, value);
         }
         value
     }
@@ -532,17 +704,19 @@ impl<'a, P: Rasterizer, M: Memory> Family<'a, P, M> {
         if !self.loaded {
             return false;
         }
-        if reset {
+        if reset && (!self.retain_pages || self.faces[0].cache.incomplete) {
             let this = unsafe { self.as_mut().get_unchecked_mut() };
             this.changed();
-            this.faces[0].flush();
+            this.faces[0].cache.flush();
         }
         let Some(text) = text else {
             return false;
         };
         let mut position = 0;
         while let Some(cp) = crate::utf8::next(text, &mut position) {
-            self.as_mut().glyph(0, cp, pressure);
+            if !crate::textm::shaping::position(cp) {
+                self.as_mut().glyph(0, cp, pressure);
+            }
         }
         true
     }

@@ -342,3 +342,129 @@ fn zero_depth_empty_read_succeeds_only_without_seek() {
         assert!(!growth_read(ptr::null_mut(), 0, ptr::null_mut(), 0, true));
     }
 }
+
+#[cfg(feature = "psram-batch")]
+mod batch {
+    use super::*;
+    const FIRST: u32 = 0x4e00;
+    const COUNT: usize = 420;
+    const LENGTH: usize = 64;
+    thread_local! {static REFUSE:Cell<bool>=const {Cell::new(true)};}
+
+    #[no_mangle]
+    unsafe fn xp_sd_batch_buffer(size: usize) -> *mut u8 {
+        if REFUSE.with(Cell::get) {
+            return ptr::null_mut();
+        }
+        assert_eq!(size, 16384);
+        Box::into_raw(Box::new([0u8; 16384])).cast()
+    }
+
+    #[no_mangle]
+    unsafe fn xp_sd_batch_free(data: *mut u8) {
+        if !data.is_null() {
+            drop(Box::from_raw(data.cast::<[u8; 16384]>()));
+        }
+    }
+
+    fn fixture() -> Vec<u8> {
+        let mut b = vec![0; 76 + COUNT * (16 + LENGTH)];
+        b[..8].copy_from_slice(b"CPFONT\0\0");
+        b[8] = 4;
+        b[12] = 1;
+        b[36] = 1;
+        b[40..44].copy_from_slice(&(COUNT as u32).to_le_bytes());
+        b[44] = 64;
+        b[56] = 64;
+        b[64..68].copy_from_slice(&FIRST.to_le_bytes());
+        b[68..72].copy_from_slice(&(FIRST + COUNT as u32 - 1).to_le_bytes());
+        for i in 0..COUNT {
+            let at = 76 + 16 * i;
+            b[at] = 8;
+            b[at + 1] = LENGTH as u8;
+            b[at + 2] = 9;
+            b[at + 8] = LENGTH as u8;
+            b[at + 12..at + 16].copy_from_slice(&((i * LENGTH) as u32).to_le_bytes());
+            let start = 76 + 16 * COUNT + i * LENGTH;
+            b[start..start + LENGTH].fill((i % 251 + 1) as u8);
+        }
+        b
+    }
+
+    fn run(refuse: bool) -> usize {
+        REFUSE.with(|v| v.set(refuse));
+        MEMORY.with(|m| *m.borrow_mut() = Memory::default());
+        TRACE.with(|t| *t.borrow_mut() = Trace::default());
+        TABLE_DEPTH.with(|depth| depth.set(0));
+        let shared = IntervalRegistry::new();
+        let state = state(0);
+        state.borrow_mut().bytes = fixture();
+        let mut files = std::pin::pin!(io::Files::new(Physical(&state)));
+        let generation = AtomicU32::new(0);
+        let mut face =
+            unsafe { owner::FaceOwner::load(c"batch", files.as_mut(), ALLOCATOR, &shared) }
+                .unwrap();
+        unsafe { face.bind(&generation, tagged_miss) };
+        let slot = face.font_slot(0);
+        let services = sdfont::pool::Services {
+            context: ptr::from_ref(&state).cast_mut().cast(),
+            open: growth_open,
+            close: growth_close,
+            read: growth_read,
+            alloc: growth_alloc,
+            free: growth_free,
+            heap: plenty,
+            clock: now,
+            corrupt: no_corrupt,
+            diagnostic: None,
+        };
+        let mut first_reads = 0;
+        for indices in [
+            (0..100).collect::<Vec<u32>>(),
+            vec![0, 100, 250],
+            (0..300).collect(),
+            (310..410).collect(),
+        ] {
+            let text = indices
+                .iter()
+                .map(|&i| char::from_u32(FIRST + i).unwrap())
+                .collect::<String>();
+            state.borrow_mut().calls = 0;
+            unsafe {
+                face.with_cache(&services, |pool| {
+                    // Prewarm also requests U+FFFD, absent in this CJK-only face.
+                    assert_eq!(
+                        pool.prewarm_span(text.as_bytes(), 1, false, false, false),
+                        1
+                    );
+                });
+                if first_reads == 0 {
+                    first_reads = state.borrow().calls;
+                }
+                let view = &*slot.read();
+                for &i in &indices {
+                    let n = xp_core::font::Font::new(view)
+                        .glyph_index(FIRST + i)
+                        .unwrap();
+                    let g = &*view.glyph.add(n);
+                    assert_eq!(g.data_length as usize, LENGTH);
+                    let pixels = std::slice::from_raw_parts(face.bitmap(view, g), LENGTH);
+                    assert!(pixels.iter().all(|&p| p == (i % 251 + 1) as u8));
+                }
+                if indices.len() == 300 {
+                    face.with_cache(&services, |pool| (*pool.styles).free_mini(&services));
+                }
+            }
+        }
+        drop(face);
+        MEMORY.with(|m| assert!(m.borrow().live.is_empty()));
+        first_reads
+    }
+
+    #[test]
+    fn same_pixels_with_sparse_reads_crossing_16k_and_after_release() {
+        let batched = run(false);
+        let single = run(true);
+        assert!(single >= batched + 90, "{single} vs {batched}");
+    }
+}

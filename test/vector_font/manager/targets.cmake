@@ -48,7 +48,7 @@ foreach(side parent candidate)
     ${REPO_ROOT}/src ${REPO_ROOT}/test/sdfont_legacy/abi ${REPO_ROOT}/rust/crates/xp-ffi/include
     ${XP_FFI_HOST_I18N_DIR} ${REPO_ROOT}/test/reader_lifecycle
     ${FONT_SDK}/include ${FONT_SDK}/third_party/freetype/include ${FONT_SDK}/third_party/stb)
-  target_compile_definitions(VectorManager_${side} PRIVATE XP_APP_TEST XP_SD_FONT_CATALOG BOARD_HAS_PSRAM=1 FREEINK_FONT_ENABLE_AUTOHINT=1)
+  target_compile_definitions(VectorManager_${side} PRIVATE XP_APP_TEST XP_SD_FONT_CATALOG BOARD_HAS_PSRAM=1 FREEINK_FONT_ENABLE_AUTOHINT=1 FREEINK_FONT_ENABLE_CFF=1)
   if(side STREQUAL "candidate")
     target_compile_definitions(VectorManager_${side} PRIVATE XP_VECTOR_CANDIDATE)
   endif()
@@ -57,6 +57,8 @@ foreach(side parent candidate)
 endforeach()
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${REPO_ROOT}/src/SdCardFontSystem.cpp ${REPO_ROOT}/src/SdCardFontSystem.h ${REPO_ROOT}/rust/crates/xp-ffi/include/xp_font_registry.h)
+add_test(NAME VectorManagerCff COMMAND VectorManager_candidate
+  ${REPO_ROOT}/lib/EpdFont/builtinFonts/source/OpenDyslexic/OpenDyslexic-Regular.otf 0)
 add_test(NAME VectorManagerDifferential COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/manager/check.py
   $<TARGET_FILE:VectorManager_parent> $<TARGET_FILE:VectorManager_candidate>
   ${REPO_ROOT}/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-Regular.ttf)

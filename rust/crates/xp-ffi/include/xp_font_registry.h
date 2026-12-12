@@ -11,9 +11,9 @@ extern "C" {
 typedef struct {
 #ifdef XP_SD_FONT_CATALOG
 #if defined(BOARD_HAS_PSRAM) && !defined(XP_APP_TEST)
-  uintptr_t words[sizeof(void*) == 8 ? 686 : 1149];
+  uintptr_t words[sizeof(void*) == 8 ? 706 : 1172];
 #else
-  uintptr_t words[sizeof(void*) == 8 ? 621 : 1084];
+  uintptr_t words[sizeof(void*) == 8 ? 639 : 1105];
 #endif
 #else
   uintptr_t words[sizeof(void*) == 8 ? 616 : 1079];
@@ -192,6 +192,10 @@ typedef struct {
   XpSdCatalogView vector_family;
   size_t vector_index;
 #endif
+#ifdef BOARD_HAS_PSRAM
+  const char* ui_family;
+  bool recover_ui;
+#endif
 } XpSdSettings;
 typedef struct XpSdContinuation {
   const struct XpSdContinuation* address;
@@ -215,6 +219,9 @@ typedef enum {
 } XpSdAction;
 // Zero token starts ensure. Resume uses the same owner/settings/token storage.
 // Settings effects execute after return; no font/source loan crosses an effect.
+void xp_sd_release_for_storage(const XpLoadedFonts*);
+bool xp_sd_ui_failed(const XpLoadedFonts*);
+bool xp_sd_bind_ui(const XpLoadedFonts*, const char* name, const int32_t ids[3]);
 XpSdAction xp_sd_fonts_begin(const XpLoadedFonts*, XpSdSettings*, XpSdContinuation*);
 XpSdAction xp_sd_fonts_ensure(const XpLoadedFonts*, XpSdSettings*, XpSdContinuation*);
 int32_t xp_sd_font_variant(const XpLoadedFonts*, int32_t, float scale);

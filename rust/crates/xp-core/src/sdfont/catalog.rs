@@ -23,6 +23,9 @@ pub unsafe trait Directory {
     fn next(&mut self, root: bool, name: &mut [u8; 128], directory: &mut bool) -> bool;
     fn close(&mut self, root: bool);
     fn inspect(&mut self, path: &CStr) -> Option<(u16, bool)>;
+    fn inspect_family(&mut self, path: &CStr, _name: &CStr) -> Option<(u16, bool)> {
+        self.inspect(path)
+    }
     fn log(&mut self, event: u32, a: &CStr, b: Option<&CStr>, n: usize, total: usize);
 }
 #[repr(C)]
@@ -284,13 +287,13 @@ impl<P: Directory> Scan<'_, '_, P> {
                     path.len(),
                 )
             };
-            let metadata = self
-                .physical
-                .inspect(unsafe { CStr::from_ptr(path.as_ptr().cast()) });
-            let (weight, italic) = metadata.unwrap_or((
-                if file.style & 1 != 0 { 700 } else { 400 },
-                file.style & 2 != 0,
-            ));
+            let metadata = self.physical.inspect_family(
+                unsafe { CStr::from_ptr(path.as_ptr().cast()) },
+                self.family.name(),
+            );
+            let Some((weight, italic)) = metadata else {
+                continue;
+            };
             if candidates
                 .push(
                     registry::Candidate {
@@ -316,6 +319,7 @@ impl<P: Directory> Scan<'_, '_, P> {
             )
         };
         if indices[0] < 0 {
+            release_files(&mut self.vectors, memory);
             candidates.release(memory);
             return true;
         }
@@ -452,8 +456,24 @@ unsafe extern "C" fn commit<P: Directory>(
     dir: *const c_char,
 ) -> usize {
     let c = context::<P>(raw);
+    #[cfg(feature = "vector-owner")]
+    if vector && dir.is_null() {
+        let file = &c.vectors.values()[0];
+        let mut path = [0; 160];
+        if !c.family.path(file, &mut path)
+            || c.physical
+                .inspect_family(CStr::from_ptr(path.as_ptr().cast()), c.family.name())
+                .is_none()
+        {
+            return 0;
+        }
+    }
     if vector && !dir.is_null() && !c.refine(CStr::from_ptr(dir)) {
         c.failed = true;
+        return 0;
+    }
+    if vector && c.vectors.values().is_empty() {
+        c.family.release(c.catalog.memory);
         return 0;
     }
     c.family.vector = vector;

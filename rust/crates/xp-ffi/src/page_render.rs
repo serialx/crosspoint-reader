@@ -90,7 +90,12 @@ impl<R: Resources> Renderer<'_, R> {
         let mut pos = 0;
         while let Some(cp) = xp_core::utf8::next(visual, &mut pos) {
             #[cfg(feature = "band-only")]
-            let cp = if cp >= 0x80 {
+            if textm::shaping::position(cp) {
+                continue;
+            }
+            // Glyph IDs are already mapped by the font's shaping table.
+            #[cfg(feature = "band-only")]
+            let cp = if cp >= 0x80 && textm::shaping::glyph(cp).is_none() {
                 let mapped = if style & textm::SMALL_CAPS != 0 {
                     xp_core::text::small_caps_upper(cp)
                 } else {
@@ -122,6 +127,115 @@ impl<R: Resources> Renderer<'_, R> {
             self.style = style;
         }
         !self.slot.is_null()
+    }
+    fn paint_visual(&mut self, t: &Text<'_>, font: i32, visual: &[u8]) {
+        let mut baseline = self.ascent(font);
+        if font != t.font {
+            baseline += (i32::from(self.engine.face(t.font).line_height())
+                - i32::from(self.engine.face(font).line_height()))
+                / 2;
+        }
+        if self.scanning() {
+            self.record(font, t.style, visual);
+            return;
+        }
+        unsafe {
+            if font != t.font && self.engine.is_sd(font) {
+                #[cfg(feature = "display-uc8253")]
+                if let Some(plan) = self.gray.as_mut() {
+                    plan.reject_item();
+                    return;
+                }
+                self.services
+                    .resident(font, t.style, visual.as_ptr(), visual.len());
+            }
+            if !self.select(font, t.style) {
+                #[cfg(feature = "display-uc8253")]
+                if let Some(plan) = self.gray.as_mut() {
+                    plan.reject_item();
+                }
+                return;
+            }
+            (*self.paint).x = t.x;
+            (*self.paint).y = t.y + baseline;
+            let mut face = DrawingFace::new(self.slot, self.provider, font);
+            #[cfg(feature = "display-uc8253")]
+            if let Some(plan) = self.gray.as_mut() {
+                #[cfg(feature = "band-only")]
+                face.use_resident_fallback(self.engine);
+                textm::draw::walk_glyphs(
+                    &mut face,
+                    Codepoints(visual),
+                    t.style,
+                    t.tracking,
+                    false,
+                    &mut |placement| plan.add(&*self.paint, font, t.style, placement),
+                );
+                return;
+            }
+            textm::draw::walk_glyphs(
+                &mut face,
+                Codepoints(visual),
+                t.style,
+                t.tracking,
+                false,
+                &mut |placement| {
+                    #[cfg(feature = "strip-spike")]
+                    if let Some(s) = self.strip.as_mut() {
+                        s.stats.glyphs += 1;
+                        if s.prepare {
+                            let target = &(*self.paint).target;
+                            if placement.glyph.is_null() {
+                                s.unbounded(target);
+                                #[cfg(feature = "reader-strips")]
+                                if let Some(plan) = self.plan.as_mut() {
+                                    plan.unbounded(target.height);
+                                }
+                            } else {
+                                let g = (*(*self.paint).source.font).decode(placement.glyph);
+                                let n = i32::from(placement.scale_num);
+                                let d = i32::from(placement.scale_den).max(1);
+                                let left = t.x + placement.x + i32::from(g.left) * n / d;
+                                let top = t.y + baseline + placement.y - i32::from(g.top) * n / d;
+                                let rect = xp_core::glyph::Clip {
+                                    left,
+                                    top,
+                                    right: left + (i32::from(g.width) * n + d - 1) / d,
+                                    bottom: top + (i32::from(g.height) * n + d - 1) / d,
+                                };
+                                s.add(target, rect);
+                                #[cfg(feature = "reader-strips")]
+                                if let Some(plan) = self.plan.as_mut() {
+                                    plan.add(target, rect);
+                                }
+                            }
+                            return;
+                        }
+                    }
+                    if let Some(observer) = self.observer {
+                        observer(
+                            self.services.context(),
+                            &placement,
+                            (*self.paint).x,
+                            (*self.paint).y,
+                        );
+                    }
+                    let kind = if placement.scale_num != placement.scale_den {
+                        Kind::Coverage
+                    } else {
+                        Kind::Normal
+                    };
+                    paint_glyph(
+                        self.paint,
+                        self.services.context(),
+                        self.services.miss(),
+                        placement,
+                        kind,
+                        256,
+                    );
+                },
+            );
+        }
     }
 }
 impl<R: Resources> Canvas for Renderer<'_, R> {
@@ -187,116 +301,22 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
             }
         }
         let font = self.engine.resolve(t.font, t.bytes, t.style);
-        let mut baseline = self.ascent(font);
-        if font != t.font {
-            baseline += (i32::from(self.engine.face(t.font).line_height())
-                - i32::from(self.engine.face(font).line_height()))
-                / 2;
-        }
-        textm::native::with_visual(self.provider, t.bytes, t.direction, |visual| {
-            if self.scanning() {
-                self.record(font, t.style, visual);
-                return;
-            }
-            unsafe {
-                if font != t.font && self.engine.is_sd(font) {
-                    #[cfg(feature = "display-uc8253")]
-                    if let Some(plan) = self.gray.as_mut() {
-                        plan.reject_item();
-                        return;
+        textm::native::with_font_visual(
+            self.provider,
+            font,
+            t.style,
+            t.bytes,
+            t.direction,
+            |visual| {
+                #[cfg(all(feature = "reader-strips", feature = "complex-shaping"))]
+                if textm::native::needs_shaping(visual) || textm::native::needs_shaping(t.bytes) {
+                    if let Some(plan) = self.plan.as_mut() {
+                        plan.keep_visual(font, visual);
                     }
-                    self.services
-                        .resident(font, t.style, visual.as_ptr(), visual.len());
                 }
-                if !self.select(font, t.style) {
-                    #[cfg(feature = "display-uc8253")]
-                    if let Some(plan) = self.gray.as_mut() {
-                        plan.reject_item();
-                    }
-                    return;
-                }
-                (*self.paint).x = t.x;
-                (*self.paint).y = t.y + baseline;
-                let mut face = DrawingFace::new(self.slot, self.provider, font);
-                #[cfg(feature = "display-uc8253")]
-                if let Some(plan) = self.gray.as_mut() {
-                    #[cfg(feature = "band-only")]
-                    face.use_resident_fallback(self.engine);
-                    textm::draw::walk_glyphs(
-                        &mut face,
-                        Codepoints(visual),
-                        t.style,
-                        t.tracking,
-                        false,
-                        &mut |placement| plan.add(&*self.paint, font, t.style, placement),
-                    );
-                    return;
-                }
-                textm::draw::walk_glyphs(
-                    &mut face,
-                    Codepoints(visual),
-                    t.style,
-                    t.tracking,
-                    false,
-                    &mut |placement| {
-                        #[cfg(feature = "strip-spike")]
-                        if let Some(s) = self.strip.as_mut() {
-                            s.stats.glyphs += 1;
-                            if s.prepare {
-                                let target = &(*self.paint).target;
-                                if placement.glyph.is_null() {
-                                    s.unbounded(target);
-                                    #[cfg(feature = "reader-strips")]
-                                    if let Some(plan) = self.plan.as_mut() {
-                                        plan.unbounded(target.height);
-                                    }
-                                } else {
-                                    let g = (*(*self.paint).source.font).decode(placement.glyph);
-                                    let n = i32::from(placement.scale_num);
-                                    let d = i32::from(placement.scale_den).max(1);
-                                    let left = t.x + placement.x + i32::from(g.left) * n / d;
-                                    let top =
-                                        t.y + baseline + placement.y - i32::from(g.top) * n / d;
-                                    let rect = xp_core::glyph::Clip {
-                                        left,
-                                        top,
-                                        right: left + (i32::from(g.width) * n + d - 1) / d,
-                                        bottom: top + (i32::from(g.height) * n + d - 1) / d,
-                                    };
-                                    s.add(target, rect);
-                                    #[cfg(feature = "reader-strips")]
-                                    if let Some(plan) = self.plan.as_mut() {
-                                        plan.add(target, rect);
-                                    }
-                                }
-                                return;
-                            }
-                        }
-                        if let Some(observer) = self.observer {
-                            observer(
-                                self.services.context(),
-                                &placement,
-                                (*self.paint).x,
-                                (*self.paint).y,
-                            );
-                        }
-                        let kind = if placement.scale_num != placement.scale_den {
-                            Kind::Coverage
-                        } else {
-                            Kind::Normal
-                        };
-                        paint_glyph(
-                            self.paint,
-                            self.services.context(),
-                            self.services.miss(),
-                            placement,
-                            kind,
-                            256,
-                        );
-                    },
-                );
-            }
-        });
+                self.paint_visual(t, font, visual);
+            },
+        );
     }
     fn end_line(&mut self) {
         self.flush_scan();

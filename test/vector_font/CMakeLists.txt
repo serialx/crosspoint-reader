@@ -48,3 +48,5 @@ add_test(NAME VectorFontOwnedAbort COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT
 add_test(NAME VectorFontFrozenInputs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/owned/check_frozen.py)
 
 include(manager/targets.cmake)
+
+add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/test/test_vector_font_identity.py)

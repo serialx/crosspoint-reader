@@ -11,6 +11,10 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
+#if CROSSPOINT_VECTOR_FONTS
+#include "SdCardFontSystem.h"
+#include "components/UiAppHelpers.h"
+#endif
 
 #include <cstring>
 
@@ -331,7 +335,18 @@ void ActivityManager::renderTaskLoop() {
   }
 }
 
-void ActivityManager::loop() { xp_app_loop(); }
+void ActivityManager::loop() {
+#if CROSSPOINT_VECTOR_FONTS
+  if (sdFontSystem.usesUiVector()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && sdFontSystem.recoverUiFont(renderer)) {
+      refreshSharedUiThemeTokens(makeUiTarget(renderer));
+      requestUpdate();
+    }
+  }
+#endif
+  xp_app_loop();
+}
 void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& activity) {
   auto owner = ownLegacy(std::move(activity));
   if (!owner) return;

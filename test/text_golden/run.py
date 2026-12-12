@@ -247,6 +247,12 @@ def main():
             changes = json.loads(gzip.decompress((HERE / 'sd-advance-3985.json.gz').read_bytes()))
             for field, records in changes.items():
                 old[field].update(records)
+            # 3c42dfde skips absent marks and bd663a13 changes scaled ink.
+            # Keep both original metrics fields in every sample.
+            ink = json.loads(gzip.decompress((HERE / 'golden-marks-scale.json.gz').read_bytes()))
+            old['groups'].update(ink['groups'])
+            for key, trace in ink['samples'].items():
+                old['samples'][key][2] = trace
         if old != result:
             changed = [key for key in set(old['groups']) | set(result['groups'])
                        if old['groups'].get(key) != result['groups'].get(key)]

@@ -451,7 +451,9 @@ unsafe fn native_draw(
     mut emit: impl FnMut(textm::draw::Placement),
 ) {
     let text = bytes(data, len);
-    let mut render = |visual: &[u8]| {
+    let render = |visual: &[u8]| {
+        #[cfg(all(feature = "sd-font-catalog", feature = "display-uc8253"))]
+        crate::font_registry::observe_ui(&*provider, id, style, visual);
         let slot = prepare(context, visual.as_ptr(), visual.len());
         if slot.is_null() {
             return;
@@ -467,9 +469,9 @@ unsafe fn native_draw(
         );
     };
     if rotated != 0 {
-        render(text);
+        textm::native::with_shaping(&*provider, id, style, text, render);
     } else {
-        textm::native::with_visual(&*provider, text, direction, render);
+        textm::native::with_font_visual(&*provider, id, style, text, direction, render);
     }
 }
 

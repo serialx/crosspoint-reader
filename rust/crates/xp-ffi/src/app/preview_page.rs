@@ -11,7 +11,7 @@ pub unsafe extern "C" fn xp_ui_plan_page_source(
     font: i32,
     x: i32,
     y: i32,
-    bounds: Rect,
+    _bounds: Rect,
     clip: Clip,
     orientation: u8,
 ) -> bool {
@@ -19,50 +19,25 @@ pub unsafe extern "C" fn xp_ui_plan_page_source(
     return false;
     #[cfg(not(feature = "reader-strips"))]
     {
-        use crate::page_render::gray::{self, OwnedGlyphs};
-        use crate::ui_plan::{self, Signature};
-        use xp_core::glyph::GlyphTarget;
-        unsafe fn paint(p: *mut (), t: &GlyphTarget, bytes: &mut [u8]) {
-            (*p.cast::<OwnedGlyphs>()).paint_into(t, bytes);
-        }
-        unsafe fn signature(p: *const (), hash: &mut Signature) {
-            (*p.cast::<OwnedGlyphs>()).signature(hash);
-        }
+        use crate::page_render::{direct, gray, Recording};
         if data.is_null() || length > isize::MAX as usize {
             return false;
         }
-        let Some(app) = super::app() else {
+        let Some(mut target) = gray::snapshot() else {
             return false;
         };
-        let Some(target) = gray::snapshot() else {
-            return false;
-        };
-        let charge = gray::PLAN_BYTES + 8;
-        if !ui_plan::xp_ui_plan_workspace(plan, charge + size_of::<OwnedGlyphs>() + 8) {
-            return false;
-        }
-        let Some(glyphs) = OwnedGlyphs::prepare(
-            app.resources,
+        target.glyphs.clip = clip;
+        target.glyphs.orientation = orientation;
+        let provider = crate::font_registry::xp_font_registry_provider(target.fonts.cast());
+        direct::record(
             core::slice::from_raw_parts(data, length),
+            &target,
+            &provider,
+            Recording::Preview(plan),
             font,
             x,
             y,
-            target.fonts,
-            0,
-        ) else {
-            return false;
-        };
-        let Some(owned) = super::stable_owner::allocate(|out: *mut OwnedGlyphs| out.write(glyphs))
-        else {
-            return false;
-        };
-        if plan
-            .layer(owned, charge, bounds, clip, orientation, paint, signature)
-            .is_none()
-        {
-            ui_plan::xp_ui_plan_refuse(plan);
-            return false;
-        }
-        true
+        ) == 0
+            && crate::ui_plan::xp_ui_plan_ready(plan)
     }
 }

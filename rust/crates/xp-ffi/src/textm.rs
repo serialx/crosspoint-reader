@@ -541,7 +541,7 @@ pub(crate) unsafe fn paint_glyph(
 }
 
 #[inline(always)]
-unsafe fn resolve_glyph(
+pub(crate) unsafe fn resolve_glyph(
     paint: *mut GlyphPaint,
     context: *mut c_void,
     miss: Miss,

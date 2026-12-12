@@ -816,24 +816,6 @@ impl OwnedGlyphs {
         self.layout
             .replay_packed(target, &mut surface, self.layout.positions());
     }
-
-    pub(crate) unsafe fn signature(&self, hash: &mut crate::ui_plan::Signature) {
-        for p in self.layout.positions() {
-            hash.bytes(&p.left.to_le_bytes());
-            hash.bytes(&p.top.to_le_bytes());
-            hash.bytes(&p.glyph.to_le_bytes());
-        }
-        for i in 0..self.layout.index().descriptors {
-            let b = &*self.layout.bitmap(i);
-            hash.bytes(&[b.width, b.height, b.two_bit as u8, b.kind as u8]);
-            if !matches!(b.kind, PaintKind::Fill | PaintKind::Shade) {
-                hash.coverage(
-                    b.bits,
-                    usize::from(b.width) * usize::from(b.height) * (1 + usize::from(b.two_bit)),
-                );
-            }
-        }
-    }
 }
 
 pub(crate) unsafe fn snapshot() -> Option<direct::Target> {
@@ -909,7 +891,15 @@ pub(crate) unsafe fn prepare(plan: &mut GrayPlan, arena: &[u8], font: i32, x: i3
     };
     plan.index_mut().captured = (*normal.generation).load(Ordering::Relaxed);
     plan.index().valid.set(true);
-    let status = direct::record_gray(arena, &target, &provider, plan, font, x, y);
+    let status = direct::record(
+        arena,
+        &target,
+        &provider,
+        super::Recording::Gray(plan),
+        font,
+        x,
+        y,
+    );
     if resident.missed.get() {
         plan.reject_item();
     }

@@ -33,13 +33,13 @@ struct Leaf {
       default:
         return ownStrings();
     }
-      if (!value.labels[0]) return false;
-      strings = makeUniqueNoThrow<char[]>(size + 1);
-      if (!strings) return false;
-      memcpy(strings.get(), value.labels[0], size);
-      strings[size] = 0;
-      value.labels[0] = strings.get();
-      return true;
+    if (!value.labels[0]) return false;
+    strings = makeUniqueNoThrow<char[]>(size + 1);
+    if (!strings) return false;
+    memcpy(strings.get(), value.labels[0], size);
+    strings[size] = 0;
+    value.labels[0] = strings.get();
+    return true;
   }
 
   bool ownStrings() {

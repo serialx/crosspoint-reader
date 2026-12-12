@@ -10,15 +10,19 @@
 namespace {
 using Frame = ListBandPresentation;
 
+Frame::Popup message(const ReaderActionLabels& labels, unsigned index) {
+  Frame::Popup label{};
+  label.kind = Frame::Popup::Kind::Message;
+  label.message = labels.messages[index];
+  label.value = labels.progress[index] == ReaderActionLabels::noProgress ? INT16_MIN : labels.progress[index];
+  return label;
+}
 }  // namespace
 
 bool ReaderActionPresentation::prepare(Frame& frame, const ReaderActionLabels& labels) {
+  const auto first = message(labels, 0);
   for (unsigned i = 0; i < 2 && labels.messages[i]; ++i) {
-    Frame::Popup label{};
-    label.kind = Frame::Popup::Kind::Message;
-    label.message = labels.messages[i];
-    label.value = labels.progress[i] == ReaderActionLabels::noProgress ? INT16_MIN : labels.progress[i];
-    if (!frame.capturePopup(label, i)) return false;
+    if (!frame.capturePopup(message(labels, i), i, nullptr, &first)) return false;
     ++frame.popupCount;
   }
   return true;
@@ -70,11 +74,9 @@ struct ReaderActionPresentation::Active {
       next.progress[index] = static_cast<uint8_t>(request.progress);
     }
     if (!prepareFrame()) return false;
-    Frame::Popup label{};
-    label.kind = Frame::Popup::Kind::Message;
-    label.message = next.messages[index];
-    label.value = next.progress[index] == ReaderActionLabels::noProgress ? INT16_MIN : next.progress[index];
-    if (!frame->capturePopup(label, index)) return false;
+    const auto first = message(next, 0);
+    const auto label = message(next, index);
+    if (!frame->capturePopup(label, index, nullptr, &first)) return false;
     frame->popupCount = index + 1;
     if (!frame->paintRows(frame->scratch.get(), residentpanel::first(), residentpanel::firstRows()) ||
         !frame->install())

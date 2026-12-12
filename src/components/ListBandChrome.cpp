@@ -147,7 +147,6 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame || (replay.serial && !replay.receipt.planned && !frame->ownScene())) return false;
-  frame->enableHomePlan();
   frame->replay(replay.receipt);
   if (!frame->prepare(*resources, freezeHome, true) || !frame->reproducesOriginal()) return false;
   return ListBandPresentation::deliver(std::move(frame), replay.use, replay.context, replay.serial);
@@ -242,7 +241,6 @@ extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiP
                                              XpUiCommand* unusedCommand, void* history) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
-  frame->enableHomePlan();
   if (unusedCommand) {
     static_assert(sizeof(Receipt) <= 2 * sizeof(XpUiCommand) && alignof(Receipt) <= alignof(XpUiCommand));
     auto* receipt = ::new (unusedCommand) Receipt{{owner, replayHome}, {}, 0, scene->command_count};

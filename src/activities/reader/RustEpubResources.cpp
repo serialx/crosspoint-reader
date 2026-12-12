@@ -1232,10 +1232,10 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
     if (!frame->listWindow(ListBandPresentation::WindowScreen::Toolbar, history)) return nullptr;
     frame->presentation = &item->source;
   } else {
-    if (!prepareToolbarLayers(*frame, page, *paint, labels) || (popup && !frame->prepareReaderDialog(*popup)) ||
-        !frame->install())
+    if (!prepareToolbarLayers(*frame, page, *paint, labels) || (popup && !frame->prepareReaderDialog(*popup)))
       return nullptr;
     if (auto* item = ToolbarPresentation::describeScene(owner, *scene, *paint, popup)) frame->record(item->receipt);
+    if (!frame->install()) return nullptr;
   }
   if (popup) popup->publishGeometry();
   frame->page.reset(page);

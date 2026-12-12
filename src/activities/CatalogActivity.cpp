@@ -29,10 +29,11 @@ bool CatalogActivity::wifiConnected() {
   return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
 }
 
-void CatalogActivity::fail(const StrId message) {
+void CatalogActivity::fail(const StrId message, const std::string& detail) {
   ResourceLock resourceLock(*this);
   setState(State::ERROR);
   errorMessage = I18N.get(message);
+  if (!detail.empty()) errorMessage += " (" + detail + ")";
   requestUpdate();
 }
 
@@ -157,7 +158,8 @@ void CatalogActivity::onDownloadProgress(const size_t downloaded, const size_t t
 HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& url, const std::string& dest,
                                                             const std::string& user, const std::string& password,
                                                             const std::vector<HttpDownloader::Header>& headers,
-                                                            const std::string* postBody, const char* postContentType) {
+                                                            const std::string* postBody, const char* postContentType,
+                                                            std::string* disposition) {
   downloadProgress = downloadTotal = 0;
   {
     ModelLock lock(*this);
@@ -171,6 +173,7 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
     RenderLock lock;
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
   }
+  lastDownloadStatus = 0;
   if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
       ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
     LOG_ERR("CAT", "Low heap for download (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
@@ -181,18 +184,22 @@ HttpDownloader::DownloadError CatalogActivity::downloadFile(const std::string& u
         url, *postBody, postContentType ? postContentType : "application/octet-stream", dest,
         [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload);
   }
-  return HttpDownloader::downloadToFile(
+  const auto result = HttpDownloader::downloadToFile(
       url, dest, [this](size_t downloaded, size_t total) { onDownloadProgress(downloaded, total); }, &cancelDownload,
-      user, password, headers);
+      user, password, headers, false, disposition);
+  if (result == HttpDownloader::HTTP_ERROR || result == HttpDownloader::UNAUTHORIZED)
+    lastDownloadStatus = HttpDownloader::lastStatus();
+  return result;
 }
 
-void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result) {
+void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result, const std::string& detail) {
   if (result == HttpDownloader::ABORTED && goHomeAfterCancel) {
     onGoHome();
   } else if (result == HttpDownloader::OK || result == HttpDownloader::ABORTED) {
     downloadFinished(result == HttpDownloader::ABORTED);
   } else {
     LOG_ERR("CAT", "Download failed: %d", static_cast<int>(result));
-    fail(result == HttpDownloader::REQUEST_TOO_LARGE ? StrId::STR_FETCH_FEED_FAILED : StrId::STR_DOWNLOAD_FAILED);
+    fail(result == HttpDownloader::REQUEST_TOO_LARGE ? StrId::STR_FETCH_FEED_FAILED : StrId::STR_DOWNLOAD_FAILED,
+         detail);
   }
 }

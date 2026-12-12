@@ -69,11 +69,11 @@ void byteRoundTrip() {
   }
   for (const size_t n : {340, 341}) {
     const std::string input(n, '\x01');
-    assert(pluginhttp::saveTokenToFile(file, "v", input));
-    assert(oracle::files[file].size() == 8 + n * 6);
+    assert(pluginhttp::saveTokenToFile(file, "v", input) == (n == 340));
+    assert(oracle::files[file].size() == 2048);
     std::string loaded;
-    assert(pluginhttp::loadTokenFromFile(file, "v", loaded) == (n == 340));
-    assert(loaded == (n == 340 ? input : ""));
+    assert(pluginhttp::loadTokenFromFile(file, "v", loaded));
+    assert(loaded == std::string(340, '\x01'));
   }
 }
 
@@ -87,6 +87,14 @@ void saveFailurePreservesFile() {
   assert(pluginhttp::saveTokenToFile(path, "nested.key", value));
   const auto allocations = xp_test_allocation_attempts();
   assert(allocations > 0);
+  for (const auto* fault : {"concat", "rewrite"}) {
+    oracle::files[path] = {previous.begin(), previous.end()};
+    oracle::fault = fault;
+    assert(!pluginhttp::saveTokenToFile(path, "nested.key", value));
+    oracle::fault.clear();
+    const auto& file = oracle::files.at(path);
+    assert(std::string(file.begin(), file.end()) == previous);
+  }
   for (size_t i = 0; i < allocations; ++i) {
     oracle::files[path] = {previous.begin(), previous.end()};
     xp_test_fail_allocation_after(i);
@@ -117,13 +125,13 @@ int main() {
   check("q\".\\\n", "\b\f\r\t", R"({"q\"":{"\\\n":"\b\f\r\t"}})");
   check(std::string("a\0b.c", 5), std::string("v\0z", 3), R"({"a\u0000b":{"c":"v\u0000z"}})");
   check("한.é", "값", R"({"한":{"é":"값"}})");
-  for (const size_t depth : {384, 512, 2048}) {
+  for (const size_t depth : {256, 384, 512, 2048}) {
     std::string path = "x", expected;
     for (size_t i = 1; i < depth; ++i) path += ".x";
     for (size_t i = 0; i < depth; ++i) expected += R"({"x":)";
     expected += R"("fresh")";
     expected.append(depth, '}');
-    const auto deep = check(path, "fresh", expected);
+    const auto deep = check(path, "fresh", expected.size() <= 2048 ? expected : "");
     printf("token path depth=%zu bytes=%zu call_depth=%zu shallow=%zu\n", depth, expected.size(), deep, shallow);
     fflush(stdout);
     // A recursive serializer fails this bound even on hosts with large stacks.

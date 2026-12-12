@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <cstring>
 #include <mbedtls/base64.h>
 namespace base64 {
 inline String encode(const uint8_t* p, size_t n) {
@@ -10,4 +11,5 @@ inline String encode(const uint8_t* p, size_t n) {
   out.resize(size);
   return out;
 }
+inline String encode(const char* p) { return encode(reinterpret_cast<const uint8_t*>(p), std::strlen(p)); }
 }  // namespace base64

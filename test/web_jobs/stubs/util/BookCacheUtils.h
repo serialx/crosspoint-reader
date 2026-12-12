@@ -5,3 +5,4 @@ inline bool removeBookFile(const char* p) {
   oracle::record("remove-book %s", p);
   return Storage.remove(p);
 }
+inline void sleepImageChanged(const char*) {}

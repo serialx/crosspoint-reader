@@ -3,7 +3,6 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
-#include <base64.h>
 
 #include <optional>
 
@@ -32,12 +31,9 @@ XpSyncValue get(void* raw, uint32_t field) {
     case XP_SYNC_PROTOCOL_MD5:
       c.temporary = KOREADER_STORE.getMd5Password();
       return text(c.temporary);
-    case XP_SYNC_PROTOCOL_BASIC: {
-      const std::string credentials = KOREADER_STORE.getUsername() + ":" + KOREADER_STORE.getPassword();
-      const String encoded = base64::encode(credentials.c_str());
-      c.temporary = std::string("Basic ") + encoded.c_str();
+    case XP_SYNC_PROTOCOL_BASIC:
+      c.temporary = KOREADER_STORE.getBasicAuthorization();
       return text(c.temporary);
-    }
     case XP_SYNC_PROTOCOL_HEADER0_NAME:
     case XP_SYNC_PROTOCOL_HEADER1_NAME:
       return text(KOREADER_STORE.getCustomHeaders()[(field - 4) / 2].name);

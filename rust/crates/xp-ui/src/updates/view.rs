@@ -282,8 +282,15 @@ impl View<'_, '_> {
             )?;
         } else {
             let mut content = Content::new(&mut self.rows, count, l.small_font, pad, 1, 8);
-            feedback.list =
-                list::view_rows(self.arena, *state.nav(), style, count, 1, &mut content)?;
+            feedback.list = list::view_rows(
+                self.arena,
+                *state.nav(),
+                style,
+                count,
+                1,
+                l.touch != 0,
+                &mut content,
+            )?;
         }
         self.footer(if state.phase == font::GROUPS { 3 } else { 4 })
     }

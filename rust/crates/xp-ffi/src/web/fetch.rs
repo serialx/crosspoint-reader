@@ -57,7 +57,6 @@ struct Transfer<'a> {
     response_started: bool,
     sd_full: bool,
     segment_boundary: bool,
-    range_unsupported: bool,
 }
 impl Transfer<'_> {
     fn path(&self, slot: u32) -> Span {
@@ -172,11 +171,12 @@ unsafe extern "C" fn write(ctx: *mut c_void, bytes: Span) -> bool {
 unsafe extern "C" fn rewind(ctx: *mut c_void) -> bool {
     let t = unsafe { &mut *ctx.cast::<Transfer<'_>>() };
     if t.offset > 0 {
-        t.range_unsupported = true;
-        return false;
+        // An ignored range restarts at zero. Finish this response in one pass.
+        t.limit = 0;
     }
     t.io(Io::Close, 2);
     t.written = 0;
+    t.next_heap_log = 0;
     t.io(Io::CreatePlugin, 2) != 0
 }
 unsafe extern "C" fn poll(ctx: *mut c_void) -> bool {
@@ -327,7 +327,6 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
         response_started: false,
         sd_full: false,
         segment_boundary: false,
-        range_unsupported: false,
     };
     if offset == 0 {
         let dest = unsafe { t.path(1).bytes() };
@@ -384,8 +383,6 @@ pub unsafe extern "C" fn xp_web_fetch(ctx: *mut c_void, services: *const Fetch) 
         t.io(Io::Remove, 2);
         let error = if t.sd_full {
             c"sd write failed"
-        } else if t.range_unsupported {
-            c"range unsupported"
         } else {
             c"download truncated"
         };

@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
     response(204);
   } else
 #endif
-      if (c == 7 || c == 40) {
+      if (c == 7 || c == 40 || (c >= 52 && c <= 56)) {
     response(401);
     response(200, R"({"access_token":"fresh"})");
     response(204);
@@ -285,6 +285,24 @@ int main(int argc, char** argv) {
   if (c == 45) file(dir + "/device.json", R"({"events":{}})");
   if (c == 47) SETTINGS.pluginsEnabled = false;
   GfxRenderer renderer;
+  if (c >= 52 && c <= 56) {
+    // The initial 401, token refresh, retry and following download all cost one attempt.
+    const bool deadline = c == 56;
+    const auto attempts = static_cast<size_t>(deadline ? 1 : c - 51);
+    if (deadline) oracle::responses[0].delayMs = 10;
+    const auto original = oracle::files.at(queue);
+    pluginevents::drain(&renderer, 4, {deadline ? 0 : attempts, deadline ? 10u : 0u});
+    assert(oracle::responseIndex == attempts);
+    if (attempts < 3) {
+      assert(oracle::files.at(queue) == original);
+    } else if (attempts == 3) {
+      const auto& pending = oracle::files.at(queue);
+      assert(!pending.empty() && pending.size() < original.size());
+    } else {
+      assert(!oracle::files.count(queue));
+    }
+    return 0;
+  }
   pluginevents::drain(&renderer, (c == 16 || c == 43) ? 1 : c == 28 ? 0 : 4);
   if (c >= 29 && c <= 33) {
     pluginhttp::Value doc;

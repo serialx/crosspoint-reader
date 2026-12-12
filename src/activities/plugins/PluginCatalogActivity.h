@@ -23,13 +23,16 @@ struct PluginRef {
   std::string dir;           // exact discovered installation directory
   std::string title;         // from device.json or manifest.json (falls back to name)
   std::string description;   // one-line summary, if provided
+  std::string pickerValue;   // installed version (if valid) and optional chevron
   std::string manifestPath;  // device.json path, "" for a web-only plugin
   std::string readmePath;    // README.md path when present
   PluginLocations::DeviceKind deviceKind = PluginLocations::DeviceKind::None;
 };
 
-// Rescan plugin roots on demand; metadata is owned by the picker.
-std::vector<PluginRef> discoverPlugins();
+// Build the picker list from an existing plugin scan; metadata is owned by the
+// picker. Taking the scan lets the caller share it with the event-subscription
+// refresh, so the SD plugin roots are walked once per screen entry.
+std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>& discovered);
 
 // Manifest-driven picker, catalog, download, and sign-in screens.
 // See docs/sd-plugins.md for the device.json schema.
@@ -38,9 +41,8 @@ class PluginCatalogActivity final : public CatalogActivity {
 #ifdef CROSSPOINT_UI_ORACLE
   friend bool uiOraclePluginEnter(PluginCatalogActivity&);
 #endif
-  // showOpds adds the OPDS row; rootMode returns Home instead of popping to Settings.
   // Out-of-line construction/destruction needs the complete SecureHttpClient type.
-  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool showOpds = false,
+  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool = false,
                                  bool rootMode = false);
   ~PluginCatalogActivity() override;
 
@@ -80,7 +82,7 @@ class PluginCatalogActivity final : public CatalogActivity {
     // Named JSON views override the browse URL/body; Back returns to their picker.
     struct BrowseList {
       std::string title, url, body, id;
-      std::string noticeTitle, noticeMessage, noticeConfirm, noticeCancel;
+      std::string noticeId, noticeTitle, noticeMessage, noticeConfirm, noticeCancel;
       bool hasNotice() const { return !noticeMessage.empty(); }
     };
     std::vector<BrowseList> browseLists;
@@ -143,7 +145,8 @@ class PluginCatalogActivity final : public CatalogActivity {
   std::vector<PluginRef> installedPlugins;
   bool pluginHubAvailable = false;
   bool showPluginHubInstallRow = false;
-  bool showOpds = false;
+  std::string downloadFailure;
+  void noteFileFailure();
   bool rootMode = false;
   std::string pickerReturnName;  // plugin identity to reselect after leaving a catalog
   std::vector<Item> items;
@@ -212,6 +215,7 @@ class PluginCatalogActivity final : public CatalogActivity {
   // Read installed versions once per page, outside the render path.
   void computeInstallStatus();
   bool parseXmlList();
+  bool parseUpdateFirstBrowseResponse(size_t pageOffset);
   bool parseBrowseResponse();
   void activateItem(int itemIndex);  // XML list: navigate into a folder, else show details/download
   bool loadItemDetails(int itemIndex, ItemDetails& details);

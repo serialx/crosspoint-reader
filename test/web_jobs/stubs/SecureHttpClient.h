@@ -56,6 +56,7 @@ class SecureHttpClient {
   size_t getContentLength() const { return response.length; }
   bool responseComplete() const { return response.complete; }
   bool aborted() const { return cancelled; }
+  std::string getCombinedHeader(const char*) const { return {}; }
   std::string getHeader(const std::string& s) const { return s == "location" ? response.location : response.range; }
   static bool resolveUrl(const std::string& base, const std::string& location, std::string& out) {
     if (location.find("://") != std::string::npos)

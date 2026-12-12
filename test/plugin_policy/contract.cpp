@@ -5,6 +5,7 @@
 #include <initializer_list>
 #include <string>
 
+#include "util/PluginDrainBudget.h"
 #include "util/PluginEvents.h"
 
 namespace {
@@ -25,6 +26,15 @@ struct Emit {
 }  // namespace
 
 int main() {
+  static uint32_t now = UINT32_MAX - 1;
+  pluginevents::DrainBudget timed(0, 4, [] { return now; });
+  now = 1;
+  assert(timed.beginAttempt());
+  now = 2;
+  assert(!timed.beginAttempt());
+  pluginevents::DrainBudget attempts(2, 0, nullptr);
+  assert(attempts.beginAttempt() && attempts.beginAttempt() && !attempts.beginAttempt());
+  assert(attempts.timeAvailable());
   static_assert(static_cast<unsigned>(pluginevents::Event::COUNT) == 5);
   static_assert(XP_PLUGIN_MAX_OUTBOX_BYTES == 4096 && XP_PLUGIN_MAX_EVENT_LINE == 512);
   static_assert(XP_PLUGIN_MAX_OUTBOX_BYTES + XP_PLUGIN_MAX_EVENT_LINE == 4608);

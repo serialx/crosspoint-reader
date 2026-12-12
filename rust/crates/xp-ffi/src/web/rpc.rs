@@ -21,7 +21,12 @@ pub struct Relay {
     request: *const Rpc,
     prepare: unsafe extern "C" fn(*mut c_void, Span, Span, Span),
     suspend: unsafe extern "C" fn(*mut c_void, bool),
-    request_tls: unsafe extern "C" fn(*mut c_void, usize) -> i32,
+    request_tls: unsafe extern "C" fn(
+        *mut c_void,
+        usize,
+        *const Relay,
+        unsafe extern "C" fn(*const Relay, *mut c_void, i32) -> bool,
+    ) -> bool,
     header_count: unsafe extern "C" fn(*mut c_void) -> usize,
     header: unsafe extern "C" fn(*mut c_void, usize) -> Header,
     request_header: unsafe extern "C" fn(*mut c_void, Header),
@@ -139,58 +144,51 @@ pub unsafe extern "C" fn xp_web_relay(ctx: *mut c_void, services: *const Relay) 
         (rpc.release)(ctx, true);
         (s.suspend)(ctx, true);
     }
-    let status = unsafe { (s.request_tls)(ctx, 32 * 1024) };
-    if status < 0 {
+    if !unsafe { (s.request_tls)(ctx, 64 * 1024, s, relay_start) } {
         r.send(
             502,
             c"{\"error\":\"relay failed; large bodies need /api/fetch\"}",
         );
-    } else {
-        let mut headers = super::Text::new(b"[");
-        let count = unsafe { (s.header_count)(ctx) };
-        for index in 0..count {
-            headers = headers.and_then(|mut out| {
-                let h = unsafe { (s.header)(ctx, index) };
-                out.append(if index == 0 { b"[" } else { b",[" })?;
-                out.quoted(unsafe { h.name.bytes() })?;
-                out.append(b",")?;
-                out.quoted(unsafe { h.value.bytes() })?;
-                out.append(b"]")?;
-                Ok(out)
-            });
-        }
-        let mut headers = match headers {
-            Ok(h) => h,
-            Err(()) => {
-                r.send(503, c"{\"error\":\"out of memory\"}");
-                unsafe {
-                    (s.suspend)(ctx, false);
-                }
-                return;
-            }
-        };
-        if headers.append(b"]").is_err() {
-            r.send(503, c"{\"error\":\"out of memory\"}");
-            unsafe {
-                (s.suspend)(ctx, false);
-            }
-            return;
-        }
-        unsafe {
-            (s.respond)(
-                ctx,
-                status,
-                c"X-Relay-Status".as_ptr(),
-                c"X-Relay-Headers".as_ptr(),
-                200,
-                c"application/octet-stream".as_ptr(),
-                Span::new(headers.bytes()),
-            );
-        }
     }
     unsafe {
         (s.suspend)(ctx, false);
     }
+}
+
+// Called synchronously while the transport lends its header list.
+unsafe extern "C" fn relay_start(services: *const Relay, ctx: *mut c_void, status: i32) -> bool {
+    let s = unsafe { &*services };
+    let mut headers = super::Text::new(b"[");
+    let count = unsafe { (s.header_count)(ctx) };
+    for index in 0..count {
+        headers = headers.and_then(|mut out| {
+            let h = unsafe { (s.header)(ctx, index) };
+            out.append(if index == 0 { b"[" } else { b",[" })?;
+            out.quoted(unsafe { h.name.bytes() })?;
+            out.append(b",")?;
+            out.quoted(unsafe { h.value.bytes() })?;
+            out.append(b"]")?;
+            Ok(out)
+        });
+    }
+    let Ok(mut headers) = headers else {
+        return false;
+    };
+    if headers.append(b"]").is_err() {
+        return false;
+    }
+    unsafe {
+        (s.respond)(
+            ctx,
+            status,
+            c"X-Relay-Status".as_ptr(),
+            c"X-Relay-Headers".as_ptr(),
+            200,
+            c"application/octet-stream".as_ptr(),
+            Span::new(headers.bytes()),
+        );
+    }
+    true
 }
 
 #[repr(u32)]

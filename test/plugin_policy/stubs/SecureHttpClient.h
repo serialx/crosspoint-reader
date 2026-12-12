@@ -1,4 +1,5 @@
 #pragma once
+#include "Arduino.h"
 #include "Oracle.h"
 namespace oracle {
 struct Response {
@@ -56,6 +57,7 @@ class SecureHttpClient {
       response.status = -1;
       response.chunks.clear();
     }
+    pluginClock += response.delayMs;
     if (response.delayMs) oracle::record("transport-delay %u", response.delayMs);
     for (const auto& c : response.chunks) {
       if (abort && abort()) {

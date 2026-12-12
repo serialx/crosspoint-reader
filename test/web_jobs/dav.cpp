@@ -5,7 +5,7 @@
 int main() {
   for (auto method : {HTTP_OPTIONS, HTTP_PROPFIND, HTTP_GET, HTTP_HEAD, HTTP_PUT, HTTP_DELETE, HTTP_MKCOL, HTTP_MOVE,
                       HTTP_COPY, HTTP_LOCK, HTTP_UNLOCK, HTTP_POST})
-    for (int scenario = 0; scenario < 12; ++scenario) {
+    for (int scenario = 0; scenario < (method == HTTP_PUT ? 15 : method == HTTP_COPY ? 13 : 12); ++scenario) {
       oracle::reset();
       oracle::files["/book.epub"] = {'a', 'b', 'c'};
       oracle::dirs = {"/", "/folder"};
@@ -25,6 +25,9 @@ int main() {
       if (scenario == 8) s.headers["Destination"] = "/absent/file";
       if (scenario == 9) s.headers["Depth"] = "0";
       if (scenario == 10) oracle::fault = "body";
+      if (scenario == 12) oracle::fault = method == HTTP_COPY ? "read-error" : "close";
+      if (scenario == 13) oracle::fault = "replace";
+      if (scenario == 14) oracle::fault = "lost-original";
       if (scenario == 11) s.path = "/book%2Eepub";
       {
         WebDAVHandler h;

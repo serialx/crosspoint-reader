@@ -589,7 +589,7 @@ pub fn view(
             ..Command::default()
         })?;
     }
-    let next = list::view_rows(arena, state, style, count, 1, &mut content)?;
+    let next = list::view_rows(arena, state, style, count, 1, l.touch != 0, &mut content)?;
     let disabled = content.disabled;
     if l.kind == protocol::REMAP {
         let offset = l.top_padding + l.header_height + l.tab_height + l.spacing;

@@ -9,5 +9,7 @@ void clearBookCache(const std::string& path);
 // Returns true if the directory name matches a book cache entry.
 bool isBookCacheDirectoryName(const char* name);
 
+void sleepImageChanged(const char* path);
+
 // Delete a local book and its local clipping state after the file is removed.
 bool removeBookFile(const std::string& path);

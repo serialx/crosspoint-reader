@@ -207,7 +207,7 @@ pub fn view(
         rows.revealed = state.revealed;
         rows.reveal_width = reveal_width;
         // The filename list has no per-file string cache: the binding resolves handles on demand.
-        out.list = list::view_rows(a, state.list, style, f.count, 1, &mut rows)?;
+        out.list = list::view_rows(a, state.list, style, f.count, 1, t.touch != 0, &mut rows)?;
     }
     page(a, Rect::default(), FOOTER)?;
     Ok(out)

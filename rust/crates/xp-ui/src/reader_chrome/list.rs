@@ -467,7 +467,15 @@ pub fn view(
         content.reveal_width = i16_value(
             content.resources.line(theme.body_font)? * 2 + 8 + 2 * i32::from(theme.space_sm),
         )?;
-        let next = list::view_rows(arena, state, style, count, generation, &mut content)?;
+        let next = list::view_rows(
+            arena,
+            state,
+            style,
+            count,
+            generation,
+            theme.touch != 0,
+            &mut content,
+        )?;
         resource(arena, screen, FOOTER, generation)?;
         return Ok(next);
     }

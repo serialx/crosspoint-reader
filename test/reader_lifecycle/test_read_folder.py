@@ -40,6 +40,11 @@ def main():
     assert manifest['case_count'] == 100
     assert digest(expected) == REFERENCE_TRACE_SHA256 == manifest['artifacts']['trace.txt']['sha256']
     assert len(expected) == manifest['artifacts']['trace.txt']['bytes']
+    # Prepare the shared cache key before every move, including failed ones.
+    path_hash = b'path-hash "/read/book.epub" 843386022\n'
+    move = b'log info ERS "Moving finished epub:'
+    assert expected.count(path_hash) == 32 and expected.count(move) == 60
+    expected = expected.replace(path_hash, b'').replace(move, path_hash + move)
     assert digest(template_bytes) == manifest['template_sha256'], 'reference fixture changed after capture'
     assert digest(capture_driver) == manifest['driver_sha256'], 'capture driver changed after capture'
     assert manifest['substitution']['from'] == 'std::hash<std::string>{}(dstPath)'

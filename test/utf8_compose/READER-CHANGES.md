@@ -3,6 +3,10 @@
 The Unicode capture uses the upstream text helpers and the old truncation
 helper removed by 82bd44e4, which the host oracle still exercises. The bidi
 reference includes ec17c4ed, which mirrors brackets before reordering.
+In TextGolden this changes 1,544 group hashes and 256 mixed-direction
+samples. All 256 change the draw trace, 92 also change metrics, and
+the logical glyph lists stay identical. TextDrawGolden changes 52 groups.
+The two bidi overlays retain the original captures.
 7f04359f covers Hebrew and Arabic marks. 10b96e6f and f79c9a76 share the
 Greek, Cyrillic and Latin case rules. 22ac5b74 changes malformed TXT and
 Markdown input at conversion time. The TXT golden uses the upstream converter.

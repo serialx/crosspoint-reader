@@ -33,4 +33,4 @@ target_link_libraries(LibraryRustAllocationTest PRIVATE crosspoint_test_common G
 gtest_discover_tests(LibraryRustAllocationTest)
 
 add_test(NAME LibraryRecoveryBytes COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/check.py $<TARGET_FILE:LibraryOracle> recovery.bin.gz --recovery)
+  ${CMAKE_CURRENT_SOURCE_DIR}/check.py $<TARGET_FILE:LibraryOracle> recovery-v5.bin.gz --recovery)

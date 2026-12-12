@@ -18,7 +18,7 @@ static void field(std::string& bytes, const std::string& value) {
 }
 static std::string fixture() {
   std::string bytes;
-  pod(bytes, 10, 1);
+  pod(bytes, 11, 1);
   pod(bytes, 29, 4);
   pod(bytes, 0, 2);
   pod(bytes, kCount, 2);

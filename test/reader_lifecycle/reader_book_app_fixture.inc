@@ -113,7 +113,7 @@ void bindReaderBook() {
     } else if (value == readerCache + "/book.bin") {
       bytes = readerCacheBytes(); ++f().bookLoads; f().physical("cache-read", f().entersGeneration);
     } else if (value == readerCache + "/css_rules.cache") {
-      bytes = {19, 0, 0, 0};
+      bytes = {22, 0, 0, 0};
     } else if (value == readerCache + "/html/0.html") {
       const std::string tags = "<!-- TXT_CACHE_VERSION: 2 --><!-- MD_CACHE_VERSION: 2 -->";
       bytes.assign(tags.begin(), tags.end());

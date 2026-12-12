@@ -77,6 +77,11 @@ def check_data_seek_rejection(actual, expected, data, fault):
     return True
 
 
+def trace_digest(result):
+    payload = json.dumps(result, sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, required=True)
@@ -132,8 +137,7 @@ def main():
     for key, value, fault in cases:
         actual = run(binary, value, fault, options.get(key))
         if key in changes:
-            payload = json.dumps(actual, sort_keys=True, separators=(',', ':')).encode()
-            if hashlib.sha256(payload).hexdigest() != changes[key]:
+            if trace_digest(actual) != changes[key]:
                 raise SystemExit(f'v11 book trace or cache mismatch: {key}')
             continue
         if check_data_seek_rejection(actual, expected[key], value, fault):

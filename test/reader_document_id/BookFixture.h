@@ -9,13 +9,13 @@
 #include <string>
 #include <vector>
 
-// A generated plain EPUB and a usable v10 cache, independent of KODoc faults.
+// A generated plain EPUB and a usable v11 cache, independent of KODoc faults.
 namespace book_fixture {
 inline std::vector<uint8_t> zip{
 #include "BookData.inc"
 };
 inline std::vector<uint8_t> cache = [] {
-  std::vector<uint8_t> bytes{10};
+  std::vector<uint8_t> bytes{11};
   auto integer = [&](uint32_t value, size_t width) {
     while (width--) {
       bytes.push_back(uint8_t(value));

@@ -413,7 +413,11 @@ unsafe extern "C" fn companion(ctx: *mut c_void, id: i32, load: u8) -> i32 {
 #[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
 mod include_ids {
     use super::*;
+    #[cfg(not(test))]
     include!(concat!(env!("OUT_DIR"), "/builtin_font_ids.rs"));
+    // xp-layout's standalone registry tests have no firmware build script or built-in fonts.
+    #[cfg(test)]
+    const BUILTIN_FONT_IDS: [i32; 4] = [0; 4];
     pub(super) unsafe fn lookup(owner: *const Owner, id: i32, load: bool) -> i32 {
         let builtin = xp_core::sdfont::control::builtin_variant(&BUILTIN_FONT_IDS, id, 0.8);
         if builtin != 0 {

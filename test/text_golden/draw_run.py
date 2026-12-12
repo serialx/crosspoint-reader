@@ -166,9 +166,11 @@ def main():
         old = json.loads(gzip.decompress(args.golden.read_bytes()))
         if args.golden == HERE / 'draw.json.gz':
             # Missing marks (3c42dfde) and scaled coverage (bd663a13).
-            updates = json.loads(gzip.decompress((HERE / 'draw-marks-scale.json.gz').read_bytes()))
-            for field, records in updates.items():
-                old[field].update(records)
+            # ec17c4ed mirrors brackets before visual reordering.
+            for name in ('draw-marks-scale.json.gz', 'draw-bidi.json.gz'):
+                updates = json.loads(gzip.decompress((HERE / name).read_bytes()))
+                for field, records in updates.items():
+                    old[field].update(records)
         if old != result:
             changed = [key for key in set(old['groups']) | set(result['groups'])
                        if old['groups'].get(key) != result['groups'].get(key)]

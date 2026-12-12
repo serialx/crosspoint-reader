@@ -18,7 +18,7 @@ enum {
   XP_DISPLAY_STATE_BYTES = 64,
   XP_DISPLAY_STATE_ALIGN = 8,
   // Factory capacities are checked against each Rust state on the target.
-  XP_DISPLAY_UC8253_X3_STATE_BYTES = 16 + 2 * sizeof(void*),
+  XP_DISPLAY_UC8253_X3_STATE_BYTES = 20 + 2 * sizeof(void*),
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
   XP_DISPLAY_UC8279_X3_STATE_BYTES = 20,
   XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),

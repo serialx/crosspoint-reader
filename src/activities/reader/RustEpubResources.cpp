@@ -1191,7 +1191,8 @@ void endReaderSleepPage() {
 
 extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, const XpUiScene* scene,
                                            const XpUiPaint* paint, const OptionPopup* popup,
-                                           const ReaderActionLabels* labels, bool deferred, size_t stagedBytes) {
+                                           const ReaderActionLabels* labels, bool deferred, size_t stagedBytes,
+                                           void* history) {
   const bool direct = display.getController() == HalDisplay::Controller::UC8253;
   auto frame = makeUniqueNoThrow<ToolbarUpdate>(direct ? XpUiScene{} : *scene, deferred);
   if (!frame) return nullptr;
@@ -1228,6 +1229,7 @@ extern "C" void* xp_native_toolbar_prepare(void* owner, XpFrozenEpubPage* page, 
             layers.release(), [](void* p) { delete static_cast<Layers*>(p); }) ||
         !frame->install() || !frame->preparedBand(residentpanel::first(), residentpanel::firstRows()))
       return nullptr;
+    if (!frame->listWindow(ListBandPresentation::WindowScreen::Toolbar, history)) return nullptr;
     frame->presentation = &item->source;
   } else {
     if (!prepareToolbarLayers(*frame, page, *paint, labels) || (popup && !frame->prepareReaderDialog(*popup)) ||

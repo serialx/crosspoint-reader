@@ -72,11 +72,14 @@ const STATE_PENDING_FULL: u16 = 1 << 10;
 const STATE_PENDING_FAST: u16 = 1 << 11;
 // RAM cleanup restores the B/W planes while the glass still holds AA gray.
 const STATE_GRAY_ON_GLASS: u16 = 1 << 12;
+const STATE_FINISHED_SOURCE: u16 = 1 << 13;
 
 use crate::HomeUpdate;
 
 pub struct Uc8253 {
-    synced_home: u32,
+    // A generation is provisional while STATE_PENDING is set.
+    generation: u32,
+    pending_columns: Option<(u8, u8)>,
     width: u16,
     height: u16,
     custom: *const X3Config,
@@ -121,7 +124,8 @@ impl Uc8253 {
             }
         }
         Ok(Self {
-            synced_home: 0,
+            generation: 0,
+            pending_columns: None,
             state_flags: 0,
             width,
             height,
@@ -357,7 +361,7 @@ impl Uc8253 {
             || !self.has(STATE_RED_SYNCED)
             || self.initial_syncs > 0
             || self.has(STATE_FORCE_SYNC);
-        // A matching Home generation already identifies both controller RAM planes,
+        // A matching source generation already identifies both controller RAM planes,
         // even when a previous grayscale waveform still affects the glass.
         if !fast || full || leaving_direct || !self.has(STATE_SCREEN_ON) {
             fb.columns = None;
@@ -398,7 +402,12 @@ impl Uc8253 {
         self.set(STATE_PENDING, true);
         Ok(())
     }
-    fn display_finish(&mut self, bus: &mut impl Bus, fb: &mut Frame<'_>) -> Result<(), u32> {
+    fn display_finish(
+        &mut self,
+        bus: &mut impl Bus,
+        fb: &mut Frame<'_>,
+        guard_busy: bool,
+    ) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
             return Ok(());
         }
@@ -406,7 +415,7 @@ impl Uc8253 {
         let off = self.has(STATE_PENDING_OFF);
         let full = self.has(STATE_PENDING_FULL);
         bus.refresh_wait(TAG_X3_DRF);
-        if fb.columns.is_some() && bus.busy_level() == 0 {
+        if (guard_busy || fb.columns.is_some()) && bus.busy_level() == 0 {
             return Err(INVALID);
         }
         if off {
@@ -462,7 +471,7 @@ impl Uc8253 {
         off: bool,
     ) -> Result<(), u32> {
         self.display_start(bus, fb, mode, off)?;
-        self.display_finish(bus, fb)?;
+        self.display_finish(bus, fb, false)?;
         Ok(())
     }
     fn gray_base(
@@ -676,11 +685,21 @@ impl Uc8253 {
         source: Option<&mut dyn crate::frame::Source>,
         home: Option<HomeUpdate>,
     ) -> Result<u32, u32> {
-        // A status probe leaves both RAM planes unchanged.
+        let pending = self.has(STATE_PENDING);
+        let pending_columns = self.pending_columns.take();
+        let finished_source = self.has(STATE_FINISHED_SOURCE);
+        self.set(STATE_FINISHED_SOURCE, false);
         if r.operation == OP_QUERY {
+            if pending {
+                self.generation = 0;
+            }
             return Ok(RESULT_COMMITTED);
         }
-        let synced = core::mem::take(&mut self.synced_home);
+        let generation = core::mem::take(&mut self.generation);
+        let synced = if pending { 0 } else { generation };
+        if pending && generation != 0 && r.operation != OP_DISPLAY_FINISH {
+            Self::wait_ready(bus)?;
+        }
         let mut frame = match source {
             Some(source) => Frame::streamed(source)?,
             None => Frame::buffered(r.data.unwrap_or(&[])),
@@ -713,9 +732,9 @@ impl Uc8253 {
                 } else {
                     Refresh::decode(r.mode)?
                 };
-                // Only Home's synchronous resident refresh borrows this damage interval.
+                // A qualified source stays frozen through its old-plane upload.
                 let home = home.filter(|h| {
-                    r.operation == OP_DISPLAY
+                    matches!(r.operation, OP_DISPLAY | OP_DISPLAY_START)
                         && !off
                         && fb.resident
                         && self.width == 792
@@ -733,10 +752,12 @@ impl Uc8253 {
                 }
                 if r.operation == OP_DISPLAY_START {
                     self.display_start(bus, fb, mode, off)?;
+                    self.generation = home.map_or(0, |h| h.current);
+                    self.pending_columns = fb.columns;
                     result |= RESULT_ASYNC;
                 } else {
                     self.display(bus, fb, mode, off)?;
-                    self.synced_home = home.map_or(0, |h| h.current);
+                    self.generation = home.map_or(0, |h| h.current);
                 }
             }
             OP_DISPLAY_FINISH => {
@@ -744,7 +765,19 @@ impl Uc8253 {
                     if !frame.available(self.frame_size()) {
                         return Err(INVALID);
                     }
-                    self.display_finish(bus, &mut frame)?;
+                    // The SDK can replace the deferred baseline with a different source.
+                    let matched = generation != 0
+                        && home.is_some_and(|h| h.current == generation)
+                        && frame.resident
+                        && frame.source().is_some_and(|s| s.rows() == 80);
+                    if matched {
+                        frame.columns = pending_columns;
+                    }
+                    self.display_finish(bus, &mut frame, generation != 0)?;
+                    if matched {
+                        self.generation = generation;
+                        self.set(STATE_FINISHED_SOURCE, true);
+                    }
                 }
             }
             OP_GRAY_BEGIN => {
@@ -818,7 +851,19 @@ impl Uc8253 {
                     self.frame(r.data)?;
                 }
                 let present = r.data.is_some() || frame.is_streamed();
+                if frame.resident && home.is_some_and(|h| h.current != 0) {
+                    Self::wait_ready(bus)?;
+                }
+                let replays_committed = finished_source
+                    && synced != 0
+                    && home.is_some_and(|h| h.current == synced)
+                    && frame.resident
+                    && frame.source().is_some_and(|s| s.rows() == 80)
+                    && !self.has(STATE_DIRECT_PASS | STATE_DIRECT_ON_PANEL);
                 self.cleanup(bus, present.then_some(&mut frame))?;
+                if replays_committed {
+                    self.generation = synced;
+                }
             }
             OP_GRAY_REVERT => self.revert(bus),
             OP_RESYNC => {
@@ -845,7 +890,7 @@ impl Uc8253 {
 }
 impl Panel for Uc8253 {
     fn begin(&mut self, bus: &mut impl Bus) {
-        self.synced_home = 0;
+        self.generation = 0;
         bus.reset(50);
         self.set(STATE_RED_SYNCED, false);
         self.initial_syncs = 1;

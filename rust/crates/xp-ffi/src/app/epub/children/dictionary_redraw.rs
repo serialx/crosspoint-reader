@@ -187,7 +187,6 @@ impl Rows {
                 recipe.x,
                 recipe.y,
                 target.glyphs.orientation,
-                header.is_some(),
             )
         });
         let glyphs = if let Some(bytes) = bytes.filter(|_| shared.is_none()) {

@@ -442,14 +442,15 @@ int main(int argc, char** argv) {
       assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
       const auto allocations = imageAllocations;
       assert(allocations == (fullImage ? 17u : 6u));  // Page lists, packed rows, descriptors, path and presentation.
+      // Persistent failure also denies the text-only turn allocation.
       for (size_t index = 0; index < allocations; ++index) {
         failImageAllocation = index;
         assert(run(true, 0, false).empty());
-        assert(accepted == 0 && reasons == std::vector<std::string>(2, "image-allocation"));
+        assert(accepted == 0 && reasons == std::vector<std::string>(1, "image-allocation"));
       }
       failImageAllocation = SIZE_MAX;
       assert(run(true, 0, true).empty());
-      assert(accepted == 0 && reasons == std::vector<std::string>(2, "source-install"));
+      assert(accepted == 0 && reasons == std::vector<std::string>(1, "source-install"));
     }
     return 0;
   }
@@ -458,8 +459,7 @@ int main(int argc, char** argv) {
   for (unsigned fail : {1u, 2u, 3u}) {
     auto result = run(true, fail, false);
     assert(refusals == 1 && installs == 1 && accepted == 1 && visibleSamples == 1 && result == golden);
-    const char* expected[] = {"scratch-allocation", "status-target", "plan-allocation"};
-    assert(reasons == std::vector<std::string>{expected[fail - 1]});
+    assert(reasons.empty());  // A successful retry does not report a refusal.
     assert(requests.at(0) == 7920);
     if (fail > 1) assert(requests.at(1) == 3 * 528 + 24 * 66);
     if (fail == 3) assert(requests.at(2) > 12000 && requests.at(2) < 13000);
@@ -468,20 +468,20 @@ int main(int argc, char** argv) {
   assert(run(true, 0, false) == golden && reasons.empty());
   rejectMirror = false;
   rejectFirstBand = true;
-  assert(run(true, 0, false) == golden && reasons == std::vector<std::string>{"first-band"});
+  assert(run(true, 0, false) == golden && reasons.empty());
   auto runPinned = [&] {
-    assert(run(true, 0, false).empty() && reasons == std::vector<std::string>(2, "font-writer"));
+    assert(run(true, 0, false).empty() && reasons == std::vector<std::string>(1, "font-writer"));
   };
   xp_epub_test_while_font_pinned(&fonts, &runPinned, [](void* p) { (*static_cast<decltype(runPinned)*>(p))(); });
   auto result = run(true, 0, true);
   assert(refusals == 2 && installs == 2 && !accepted && visibleSamples == 0 && result.empty());
-  assert(reasons == std::vector<std::string>(2, "source-install"));
+  assert(reasons == std::vector<std::string>(1, "source-install"));
   run(true, 0, false);
   assert(reasons.empty());
   assert(!refusals && accepted == 1 && detaches == 1 && visibleSamples == 1);
   changedBeforePin = true;
   assert(run(true, 0, false).empty() && accepted == 2 && detaches == 2 && visibleSamples == 0);
-  assert(reasons == std::vector<std::string>(2, "font-generation"));
+  assert(reasons == std::vector<std::string>(1, "font-generation"));
   changedBeforePin = false;
   compareWaveforms = true;
   for (bool cold : {false, true}) {
@@ -495,7 +495,7 @@ int main(int argc, char** argv) {
         assert(run(true, 0, false) == buffered);
         assert(accepted == 1 && detaches == 1 && residentOperations && reasons.empty());
         assert(run(true, 0, true).empty());
-        assert(!accepted && !residentOperations && reasons == std::vector<std::string>(2, "source-install"));
+        assert(!accepted && !residentOperations && reasons == std::vector<std::string>(1, "source-install"));
       }
     }
   }

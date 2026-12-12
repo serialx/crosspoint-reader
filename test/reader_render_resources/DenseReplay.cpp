@@ -96,7 +96,7 @@ void word16(std::vector<uint8_t>& bytes, int value) {
   bytes.push_back((static_cast<unsigned>(value) >> 8) & 255);
 }
 void fixture(unsigned lines, bool reversed = false, const std::vector<uint8_t>& styles = {}, bool reversePaint = false,
-             bool shadedBox = false) {
+             bool shadedBox = false, unsigned lastChars = 48) {
   // Each line has 48 glyphs. Mixed-style lines contain three overlapping words.
   std::vector<uint8_t> wire;
   word16(wire, lines + shadedBox);
@@ -118,7 +118,7 @@ void fixture(unsigned lines, bool reversed = false, const std::vector<uint8_t>& 
     word16(wire, i < 2 ? 0 : static_cast<int>((i / 2) * 43) % (logicalWidth() - 150) - 9);
     word16(wire, y);
     const unsigned words = styles.size() > 1 ? 3 : 1;
-    const unsigned chars = 48 / words;
+    const unsigned chars = (n + 1 == lines ? lastChars : 48) / words;
     word16(wire, words);
     wire.push_back(0);
     word16(wire, words * (chars + 1));
@@ -284,14 +284,20 @@ ResourceCallbacks callbacks() {
   c.log = [](void*, uint8_t, const uint8_t* bytes, size_t n) {
     std::string message(reinterpret_cast<const char*>(bytes), n);
     if (message.find("Band refusal: ") == 0) {
-      assert(transfers == 0 && live.empty());
+      assert(transfers == 0);
+      if (message != "Band refusal: plan-capacity") assert(live.empty());
       refusals.push_back(message.substr(14));
     }
   };
   return c;
 }
 void check(const XpAppResources& resources, unsigned lines, bool overflow, unsigned fail = 0) {
-  fixture(lines);
+  // The packed plan has six-byte positions and eight shared bitmaps (A-D in two faces).
+  constexpr unsigned capacity = (12288 - 8 * 2 * sizeof(void*)) / 6;
+  if (overflow)
+    fixture((capacity + 47) / 48, false, {}, false, false, (capacity - 1) % 48 + 1);
+  else
+    fixture(lines);
   for (unsigned p = 0; p < 3; ++p) {
     expected[p].fill(p ? 0 : 255);
     auto t = target(expected[p].data(), 0, height, false, p);
@@ -327,8 +333,7 @@ void check(const XpAppResources& resources, unsigned lines, bool overflow, unsig
   xp_epub_test_render_resources_destroy(owner);
   assert(transfers == 15 && !source && output == expected && live.empty());
   if (fail) {
-    const char* reason = fail == 4 ? "status-target" : "plan-allocation";
-    assert(declined == 1 && installed == 1 && refusals == std::vector<std::string>{reason});
+    assert(declined == 1 && installed == 1 && refusals.empty());
     assert(footerPaints == (footerOverlap ? 2u : 1u) && samples == 1 && publications == 1);
   } else if (overflow) {
     assert(installed == 1 && refusals == std::vector<std::string>{"plan-capacity"});
@@ -368,7 +373,7 @@ void runStyle(const XpAppResources& resources, const StyleCase& scenario, bool r
   assert(live.empty() && !source);
   if (reject) {
     assert(!transfers && !installed && installAttempts == 2);
-    assert(refusals == std::vector<std::string>(2, scenario.admitted ? "source-install" : "unsupported-plan"));
+    assert(refusals == std::vector<std::string>(1, scenario.admitted ? "source-install" : "unsupported-plan"));
   } else {
     assert(transfers == 15 && output == expected && installAttempts == 1 && installed == 1);
     assert(refusals == (scenario.admitted ? std::vector<std::string>{} : std::vector<std::string>{"unsupported-plan"}));
@@ -485,7 +490,7 @@ int main(int argc, char** argv) {
       std::printf("orientation=%u: both overlap allocations refused before transfer, all three planes equal\n",
                   orientation);
     }
-    std::printf("orientation=%u: 1536 admitted, 2304 refused, all three planes equal\n", orientation);
+    std::printf("orientation=%u: 1536 admitted, 2304 truncated, all three planes match the prefix\n", orientation);
   }
   xp_font_registry_drop(&fonts);
 }

@@ -266,6 +266,16 @@ pub(super) fn render<P: physical::Physical, C: Context>(
     present(call, Body::Text)
 }
 
+pub(super) fn without_images<P: physical::Physical, C: Context>(
+    call: &Call<'_, P, C>,
+) -> Result<bool, Refusal> {
+    let completed = present(call, Body::Text)?;
+    if completed {
+        history::publish(0, history::Fingerprints::Empty);
+    }
+    Ok(completed)
+}
+
 impl From<LoadError> for Refusal {
     fn from(error: LoadError) -> Self {
         match error {
@@ -315,17 +325,7 @@ fn render_image<P: physical::Physical, C: Context>(call: &Call<'_, P, C>) -> Res
                 call.frame.owner.frame.scratch.release();
             }
             Placement::decode_missing(&placements).map_err(Refusal::from)?;
-            match load() {
-                Ok(images) => images,
-                Err(error) => {
-                    let frame = &call.frame.owner.frame;
-                    frame.set_page(PageGeometry {
-                        replay_without_cache: true,
-                        ..frame.page()
-                    });
-                    return Err(error.into());
-                }
-            }
+            load()?
         }
     };
     let fingerprints = if images.len() > 1 {
@@ -364,7 +364,10 @@ fn present<P: physical::Physical, C: Context>(
             out.write(BandTurn {
                 call,
                 body,
-                absolute: render::absolute_image_planes(call, call.replay.context.has_images()),
+                absolute: render::absolute_image_planes(
+                    call,
+                    matches!(body, Body::Pixels(_)) && call.replay.context.has_images(),
+                ),
                 highlights,
                 mixed: !matches!(body, Body::Text) && call.replay.context.elements() > 1,
                 dither: matches!(body, Body::Pixels(_)) && !call.replay.context.has_images(),
@@ -527,13 +530,19 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
             if !matches!(self.body, Body::Placeholder(_)) {
                 let images = match self.body {
                     Body::Pixels(images) => Some(super::super::ImageReceipt {
-                        staged: false,
+                        omitted: false,
                         fingerprint: match images {
                             [only] => only.fingerprint(),
                             _ => 0,
                         },
                         dither: self.dither,
                         mixed: self.mixed,
+                    }),
+                    Body::Text if !context.text_only() => Some(super::super::ImageReceipt {
+                        omitted: true,
+                        fingerprint: 0,
+                        dither: false,
+                        mixed: true,
                     }),
                     _ => None,
                 };
@@ -656,7 +665,7 @@ impl<P: physical::Physical, C: Context> BandTurn<'_, '_, P, C> {
             Body::Text => 0,
         };
         let bottom = if self.mixed || matches!(self.body, Body::Text) {
-            call.prepare_gray(true)?;
+            call.prepare_gray(true, self.mixed)?;
             image_bottom.max(
                 call.gray
                     .borrow()
@@ -737,7 +746,9 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     }
 
     fn query(&self, q: Query) -> u32 {
-        if matches!(q, Query::ImagesNeedDecode) && !matches!(self.body, Body::Text) {
+        if matches!(q, Query::ImagesNeedDecode)
+            || (matches!(q, Query::HasImages) && matches!(self.body, Body::Text))
+        {
             return 0;
         }
         self.call.query(q)
@@ -785,504 +796,6 @@ impl<P: physical::Physical, C: Context> Renderer for BandTurn<'_, '_, P, C> {
     }
 }
 
-// SD shares the panel bus. Compose and pack one physical band at a time before upload.
-pub(in crate::app::epub) struct StagedPlane {
-    strips: alloc::vec::Vec<GrayStrip>,
-    scratch: Allocation,
-    generation: u32,
-}
-
-impl StagedPlane {
-    fn new(resources: &'static abi::Resources) -> Option<Self> {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        crate::assets::stream_cached_image_rows();
-        Some(Self {
-            strips: alloc::vec::Vec::new(),
-            scratch: Allocation::allocate(
-                resources,
-                abi::MEMORY_DEFAULT,
-                panel_geometry.stride * ROWS,
-            )?,
-            generation: 0,
-        })
-    }
-
-    #[inline(never)]
-    unsafe fn compose(
-        &mut self,
-        resources: &'static abi::Resources,
-        arena: &[u8],
-        font: i32,
-        x: i32,
-        y: i32,
-        mode: u8,
-        images_only: bool,
-        absolute: bool,
-        dither: bool,
-        write_cache: bool,
-        highlights: &super::super::Highlights,
-    ) -> Option<alloc::vec::Vec<GrayStrip>> {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        let mut paint = crate::page_render::direct::ImagePaint::new()?;
-        let mut strips = alloc::vec::Vec::new();
-        strips
-            .try_reserve_exact(panel_geometry.height.div_ceil(ROWS))
-            .ok()?;
-        let mut generation = 0;
-        for first in (0..panel_geometry.height).step_by(ROWS) {
-            let rows = ROWS.min(panel_geometry.height - first);
-            let bytes =
-                slice::from_raw_parts_mut(self.scratch.as_ptr(), rows * panel_geometry.stride);
-            bytes.fill(if mode == 0 || absolute { 255 } else { 0 });
-            let g = &mut paint.target.glyphs;
-            g.buffer = bytes.as_mut_ptr();
-            g.buffer_len = bytes.len() as u32;
-            g.origin_y = first as i32;
-            g.rows = rows as i32;
-            g.strip = 1;
-            g.plane = mode;
-            g.absolute = u8::from(absolute);
-            if mode == 0 {
-                highlights.paint(g);
-            }
-            if !paint.compose(arena, font, x, y, images_only, dither, write_cache) {
-                return None;
-            }
-            if mode == 0 {
-                generation = xp_core::crc32_extend(generation, bytes);
-            }
-            strips.push(GrayStrip::save(resources, bytes)?);
-        }
-        if mode == 0 {
-            self.generation = generation;
-        }
-        Some(strips)
-    }
-
-    unsafe fn paint_rows(
-        strips: &[GrayStrip],
-        status: Option<&Status>,
-        dest: *mut u8,
-        y: usize,
-        rows: usize,
-    ) -> bool {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        if dest.is_null() || y > panel_geometry.height || rows > panel_geometry.height - y {
-            return false;
-        }
-        let output = slice::from_raw_parts_mut(dest, rows * panel_geometry.stride);
-        let mut first = y;
-        while first < y + rows {
-            let index = first / ROWS;
-            let origin = index * ROWS;
-            let height = ROWS.min(panel_geometry.height - origin);
-            let count = (origin + height - first).min(y + rows - first);
-            let begin = (first - y) * panel_geometry.stride;
-            let target = &mut output[begin..begin + count * panel_geometry.stride];
-            if first == origin && count == height {
-                strips[index].restore(target);
-            } else {
-                strips[index].restore_range(target, first - origin, height);
-            }
-            first += count;
-        }
-        if let Some(status) = status {
-            status.overlay(output, y, rows);
-        }
-        true
-    }
-}
-
-struct StagedUpload<'a> {
-    plane: &'a StagedPlane,
-    gray: &'a [GrayStrip],
-    absolute: bool,
-    status: Cell<Option<&'a Status>>,
-    inverted: bool,
-}
-
-impl StagedUpload<'_> {
-    unsafe extern "C" fn feed_plane(
-        ctx: *mut c_void,
-        dest: *mut u8,
-        y: u16,
-        rows: u16,
-        plane: u8,
-    ) -> u32 {
-        if plane == 0 {
-            return Self::feed(ctx, dest, y, rows);
-        }
-        let upload = &*ctx.cast::<Self>();
-        let count = crate::app::epub::band_geometry::BandGeometry::current()
-            .height
-            .div_ceil(ROWS);
-        let offset = usize::from(plane - 1) * count;
-        let Some(strips) = upload.gray.get(offset..offset + count) else {
-            return 1;
-        };
-        u32::from(!StagedPlane::paint_rows(
-            strips,
-            if upload.absolute {
-                upload.status.get()
-            } else {
-                None
-            },
-            dest,
-            y.into(),
-            rows.into(),
-        ))
-    }
-    unsafe extern "C" fn feed(ctx: *mut c_void, scratch: *mut u8, y: u16, rows: u16) -> u32 {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        let upload = &*ctx.cast::<Self>();
-        if !StagedPlane::paint_rows(
-            &upload.plane.strips,
-            upload.status.get(),
-            scratch,
-            y.into(),
-            rows.into(),
-        ) {
-            return 1;
-        }
-        if upload.inverted {
-            for byte in
-                slice::from_raw_parts_mut(scratch, usize::from(rows) * panel_geometry.stride)
-            {
-                *byte = !*byte;
-            }
-        }
-        0
-    }
-}
-
-// PackBits keeps solid margins and repeated rows inexpensive. A dense strip stays raw.
-struct GrayStrip {
-    bytes: Allocation,
-    delta: bool,
-}
-
-fn pack_strip(raw: &[u8], delta: bool, mut put: impl FnMut(u8)) {
-    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-    let byte = |i| {
-        if delta && i >= panel_geometry.stride {
-            raw[i] ^ raw[i - panel_geometry.stride]
-        } else {
-            raw[i]
-        }
-    };
-    let mut pos = 0;
-    while pos < raw.len() {
-        let end = (pos + 128).min(raw.len());
-        let first = byte(pos);
-        let run = (pos + 1..end).take_while(|&i| byte(i) == first).count() + 1;
-        if run >= 3 {
-            put((257 - run) as u8);
-            put(first);
-            pos += run;
-        } else {
-            let start = pos;
-            pos += run;
-            while pos < end {
-                if pos + 2 < raw.len() && byte(pos) == byte(pos + 1) && byte(pos) == byte(pos + 2) {
-                    break;
-                }
-                pos += 1;
-            }
-            put((pos - start - 1) as u8);
-            for i in start..pos {
-                put(byte(i));
-            }
-        }
-    }
-}
-
-impl GrayStrip {
-    fn save(resources: &'static abi::Resources, raw: &[u8]) -> Option<Self> {
-        let mut plain = 0;
-        let mut delta = 0;
-        pack_strip(raw, false, |_| plain += 1);
-        pack_strip(raw, true, |_| delta += 1);
-        let len = raw.len().min(plain).min(delta);
-        let bytes = Allocation::allocate(resources, abi::MEMORY_DEFAULT, len)?;
-        let out = unsafe { slice::from_raw_parts_mut(bytes.as_ptr(), len) };
-        if len == raw.len() {
-            out.copy_from_slice(raw);
-        } else {
-            let mut cursor = out.iter_mut();
-            pack_strip(raw, delta < plain, |v| *cursor.next().unwrap() = v);
-        }
-        Some(Self {
-            bytes,
-            delta: delta < plain && len != raw.len(),
-        })
-    }
-
-    // A clipped consumer can start inside an XOR-coded band. Rebuild its preceding rows locally.
-    #[inline(never)]
-    fn restore_range(&self, out: &mut [u8], first: usize, height: usize) {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        let input = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
-        let start = first * panel_geometry.stride;
-        if input.len() == height * panel_geometry.stride {
-            out.copy_from_slice(&input[start..start + out.len()]);
-            return;
-        }
-        let mut row = [0u8; if cfg!(feature = "ssd1677-resident") {
-            100
-        } else {
-            99
-        }];
-        let mut pos = 0;
-        let mut stream = input.iter().copied();
-        while let Some(opcode) = stream.next() {
-            let repeated = opcode > 127;
-            let count = if repeated {
-                257 - usize::from(opcode)
-            } else {
-                usize::from(opcode) + 1
-            };
-            let value = if repeated { stream.next().unwrap() } else { 0 };
-            for _ in 0..count {
-                let mut byte = if repeated {
-                    value
-                } else {
-                    stream.next().unwrap()
-                };
-                if self.delta {
-                    let previous = &mut row[pos % panel_geometry.stride];
-                    byte ^= *previous;
-                    *previous = byte;
-                }
-                if pos >= start {
-                    out[pos - start] = byte;
-                }
-                pos += 1;
-                if pos == start + out.len() {
-                    return;
-                }
-            }
-        }
-    }
-
-    fn restore(&self, out: &mut [u8]) {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        let bytes = unsafe { slice::from_raw_parts(self.bytes.as_ptr(), self.bytes.len()) };
-        if out.len() == bytes.len() {
-            out.copy_from_slice(bytes);
-            return;
-        }
-        let mut data = bytes;
-        let mut pos = 0;
-        while let Some((&opcode, rest)) = data.split_first() {
-            if opcode <= 127 {
-                let len = usize::from(opcode) + 1;
-                out[pos..pos + len].copy_from_slice(&rest[..len]);
-                pos += len;
-                data = &rest[len..];
-            } else {
-                let len = 257 - usize::from(opcode);
-                out[pos..pos + len].fill(rest[0]);
-                pos += len;
-                data = &rest[1..];
-            }
-        }
-        if self.delta {
-            for i in panel_geometry.stride..out.len() {
-                out[i] ^= out[i - panel_geometry.stride];
-            }
-        }
-    }
-}
-struct StagedTurn<'a, 'b, P, C> {
-    call: &'a Call<'b, P, C>,
-    plane: &'a StagedPlane,
-    gray: &'a [GrayStrip],
-}
-
-impl<P: physical::Physical, C: Context> Renderer for StagedTurn<'_, '_, P, C> {
-    fn query(&self, q: Query) -> u32 {
-        if matches!(q, Query::ImagesNeedDecode) {
-            return 0;
-        }
-        self.call.query(q)
-    }
-    fn execute(&self, cmd: Command) -> u32 {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        match cmd {
-            Command::StoreBw => 1,
-            Command::RestoreBw => self
-                .call
-                .replay
-                .physical
-                .operation(&physical::Op::new(physical::Kind::Cleanup)),
-            Command::BorrowScratch => 1,
-            Command::StripBegin { .. }
-            | Command::StripEnd
-            | Command::Clear(_)
-            | Command::Page
-            | Command::Images
-            | Command::Status => 0,
-            Command::WritePlane {
-                plane: mode,
-                y,
-                rows,
-                ..
-            } => {
-                let mut op = physical::Op::new(physical::Kind::WritePlane);
-                op.mode = plane(mode);
-                op.y = y;
-                op.rows = rows;
-                let index = (usize::from(plane(mode)) - 1) * panel_geometry.height.div_ceil(ROWS)
-                    + usize::from(y) / ROWS;
-                let dest = unsafe {
-                    slice::from_raw_parts_mut(
-                        self.plane.scratch.as_ptr(),
-                        usize::from(rows) * panel_geometry.stride,
-                    )
-                };
-                self.gray[index].restore(dest);
-                op.buffer = dest.as_mut_ptr();
-                self.call.replay.physical.operation(&op)
-            }
-            _ => self.call.execute(cmd),
-        }
-    }
-}
-
-#[inline(never)]
-fn prepare_staged_pixels<P: physical::Physical, C: Context>(
-    call: &Call<'_, P, C>,
-    plane: &mut StagedPlane,
-) -> Option<alloc::vec::Vec<GrayStrip>> {
-    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-    let context = call.replay.context;
-    let geometry = call.frame.owner.frame.page();
-    let highlights = context.freeze_highlights()?;
-    let dither = !context.has_images();
-    let absolute = render::absolute_image_planes(call, context.has_images());
-    let compose = |plane: &mut StagedPlane, mode, cache| unsafe {
-        plane.compose(
-            call.resources,
-            call.frame.arena,
-            geometry.font,
-            geometry.left,
-            geometry.top,
-            mode,
-            mode != 0 && !context.text_aa() && !absolute,
-            mode != 0 && absolute,
-            dither,
-            cache,
-            &highlights,
-        )
-    };
-    plane.strips = compose(plane, 0, !geometry.replay_without_cache)?;
-    let mut gray = alloc::vec::Vec::new();
-    if !geometry.inverted && (context.text_aa() || context.has_images()) {
-        gray.try_reserve_exact(2 * panel_geometry.height.div_ceil(ROWS))
-            .ok()?;
-        for pass in [1, 2] {
-            gray.extend(compose(plane, pass, false)?);
-        }
-    }
-    Some(gray)
-}
-
-#[inline(never)]
-pub(super) fn stage_plane<P: physical::Physical, C: Context>(
-    call: &Call<'_, P, C>,
-) -> Option<bool> {
-    let mut sample = call.replay.context.freeze_status()?;
-    let mut plane = StagedPlane::new(call.resources)?;
-    let gray = prepare_staged_pixels(call, &mut plane)?;
-    submit_staged_pixels(call, &plane, &gray, &mut sample)
-}
-
-#[inline(never)]
-fn submit_staged_pixels<P: physical::Physical, C: Context>(
-    call: &Call<'_, P, C>,
-    plane: &StagedPlane,
-    gray: &[GrayStrip],
-    sample: &mut C::BandStatus,
-) -> Option<bool> {
-    let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-    let geometry = call.frame.owner.frame.page();
-    let context = call.replay.context;
-    let fingerprints = if context.has_images() {
-        let places = Placement::read_page(call.frame.arena, geometry.left, geometry.top).ok()?;
-        history::Fingerprints::collect(places.len(), |i| match places[i].cached_fingerprint() {
-            Err(LoadError::Unavailable) => Ok(0),
-            result => result,
-        })
-        .ok()?
-    } else {
-        history::Fingerprints::Empty
-    };
-    let dither = !context.has_images();
-    let font_identity = context.font_identity()?;
-    let mut status = Status::new(
-        call.resources,
-        geometry.status_top.try_into().ok()?,
-        usize::MAX,
-    )?;
-    if !context.prepare_status(sample, &mut status.target) {
-        return None;
-    }
-    let (_, stride, first, end) = status.region();
-    status.black = Some(Allocation::allocate(
-        call.resources,
-        abi::MEMORY_DEFAULT,
-        (stride * (end - first)).max(1),
-    )?);
-    let turn = StagedTurn { call, plane, gray };
-    let upload = StagedUpload {
-        plane,
-        gray,
-        absolute: render::absolute_image_planes(call, call.replay.context.has_images()),
-        status: Cell::new(None),
-        inverted: geometry.inverted,
-    };
-    let mut source = DisplayPlaneSource {
-        source: DisplaySource {
-            struct_size: core::mem::size_of::<DisplayPlaneSource>() as u32,
-            ctx: ptr::from_ref(&upload).cast_mut().cast(),
-            scratch: turn.plane.scratch.as_ptr(),
-            capacity: (panel_geometry.stride * ROWS) as u32,
-            rows: ROWS as u16,
-            width: panel_geometry.width as u16,
-            paint: Some(StagedUpload::feed),
-        },
-        paint_plane: Some(StagedUpload::feed_plane),
-    };
-    if !call.replay.physical.source(&mut source.source) {
-        return None;
-    }
-    context.sample(sample);
-    unsafe {
-        let generation = turn.plane.generation;
-        status.freeze(context, sample);
-        context.remember_status(
-            sample,
-            status.orientation,
-            font_identity,
-            xp_core::crc32_extend(generation, &status.fingerprint().to_le_bytes()),
-            Some(super::super::ImageReceipt {
-                staged: true,
-                fingerprint: fingerprints.single(),
-                dither,
-                mixed: context.elements() > 1,
-            }),
-        );
-    }
-    upload.status.set(Some(&status));
-    render::render_resident(&turn, geometry.inverted);
-    let completed = call.replay.physical.source(ptr::null_mut());
-    if completed {
-        history::publish_peer(context.painted_peer(sample));
-        history::publish(xp_core::crc32(call.frame.arena), fingerprints);
-    }
-    Some(completed)
-}
-
 pub(in crate::app::epub) struct FrozenPage {
     pub(in crate::app::epub) references: core::sync::atomic::AtomicU32,
     layout: u32,
@@ -1290,15 +803,7 @@ pub(in crate::app::epub) struct FrozenPage {
     font: i32,
     orientation: u8,
     shared_body: bool,
-    pixels: FrozenPixels,
-}
-
-enum FrozenPixels {
-    Bands(FrozenBands),
-    Staged {
-        strips: alloc::vec::Vec<GrayStrip>,
-        status: Status,
-    },
+    pixels: FrozenBands,
 }
 
 pub(in crate::app::epub) struct FrozenBands {
@@ -1312,9 +817,7 @@ pub(in crate::app::epub) struct FrozenBands {
 
 impl FrozenPage {
     pub(in crate::app::epub) fn toolbar_image_state(&self) -> u32 {
-        let FrozenPixels::Bands(bands) = &self.pixels else {
-            return 0;
-        };
+        let bands = &self.pixels;
         // The page receipt already validates each healthy illustration. Record which positions painted a placeholder.
         bands
             .images
@@ -1337,97 +840,6 @@ impl FrozenPage {
         sample: &crate::app::epub::render::BandStatus,
         overlay: bool,
     ) -> Option<alloc::boxed::Box<Self>> {
-        if let Some(image) = receipt.images.filter(|image| image.staged) {
-            if !Self::current_orientation(receipt.display.orientation()) {
-                return None;
-            }
-            return Self::prepare_staged(resources, bytes, &receipt, sample, image);
-        }
-        Self::prepare_bands(resources, bytes, &receipt, sample, overlay)
-    }
-
-    #[inline(never)]
-    unsafe fn current_orientation(orientation: u8) -> bool {
-        gray::snapshot().is_some_and(|t| {
-            t.glyphs.orientation == orientation && t.glyphs.plane == 0 && t.glyphs.strip == 0
-        })
-    }
-
-    #[inline(never)]
-    unsafe fn prepare_staged(
-        resources: &'static abi::Resources,
-        bytes: &[u8],
-        receipt: &super::super::PageReceipt,
-        sample: &crate::app::epub::render::BandStatus,
-        image: super::super::ImageReceipt,
-    ) -> Option<alloc::boxed::Box<Self>> {
-        let mut plane = StagedPlane::new(resources)?;
-        plane.strips = plane.compose(
-            resources,
-            bytes,
-            receipt.font,
-            receipt.left.into(),
-            receipt.top.into(),
-            0,
-            false,
-            false,
-            image.dither,
-            false,
-            &sample.highlights,
-        )?;
-        let status = Self::staged_status(resources, receipt, sample, plane.generation)?;
-        crate::app::stable_owner::allocate(|out: *mut Self| {
-            out.write(Self {
-                references: 1.into(),
-                layout: receipt.source_crc,
-                origin: [receipt.left, receipt.top],
-                font: receipt.font,
-                orientation: receipt.display.orientation(),
-                shared_body: !image.dither && sample.highlights.0.is_empty(),
-                pixels: FrozenPixels::Staged {
-                    strips: plane.strips,
-                    status,
-                },
-            });
-        })
-    }
-
-    #[inline(never)]
-    unsafe fn staged_status(
-        resources: &'static abi::Resources,
-        receipt: &super::super::PageReceipt,
-        sample: &crate::app::epub::render::BandStatus,
-        generation: u32,
-    ) -> Option<Status> {
-        let mut status = Status::new(resources, receipt.status_top.try_into().ok()?, usize::MAX)?;
-        let (_, stride, first, end) = status.region();
-        status.black = Some(Allocation::allocate(
-            resources,
-            abi::MEMORY_DEFAULT,
-            (stride * (end - first)).max(1),
-        )?);
-        let painter = sample.painter(&mut status.target)?;
-        status.capture(|target| {
-            if let Some(painter) = &painter {
-                painter.paint(&sample.facts, &target.glyphs);
-            }
-        });
-        if xp_core::crc32_extend(generation, &status.fingerprint().to_le_bytes())
-            != receipt.status_crc
-        {
-            return None;
-        }
-        Some(status)
-    }
-
-    #[inline(never)]
-    unsafe fn prepare_bands(
-        resources: &'static abi::Resources,
-        bytes: &[u8],
-        receipt: &super::super::PageReceipt,
-        sample: &crate::app::epub::render::BandStatus,
-        overlay: bool,
-    ) -> Option<alloc::boxed::Box<Self>> {
         let mut target = gray::snapshot()?;
         if target.glyphs.orientation != receipt.display.orientation()
             || target.glyphs.plane != 0
@@ -1436,7 +848,7 @@ impl FrozenPage {
             return None;
         }
         let mut images = alloc::vec::Vec::new();
-        if let Some(saved) = receipt.images {
+        if let Some(saved) = receipt.images.filter(|i| !i.omitted) {
             let places =
                 Placement::read_page(bytes, receipt.left.into(), receipt.top.into()).ok()?;
             images = ResidentImage::load_for_page(
@@ -1501,14 +913,14 @@ impl FrozenPage {
                 font: receipt.font,
                 orientation: receipt.display.orientation(),
                 shared_body: !receipt.images.is_some_and(|image| image.dither),
-                pixels: FrozenPixels::Bands(FrozenBands {
+                pixels: FrozenBands {
                     highlights,
                     body,
                     images,
                     dither: receipt.images.is_some_and(|image| image.dither),
                     status,
                     target,
-                }),
+                },
             });
         })
     }
@@ -1519,12 +931,7 @@ impl FrozenPage {
         first: u16,
         rows: u16,
     ) -> bool {
-        match &self.pixels {
-            FrozenPixels::Bands(bands) => bands.paint(buffer, first, rows),
-            FrozenPixels::Staged { strips, status } => {
-                StagedPlane::paint_rows(strips, Some(status), buffer, first.into(), rows.into())
-            }
-        }
+        self.pixels.paint(buffer, first, rows)
     }
 }
 impl FrozenBands {
@@ -1587,11 +994,10 @@ impl SharedBody {
         x: i32,
         y: i32,
         orientation: u8,
-        header: bool,
     ) -> Option<Self> {
         #[cfg(any(not(target_os = "none"), feature = "app-test"))]
         {
-            let _ = (bytes, font, x, y, orientation, header);
+            let _ = (bytes, font, x, y, orientation);
             None
         }
         #[cfg(all(target_os = "none", not(feature = "app-test")))]
@@ -1607,8 +1013,7 @@ impl SharedBody {
                 && page.font == font
                 && page.shared_body
                 && page.orientation == orientation
-                && page.origin.map(i32::from) == [x, y]
-                && !(header && matches!(page.pixels, FrozenPixels::Staged { .. })))
+                && page.origin.map(i32::from) == [x, y])
             .then_some(owned)
         }
     }
@@ -1617,16 +1022,7 @@ impl SharedBody {
         &self,
         target: &crate::page_render::direct::Target,
     ) -> bool {
-        match &self.0.as_ref().pixels {
-            FrozenPixels::Bands(bands) => bands.paint_body(target),
-            FrozenPixels::Staged { strips, .. } => StagedPlane::paint_rows(
-                strips,
-                None,
-                target.glyphs.buffer,
-                target.glyphs.origin_y as usize,
-                target.glyphs.rows as usize,
-            ),
-        }
+        self.0.as_ref().pixels.paint_body(target)
     }
 }
 

@@ -174,33 +174,31 @@ pub(crate) fn run<P: physical::Physical, C: Context>(
     #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
     if cfg!(feature = "band-only") || strips {
         render::prewarm(&call, || prewarm_status(&call));
-        let attempt = |_retry: bool| {
-            let reason = match bands::render(&call) {
-                Ok(committed) => return committed,
-                Err(reason) => reason,
-            };
-            reason.log(context);
-            #[cfg(feature = "ssd1677-resident")]
-            let stage_after_retry = _retry
-                && crate::app::epub::band_geometry::BandGeometry::current().width == 800
-                && context.text_only();
-            #[cfg(not(feature = "ssd1677-resident"))]
-            let stage_after_retry = false;
-            if stage_after_retry
-                || matches!(
-                    reason,
-                    Refusal::Images | Refusal::UnsupportedPlan | Refusal::PlanCapacity
-                )
-            {
-                return bands::stage_plane(&call).unwrap_or(false);
-            }
-            false
-        };
-        if attempt(false) {
+        if let Ok(true) = bands::render(&call) {
             return true;
         }
-        context.release_optional_caches();
-        return attempt(true);
+        // The retry and any text-only presentation still borrow the prewarmed glyphs.
+        call.frame.physical.release_images();
+        return match bands::render(&call) {
+            Ok(committed) => committed,
+            Err(reason) => {
+                reason.log(context);
+                if !context.text_only()
+                    && matches!(
+                        reason,
+                        Refusal::Images
+                            | Refusal::ImageAllocation
+                            | Refusal::Scratch
+                            | Refusal::StatusTarget
+                            | Refusal::StatusPaint
+                            | Refusal::PlanAllocation
+                    )
+                {
+                    return bands::without_images(&call).unwrap_or(false);
+                }
+                false
+            }
+        };
     }
     render::render(&call, strips);
     // The pinned callback context outlives the lease's final detach callback.
@@ -260,7 +258,7 @@ unsafe extern "C" fn paint<P: physical::Physical, C: Context>(
 #[cfg(feature = "display-uc8253")]
 impl<P: physical::Physical, C: Context> Call<'_, P, C> {
     #[inline(never)]
-    fn prepare_gray(&self, frozen: bool) -> Result<(), Refusal> {
+    fn prepare_gray(&self, frozen: bool, mixed: bool) -> Result<(), Refusal> {
         use crate::page_render::gray::{self, GrayPlan, PLAN_BYTES};
         // Buffered gray still needs a strip. A frozen plan already owns its scratch.
         let required = PLAN_BYTES as u32 + 7920;
@@ -274,7 +272,7 @@ impl<P: physical::Physical, C: Context> Call<'_, P, C> {
             return Err(Refusal::PlanAllocation);
         };
         if frozen {
-            if self.replay.context.text_only() {
+            if !mixed {
                 plan.freeze_bitmaps();
             } else {
                 plan.freeze_image_page();
@@ -285,12 +283,16 @@ impl<P: physical::Physical, C: Context> Call<'_, P, C> {
         if plan.retry_packed() {
             unsafe { gray::prepare(&mut plan, self.frame.arena, page.font, page.left, page.top) };
         }
-        if !plan.valid() {
-            return Err(if plan.capacity_exceeded() {
+        if !plan.valid() || plan.capacity_exceeded() || plan.partial() {
+            let reason = if plan.capacity_exceeded() {
                 Refusal::PlanCapacity
             } else {
                 Refusal::UnsupportedPlan
-            });
+            };
+            if !plan.valid() {
+                return Err(reason);
+            }
+            reason.log(self.replay.context);
         }
         self.gray.replace(Some(plan));
         Ok(())
@@ -543,7 +545,7 @@ impl<P: physical::Physical, C: Context> Renderer for Call<'_, P, C> {
                 {
                     op.kind = physical::Kind::GrayBase as u8;
                     let result = physical.operation(&op);
-                    let _ = self.prepare_gray(false);
+                    let _ = self.prepare_gray(false, false);
                     return result;
                 }
                 physical::Kind::GrayBase

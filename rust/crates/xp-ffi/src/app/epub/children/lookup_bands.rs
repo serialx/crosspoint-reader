@@ -173,7 +173,6 @@ impl Frame<'_> {
             x,
             y,
             gray::snapshot()?.glyphs.orientation,
-            self.header.is_some(),
         );
         if self.shared.is_some() {
             return Some(());

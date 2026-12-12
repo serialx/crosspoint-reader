@@ -11,6 +11,7 @@ struct Config {
   Board board = Board::XteinkX4;
   DisplayController displayController = DisplayController::UC8253;
   int usbDetect = 20;
+  bool usbDetectActiveHigh = true;
   struct {
     int power = 6;
   } input;

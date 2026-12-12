@@ -12,6 +12,7 @@
 
 #include "../legacy_book_policy.h"
 #include "CssParser.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 thread_local size_t failScratchSize = 0;
@@ -55,10 +56,6 @@ constexpr size_t kStyleLengthBytes = sizeof(decltype(CssLength::value)) + sizeof
 class CssParserTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-    directory_ = fs::temp_directory_path() / "crosspoint_css_parser_test" / info->name();
-    fs::remove_all(directory_);
-    fs::create_directories(directory_);
     Storage.clearFailures();
     css_io_test::reset();
   }
@@ -66,7 +63,6 @@ class CssParserTest : public ::testing::Test {
   void TearDown() override {
     Storage.clearFailures();
     css_io_test::reset();
-    fs::remove_all(directory_);
   }
 
   std::string cachePath() const { return directory_.string(); }
@@ -95,7 +91,8 @@ class CssParserTest : public ::testing::Test {
     return parser.loadFromStream(source);
   }
 
-  fs::path directory_;
+  ScopedTempDir temporary;
+  fs::path directory_ = temporary.path();
 };
 
 TEST_F(CssParserTest, SourceScratchFailureReturnsPartialAndCanRetry) {

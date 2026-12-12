@@ -24,7 +24,12 @@
 #include <builtinFonts/all.h>
 #include <esp_heap_caps.h>
 #include <esp_wifi.h>
+#if FREEINK_MCU_C61
+// C61 lacks the ROM mz_crc32 symbol used by the startup check.
+#include <MinizConfig.h>
+#else
 #include <miniz.h>
+#endif
 #include <time.h>
 #include <xp_ffi.h>
 

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-build_dir="${TMPDIR:-/tmp}/crosspoint-clipping-sync-tests"
+build_dir=$(mktemp -d "${TMPDIR:-/tmp}/crosspoint-clipping-sync-tests.XXXXXX")
+trap 'rm -rf "$build_dir"' EXIT
 json_dir="${ARDUINOJSON_DIR:-.pio/libdeps/default/ArduinoJson/src}"
-mkdir -p "$build_dir"
 rust_archive="${XP_TEST_RUST_ARCHIVE:-build/rust-host/release/libxp_ffi.a}"
 if [ -z "${XP_TEST_RUST_ARCHIVE:-}" ]; then
   cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-host \

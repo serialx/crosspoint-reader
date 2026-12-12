@@ -1911,7 +1911,7 @@ bool PluginCatalogActivity::rowAt(int index, XpUiCatalogRow& row) const {
   } else {
     if (prevRowVisible() && index-- == 0) {
       row.label = tr(STR_PREV_PAGE);
-      row.value = ">";
+      row.value = "<";
       return true;
     }
     if (index == static_cast<int>(items.size())) {

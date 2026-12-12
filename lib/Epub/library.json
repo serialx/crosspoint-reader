@@ -1,0 +1,7 @@
+{
+  "name": "Epub",
+  "version": "0.0.0",
+  "build": {
+    "srcFilter": "+<*> -<Epub/converters/PortraitImage*.cpp>"
+  }
+}

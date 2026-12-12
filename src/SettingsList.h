@@ -182,7 +182,12 @@ inline SettingInfo buildFontSizeSetting(const ReaderFontCatalog* registry
 // under /dictionaries. "None" plus one option per dictionary; the selected folder
 // name persists in SETTINGS.dictionaryName (saved/loaded manually in
 // CrossPointSettings::toJson/fromJson — the generic loop skips dynamic entries).
+inline constexpr char DICTIONARY_SETTING_KEY[] = "dictionaryName";
 inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& dictionaries) {
+  // Every listed folder name must fit the settings field whole: a name stored
+  // cut short no longer names a folder, so its dictionary is never found.
+  static_assert(sizeof(CrossPointSettings::dictionaryName) >= DictionaryRegistry::MAX_NAME_BYTES,
+                "dictionaryName must hold any folder name DictionaryRegistry lists");
   std::vector<std::string> folderNames;
   folderNames.reserve(dictionaries.size());
   std::transform(dictionaries.begin(), dictionaries.end(), std::back_inserter(folderNames),
@@ -190,7 +195,7 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
 
   SettingInfo s;
   s.nameId = StrId::STR_DICTIONARY;
-  s.key = "dictionaryName";  // web settings API; persisted by name, not by the generic loop
+  s.key = DICTIONARY_SETTING_KEY;  // web settings API; persisted by name, not by the generic loop
   s.type = SettingType::ENUM;
   s.enumStringValues.reserve(folderNames.size() + 1);
   s.enumStringValues.push_back(I18N.get(StrId::STR_NONE_OPT));
@@ -198,11 +203,8 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
   s.category = StrId::STR_CAT_READER;
 
   s.valueGetter = [folderNames]() -> uint8_t {
-    // A folder stored truncated must still match its list entry.
-    const auto match = std::find_if(folderNames.begin(), folderNames.end(), [](const std::string& folder) {
-      return strncmp(folder.c_str(), SETTINGS.dictionaryName, sizeof(SETTINGS.dictionaryName) - 1) == 0;
-    });
-    return match == folderNames.end() ? 0 : static_cast<uint8_t>(match - folderNames.begin() + 1);
+    const auto found = std::find(folderNames.begin(), folderNames.end(), SETTINGS.dictionaryName);
+    return found == folderNames.end() ? 0 : static_cast<uint8_t>(found - folderNames.begin() + 1);
   };
 
   s.valueSetter = [folderNames](uint8_t v) {

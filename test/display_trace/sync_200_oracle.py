@@ -8,10 +8,17 @@ import re
 
 class Sync200Oracle:
     def __init__(self):
+        self.x4 = Path(__file__).resolve().parent / "x4-native"
+        self.x4_cases = json.loads((self.x4 / "manifest.json").read_text())["cases"]
         self.directory = Path(__file__).resolve().parent / "sync-200-goldens"
         self.cases = json.loads((self.directory / "manifest.json").read_text())["cases"]
 
     def expected(self, name, historical):
+        if name in self.x4_cases:
+            trace = lzma.decompress((self.x4 / self.x4_cases[name]).read_bytes())
+            # Probe variants with identical wire bytes share a trace after the controller label.
+            controller = re.split(r"-(?:single|dual)", name.split("-", 1)[1])[0]
+            return b"display-trace-v1 controller=" + controller.encode() + b"\n" + trace.split(b"\n", 1)[1]
         if name not in self.cases:
             return historical
         blocks = [block for block in re.split(rb"(?m)(?=^step )", historical) if block]

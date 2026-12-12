@@ -21,7 +21,7 @@ enum {
   XP_DISPLAY_UC8253_X3_STATE_BYTES = 20 + 2 * sizeof(void*),
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
   XP_DISPLAY_UC8279_X3_STATE_BYTES = 24,
-  XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),
+  XP_DISPLAY_UC8179_STATE_BYTES = 20 + 5 * sizeof(void*),
   XP_DISPLAY_UC8279_X4_STATE_BYTES = XP_DISPLAY_UC8179_STATE_BYTES,
   XP_DISPLAY_UC8279C_A4_STATE_BYTES = 16 + 9 * sizeof(void*),
   XP_DISPLAY_UC8253_X3 = 1,
@@ -348,6 +348,8 @@ uint32_t xp_display_init_v2(void* storage, uint32_t size, const XpDisplayConfig*
 // May race execute, but not init/drop. Returns the incremented generation.
 uint32_t xp_display_abort(void* storage);
 uint32_t xp_display_generation(const void* storage);
+// X4 extra(version=1, operation=1) takes a pointer to a static UltraChipText
+// table pointer. Its context stays exclusive to the panel until drop.
 // Serialized controller-specific operation. Payload is borrowed for the call.
 uint32_t xp_display_extra(void* storage, uint32_t operation, const void* payload, uint32_t payload_size,
                           uint32_t payload_version);

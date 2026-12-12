@@ -132,7 +132,7 @@ int main() {
         check(ctx.caps.empty());
       } else {
         check(ctx.caps.front() == XP_DISPLAY_ALLOC_PSRAM_ONLY);
-        const bool fallback = failPsram && controller != XP_DISPLAY_UC8179;
+        const bool fallback = failPsram && controller == XP_DISPLAY_UC8279C_A4;
         check(ctx.caps.size() == (fallback ? 2u : 1u));
         if (fallback) check(ctx.caps.back() == XP_DISPLAY_ALLOC_DEFAULT);
       }

@@ -78,7 +78,7 @@ class ListBandPresentation {
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
-  void enableHomePlan() { homePlan = true; }
+  static bool usesRecordedPainter();
   void homeWindow(void* history);
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
@@ -189,7 +189,7 @@ class ListBandPresentation {
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
   OwnedPlan listPlan;
-  bool preferListPlan = true, preparingList = false, homePlan = false;
+  bool preferListPlan = true, preparingList = false;
   bool nativePageRefused = false;
   bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;
@@ -202,7 +202,7 @@ class ListBandPresentation {
   bool captureFlashMessage(Mask& mask, const char* message, const Rect& bounds);
   bool capturePackedPopup(Mask& mask, const Popup& popup, const Rect& bounds, uint8_t* strip, bool ownStrip);
   bool captureLegacyPopup(const Popup& popup, unsigned index, uint8_t* sharedStrip);
-  bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr);
+  bool capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip = nullptr, const Popup* first = nullptr);
   bool restorePopups();
   bool submitPopup(const PopupRequest& request);
   bool checkPixels(uint32_t expected);

@@ -159,7 +159,7 @@ bool OptionPopup::processListRender(GfxRenderer& renderer, const MappedInputMana
   if (!active.load()) return false;
   const auto* source = renderer.presentationSource();
   if (source && source->owner == list) {
-    if (!uiReady && display.getController() == HalDisplay::Controller::UC8253) {
+    if (!uiReady && ListBandPresentation::usesRecordedPainter()) {
       // Prewarm before rebuilding the parent, whose plan borrows resident font pixels.
       const int font = uiScaleSpec().bodyFontId;
       if (caption()) renderer.prewarmFallbackText(font, caption(), EpdFontFamily::BOLD);

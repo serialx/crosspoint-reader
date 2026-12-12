@@ -71,7 +71,7 @@ size_t operation(void* opaque, XpOtaOperation op, const uint8_t* bytes, size_t l
   return 0;
 }
 bool fetch(void* opaque, bool release, XpOtaSink sink, void* ctx) {
-  auto& c = *static_cast<Context*>(opaque);
+  const auto& c = *static_cast<const Context*>(opaque);
   const std::function<bool(const uint8_t*, size_t)> callback = [=](const uint8_t* data, size_t len) {
     return sink(ctx, data, len);
   };

@@ -177,7 +177,7 @@ void XtcReaderActivity::renderBook() {
   }
   // The UC8253 defers the turn when both page preparations run out of memory.
   display.setReaderRefresh(true);
-  const bool rendered = renderPage();
+  const bool rendered = renderPage();  // cppcheck-suppress knownConditionTrueFalse
   display.setReaderRefresh(false);
   if (rendered) {  // cppcheck-suppress knownConditionTrueFalse
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3

@@ -27,7 +27,7 @@ mcu = env.BoardConfig().get("build.mcu")
 riscv = mcu in ("esp32c3", "esp32c61")
 command = [cargo]
 if riscv:
-    target = "riscv32imc-unknown-none-elf"
+    target = "riscv32imac-unknown-none-elf" if mcu == "esp32c61" else "riscv32imc-unknown-none-elf"
 elif mcu == "esp32s3":
     target = "xtensa-esp32s3-none-elf"
     rustup = shutil.which("rustup")
@@ -106,7 +106,8 @@ library_dir = target_dir / target / "release"
 # Keep Cargo's archive intact; only its LTO object is filtered in the link copy.
 # Prebuilt compiler_builtins keep their original EH metadata.
 if riscv:
-    framework = Path(env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs"))
+    package = "framework-arduino-c61-skeleton-lib" if mcu == "esp32c61" else "framework-arduinoespressif32-libs"
+    framework = Path(env.PioPlatform().get_package_dir(package))
     config = (framework / mcu / "sdkconfig").read_text()
     if "# CONFIG_ESP_SYSTEM_USE_EH_FRAME is not set" in config:
         toolchain = Path(env.PioPlatform().get_package_dir("toolchain-riscv32-esp"))

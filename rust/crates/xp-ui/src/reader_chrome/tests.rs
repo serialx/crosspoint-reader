@@ -238,6 +238,7 @@ fn rich_rows_match_frozen_sdk() {
                         style,
                         19,
                         1,
+                        false,
                         &mut content,
                     )
                     .unwrap();

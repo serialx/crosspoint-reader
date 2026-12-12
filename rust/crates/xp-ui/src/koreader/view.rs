@@ -362,7 +362,15 @@ pub fn view(a: &mut Arena<'_>, s: State, l: Layout) -> Result<(), Error> {
             let mut state = ListState::new(if result { i32::from(s.selected) } else { 0 });
             state.follow = 0;
             state.active = i32::from(s.touch_armed) - 1;
-            list::view_rows(a, state, style, if result { 2 } else { 1 }, 1, &mut rows)?;
+            list::view_rows(
+                a,
+                state,
+                style,
+                if result { 2 } else { 1 },
+                1,
+                l.touch != 0,
+                &mut rows,
+            )?;
             resource(a, 2, screen, if result { 1 } else { 2 })?;
         }
         _ => {}

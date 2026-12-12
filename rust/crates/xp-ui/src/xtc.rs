@@ -143,7 +143,7 @@ pub fn view(
                 ..Command::default()
             })?;
         } else {
-            next = list::view(
+            next = list::view_rows(
                 arena,
                 state,
                 list::Style {
@@ -152,6 +152,8 @@ pub fn view(
                 },
                 count,
                 generation,
+                layout.touch != 0,
+                &mut list::Labels,
             )?;
         }
     }

@@ -442,7 +442,7 @@ pub fn view(
         -1,
     );
     let next = if count > 0 {
-        list::view_rows(a, state, style, count, g, &mut content)?
+        list::view_rows(a, state, style, count, g, t.touch != 0, &mut content)?
     } else {
         state
     };

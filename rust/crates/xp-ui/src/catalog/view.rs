@@ -312,7 +312,7 @@ pub fn view(a: &mut Arena<'_>, s: State, l: Layout, mut r: Services) -> Result<L
                 services,
                 small: l.small_font,
             };
-            next = list::view_rows(a, s.list, style, count, 1, &mut rows)?;
+            next = list::view_rows(a, s.list, style, count, 1, l.touch != 0, &mut rows)?;
         }
     }
     resource(a, screen, FOOTER)?;

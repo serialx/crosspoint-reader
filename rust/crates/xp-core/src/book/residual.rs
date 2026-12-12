@@ -129,14 +129,31 @@ pub unsafe fn find_spine(
         return if filename { -1 } else { -2 };
     }
     let name = basename(target);
+    let mut fallback = -1;
     for index in 0..count {
         let path = get(ctx, index);
         let path = path.bytes();
-        if path == target || (filename && basename(path) == name) {
+        if path == target {
             return index as i32;
         }
+        if filename && fallback == -1 && basename(path) == name {
+            fallback = index as i32;
+        }
     }
-    -1
+    fallback
+}
+
+#[test]
+fn exact_spine_path_precedes_the_first_basename_match() {
+    unsafe extern "C" fn row(_: *mut c_void, index: usize) -> Span {
+        Span::new([b"a/ch.xhtml", b"b/ch.xhtml"][index])
+    }
+    let find = |target: &[u8], filename| unsafe {
+        find_spine(target, 2, filename, core::ptr::null_mut(), row)
+    };
+    assert_eq!(find(b"b/ch.xhtml", true), 1);
+    assert_eq!(find(b"c/ch.xhtml", true), 0);
+    assert_eq!(find(b"c/ch.xhtml", false), -1);
 }
 
 /// # Safety

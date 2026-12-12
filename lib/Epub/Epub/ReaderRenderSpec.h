@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+enum class PublisherFonts : uint8_t { Off = 0, Accents = 1, All = 2 };
+
 // The resolved text-rendering configuration a reader hands to the layout
 // engine. Section-cache validation keys on every field: a section file built
 // with a different spec is discarded and rebuilt.
@@ -26,12 +28,13 @@ struct ReaderRenderSpec {
   bool embeddedStyle = true;
   uint8_t imageRendering = 0;
   bool focusReadingEnabled = false;
+  PublisherFonts publisherFonts = PublisherFonts::Off;
 };
 
 // Stable signature for clipping anchors. Page-local word ordinals are valid
 // only for the exact layout that produced them.
 inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
-  const uint32_t fields[12] = {static_cast<uint32_t>(spec.fontId),
+  const uint32_t fields[13] = {static_cast<uint32_t>(spec.fontId),
                                0,
                                spec.extraParagraphSpacing,
                                static_cast<uint8_t>(spec.characterSpacing),
@@ -42,6 +45,7 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
                                spec.hyphenationEnabled,
                                spec.embeddedStyle,
                                spec.imageRendering,
-                               spec.focusReadingEnabled};
+                               spec.focusReadingEnabled,
+                               static_cast<uint8_t>(spec.publisherFonts)};
   return xp_book_layout_signature(fields, spec.lineCompression);
 }

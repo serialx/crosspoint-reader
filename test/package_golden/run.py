@@ -98,6 +98,16 @@ def capture(executable, extracted, work):
     return results
 
 
+def v11(path):
+    result = json.loads(gzip.decompress(path.read_bytes()))
+    for schedule in result["schedules"].values():
+        files = schedule["files"]
+        if files.get("book.bin"):
+            assert files["book.bin"].startswith("0a")
+            files["book.bin"] = "0b" + files["book.bin"][2:]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, required=True)
@@ -128,7 +138,7 @@ def main():
         if args.action == 'record':
             golden.parent.mkdir(parents=True, exist_ok=True)
             golden.write_bytes(gzip.compress(json.dumps(result, sort_keys=True).encode(), mtime=0))
-        elif result != json.loads(gzip.decompress(golden.read_bytes())):
+        elif result != v11(golden):
             raise AssertionError(f'package behavior changed: {name}')
         print(f'{args.action}: {name}: {len(result["schedules"])} schedules', flush=True)
     print(f'{len(cases)} cases, {len(cases) * len(CHUNKS) * 2} schedules')

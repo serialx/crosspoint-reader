@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories("cache/sections");
   auto header = sectioncodec::header(ReaderRenderSpec{}, 1);
   header.values[0] = std::strcmp(argv[1], "version") == 0 ? 255 : XP_SEC_VERSION;
-  header.values[19] = XP_SEC_HEADER_SIZE;
+  header.values[20] = XP_SEC_HEADER_SIZE;
   HalFile f;
   if (!f.open("cache/sections/0.bin", "wb") || !sectioncodec::write(f, header) ||
       !sectioncodec::writeValue(f, XP_SEC_U32, 10))

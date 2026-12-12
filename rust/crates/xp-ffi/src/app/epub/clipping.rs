@@ -187,6 +187,7 @@ impl EpubSession {
             u32::from(spec.embedded_style),
             u32::from(spec.layout_images()),
             u32::from(spec.focus_reading),
+            u32::from(spec.publisher_fonts),
         ];
         unsafe { crate::book_policy::xp_book_layout_signature(&fields, spec.compression) }
     }

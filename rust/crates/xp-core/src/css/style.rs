@@ -1,4 +1,4 @@
-//! The v19 wire layout is also the compact resident style representation.
+//! The CSS wire layout is also the compact resident style representation.
 use super::WIRE_BYTES;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Style(pub [u8; WIRE_BYTES]);
@@ -27,9 +27,11 @@ pub struct StyleView {
     pub float_left: u8,
     pub initial_letter: u8,
     pub preserve_whitespace: u8,
+    pub text_transform: u8,
+    pub font_family: u32,
 }
 const _: () = {
-    assert!(core::mem::size_of::<StyleView>() == 88);
+    assert!(core::mem::size_of::<StyleView>() == 96);
     assert!(core::mem::align_of::<StyleView>() == 4);
     assert!(core::mem::offset_of!(StyleView, defined_bits) == 48);
     assert!(core::mem::offset_of!(StyleView, units) == 52);
@@ -37,8 +39,46 @@ const _: () = {
     assert!(core::mem::offset_of!(StyleView, borders) == 75);
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Transform {
+    None,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+    #[default]
+    Unset,
+}
+
+pub(super) fn unquote(value: &[u8]) -> &[u8] {
+    let value = trim(value);
+    if value.len() >= 2 && matches!(value[0], b'\'' | b'"') && value.first() == value.last() {
+        return trim(&value[1..value.len() - 1]);
+    }
+    value
+}
+
+fn first_family(value: &[u8]) -> u32 {
+    let name = unquote(value.split(|&b| b == b',').next().unwrap_or_default());
+    let generic: &[&[u8]] = &[
+        b"serif",
+        b"sans-serif",
+        b"monospace",
+        b"cursive",
+        b"fantasy",
+        b"inherit",
+        b"initial",
+        b"unset",
+        b"system-ui",
+    ];
+    if name.is_empty() || generic.iter().any(|family| eq(name, family)) {
+        return 0;
+    }
+    super::selector::hash(name)
+}
+
 // (wire offset, byte count) for each defined-property bit.
-const FIELDS: [(usize, usize); 31] = [
+const FIELDS: [(usize, usize); 32] = [
     (0, 1),
     (1, 1),
     (2, 1),
@@ -70,11 +110,13 @@ const FIELDS: [(usize, usize); 31] = [
     (81, 1),
     (82, 1),
     (83, 1),
+    (89, 4),
 ];
 impl Default for Style {
     fn default() -> Self {
         let mut s = Self([0; WIRE_BYTES]);
         s.0[0] = 1;
+        s.0[84] = Transform::Unset as u8;
         s
     }
 }
@@ -107,13 +149,27 @@ impl Style {
             float_left: self.0[81],
             initial_letter: self.0[82],
             preserve_whitespace: self.0[83],
+            text_transform: self.0[84],
+            font_family: self.family(),
         })
     }
     pub fn flags(&self) -> u32 {
-        u32::from_le_bytes([self.0[84], self.0[85], self.0[86], self.0[87]])
+        u32::from_le_bytes(self.0[85..89].try_into().unwrap())
     }
-    fn set_flags(&mut self, f: u32) {
-        self.0[84..].copy_from_slice(&f.to_le_bytes());
+    pub fn family(&self) -> u32 {
+        u32::from_le_bytes(self.0[89..93].try_into().unwrap())
+    }
+    pub fn transform(&self) -> Transform {
+        match self.0[84] {
+            0 => Transform::None,
+            1 => Transform::Uppercase,
+            2 => Transform::Lowercase,
+            3 => Transform::Capitalize,
+            _ => Transform::Unset,
+        }
+    }
+    pub fn set_flags(&mut self, f: u32) {
+        self.0[85..89].copy_from_slice(&f.to_le_bytes());
     }
     fn mark(&mut self, bit: usize) {
         self.set_flags(self.flags() | (1 << bit));
@@ -129,6 +185,9 @@ impl Style {
         self.mark(bit);
     }
     pub fn apply(&mut self, other: &Self) {
+        if other.transform() != Transform::Unset {
+            self.0[84] = other.0[84];
+        }
         let flags = other.flags();
         for (bit, &(offset, len)) in FIELDS.iter().enumerate() {
             if flags & (1 << bit) == 0 {
@@ -175,7 +234,7 @@ impl Style {
                 return false;
             }
         }
-        self.0[82] <= 6 && self.flags() & 0x8000_0000 == 0
+        self.0[82] <= 6 && self.0[84] <= Transform::Unset as u8
     }
     fn border_mark(&mut self, side: usize, width: bool, style: bool) {
         self.0[79] |= (u8::from(width) | (u8::from(style) << 4)) << side;
@@ -272,6 +331,25 @@ impl Style {
             return;
         }
         value = important(value);
+        if eq(name, b"font-family") {
+            self.0[89..93].copy_from_slice(&first_family(value).to_le_bytes());
+            self.mark(31);
+            return;
+        }
+        if eq(name, b"text-transform") {
+            self.0[84] = if eq(value, b"uppercase") {
+                Transform::Uppercase
+            } else if eq(value, b"lowercase") {
+                Transform::Lowercase
+            } else if eq(value, b"capitalize") {
+                Transform::Capitalize
+            } else if eq(value, b"none") {
+                Transform::None
+            } else {
+                return;
+            } as u8;
+            return;
+        }
         let scalar = if eq(name, b"text-align") {
             Some((
                 0,

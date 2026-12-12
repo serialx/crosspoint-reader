@@ -90,7 +90,7 @@ inline void logPrintf(const char* level, const char* origin, const char* format,
   struct DocumentContext;
   static XpBookDocumentServices documentServices(DocumentContext&);
   bool findContentOpfFile(std::string*, ZipFile* = nullptr) const;
-  bool parseContentOpf(BookMetadataCache::BookMetadata&, bool = false, bool = false, ZipFile* = nullptr);
+  bool parseContentOpf(BookMetadataCache::BookMetadata&, bool = false, bool = false, ZipFile* = nullptr, bool* = nullptr);
   bool parseTocNcxFile() const;
   bool parseTocNavFile() const;
   void discoverCssFilesFromZip();
@@ -222,11 +222,13 @@ def load_trace(data):
 
 
 def healthy_load_trace(data):
-    # H2 validates LUT targets and TOC rows on load. Keep every write, close,
-    # allocation and policy event; only metadata validation reads/seeks differ.
+    # H2 validates LUT targets and TOC rows on load. The Rust reader also
+    # shares one plain ZIP handle across metadata and stylesheet parsing.
     lines = load_trace(data).splitlines()
     return b'\n'.join(re.sub(rb'^io \d+ ', b'io ', line) for line in lines
-                      if not re.match(rb'^io \d+ (read|seek) cache/book\.bin ', line))
+                      if not re.match(rb'^io \d+ (read|seek) cache/book\.bin ', line)
+                      and not re.match(rb'^(io \d+ (read|seek|rb) |close )source\.epub( |$)', line)
+                      and not line.startswith(b'steps '))
 
 
 def restore(cache, seed):
@@ -291,6 +293,12 @@ def main():
                               physical_faults=0, capped_fault_points=0)
                 results.append(record)
                 save()
+                opens = [load_trace(log).count(b' rb source.epub ') for log in captures]
+                assert opens[1] <= opens[0], opens
+                if stage == 'cold' and opens[0] > 1:
+                    assert 0 < opens[1] < opens[0], opens
+                for log, count in zip(captures, opens):
+                    assert load_trace(log).count(b'close source.epub') == count
                 assert all(record[key] for key in ('values_equal', 'query_equal', 'files_equal', 'load_trace_equal')), record
                 if args.success_only:
                     seed = persisted[0]

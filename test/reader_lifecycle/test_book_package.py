@@ -84,7 +84,7 @@ def main():
             excluded.append(dict(name=name, reason=reason))
             continue
         golden_path = ROOT / 'test/package_golden/goldens' / (name + '.json.gz')
-        golden = json.loads(gzip.decompress(golden_path.read_bytes()))
+        golden = frozen.v11(golden_path)
         case = output / name; case.mkdir()
         archive_path = case / 'source.epub'
         with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:

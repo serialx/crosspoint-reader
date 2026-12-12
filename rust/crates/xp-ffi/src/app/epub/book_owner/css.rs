@@ -31,12 +31,13 @@ impl Path<'_> {
         }
     }
 }
-const SUFFIXES: [&[u8]; 3] = [
+const SUFFIXES: [&[u8]; 4] = [
     b"/css_rules.cache",
     b"/css_rules.cache.tmp",
     b"/css_rules.cache.bak",
+    b"/css_fonts.cache",
 ];
-fn path<'a>(base: &Text, paths: &'a [Text; 3], index: usize) -> Result<Path<'a>, ()> {
+fn path<'a>(base: &Text, paths: &'a [Text; 4], index: usize) -> Result<Path<'a>, ()> {
     if !paths[index].is_empty() {
         return Ok(Path::Borrowed(&paths[index]));
     }
@@ -54,7 +55,7 @@ struct Context<'a> {
     leaves: &'static XpEpubLeaves,
     file: FileSlot,
     source: Option<&'a mut FileSlot>,
-    paths: [Text; 3],
+    paths: [Text; 4],
     buffer: Option<Buffer>,
     order: Option<Buffer>,
     io: *mut book_css::Io,
@@ -69,8 +70,12 @@ pub(in crate::app::epub) fn run(
     leaves: &'static XpEpubLeaves,
     action: Action,
     complete: bool,
-    source: Option<&mut FileSlot>,
+    source: Option<(&mut FileSlot, &[u8])>,
 ) -> u32 {
+    let (source, sheet) = match source {
+        Some((slot, path)) => (Some(slot), path),
+        None => (None, b"".as_slice()),
+    };
     let mut handle = owner.take().map_or(ptr::null_mut(), Box::into_raw);
     // Policy slots stay outside the context borrowed by physical callbacks.
     let mut io = book_css::Io {
@@ -79,6 +84,8 @@ pub(in crate::app::epub) fn run(
         order: ptr::null_mut(),
         word: [0; 4],
         capacity: 0,
+        path: sheet.as_ptr(),
+        path_len: sheet.len(),
     };
     let mut context = Context {
         destination: owner,
@@ -170,6 +177,10 @@ impl Context<'_> {
                 }
                 0
             }
+            x if x == Op::ExistsFaces as u32 => self.exists(3),
+            x if x == Op::RemoveFaces as u32 => self.remove(3),
+            x if x == Op::ReadFaces as u32 => self.open(3, false),
+            x if x == Op::WriteFaces as u32 => self.open(3, true),
             x if x == Op::ExistsFinal as u32 => self.exists(0),
             x if x == Op::ExistsBackup as u32 => self.exists(2),
             x if x == Op::RenameBackupFinal as u32 => self.rename(2, 0),

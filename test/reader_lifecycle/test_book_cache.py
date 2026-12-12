@@ -34,15 +34,6 @@ def main():
     oracle = (ROOT / 'test/package_golden/PackageReadOracle.cpp').read_text()
     oracle = replace_once(oracle, '#include <HalStorage.h>', '')
     oracle = replace_once(oracle, '#include "Epub/BookMetadataCache.h"', '')
-    oracle = replace_once(oracle, "std::cout << length << ' ' << cache.load() << ' ';", '''
-    const bool loaded = cache.load();
-    if (length != bytes.size()) {
-      assert(!loaded && !cache.isLoaded());
-      continue;
-    }
-    std::cout << length << ' ' << loaded << ' ';''')
-    oracle = replace_once(oracle, '''std::cout << "reuse " << length << ' ' << reused.load() << ' ';
-    snapshot(reused);''', 'assert(!reused.load() && !reused.isLoaded());')
     source += '\n' + oracle
     configured = os.environ.get('XP_BOOK_CACHE_EVIDENCE_DIR')
     output = Path(configured) if configured else Path(tempfile.mkdtemp(prefix='book-cache-owner-'))

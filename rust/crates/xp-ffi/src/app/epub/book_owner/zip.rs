@@ -50,6 +50,10 @@ impl<'a> Archive<'a> {
 
     pub(super) fn close(&mut self) {
         self.file = None;
+        self.restart_member_search();
+    }
+
+    pub(super) fn restart_member_search(&mut self) {
         self.cursor = None;
         self.last = None;
     }

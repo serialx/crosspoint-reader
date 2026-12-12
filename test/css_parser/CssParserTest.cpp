@@ -133,7 +133,7 @@ TEST_F(CssParserTest, CacheOutputScratchFailurePreservesPreviousCache) {
   const auto previous = readCache();
   ASSERT_EQ(loadCss(writer, ".b{font-style:italic}"), CssParser::ParseResult::Complete);
   {
-    FailScratchAllocation failure(347);
+    FailScratchAllocation failure(352);
     EXPECT_FALSE(writer.saveToCache(true));
     EXPECT_TRUE(scratchFailureHit);
   }
@@ -801,13 +801,13 @@ TEST_F(CssParserTest, DiagnosticsReportSelectorAndStoreLimits) {
 }
 TEST_F(CssParserTest, DiagnosticsReportCacheValidation) {
   const std::vector<std::pair<std::vector<uint8_t>, std::string>> cases = {
-      {{}, "Cache version mismatch (got 0, expected 19), removing stale cache for rebuild"},
-      {{18}, "Cache version mismatch (got 18, expected 19), removing stale cache for rebuild"},
-      {{19}, "Invalid CSS cache flags: 0"},
-      {{19, 2, 0, 0}, "Invalid CSS cache flags: 2"},
-      {{19, 0, 221, 5}, "Invalid cache rule count (1501 > 1500)"},
-      {{19, 0, 1, 0, 0, 0}, "Invalid selector length in cache: 0"},
-      {{19, 0, 1, 0, 2, 1}, "Invalid selector length in cache: 258"},
+      {{}, "Cache version mismatch (got 0, expected 22), removing stale cache for rebuild"},
+      {{18}, "Cache version mismatch (got 18, expected 22), removing stale cache for rebuild"},
+      {{22}, "Invalid CSS cache flags: 0"},
+      {{22, 2, 0, 0}, "Invalid CSS cache flags: 2"},
+      {{22, 0, 221, 5}, "Invalid cache rule count (1501 > 1500)"},
+      {{22, 0, 1, 0, 0, 0}, "Invalid selector length in cache: 0"},
+      {{22, 0, 1, 0, 2, 1}, "Invalid selector length in cache: 258"},
   };
   for (const auto& [bytes, text] : cases) {
     SCOPED_TRACE(text);
@@ -854,7 +854,7 @@ TEST_F(CssParserTest, DiagnosticsReportEachPoolOomBeforeStoreFailure) {
   }
 }
 
-TEST_F(CssParserTest, ShortSourceReadsAndEarlyStopKeepExistingResult) {
+TEST_F(CssParserTest, ShortReadsAreRetriedAndEarlyStopIsPartial) {
   CssParser parser(cachePath());
   css_io_test::readLimit = 3;
   EXPECT_EQ(loadCss(parser, ".a{font-weight:bold}.b{font-style:italic}"), CssParser::ParseResult::Complete);
@@ -863,7 +863,7 @@ TEST_F(CssParserTest, ShortSourceReadsAndEarlyStopKeepExistingResult) {
   css_io_test::readLimit = 20;
   css_io_test::readsBeforeStop = 1;
   logging_stub::Capture logs;
-  EXPECT_EQ(loadCss(parser, ".a{font-weight:bold}.b{font-style:italic}"), CssParser::ParseResult::Complete);
+  EXPECT_EQ(loadCss(parser, ".a{font-weight:bold}.b{font-style:italic}"), CssParser::ParseResult::Partial);
   EXPECT_EQ(parser.ruleCount(), 1u);
   EXPECT_EQ(logs.lines, (std::vector<std::string>{"DBG\tCSS\tParsed 1 rules from 20 bytes"}));
 }
@@ -910,6 +910,7 @@ TEST_F(CssParserTest, CacheBackupFailureLeavesPreviousBytesAndOperationOrder) {
   EXPECT_EQ(readCache(), previous);
   EXPECT_EQ(trace.events,
             (std::vector<std::string>{"remove:" + cacheTempFile().string(), "open:wb", "write:4", "close",
+                                      "exists:" + (directory_ / "css_fonts.cache").string(),
                                       "exists:" + cacheFile().string(), "remove:" + cacheBackupFile().string(),
                                       "rename:" + cacheFile().string() + ":" + cacheBackupFile().string(),
                                       "remove:" + cacheTempFile().string()}));
@@ -938,15 +939,65 @@ TEST_F(CssParserTest, PromotionAndRollbackFailuresKeepBackupAndDiagnosticOrder) 
                                                   "DBG\tCSS\tLoaded 0 rules from complete cache"}));
 }
 
+TEST_F(CssParserTest, FontFacesAndRulesRecoverTogether) {
+  const auto faces = directory_ / "css_fonts.cache";
+  const auto progress = directory_ / "progress.bin";
+  std::ofstream(progress) << "chapter";
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer,
+                    "@font-face{font-family:Foo;src:url(x.woff2),url(foo.ttf);font-weight:bold;font-style:italic}p{"
+                    "font-family:Foo}"),
+            CssParser::ParseResult::Complete);
+  ASSERT_TRUE(writer.saveToCache(true));
+  const auto rules = readCache();
+  std::ifstream file(faces, std::ios::binary);
+  const std::vector<uint8_t> sidecar{std::istreambuf_iterator<char>(file), {}};
+  ASSERT_EQ(sidecar.size(), 15u);
+  ASSERT_EQ(sidecar[0], rules[0]);
+  EXPECT_EQ(sidecar[1], 1);
+  EXPECT_EQ(sidecar[6], 3);
+  EXPECT_EQ(sidecar[7], 7);
+  EXPECT_EQ(std::string(sidecar.begin() + 8, sidecar.end()), "foo.ttf");
+  for (bool font : {true, false}) {
+    const auto path = font ? faces : cacheFile();
+    const auto& bytes = font ? sidecar : rules;
+    for (size_t i = 0; i < bytes.size() + 2; ++i) {
+      SCOPED_TRACE(i);
+      auto damaged = bytes;
+      if (i < bytes.size())
+        damaged.resize(i);
+      else
+        damaged[0] += i == bytes.size() ? -1 : 1;
+      std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(damaged.data()), damaged.size());
+      CssParser reader(cachePath());
+      EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Invalid);
+      EXPECT_EQ(reader.ruleCount(), 0u);
+      ASSERT_TRUE(writer.saveToCache(true));
+      EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+      EXPECT_EQ(reader.resolveStyle("p", "").fontFamily, writer.resolveStyle("p", "").fontFamily);
+    }
+  }
+  css_io_test::failedRenames.emplace_back(cacheTempFile().string(), cacheFile().string());
+  EXPECT_FALSE(writer.saveToCache(true));
+  EXPECT_FALSE(fs::exists(cacheFile()));
+  EXPECT_FALSE(fs::exists(cacheBackupFile()));
+  CssParser empty(cachePath());
+  EXPECT_TRUE(empty.saveToCache(true));
+  EXPECT_FALSE(fs::exists(faces));
+  std::string saved;
+  std::ifstream(progress) >> saved;
+  EXPECT_EQ(saved, "chapter");
+}
+
 TEST_F(CssParserTest, EveryInvalidStyleFieldRejectsCacheWithoutChangingDefaults) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".a{font-weight:bold}"), CssParser::ParseResult::Complete);
   ASSERT_TRUE(writer.saveToCache(true));
   const auto valid = readCache();
   const size_t start = 6 + valid[4] + (static_cast<size_t>(valid[5]) << 8);
-  std::vector<std::pair<size_t, uint8_t>> invalid = {{0, 5},  {1, 3},  {2, 3},  {3, 4},  {4, 2},  {65, 2},  {66, 3},
-                                                     {67, 2}, {68, 2}, {69, 2}, {70, 2}, {72, 5}, {74, 5},  {76, 5},
-                                                     {78, 5}, {80, 2}, {81, 2}, {82, 7}, {83, 2}, {87, 128}};
+  std::vector<std::pair<size_t, uint8_t>> invalid = {{0, 5},  {1, 3},  {2, 3},  {3, 4},  {4, 2},  {65, 2}, {66, 3},
+                                                     {67, 2}, {68, 2}, {69, 2}, {70, 2}, {72, 5}, {74, 5}, {76, 5},
+                                                     {78, 5}, {80, 2}, {81, 2}, {82, 7}, {83, 2}, {84, 5}};
   for (size_t i = 0; i < 12; ++i) invalid.emplace_back(9 + 5 * i, 5);
   for (auto [offset, value] : invalid) {
     SCOPED_TRACE(offset);

@@ -120,7 +120,9 @@ TEST(CssGoldenTest, ValidatedInlineViewMatchesNativeFields) {
   uint8_t wire[css_oracle::STYLE_WIRE_BYTES];
   css_oracle::encodeStyleWire(native, wire);
   uint32_t flags;
-  memcpy(&flags, wire + 84, sizeof(flags));
+  EXPECT_EQ(view.text_transform, wire[84]);
+  EXPECT_EQ(view.font_family, native.fontFamily);
+  memcpy(&flags, wire + 85, sizeof(flags));
   EXPECT_EQ(view.defined_bits, flags);
   for (size_t i = 0; i < css_oracle::STYLE_LENGTH_FIELDS.size(); ++i) {
     const auto& length = native.*css_oracle::STYLE_LENGTH_FIELDS[i];

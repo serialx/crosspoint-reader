@@ -253,6 +253,10 @@ def main():
             old['groups'].update(ink['groups'])
             for key, trace in ink['samples'].items():
                 old['samples'][key][2] = trace
+            # ec17c4ed mirrors brackets using logical levels before visual reordering.
+            bidi = json.loads(gzip.decompress((HERE / 'golden-bidi.json.gz').read_bytes()))
+            for field, records in bidi.items():
+                old[field].update(records)
         if old != result:
             changed = [key for key in set(old['groups']) | set(result['groups'])
                        if old['groups'].get(key) != result['groups'].get(key)]

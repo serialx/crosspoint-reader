@@ -315,6 +315,7 @@ impl Storage {
             Some([*l.fonts, *l.fonts.add(1), *l.fonts.add(2)])
         };
         let packed = PackedLine {
+            display: l.display.as_ref().map(|d| d as &dyn Rubies),
             text: view(l.text.data, l.text.len as usize),
             offsets: view(l.offsets, n),
             positions: view(l.positions, n),

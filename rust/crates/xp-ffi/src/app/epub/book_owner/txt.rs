@@ -19,9 +19,9 @@ pub(super) fn is_text(path: &[u8]) -> bool {
 
 fn tag(path: &[u8]) -> &'static [u8] {
     if residual::extension(path, b".md") {
-        b"<!-- MD_CACHE_VERSION: 1 -->"
+        b"<!-- MD_CACHE_VERSION: 2 -->"
     } else {
-        b"<!-- TXT_CACHE_VERSION: 1 -->"
+        b"<!-- TXT_CACHE_VERSION: 2 -->"
     }
 }
 

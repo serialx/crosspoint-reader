@@ -845,6 +845,12 @@ pub(crate) unsafe fn shaping_provider(provider: &Provider) -> &Provider {
         provider
     }
 }
+unsafe extern "C" fn companion(ctx: *mut c_void, id: i32, _load: u8) -> i32 {
+    let r = &*ctx.cast::<Resident>();
+    r.provider
+        .companion
+        .map_or(0, |get| get(r.provider.context, id, 0))
+}
 unsafe extern "C" fn family(ctx: *mut c_void, id: i32, out: *mut textm::native::Family) {
     let r = &*ctx.cast::<Resident>();
     (r.provider.family)(r.provider.context, id, out)
@@ -900,6 +906,7 @@ pub(crate) unsafe fn prepare(plan: &mut GrayPlan, arena: &[u8], font: i32, x: i3
             normal.bidi_acquire
         },
         diagnostic: None,
+        companion: Some(companion),
         ..normal
     };
     plan.index_mut().captured = (*normal.generation).load(Ordering::Relaxed);

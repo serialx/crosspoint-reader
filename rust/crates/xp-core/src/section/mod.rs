@@ -1,21 +1,21 @@
-//! Section cache wire format, version 73.
+//! Section cache wire format, version 80.
 //!
 //! Integers are little-endian, without padding; booleans occupy one byte.
 //! Floating-point fields carry IEEE-754 binary32 bits. Strings are a u32 byte
 //! length followed by exactly that many bytes, with no implicit terminator.
 //!
-//! The 44-byte header is, in order: version:u8, fontId:i32,
+//! The 45-byte header is, in order: version:u8, fontId:i32,
 //! lineCompression:f32, extraParagraphSpacing:u8, paragraphIndentSpaces:u8,
 //! paragraphAlignment:u8, viewportWidth:u16, viewportHeight:u16,
 //! hyphenationEnabled:u8, embeddedStyle:u8, imageRendering:u8,
 //! focusReadingEnabled:u8, characterSpacing:i8, wordSpacingPercent:u8,
-//! pageCount:u16, pageLutOffset:u32, anchorMapOffset:u32,
+//! publisherFonts:u8, pageCount:u16, pageLutOffset:u32, anchorMapOffset:u32,
 //! paragraphLutOffset:u32, listItemLutOffset:u32, visibleTextLutOffset:u32.
-//! Page count starts at byte 22; the five table offsets start at byte 24.
+//! Page count starts at byte 23. The five table offsets start at byte 25.
 //!
 //! Version 0 denotes an uncommitted build. Final commit patches the count and
-//! offsets before stamping version 73. A suspended build stamps
-//! `0xfe - (73 - 28) = 209`, invalidating partial caches alongside final caches.
+//! offsets before stamping version 80. A suspended build stamps
+//! `0xfe - (80 - 28) = 202`, invalidating partial caches alongside final caches.
 //! It appends bytesConsumed:u32 and totalBytes:u32 after the visible-offset LUT.
 //! Version changes can invalidate pagination without changing the binary layout.
 //!
@@ -29,14 +29,16 @@
 //! - 5, border box: x:i16, y:i16, width:u16, height:u16, four pairs of
 //!   width:u8/style:u8 in top/right/bottom/left order, then shaded:u8.
 //!
-//! A TextBlock starts with wordCount:u16, hasFocus:u8, textBytes:u16,
+//! A TextBlock starts with wordCount:u16, flags:u8, textBytes:u16,
 //! paragraphStartWord:u16 (65535 means continuation). For nonzero wordCount,
-//! its arena follows: wordCount pairs of start:u32/end:u32 source ranges,
+//! bit 0 marks focus and bit 1 adds a displayBytes:u16 field before the arena.
+//! Its arena contains wordCount pairs of start:u32/end:u32 source ranges,
 //! wordCount text offsets:u16, wordCount x positions:i16, optional wordCount
-//! focus suffix positions:u16, wordCount style bytes, optional wordCount
+//! focus suffix positions:u16, optional wordCount display offsets:u16,
+//! wordCount style bytes, optional wordCount
 //! focus-boundary bytes, and textBytes bytes of NUL-terminated word text.
-//! Both optional arrays exist when hasFocus is nonzero. Arena length is
-//! wordCount * (13 + (hasFocus ? 3 : 0)) + textBytes. The word style's high bit
+//! Optional display strings follow the original text. Display offset 65535
+//! selects the original word. The word style's high bit
 //! marks a discretionary hyphen; source ranges count visible Unicode codepoints.
 //! Next come wordCount ruby Strings (including empty strings), then BlockStyle:
 //! alignment:u8, textAlignDefined:u8, marginTop:i16, marginBottom:i16,
@@ -115,7 +117,9 @@ impl Kind {
             Self::U8 | Self::ElementTag | Self::WordFontFlag => &[1],
             Self::U16 | Self::FootnoteCount | Self::LinkCount => &[2],
             Self::U32 => &[4],
-            Self::Header => &[1, 4, 4, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4, 4, 4],
+            Self::Header => &[
+                1, 4, 4, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4, 4, 4,
+            ],
             Self::TextHeader => &[2, 1, 2, 2],
             Self::BlockStyle => &[1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 4],
             Self::Position | Self::ImageSize => &[2, 2],
@@ -131,10 +135,10 @@ impl Kind {
     }
 }
 
-pub const VERSION: u8 = 73;
+pub const VERSION: u8 = 80;
 pub const PARTIAL_VERSION: u8 = 0xfe - (VERSION - 28);
-pub const HEADER_SIZE: usize = 44;
-pub const FIELD_COUNT: usize = 20;
+pub const HEADER_SIZE: usize = 45;
+pub const FIELD_COUNT: usize = 21;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -270,7 +274,11 @@ fn validate(record: &Record, detail: &mut Diagnostic) -> Result<(), Error> {
             return Err(Error::Invalid)
         }
         Kind::TextHeader => {
-            if v[0] > 10000 || (v[3] != 65535 && v[3] >= v[0]) {
+            if v[1] > 3
+                || (v[1] & 2 != 0 && v[0] == 0)
+                || v[0] > 10000
+                || (v[3] != 65535 && v[3] >= v[0])
+            {
                 Some((D::WordCount, v[0], 0))
             } else if if v[0] == 0 { v[2] != 0 } else { v[2] < v[0] } {
                 Some((D::TextSize, v[2], v[0]))
@@ -325,6 +333,15 @@ pub fn arena_size(words: u16, focus: bool, text_bytes: u16) -> usize {
     }
 }
 
+pub fn line_size(words: u16, focus: bool, text: u16, display: u16) -> usize {
+    arena_size(words, focus, text)
+        + if display == 0 {
+            0
+        } else {
+            usize::from(words) * 2 + usize::from(display)
+        }
+}
+
 pub fn validate_arena(words: u16, focus: bool, text_bytes: u16, data: &[u8]) -> bool {
     validate_arena_detailed(words, focus, text_bytes, data, &mut Diagnostic::default())
 }
@@ -336,19 +353,49 @@ pub fn validate_arena_detailed(
     data: &[u8],
     detail: &mut Diagnostic,
 ) -> bool {
+    validate_line(words, focus, text_bytes, 0, data, detail)
+}
+
+pub fn validate_line(
+    words: u16,
+    focus: bool,
+    text_bytes: u16,
+    display_bytes: u16,
+    data: &[u8],
+    detail: &mut Diagnostic,
+) -> bool {
     let n = usize::from(words);
     let text_len = usize::from(text_bytes);
-    if data.len() != arena_size(words, focus, text_bytes) {
+    if data.len() != line_size(words, focus, text_bytes, display_bytes) {
         return false;
     }
     if n == 0 {
-        return text_len == 0;
+        return text_len == 0 && display_bytes == 0;
     }
     if text_len < n {
         return false;
     }
     let offsets = &data[n * 8..n * 10];
-    let text = &data[data.len() - text_len..];
+    let end = data.len() - usize::from(display_bytes);
+    let text = &data[end - text_len..end];
+    if display_bytes != 0 {
+        let display = &data[end..];
+        let start = n * if focus { 14 } else { 12 };
+        if display.last() != Some(&0) {
+            detail.set(DiagnosticEvent::ArenaLayout, 0, 0);
+            return false;
+        }
+        for (i, field) in data[start..start + 2 * n].chunks_exact(2).enumerate() {
+            let offset = u16::from_le_bytes([field[0], field[1]]);
+            if offset != u16::MAX
+                && (offset >= display_bytes
+                    || (offset > 0 && display[usize::from(offset) - 1] != 0))
+            {
+                detail.set(DiagnosticEvent::WordOffset, i as u32, 0);
+                return false;
+            }
+        }
+    }
     if offsets[..2] != [0, 0] || text[text_len - 1] != 0 {
         detail.set(DiagnosticEvent::ArenaLayout, 0, 0);
         return false;
@@ -388,7 +435,7 @@ pub fn header_matches(header: &Record, expected: &Record) -> bool {
         && expected.kind == Kind::Header as u32
         && header.values[1] == expected.values[1]
         && f32::from_bits(header.values[2]) == f32::from_bits(expected.values[2])
-        && header.values[3..14] == expected.values[3..14]
+        && header.values[3..15] == expected.values[3..15]
 }
 
 pub fn table_entry(offset: u32, index: u32, width: u32, size: u32, minimum: u32) -> Option<u32> {
@@ -400,17 +447,33 @@ pub fn table_entry(offset: u32, index: u32, width: u32, size: u32, minimum: u32)
     }
 }
 
+/// Validate the fixed-size tables before accepting a final build. A truncated
+/// file can still have a valid version and matching layout parameters.
+pub fn valid_tables(header: &Record, size: u32) -> bool {
+    let v = &header.values;
+    let pages = v[15];
+    if pages > u32::from(u16::MAX) {
+        return false;
+    }
+    v[16] >= HEADER_SIZE as u32
+        && v[16].checked_add(4 * pages) == Some(v[17])
+        && v[17].checked_add(2).is_some_and(|end| end <= v[18])
+        && v[18].checked_add(2 + 2 * pages) == Some(v[19])
+        && v[19].checked_add(2 * pages) == Some(v[20])
+        && v[20].checked_add(4 * pages) == Some(size)
+}
+
 pub fn partial_trailer(header: &Record, size: u32) -> Option<u32> {
     let v = &header.values;
     if v[0] != u32::from(PARTIAL_VERSION)
-        || v[14] == 0
-        || v[18] < HEADER_SIZE as u32
-        || v[19] <= v[18]
+        || v[15] == 0
+        || v[19] < HEADER_SIZE as u32
+        || v[20] <= v[19]
     {
         return None;
     }
-    let offset = v[19].checked_add(v[14].checked_mul(4)?)?;
-    if offset.checked_add(8)? <= size {
+    let offset = v[20].checked_add(v[15].checked_mul(4)?)?;
+    if offset.checked_add(8)? == size && valid_tables(header, offset) {
         Some(offset)
     } else {
         None
@@ -559,11 +622,42 @@ mod tests {
             offset.copy_from_slice(&44u32.to_le_bytes());
         }
         file[0] = 68;
-        assert_eq!(decode(Kind::Header, &file[..44]), Err(Error::Invalid));
+        assert_eq!(decode(Kind::Header, &file[..45]), Err(Error::Invalid));
         file[0] = 214;
         file[44..48].copy_from_slice(&30u32.to_le_bytes());
         file[48..52].copy_from_slice(&60u32.to_le_bytes());
         assert_eq!(decode(Kind::Header, &file), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn rejects_uncommitted_older_and_newer_headers_and_all_table_truncations() {
+        let mut record = Record {
+            kind: Kind::Header as u32,
+            ..Record::default()
+        };
+        record.values[0] = VERSION.into();
+        record.values[15..].copy_from_slice(&[2, 60, 68, 70, 76, 80]);
+        let mut bytes = [0; HEADER_SIZE];
+        encode(&record, &mut bytes).unwrap();
+        for end in 0..HEADER_SIZE {
+            assert!(decode(Kind::Header, &bytes[..end]).is_err());
+        }
+        for version in [0, 73, 209, VERSION + 1, PARTIAL_VERSION - 1] {
+            bytes[0] = version;
+            assert!(decode(Kind::Header, &bytes).is_err());
+        }
+        assert!(valid_tables(&record, 88));
+        for end in 0..88 {
+            assert!(!valid_tables(&record, end));
+        }
+        let mut changed = record;
+        changed.values[14] = 1;
+        assert!(!header_matches(&changed, &record));
+        record.values[0] = PARTIAL_VERSION.into();
+        for end in 0..96 {
+            assert_eq!(partial_trailer(&record, end), None);
+        }
+        assert_eq!(partial_trailer(&record, 96), Some(88));
     }
 
     #[test]
@@ -573,13 +667,11 @@ mod tests {
             values: [0; FIELD_COUNT],
         };
         header.values[0] = u32::from(PARTIAL_VERSION);
-        header.values[14] = 2;
-        header.values[18] = 100;
-        header.values[19] = 104;
-        assert_eq!(PARTIAL_VERSION, 209);
+        header.values[15..].copy_from_slice(&[2, 84, 92, 94, 100, 104]);
+        assert_eq!(PARTIAL_VERSION, 202);
         assert_eq!(partial_trailer(&header, 120), Some(112));
         assert_eq!(partial_trailer(&header, 119), None);
-        header.values[19] = u32::MAX;
+        header.values[20] = u32::MAX;
         assert_eq!(partial_trailer(&header, u32::MAX), None);
     }
 

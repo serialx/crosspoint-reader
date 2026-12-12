@@ -12,6 +12,8 @@ pub(super) mod css;
 #[cfg(not(feature = "app-test"))]
 pub(super) mod document;
 mod facade;
+#[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+mod publisher;
 #[cfg(feature = "app-test")]
 mod reference;
 #[cfg(feature = "app-test")]
@@ -41,6 +43,8 @@ mod open_tests;
 mod load_tests;
 
 pub(super) struct ReaderBook {
+    #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+    publisher_paths: Vec<Vec<u8>>,
     resources: &'static app_abi::Resources,
     now: unsafe extern "C" fn() -> u32,
     path: Text,

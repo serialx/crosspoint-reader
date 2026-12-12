@@ -9,8 +9,6 @@ use super::{
 };
 use core::{ffi::c_void, ptr::NonNull};
 
-pub(super) use queries::decimal;
-
 // Firmware has one implementation. The alternative type exists only for frozen
 // synthetic session inputs, never for actual-owner composition or qualification.
 #[cfg(feature = "app-test")]
@@ -39,17 +37,21 @@ pub(super) enum Pending {
     },
 }
 
+pub(super) fn make_cache_path(hash: u64) -> Option<Text> {
+    use xp_core::book::cache_key;
+    let mut buf = [0; cache_key::MAX_LEN];
+    let mut path = Text::default();
+    path.assign_parts(&[b"/.crosspoint", cache_key::key(hash, false, &mut buf)])
+        .ok()?;
+    Some(path)
+}
+
 impl Factory {
     pub(super) fn open(&self, path: &Text, leaves: &'static abi::XpEpubLeaves) -> Option<Pending> {
         match self {
             Self::Reader => {
                 let hash = unsafe { (leaves.native_path_hash)(path.wire()) };
-                let mut number = [0; 20];
-                let mut cache = Text::default();
-                cache
-                    .assign_parts(&[b"/.crosspoint/epub_", decimal(hash, &mut number)])
-                    .ok()?;
-                Some(Pending::Reader(cache))
+                make_cache_path(hash).map(Pending::Reader)
             }
             #[cfg(feature = "app-test")]
             Self::Legacy(services) => Some(Pending::Legacy {
@@ -96,6 +98,12 @@ impl Pending {
                     skip_css,
                 )?;
                 let raw = ReaderBook::into_raw(book);
+                #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+                if !skip_css {
+                    unsafe {
+                        ReaderBook::open_publisher(raw);
+                    }
+                }
                 #[cfg(feature = "app-test")]
                 {
                     let Ok(loaded) = allocate(Loaded::Reader(raw)) else {

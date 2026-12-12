@@ -41,6 +41,8 @@ inline unsigned seeks = 0;
 inline unsigned delays = 0;
 inline std::map<std::string, unsigned> writesByPath;
 inline std::map<std::string, unsigned> directoryEntriesByPath;
+inline std::map<std::string, unsigned> directoryOpensByPath;
+inline std::map<std::string, std::string> openPathAliases;
 inline bool failureTriggered = false;
 inline std::map<std::string, std::vector<std::string>> extraDirectoryEntries;
 
@@ -76,6 +78,8 @@ inline void reset() {
   delays = 0;
   writesByPath.clear();
   directoryEntriesByPath.clear();
+  directoryOpensByPath.clear();
+  openPathAliases.clear();
   failureTriggered = false;
   extraDirectoryEntries.clear();
 }
@@ -257,10 +261,12 @@ class HalStorage {
     HalFile file;
     file.hasImpl = true;
     if (fake::fail(fake::failOpen)) return file;
-    const auto found = fake::files.find(path);
+    const auto alias = fake::openPathAliases.find(path);
+    const auto found = fake::files.find(alias == fake::openPathAliases.end() ? path : alias->second);
     if (found != fake::files.end()) {
       file.node = found->second;
-      file.path = path;
+      file.path = found->first;
+      if (file.isDirectory()) fake::directoryOpensByPath[path]++;
     }
     return file;
   }

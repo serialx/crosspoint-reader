@@ -322,7 +322,7 @@ inline bool removeBookFile(const char* p) {
   return Storage.remove(p);
 }
 namespace ClippingStoreFacade {
-inline bool moveBook(const char* from, const char* to) { return Storage.replaceFile(from, to); }
+inline bool moveNetworkBook(const char* from, const char* to) { return Storage.replaceFile(from, to); }
 }  // namespace ClippingStoreFacade
 namespace library {
 inline bool isLibraryBookFile(const std::string& p) {

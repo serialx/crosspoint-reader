@@ -169,6 +169,7 @@ App.book_load xp_xtc_owner_drop
 App.book_load xp_xtc_owner_init
 App.book_load xp_xtc_owner_open
 App.book_load xp_xtc_owner_view
+App.book_open xp_book_epub_key
 App.book_progress XpEpubBookBorrow.cumulative
 App.book_progress XpEpubBookBorrow.item_size
 App.book_progress XpEpubBookBorrow.stream
@@ -177,6 +178,7 @@ App.book_progress xp_book_css_observe
 App.book_progress xp_book_css_parse_files
 App.book_progress xp_book_discover_css
 App.book_progress xp_book_document
+App.book_progress xp_book_epub_key
 App.book_progress xp_book_item_size
 App.book_progress xp_book_key_read
 App.book_progress xp_book_load
@@ -274,6 +276,7 @@ App.library_open xp_library_validate
 App.library_rebuild XpEpubBookBorrow.item_size
 App.library_rebuild XpEpubBookBorrow.stream
 App.library_rebuild xp_book_document
+App.library_rebuild xp_book_epub_key
 App.library_rebuild xp_book_item_size
 App.library_rebuild xp_book_metadata
 App.library_rebuild xp_book_metadata_load
@@ -719,6 +722,7 @@ EPUB.child_sync xp_book_css_parse_files
 EPUB.child_sync xp_book_discover_css
 EPUB.child_sync xp_book_document
 EPUB.child_sync xp_book_entity
+EPUB.child_sync xp_book_epub_key
 EPUB.child_sync xp_book_item_size
 EPUB.child_sync xp_book_key_read
 EPUB.child_sync xp_book_load
@@ -1330,6 +1334,7 @@ Legacy.create xp_book_directories
 Legacy.create xp_book_discover_css
 Legacy.create xp_book_document
 Legacy.create xp_book_entity
+Legacy.create xp_book_epub_key
 Legacy.create xp_book_extract
 Legacy.create xp_book_gif_extract
 Legacy.create xp_book_image_decoder
@@ -1379,6 +1384,7 @@ Legacy.create xp_book_zip_stream
 Legacy.create xp_chapter_create
 Legacy.create xp_clippings_p17_p18_delete_for_path
 Legacy.create xp_clippings_p17_p18_move_book
+Legacy.create xp_clippings_p17_p18_move_network_book
 Legacy.create xp_css_destroy
 Legacy.create xp_css_rule_count
 Legacy.create xp_dav_destination_offset
@@ -1895,6 +1901,7 @@ Runtime.sleep_enter XpEpubBookBorrow.stream
 Runtime.sleep_enter xp_app_event
 Runtime.sleep_enter xp_ble_stop_now
 Runtime.sleep_enter xp_book_document
+Runtime.sleep_enter xp_book_epub_key
 Runtime.sleep_enter xp_book_item_size
 Runtime.sleep_enter xp_book_metadata
 Runtime.sleep_enter xp_book_metadata_load
@@ -2032,6 +2039,7 @@ WiFi.paint xp_ui_plan_triangle
 WiFi.plugin_drain XpEpubBookBorrow.item_size
 WiFi.plugin_drain XpEpubBookBorrow.stream
 WiFi.plugin_drain xp_book_document
+WiFi.plugin_drain xp_book_epub_key
 WiFi.plugin_drain xp_book_item_size
 WiFi.plugin_drain xp_book_metadata
 WiFi.plugin_drain xp_book_metadata_load
@@ -2161,6 +2169,7 @@ XP_WIFI_PHYSICAL xp_assets_qr_draw
 XP_WIFI_PHYSICAL xp_assets_qr_plan
 XP_WIFI_PHYSICAL xp_book_bidi_should_shape
 XP_WIFI_PHYSICAL xp_book_document
+XP_WIFI_PHYSICAL xp_book_epub_key
 XP_WIFI_PHYSICAL xp_book_item_size
 XP_WIFI_PHYSICAL xp_book_metadata
 XP_WIFI_PHYSICAL xp_book_metadata_load

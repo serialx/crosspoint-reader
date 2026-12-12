@@ -98,7 +98,7 @@ lut = 9 + len(metadata)
 spine = lut + 8
 row = field(b'chapter.xhtml') + struct.pack('<Ih', 12, 0)
 toc = spine + len(row)
-data = (struct.pack('<BIHH', 10, lut, 1, 1) + metadata
+data = (struct.pack('<BIHH', 11, lut, 1, 1) + metadata
         + struct.pack('<II', spine, toc) + row
         + field(b'Chapter') + field(b'chapter.xhtml') + field(b'anchor') + struct.pack('<Bh', 0, 0))
 cases = [('valid', data, 0)]
@@ -118,7 +118,7 @@ def cache_bytes(sizes, toc_count, empty=False):
     for record in records:
         offsets.append(position)
         position += len(record)
-    return (struct.pack('<BIHH', 10, 29, len(sizes), toc_count) + metadata
+    return (struct.pack('<BIHH', 11, 29, len(sizes), toc_count) + metadata
             + b''.join(struct.pack('<I', offset) for offset in offsets) + b''.join(records))
 
 cases += [('boundary', cache_bytes(sizes, toc_count, empty=True), sizes[-1] if sizes else 0)
@@ -131,7 +131,7 @@ cases += [('boundary', data + b'trailing', 12), ('policy', data, 0),
 # unless the query is bounded by its next LUT target.
 for kind, row in [('toc', field(bytes(15)) + field(b'') + field(b'') + struct.pack('<Bh', 0, 0)),
                   ('spine', field(bytes(15)) + struct.pack('<Ih', 0, 0))]:
-    body = (struct.pack('<BIHH', 10, 29, 3 if kind == 'spine' else 0, 3 if kind == 'toc' else 0)
+    body = (struct.pack('<BIHH', 11, 29, 3 if kind == 'spine' else 0, 3 if kind == 'toc' else 0)
             + metadata + struct.pack('<III', 41, 41 + len(row), 41 + 2 * len(row)) + row * 3)
     if kind == 'spine':
         body += bytes(100)  # tolerated trailing bytes keep sequential open independent of row queries
@@ -164,7 +164,7 @@ for number, (mode, content, offset) in enumerate(cases):
     if mode.startswith('text'):
         (folder / 'source.txt').write_text('new source content' if mode == 'text' else '')
         (folder / 'html').mkdir(exist_ok=True)
-        (folder / 'html/0.html').write_text('<!-- TXT_CACHE_VERSION: 1 --><html><body></body></html>')
+        (folder / 'html/0.html').write_text('<!-- TXT_CACHE_VERSION: 2 --><html><body></body></html>')
     if mode == 'seek' or mode.startswith('unit2-'):
         with zipfile.ZipFile(folder / 'source.epub', 'w') as z:
             z.writestr('chapter.xhtml', b'HELLO READERS')

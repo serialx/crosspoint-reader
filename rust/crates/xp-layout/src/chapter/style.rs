@@ -37,6 +37,7 @@ pub struct Block {
     pub break_before: u8,
     pub break_after: u8,
     pub keep_with_next: u8,
+    pub first_line_caps: u8,
 }
 impl Default for Block {
     fn default() -> Self {
@@ -62,6 +63,7 @@ impl Default for Block {
             break_before: 0,
             break_after: 0,
             keep_with_next: 0,
+            first_line_caps: 0,
         }
     }
 }
@@ -159,7 +161,7 @@ impl Css {
         }
         if let Some(bit) = flag {
             let flags = self.0.flags() | (1 << bit);
-            self.0 .0[84..88].copy_from_slice(&flags.to_le_bytes());
+            self.0.set_flags(flags);
         }
     }
     pub fn value(&self, offset: usize) -> f32 {
@@ -280,6 +282,9 @@ pub struct Entry {
     pub sup: bool,
     pub has_sub: bool,
     pub sub: bool,
+    #[cfg(feature = "publisher-fonts")]
+    pub family: Option<u32>,
+    pub transform: css::Transform,
     pub has_small: bool,
     pub small: bool,
     pub has_space: bool,
@@ -302,6 +307,11 @@ impl Entry {
         }
     }
     pub fn presentation(&mut self, css: &Css) {
+        #[cfg(feature = "publisher-fonts")]
+        {
+            self.family = css.has(31).then(|| css.0.family());
+        }
+        self.transform = css.0.transform();
         if css.has(19) {
             self.has_scale = true;
             self.scale_rem = css.unit(60) == 2;

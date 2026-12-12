@@ -11,12 +11,16 @@
 #include "../section_io/SectionTestCodec.h"
 #include "render_spec_parent.inc"
 
-extern "C" void xp_epub_test_section_spec(const XpEpubRenderSpec*, uint32_t (*)[20], uint8_t (*)[6]);
+extern "C" void xp_epub_test_section_spec(const XpEpubRenderSpec*, uint32_t (*)[21], uint8_t (*)[6]);
 static void check(const XpEpubRenderSpec& raw, unsigned field, unsigned value) {
   auto native = renderSpec(raw);
   if (native.imageRendering == 3) native.imageRendering = 0;  // #4160 shares Display layout.
-  const auto expected = headerFields(native, 3);
-  uint32_t fields[20]{};
+  const auto legacy = headerFields(native, 3);
+  std::array<uint32_t, 21> expected{};
+  std::copy_n(legacy.begin(), 14, expected.begin());
+  expected[14] = raw.publisher_fonts;
+  std::copy(legacy.begin() + 14, legacy.end(), expected.begin() + 15);
+  uint32_t fields[21]{};
   uint8_t flags[6]{};
   xp_epub_test_section_spec(&raw, &fields, &flags);
   const std::array<uint8_t, 6> expectedFlags{native.extraParagraphSpacing, native.hyphenationEnabled,
@@ -31,11 +35,12 @@ static void check(const XpEpubRenderSpec& raw, unsigned field, unsigned value) {
   parent.kind = candidate.kind = XP_SEC_HEADER;
   std::copy(expected.begin(), expected.end(), parent.values);
   std::copy(std::begin(fields), std::end(fields), candidate.values);
-  uint8_t parentBytes[44], candidateBytes[44];
+  uint8_t parentBytes[XP_SEC_HEADER_SIZE], candidateBytes[XP_SEC_HEADER_SIZE];
   size_t parentSize = 0, candidateSize = 0;
   assert(xp_sec_encode_record(&parent, parentBytes, sizeof(parentBytes), &parentSize) == XP_SEC_OK);
   assert(xp_sec_encode_record(&candidate, candidateBytes, sizeof(candidateBytes), &candidateSize) == XP_SEC_OK);
-  assert(parentSize == 44 && candidateSize == 44 && std::memcmp(parentBytes, candidateBytes, 44) == 0);
+  assert(parentSize == XP_SEC_HEADER_SIZE && candidateSize == XP_SEC_HEADER_SIZE &&
+         std::memcmp(parentBytes, candidateBytes, XP_SEC_HEADER_SIZE) == 0);
 }
 int main() {
   unsigned cases = 0;

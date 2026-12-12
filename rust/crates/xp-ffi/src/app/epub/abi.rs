@@ -69,6 +69,7 @@ pub struct XpEpubRenderSpec {
     pub embedded_style: u8,
     pub images: u8,
     pub focus_reading: u8,
+    pub publisher_fonts: u8,
 }
 
 impl XpEpubRenderSpec {

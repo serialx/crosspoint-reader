@@ -280,7 +280,7 @@ pub(super) unsafe fn render_plan<R: Resources>(
         scan_style: 0,
         observer: direct::observer(),
         #[cfg(feature = "display-uc8253")]
-        gray: None,
+        recording: None,
         #[cfg(feature = "display-uc8253")]
         page,
         strip: Some(state),

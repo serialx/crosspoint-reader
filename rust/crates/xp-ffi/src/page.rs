@@ -59,6 +59,8 @@ pub struct Line {
     has_fonts: u8,
     has_ruby: u8,
     has_focus: u8,
+    has_display: u8,
+    text_bytes: u16,
     packed: Span,
     font_data: Span,
     ruby_offsets: Span,
@@ -419,6 +421,8 @@ pub unsafe extern "C" fn xp_page_line(
                 has_fonts: fonts.is_some() as u8,
                 has_ruby: l.has_ruby() as u8,
                 has_focus: l.focus as u8,
+                has_display: (l.display_bytes != 0) as u8,
+                text_bytes: l.text_bytes,
                 packed: l.packed_data()?.into(),
                 font_data: l.font_data()?.into(),
                 ruby_offsets: l.ruby_offsets()?.into(),
@@ -597,6 +601,7 @@ pub unsafe extern "C" fn xp_page_builder_line(
             Some(([f[0], f[1], f[2]], input(l.font_slots, n)?))
         };
         let packed = PackedLine {
+            display: None,
             text: input(l.text.data, l.text.len as usize)?,
             offsets: input(l.offsets, n)?,
             positions: input(l.positions, n)?,

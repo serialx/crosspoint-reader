@@ -190,6 +190,7 @@ def compare(expected, actual):
 
 
 def main():
+    from v80 import upgrade
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--goldens", type=Path, default=HERE / "goldens")
@@ -241,15 +242,39 @@ def main():
                 data = expected[name]
                 if data[0] != 68 or hashlib.sha256(data).hexdigest() != entry["sha256"]:
                     raise ValueError(f"Unexpected historical section: {name}")
-                expected[name] = changed.pop(name, bytes([73]) + data[1:])
-                entry["pages"] = struct.unpack_from("<H", expected[name], 22)[0]
+                expected[name] = upgrade(changed.pop(name, bytes([73]) + data[1:]))
+                entry["pages"] = struct.unpack_from("<H", expected[name], 23)[0]
                 entry["bytes"] = len(expected[name])
                 entry["sha256"] = hashlib.sha256(expected[name]).hexdigest()
             if changed:
                 raise ValueError(f"Unknown v73 reference sections: {sorted(changed)}")
+        if not args.ops:
+            # 4b6fdece keeps headings whole. 522b4f0d glues closing punctuation.
+            kind = "layouts" if args.layout else "sections"
+            changed = read_archive(args.goldens / f"{kind}-v80-changes.tar.gz")
+            if args.layout:
+                rows = json.loads((args.goldens / "layouts-v80-changes.json").read_text())
+                updates = {row["section"]: row for row in rows}
+                if updates.keys() != changed.keys():
+                    raise ValueError("Raw and sampled layout references disagree")
+            for entry in expected_inventory:
+                name = entry["section"]
+                if name in changed:
+                    data = expected[name] = changed.pop(name)
+                    if args.layout:
+                        entry.update(updates[name])
+                    else:
+                        entry["pages"] = struct.unpack_from("<H", data, 23)[0]
+                        entry["bytes"] = len(data)
+                        entry["sha256"] = hashlib.sha256(data).hexdigest()
+            if changed:
+                raise ValueError(f"Unknown v80 references: {sorted(changed)}")
         if args.ops:
             references = {name: (digest, int(pages)) for digest, pages, name in
                           (line.split() for line in (args.goldens / "ops-v73.sha256").read_text().splitlines())}
+            for line in (args.goldens / "ops-v80-changes.sha256").read_text().splitlines():
+                digest, pages, name = line.split()
+                references[name] = digest, int(pages)
             if references.keys() != actual.keys() or expected.keys() != actual.keys():
                 raise ValueError("Operation reference sections changed")
             actual_inventory = {entry["section"]: entry for entry in inventory}
@@ -267,7 +292,7 @@ def main():
                 native = b"".join(line for line in current if not line.startswith(b"Reply\t"))
                 digest, pages = references[name]
                 if hashlib.sha256(native).hexdigest() != digest:
-                    raise ValueError(f"Operation trace differs from upstream v73: {name}")
+                    raise ValueError(f"Operation trace differs from v80: {name}")
                 if actual_inventory[name]["pages"] != pages or actual_inventory[name]["spine"] != entry["spine"]:
                     raise ValueError(f"Operation inventory changed: {name}")
             print(f"PASS: {len(actual)} upstream operation traces and nested reply streams")

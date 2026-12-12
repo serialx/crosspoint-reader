@@ -57,7 +57,7 @@ fn cpp_goldens() {
             "{name}"
         );
         let mut cache = Vec::new();
-        cache.extend_from_slice(&[19, u8::from(!complete)]);
+        cache.extend_from_slice(&[22, u8::from(!complete)]);
         cache.extend_from_slice(&(store.rule_count() as u16).to_le_bytes());
         let mut order = alloc::vec![0; store.rule_count()];
         store.cache_order(&mut order).unwrap();
@@ -152,5 +152,62 @@ fn chunk_boundaries() {
         } else {
             expected = Some(result);
         }
+    }
+}
+
+#[test]
+fn transform_and_family_are_independent() {
+    let mut style = inline(
+        b"font-family:' Title ', serif; text-transform:uppercase; text-transform:not-supported",
+    );
+    assert_eq!(style.family(), selector::hash(b"title"));
+    assert_eq!(style.transform(), Transform::Uppercase);
+    style.apply(&inline(b"font-family: SYSTEM-UI"));
+    assert_eq!(style.family(), 0);
+    assert_eq!(style.transform(), Transform::Uppercase);
+    style.apply(&inline(b"text-transform:none"));
+    assert_eq!(style.transform(), Transform::None);
+    assert!(style.valid());
+    style.0[84] = 5;
+    assert!(!style.valid());
+}
+
+#[test]
+fn font_faces_and_first_line_are_independent_of_input_chunks() {
+    let input = br#"@media screen{@font-face{font-family:B;src:url(b.ttf)}}@FONT-FACE {font-family:'A';src:url(skip.WOFF),url(../a.otf);font-weight:700;font-style:oblique}p:first-line{font-variant:small-caps}p::first-letter{float:left}"#;
+    for size in 1..=input.len() {
+        let mut store = Store::default();
+        let mut stream = Stream::default();
+        stream.prepare().unwrap();
+        for chunk in input.chunks(size) {
+            stream.feed_source(
+                &mut store,
+                chunk,
+                &Diagnostics::default(),
+                b"OEBPS/css/a.css",
+            );
+        }
+        assert_eq!(stream.finish(&mut store), ParseResult::Complete);
+        assert_eq!(store.faces.count, 1);
+        let face = store.faces.records();
+        assert_eq!(&face[..4], &selector::hash(b"a").to_le_bytes());
+        assert_eq!(face[4], 3);
+        assert_eq!(&face[6..], b"OEBPS/css/../a.otf");
+        assert_eq!(
+            store
+                .first_line(b"p", b"", b"", &[])
+                .view()
+                .unwrap()
+                .small_caps,
+            1
+        );
+        assert_eq!(
+            store
+                .resolve(b"p", b"", b"", &[], true)
+                .view()
+                .unwrap()
+                .small_caps,
+            0
+        );
     }
 }

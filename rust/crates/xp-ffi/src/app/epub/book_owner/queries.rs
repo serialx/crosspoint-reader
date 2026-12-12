@@ -215,7 +215,7 @@ pub(crate) unsafe fn language(
     unsafe { sink(context, app_abi::Text::from_bytes(&book.metadata.language)) }
 }
 
-fn items(book: &ReaderBook) -> Items<'_> {
+pub(super) fn items(book: &ReaderBook) -> Items<'_> {
     Items {
         path: &book.path,
         protection: &book.protection,

@@ -71,7 +71,7 @@ class Epub {
 
   bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
-                       bool metadataOnly = false, ZipFile* sharedZip = nullptr);
+                       bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool* missingCover = nullptr);
   bool openProtection();
   int findSpine(const std::string&, bool) const;
   bool parseTocNcxFile() const;
@@ -80,6 +80,7 @@ class Epub {
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
 
  public:
+  static std::string makeCachePath(const std::string& path, const std::string& cacheDir);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   // The Rust owner outlives this facade and every shared native borrower.
   // Temporary query/render subset: docs/contributing/rust.md#reader-book-ownership.

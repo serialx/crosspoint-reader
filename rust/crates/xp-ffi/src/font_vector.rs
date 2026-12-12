@@ -648,6 +648,18 @@ pub(crate) unsafe fn ensure(owner: *const Owner, id: i32) -> bool {
             .find(|&size| xp_core::sdfont::control::variant_id(reader, size) == id)
             .is_some_and(|size| load_variant(owner, id, size))
 }
+#[cfg(not(feature = "app-test"))]
+pub(crate) unsafe fn companion_id(owner: *const Owner, id: i32) -> Option<i32> {
+    if let Some(v) = publisher::companion_id(owner, id) {
+        return Some(v);
+    }
+    let s = state(owner);
+    if (*s).reader.id != id || id == 0 {
+        return None;
+    }
+    let size = (((*s).points as f32 * 0.8 + 0.5) as u8).clamp(6, 72);
+    Some(xp_core::sdfont::control::variant_id(id, size))
+}
 pub(crate) unsafe fn variant(owner: *const Owner, id: i32, scale: f32) -> i32 {
     if let Some(variant) = publisher::variant(owner, id, scale) {
         return variant;

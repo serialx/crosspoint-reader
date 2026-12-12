@@ -450,7 +450,6 @@ unsafe fn transfer(s: &Services, copy: bool) {
             s.text(500, b"Failed to open source\0");
             return;
         }
-        s.path_op(Op::ClearCache, s.path);
         s.file(Op::Close, 0);
         if s.file(Op::MoveBook, 0) != 0 {
             if !existed {

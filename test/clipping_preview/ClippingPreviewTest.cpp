@@ -273,6 +273,18 @@ TEST(ClippingText, PreservesLiteralHyphensAndJoinsLayoutSplits) {
   EXPECT_EQ(text, before);
 }
 
+TEST(ClippingHighlight, LegacySignatureIncludesPublisherFontMode) {
+  ReaderRenderSpec spec;
+  const auto off = readerRenderSpecSignature(spec);
+  spec.publisherFonts = PublisherFonts::Accents;
+  const auto accents = readerRenderSpecSignature(spec);
+  spec.publisherFonts = PublisherFonts::All;
+  const auto all = readerRenderSpecSignature(spec);
+  EXPECT_NE(off, accents);
+  EXPECT_NE(off, all);
+  EXPECT_NE(accents, all);
+}
+
 TEST(ClippingHighlight, LegacySignatureIncludesCharacterAndWordSpacing) {
   ReaderRenderSpec spec;
   const auto original = readerRenderSpecSignature(spec);

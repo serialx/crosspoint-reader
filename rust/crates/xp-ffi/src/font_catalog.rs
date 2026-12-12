@@ -590,6 +590,27 @@ pub unsafe extern "C" fn xp_sd_font_variant(owner: *const Owner, id: i32, scale:
         0
     }
 }
+// The frozen renderer can only borrow a size registered during layout or scanning.
+#[cfg(not(feature = "app-test"))]
+pub(crate) unsafe fn companion_id(owner: *const Owner, id: i32) -> i32 {
+    #[cfg(feature = "vector-fonts")]
+    if let Some(small) = crate::font_vector::companion_id(owner, id) {
+        return small;
+    }
+    let Some(family) = catalog(owner).find(control(owner).family()) else {
+        return 0;
+    };
+    if control(owner).get(family.name(), 0) != id {
+        return 0;
+    }
+    let base = control(owner).points();
+    let points = control::choose_variant(family, base, 0.8);
+    if base == points {
+        0
+    } else {
+        control::variant_id(id, points)
+    }
+}
 unsafe fn owns_id(owner: *const Owner, id: i32) -> bool {
     #[cfg(feature = "vector-fonts")]
     if crate::font_vector::owns(owner, id) {

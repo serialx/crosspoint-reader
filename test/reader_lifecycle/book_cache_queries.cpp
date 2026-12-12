@@ -21,7 +21,7 @@ void field(std::string& bytes, const std::string& value) {
 }
 std::string fixture(std::vector<uint32_t>& totals) {
   std::string bytes;
-  pod(bytes, 10, 1);
+  pod(bytes, 11, 1);
   pod(bytes, 0, 4);
   pod(bytes, 100, 2);
   pod(bytes, 100, 2);

@@ -598,10 +598,10 @@ int main(int argc, char** argv) {
     XpSecRecord header;
     if (!sectioncodec::read(source, XP_SEC_HEADER, header)) return 11;
     std::vector<uint32_t> positions(section.pageCount + 1);
-    if (!source.seek(header.values[15])) return 12;
+    if (!source.seek(header.values[16])) return 12;
     for (int i = 0; i < section.pageCount; ++i)
       if (!sectioncodec::readValue(source, XP_SEC_U32, positions[i])) return 13;
-    positions.back() = header.values[15];
+    positions.back() = header.values[16];
     std::cout << "section\t" << spine << '\t' << section.pageCount << '\n';
     for (int index = 0; index < section.pageCount; ++index) {
       xp_assets_image_reset(false);

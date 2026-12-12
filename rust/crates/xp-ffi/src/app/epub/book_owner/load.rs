@@ -36,6 +36,7 @@ struct Context<'a> {
     css: Option<Box<crate::css::Css>>,
     protection: Protection,
     paths: Paths,
+    archive: Option<zip::Archive<'a>>,
     writer: Option<Writer<'a>>,
     work: Option<Metadata>,
     error: Option<LoadError>,
@@ -65,6 +66,7 @@ impl ReaderBook {
                 css: None,
                 protection: Protection::Plain,
                 paths: Paths::default(),
+                archive: None,
                 writer: None,
                 work: None,
                 error: None,
@@ -100,6 +102,8 @@ impl ReaderBook {
         }
         unsafe {
             raw.write(Self {
+                #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+                publisher_paths: Vec::new(),
                 resources,
                 now,
                 path: core::mem::take(path),
@@ -231,6 +235,15 @@ impl<'a> Context<'a> {
                 Ok(0)
             }
             x if x == O::ParseOpf as u32 || x == O::ParseNav as u32 || x == O::ParseNcx as u32 => {
+                if x == O::ParseOpf as u32
+                    && argument != 0
+                    && matches!(self.protection, Protection::Plain)
+                {
+                    let mut archive = zip::Archive::new(self.path, self.resources, self.leaves);
+                    if archive.open() {
+                        self.archive = Some(archive);
+                    }
+                }
                 let kind = if x == O::ParseOpf as u32 {
                     Kind::Opf
                 } else if x == O::ParseNav as u32 {
@@ -252,6 +265,7 @@ impl<'a> Context<'a> {
                 };
                 Ok(u32::from(document::parse(
                     &items,
+                    self.archive.as_mut(),
                     kind,
                     &mut self.paths,
                     self.work.get_or_insert_with(Metadata::default),
@@ -266,7 +280,12 @@ impl<'a> Context<'a> {
                     leaves: self.leaves,
                     now: self.now,
                 };
-                let complete = css::discover(&items, self.paths.base.bytes(), &mut self.paths.css)?;
+                let complete = css::discover(
+                    &items,
+                    self.archive.as_mut(),
+                    self.paths.base.bytes(),
+                    &mut self.paths.css,
+                )?;
                 if !complete {
                     self.error = Some(LoadError::Failed);
                 }
@@ -344,6 +363,7 @@ impl<'a> Context<'a> {
                     .is_some_and(|writer| writer.end_toc().is_ok()),
             )),
             x if x == O::EndWrite as u32 => {
+                self.archive = None;
                 Ok(u32::from(self.writer.as_mut().is_some_and(Writer::end)))
             }
             x if x == O::HasNav as u32 => Ok(u32::from(!self.paths.nav.is_empty())),

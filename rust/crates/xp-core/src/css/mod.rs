@@ -1,6 +1,8 @@
-//! Bounded CSS parser and v19 cache, with no storage or renderer dependencies.
+//! Bounded CSS parser and cache, with no storage or renderer dependencies.
 extern crate alloc;
+mod faces;
 mod limits;
+pub use faces::Faces;
 mod selector;
 mod style;
 use alloc::vec::Vec;
@@ -8,7 +10,7 @@ use core::cmp::Ordering;
 pub use limits::*;
 pub use selector::{ancestor, Ancestor};
 use selector::{Key, CONTEXT, FIRST_LETTER};
-pub use style::{inline, Style, StyleView};
+pub use style::{inline, Style, StyleView, Transform};
 use style::{tokens, trim, whitespace};
 const MAX_STYLES: usize = 256;
 
@@ -95,6 +97,7 @@ fn grow<T>(
 }
 #[derive(Default)]
 pub struct Store {
+    pub faces: Faces,
     entries: Vec<Entry>,
     selectors: Vec<u8>,
     styles: Vec<Style>,
@@ -215,7 +218,7 @@ impl Store {
         Ok(false)
     }
     fn rule(&mut self, selectors: &[u8], style: Style, diagnostics: &Diagnostics) {
-        if style.flags() == 0 {
+        if style.flags() == 0 && style.transform() == Transform::Unset {
             return;
         }
         for s in selectors
@@ -251,6 +254,32 @@ impl Store {
         ancestors: &[Ancestor],
         first: bool,
     ) -> Style {
+        self.resolve_suffix(
+            tag,
+            classes,
+            id,
+            ancestors,
+            if first { FIRST_LETTER } else { b"" },
+        )
+    }
+    pub fn first_line(
+        &self,
+        tag: &[u8],
+        classes: &[u8],
+        id: &[u8],
+        ancestors: &[Ancestor],
+    ) -> Style {
+        self.resolve_suffix(tag, classes, id, ancestors, selector::FIRST_LINE)
+    }
+    fn resolve_suffix(
+        &self,
+        tag: &[u8],
+        classes: &[u8],
+        id: &[u8],
+        ancestors: &[Ancestor],
+        suffix: &'static [u8],
+    ) -> Style {
+        let first = !suffix.is_empty();
         let mut result = Style::default();
         if self.entries.is_empty() || (first && !self.has_first) {
             return result;
@@ -287,7 +316,7 @@ impl Store {
                     if with_tag != 0 || with_id != 0 {
                         let mut key = base;
                         if first {
-                            key.add(FIRST_LETTER);
+                            key.add(suffix);
                         }
                         self.lookup(&mut key, spec, ancestors, &mut matches, last);
                     }
@@ -296,7 +325,7 @@ impl Store {
                         key.add(b".");
                         key.add(c);
                         if first {
-                            key.add(FIRST_LETTER);
+                            key.add(suffix);
                         }
                         self.lookup(&mut key, spec + 256, ancestors, &mut matches, last);
                     }
@@ -316,7 +345,7 @@ impl Store {
                             }
                         }
                         if first {
-                            key.add(FIRST_LETTER);
+                            key.add(suffix);
                         }
                         self.lookup(&mut key, spec + (bits << 8), ancestors, &mut matches, last);
                     }
@@ -539,6 +568,15 @@ impl Stream {
         bytes: &[u8],
         diagnostics: &Diagnostics,
     ) {
+        self.feed_source(store, bytes, diagnostics, b"");
+    }
+    pub fn feed_source(
+        &mut self,
+        store: &mut Store,
+        bytes: &[u8],
+        diagnostics: &Diagnostics,
+        path: &[u8],
+    ) {
         for &c in bytes {
             if self.comment {
                 if self.star && c == b'/' {
@@ -556,14 +594,14 @@ impl Stream {
                     self.star = false;
                     continue;
                 }
-                self.character(store, b'/', diagnostics);
+                self.character(store, b'/', diagnostics, path);
                 self.slash = false;
             }
             if c == b'/' {
                 self.slash = true;
                 continue;
             }
-            self.character(store, c, diagnostics);
+            self.character(store, c, diagnostics, path);
         }
     }
     pub fn finish(&mut self, store: &mut Store) -> ParseResult {
@@ -575,7 +613,7 @@ impl Stream {
         diagnostics: &Diagnostics,
     ) -> ParseResult {
         if self.slash {
-            self.character(store, b'/', diagnostics);
+            self.character(store, b'/', diagnostics, b"");
         }
         if self.truncated {
             diagnostics.emit(Diagnostic::InputTruncated, 0, 0);
@@ -592,17 +630,44 @@ impl Stream {
             ParseResult::Complete
         }
     }
-    fn character(&mut self, store: &mut Store, c: u8, diagnostics: &Diagnostics) {
+    fn character(&mut self, store: &mut Store, c: u8, diagnostics: &Diagnostics, path: &[u8]) {
         if self.at_rule {
             match c {
-                b'{' => self.at_depth = self.at_depth.saturating_add(1),
+                b'{' => {
+                    if self.at_depth == 0 {
+                        self.skip = !trim(&self.selector).eq_ignore_ascii_case(b"font-face");
+                    }
+                    self.at_depth = self.at_depth.saturating_add(1);
+                }
                 b'}' => {
                     self.at_depth = self.at_depth.saturating_sub(1);
                     if self.at_depth == 0 {
+                        if !self.skip
+                            && !self.declaration_truncated
+                            && store.faces.parse(&self.declaration, path).is_err()
+                        {
+                            store.stop_growth();
+                        }
+                        self.skip = false;
+                        self.declaration_truncated = false;
+                        self.declaration.clear();
+                        self.selector.clear();
                         self.at_rule = false;
                     }
                 }
-                b';' if self.at_depth == 0 => self.at_rule = false,
+                b';' if self.at_depth == 0 => {
+                    self.at_rule = false;
+                    self.selector.clear();
+                }
+                _ if self.at_depth == 0 && self.selector.len() < 1024 => self.selector.push(c),
+                _ if self.at_depth == 1 && !self.skip => {
+                    if self.declaration.len() < 1024 {
+                        self.declaration.push(c);
+                    } else {
+                        self.declaration_truncated = true;
+                        self.truncated = true;
+                    }
+                }
                 _ => {}
             }
             return;

@@ -70,6 +70,7 @@ typedef struct {
   uint8_t embedded_style;
   uint8_t images;
   uint8_t focus_reading;
+  uint8_t publisher_fonts;
 } XpEpubRenderSpec;
 
 typedef struct {

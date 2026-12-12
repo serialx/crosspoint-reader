@@ -48,6 +48,8 @@ enum class CssVerticalAlign : uint8_t { Baseline = 0, Super = 1, Sub = 2 };
 // list-style-type — only None and Disc (bullet) are relevant for rendering
 enum class CssListStyleType : uint8_t { Disc = 0, None = 1 };
 
+enum class CssTextTransform : uint8_t { None, Uppercase, Lowercase, Capitalize, Unset };
+
 enum class CssBorderStyle : uint8_t { None = 0, Solid = 1, Double = 2, Dotted = 3, Dashed = 4 };
 
 // One box edge. Width is in CSS pixels; a side draws only when both width and style are set.
@@ -89,6 +91,7 @@ struct CssPropertyFlags {
   uint16_t floatLeft : 1;
   uint16_t initialLetter : 1;
   uint16_t whiteSpace : 1;
+  uint16_t fontFamily : 1;
 
   CssPropertyFlags()
       : textAlign(0),
@@ -121,10 +124,11 @@ struct CssPropertyFlags {
         shaded(0),
         floatLeft(0),
         initialLetter(0),
-        whiteSpace(0) {}
+        whiteSpace(0),
+        fontFamily(0) {}
 };
 
-// Cache serializes defined flags as uint32_t with bit indices 0..30.
+// Cache serializes defined flags as uint32_t with bit indices 0..31.
 static_assert(sizeof(CssPropertyFlags) <= sizeof(uint32_t),
               "CssPropertyFlags exceeds 32 bits; update cache read/write in CssParser.cpp");
 static_assert(sizeof(CssPropertyFlags) * 8 >= 31,
@@ -155,9 +159,11 @@ struct CssStyle {
   CssDisplay display = CssDisplay::Block;                       // display property (Block or None)
   CssVerticalAlign verticalAlign = CssVerticalAlign::Baseline;  // vertical-align (super/sub positioning)
   CssListStyleType listStyleType = CssListStyleType::Disc;      // list-style-type (Disc or None)
-  bool smallCaps = false;                                       // font-variant(-caps): small-caps
-  bool pageBreakBefore = false;                                 // (page-)break-before forces a new page
-  bool pageBreakAfter = false;                                  // (page-)break-after forces a new page
+  uint32_t fontFamily = 0;
+  CssTextTransform textTransform = CssTextTransform::Unset;
+  bool smallCaps = false;        // font-variant(-caps): small-caps
+  bool pageBreakBefore = false;  // (page-)break-before forces a new page
+  bool pageBreakAfter = false;   // (page-)break-after forces a new page
   CssBorderSide borderTop, borderRight, borderBottom, borderLeft;
   uint8_t borderWidthsDefined = 0;  // one bit per side, top/right/bottom/left
   uint8_t borderStylesDefined = 0;
@@ -189,6 +195,7 @@ struct CssStyle {
   [[nodiscard]] bool hasVerticalAlign() const { return defined.verticalAlign; }
   [[nodiscard]] bool hasListStyleType() const { return defined.listStyleType; }
   [[nodiscard]] bool hasFontSize() const { return defined.fontSize; }
+  [[nodiscard]] bool hasTextTransform() const { return textTransform != CssTextTransform::Unset; }
   [[nodiscard]] bool hasSmallCaps() const { return defined.smallCaps; }
   [[nodiscard]] bool hasPageBreakBefore() const { return defined.pageBreakBefore; }
   [[nodiscard]] bool hasPageBreakAfter() const { return defined.pageBreakAfter; }

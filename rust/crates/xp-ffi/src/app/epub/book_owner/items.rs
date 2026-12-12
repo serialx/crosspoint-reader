@@ -24,7 +24,7 @@ impl Contents {
 }
 
 impl Items<'_> {
-    fn normalize(&self, href: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn normalize(&self, href: &[u8]) -> Option<Vec<u8>> {
         let mut path = Vec::new();
         xp_core::epub::normalize_href(&mut path, href).ok()?;
         Some(path)

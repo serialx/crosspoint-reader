@@ -1,4 +1,4 @@
-use super::super::{items::Items, log, Metadata, Text, Vec};
+use super::super::{items::Items, log, zip::Archive, Metadata, Text, Vec};
 use super::{diagnostics, Document, Kind, Writer};
 use core::{ffi::c_void, slice};
 use xp_core::{
@@ -20,6 +20,7 @@ struct Guide {
 }
 struct Context<'a, 'source, 'path> {
     items: &'a Items<'source>,
+    archive: Option<&'a mut Archive<'path>>,
     kind: Kind,
     paths: &'a mut Paths,
     metadata: &'a mut Metadata,
@@ -41,6 +42,7 @@ fn base(path: &[u8]) -> &[u8] {
 
 pub(in super::super) fn parse<'source, 'path>(
     items: &Items<'source>,
+    archive: Option<&mut Archive<'path>>,
     kind: Kind,
     paths: &mut Paths,
     metadata: &mut Metadata,
@@ -48,6 +50,7 @@ pub(in super::super) fn parse<'source, 'path>(
 ) -> bool {
     let mut context = Context {
         items,
+        archive,
         kind,
         paths,
         metadata,
@@ -97,6 +100,7 @@ impl Context<'_, '_, '_> {
                 let mut metadata = Metadata::default();
                 let mut container = Context {
                     items: self.items,
+                    archive: self.archive.as_deref_mut(),
                     kind: Kind::Container,
                     paths: &mut paths,
                     metadata: &mut metadata,
@@ -126,7 +130,16 @@ impl Context<'_, '_, '_> {
                 Ok(1)
             }
             XP_BOOK_DOCUMENT_SIZE => {
-                let Some(size) = self.items.size(self.path()) else {
+                let size = if self.archive.is_some() {
+                    let name = self.items.normalize(self.path()).ok_or(())?;
+                    let archive = self.archive.as_mut().ok_or(())?;
+                    // Start each document at the first member, even with duplicate names.
+                    archive.restart_member_search();
+                    archive.lookup(&name).map(|entry| entry.uncompressed_size)
+                } else {
+                    self.items.size(self.path())
+                };
+                let Some(size) = size else {
                     return Ok(0);
                 };
                 self.size = size as usize;
@@ -170,6 +183,18 @@ impl Context<'_, '_, '_> {
                     };
                     let diagnostics = diagnostics::services(parser.leaves);
                     u8::from(parser.write(bytes, &diagnostics) == length)
+                }
+                if let Some(archive) = self.archive.as_mut() {
+                    let name = self.items.normalize(path).ok_or(())?;
+                    return Ok(usize::from(unsafe {
+                        archive.stream(
+                            &name,
+                            chunk,
+                            false,
+                            write,
+                            (parser as *mut Document<'_, '_>).cast(),
+                        )
+                    }));
                 }
                 Ok(usize::from(unsafe {
                     self.items.stream(

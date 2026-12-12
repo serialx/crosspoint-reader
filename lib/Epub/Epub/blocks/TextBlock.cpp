@@ -23,7 +23,7 @@ size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const
 
 #endif
 
-void TextBlock::bindArenaPointers(const uint8_t* base) {
+void TextBlock::bindArenaPointers(const uint8_t* base, bool display) {
   const size_t wc = numWords;
   sourceRanges = reinterpret_cast<const SourceRange*>(base);
   base += wc * sizeof(SourceRange);
@@ -34,6 +34,7 @@ void TextBlock::bindArenaPointers(const uint8_t* base) {
     focusSuffixXArr = reinterpret_cast<const uint16_t*>(base + off);
     off += wc * 2;
   }
+  if (display) off += wc * 2;
   stylesArr = base + off;
   off += wc;
   if (focusPresent) {
@@ -297,8 +298,8 @@ TextBlock::TextBlock(View, const uint8_t* page, const size_t size, const uint16_
   focusPresent = line.has_focus;
   pageHasRuby = line.has_ruby;
   rubyOffsets = line.ruby_offsets.data;
-  textBytes = line.packed.len - size_t(numWords) * (13 + (focusPresent ? 3 : 0));
-  if (numWords) bindArenaPointers(line.packed.data);
+  textBytes = line.text_bytes;
+  if (numWords) bindArenaPointers(line.packed.data, line.has_display);
   fontData = line.font_data.len ? line.font_data.data : nullptr;
   const auto& style = line.block;
   blockStyle.alignment = static_cast<CssTextAlign>(style.values[0]);
@@ -322,15 +323,10 @@ TextBlock::TextBlock(View, const uint8_t* page, const size_t size, const uint16_
 bool TextBlock::resolveView(const uint8_t* page, const size_t size, const uint16_t element, ViewData& out) {
   XpPageLine line{};
   if (xp_page_line(page, size, element, &line)) return false;
-  out = {line.packed.data,
-         line.style_data.data,
-         line.font_data.len ? line.font_data.data : nullptr,
-         line.ruby_offsets.data,
-         line.count,
-         line.paragraph_start,
-         static_cast<uint16_t>(line.packed.len - size_t(line.count) * (13 + (line.has_focus ? 3 : 0))),
-         line.has_focus != 0,
-         line.has_ruby != 0};
+  out = {line.packed.data,       line.style_data.data, line.font_data.len ? line.font_data.data : nullptr,
+         line.ruby_offsets.data, line.count,           line.paragraph_start,
+         line.text_bytes,        line.has_focus != 0,  line.has_ruby != 0,
+         line.has_display != 0};
   return true;
 }
 
@@ -343,7 +339,7 @@ TextBlock::TextBlock(View, const uint8_t* page, const ViewData& data)
       rubyOffsets(data.rubies),
       pageHasRuby(data.ruby),
       fontData(data.fonts) {
-  if (numWords) bindArenaPointers(data.packed);
+  if (numWords) bindArenaPointers(data.packed, data.display);
   const auto* p = data.style;
   const auto read16 = [](const uint8_t* p) {
     int16_t v;

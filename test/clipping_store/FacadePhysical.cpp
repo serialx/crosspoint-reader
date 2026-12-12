@@ -171,6 +171,44 @@ void journalFailures() {
   offset = 0;
   assert(Store::nextDeletion(offset, id) && !id[0] && fake::files.at(journal)->bytes.empty());
 }
+void networkMoves() {
+  const std::string source = "/a/sub/book.epub";
+  const std::string target = "/b/sub/book.epub";
+  const auto hash = [](const std::string& name) { return std::to_string(std::hash<std::string>{}(name)); };
+  const auto paths = [&](const std::string& name) {
+    return std::vector<std::string>{name, "/.crosspoint/epub_" + hash(name) + "/progress.bin",
+                                    "/.crosspoint/bookmarks/" + name.substr(1, 1) + "_sub_book.json",
+                                    "/.crosspoint/clippings/epub_" + hash(name) + ".bin"};
+  };
+  for (bool tree : {false, true}) {
+    const std::string from = tree ? "/a" : source;
+    const std::string to = tree ? "/b" : target;
+    for (int fail = -1; fail < 4; ++fail) {
+      reset();
+      for (const auto& name : paths(source)) fake::add(name, name);
+      const auto before = fake::files;
+      fake::failRename = fail;
+      assert(Store::moveNetworkBook(from, to) == (fail < 0));
+      if (fail >= 0) {
+        assert(fake::failureTriggered && fake::files == before);
+      } else {
+        for (size_t i = 0; i < paths(source).size(); ++i) {
+          assert(!fake::files.count(paths(source)[i]));
+          assert(fake::files.at(paths(target)[i]) == before.at(paths(source)[i]));
+        }
+      }
+    }
+  }
+  reset();
+  fake::add(source);
+  assert(Store::moveNetworkBook(source, target));
+  assert(fake::files.count(target) && !fake::files.count(source));
+  reset();
+  for (const auto& name : paths(source)) fake::add(name, name);
+  fake::add(paths(target)[1], "occupied");
+  const auto before = fake::files;
+  assert(!Store::moveNetworkBook(source, target) && fake::files == before);
+}
 void utf8AndSidecars() {
   reset();
   load();
@@ -199,6 +237,13 @@ int main() {
     --renderDepth;
   };
   leaves.log_enabled = [](uint8_t) -> uint8_t { return 0; };
+  resources.path_exists = [](XpAppText value) -> uint8_t {
+    return ClippingTestStorage::getInstance().exists(clipping_fixture::StorageAdapter::text(value).c_str());
+  };
+  leaves.path_rename = [](XpAppText from, XpAppText to) -> uint8_t {
+    using Adapter = clipping_fixture::StorageAdapter;
+    return ClippingTestStorage::getInstance().rename(Adapter::text(from).c_str(), Adapter::text(to).c_str());
+  };
   clipping_fixture::StorageAdapter storage(leaves, resources);
   storage.quietLog = true;
   storage.io = [] { assert(!retirement_fixture::modelDepth); };
@@ -214,6 +259,7 @@ int main() {
   allocationFailure();
   journalFailures();
   utf8AndSidecars();
+  networkMoves();
   Store::unload();
   xp_epub_test_read_folder_destroy(reader);
   assert(storage.files.empty() && !renderDepth && !retirement_fixture::modelDepth);

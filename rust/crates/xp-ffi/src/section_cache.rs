@@ -92,30 +92,30 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
     let v = &header.values;
     match operation {
         Query::PageRange(index) => {
-            if u64::from(v[15]) > u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
-                || !io.table_seek(v[15], index, 4, 0)
+            if u64::from(v[16]) > u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
+                || !io.table_seek(v[16], index, 4, 0)
             {
                 return None;
             }
             let position = io.value(Kind::U32)?;
             let mut visible = 0;
-            if u64::from(v[19]) <= u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
-                && io.table_seek(v[19], index, 4, HEADER_SIZE as u32)
+            if u64::from(v[20]) <= u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
+                && io.table_seek(v[20], index, 4, HEADER_SIZE as u32)
             {
                 if let Some(value) = io.value(Kind::U32) {
                     visible = value;
                 }
             }
-            let mut end = v[15];
-            if index.wrapping_add(1) < v[14] {
-                if !io.table_seek(v[15], index.wrapping_add(1), 4, 0) {
+            let mut end = v[16];
+            if index.wrapping_add(1) < v[15] {
+                if !io.table_seek(v[16], index.wrapping_add(1), 4, 0) {
                     return None;
                 }
                 end = io.value(Kind::U32)?;
             }
             if position < HEADER_SIZE as u32
                 || end <= position
-                || end > v[15]
+                || end > v[16]
                 || end > io.size()
                 || !io.seek(position)
             {
@@ -127,16 +127,16 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
             if v[0] != u32::from(VERSION) {
                 return None;
             }
-            output[0] = v[14];
+            output[0] = v[15];
         }
         Query::AnchorMap => {
-            if !io.table_seek(v[16], 0, 2, 1) {
+            if !io.table_seek(v[17], 0, 2, 1) {
                 return None;
             }
             output[0] = io.value(Kind::U16)?;
         }
         Query::PageForParagraph(index) | Query::PageForList(index) => {
-            if !io.table_seek(v[17], 0, 2, 1) {
+            if !io.table_seek(v[18], 0, 2, 1) {
                 return None;
             }
             let count = io.value(Kind::U16)?;
@@ -144,9 +144,9 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
                 return None;
             }
             let offset = if matches!(operation, Query::PageForParagraph(_)) {
-                v[17].wrapping_add(2)
+                v[18].wrapping_add(2)
             } else {
-                v[18]
+                v[19]
             };
             if io.table(offset, count - 1, 2, 1).is_none() || !io.seek(offset) {
                 return None;
@@ -160,19 +160,19 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
             output[0] = count - 1;
         }
         Query::ParagraphForPage(index) => {
-            if !io.table_seek(v[17], 0, 2, 1) {
+            if !io.table_seek(v[18], 0, 2, 1) {
                 return None;
             }
             let count = io.value(Kind::U16)?;
-            if index >= count || !io.table_seek(v[17], index.wrapping_add(1), 2, 1) {
+            if index >= count || !io.table_seek(v[18], index.wrapping_add(1), 2, 1) {
                 return None;
             }
             output[0] = io.value(Kind::U16)?;
         }
         Query::VisibleForPage(index) => {
-            if index >= v[14]
-                || u64::from(v[19]) > u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
-                || !io.table_seek(v[19], index, 4, HEADER_SIZE as u32)
+            if index >= v[15]
+                || u64::from(v[20]) > u64::from(u32::MAX).wrapping_sub(4 * (u64::from(index) + 1))
+                || !io.table_seek(v[20], index, 4, HEADER_SIZE as u32)
             {
                 return None;
             }
@@ -182,10 +182,10 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
             offset: index,
             first,
         } => {
-            if v[14] == 0 || io.table(v[19], v[14] - 1, 4, HEADER_SIZE as u32).is_none() {
+            if v[15] == 0 || io.table(v[20], v[15] - 1, 4, HEADER_SIZE as u32).is_none() {
                 return None;
             }
-            if !io.seek(v[19]) {
+            if !io.seek(v[20]) {
                 io.log(Diagnostic::VisibleSeek, 0, 0);
                 return None;
             }
@@ -193,8 +193,8 @@ pub(crate) fn query(io: &mut impl Reader, operation: Query, output: &mut [u32; 3
             let mut last = 0;
             let mut starts = [0; 128];
             let mut base = 0;
-            while base < v[14] {
-                let batch = (v[14] - base).min(32);
+            while base < v[15] {
+                let batch = (v[15] - base).min(32);
                 let bytes = starts.get_mut(..batch as usize * 4)?;
                 if !io.read(bytes) {
                     io.log(Diagnostic::VisibleRead, 0, 0);
@@ -271,7 +271,7 @@ pub(crate) struct LoadState {
     pub(crate) partial_pages: u16,
     pub(crate) partial: u8,
 }
-pub(crate) fn load(io: &mut impl Storage, expected: &[u32; 20], state: &mut LoadState) -> bool {
+pub(crate) fn load(io: &mut impl Storage, expected: &[u32; 21], state: &mut LoadState) -> bool {
     if !io.open_read() {
         return false;
     }
@@ -314,11 +314,17 @@ pub(crate) fn load(io: &mut impl Storage, expected: &[u32; 20], state: &mut Load
         clear(io);
         return false;
     }
-    state.pages = header.values[14] as u16;
+    state.pages = header.values[15] as u16;
     let partial = header.values[0] == PARTIAL_VERSION as u32;
+    if !partial && !section::valid_tables(&header, io.size()) {
+        io.close();
+        clear(io);
+        state.pages = 0;
+        return false;
+    }
     if partial {
         let valid = (|| {
-            if header.values[19] > u32::MAX - u32::from(state.pages) * 4 - 8 {
+            if header.values[20] > u32::MAX - u32::from(state.pages) * 4 - 8 {
                 return None;
             }
             let trailer = section::partial_trailer(&header, io.size())?;
@@ -352,7 +358,7 @@ pub(crate) trait Writer: Storage {
     fn write_value(&mut self, kind: Kind, value: u32) -> bool {
         let mut record = Record {
             kind: kind as u32,
-            values: [0; 20],
+            values: [0; 21],
         };
         record.values[0] = value;
         let mut bytes = [0; HEADER_SIZE];
@@ -454,8 +460,7 @@ pub(crate) fn commit(
     if partial && (!io.write_value(Kind::U32, consumed) || !io.write_value(Kind::U32, total)) {
         return io.fail_commit();
     }
-    io.seek((HEADER_SIZE - 22) as u32);
-    if !io.write_value(Kind::U16, pages.into()) {
+    if !io.seek((HEADER_SIZE - 22) as u32) || !io.write_value(Kind::U16, pages.into()) {
         return io.fail_commit();
     }
     for offset in [lut, anchors, paragraphs, lists, visible] {
@@ -463,8 +468,7 @@ pub(crate) fn commit(
             return io.fail_commit();
         }
     }
-    io.seek(0);
-    if !io.write_value(Kind::U8, version.into()) {
+    if !io.seek(0) || !io.write_value(Kind::U8, version.into()) {
         return io.fail_commit();
     }
     io.close();
@@ -496,7 +500,7 @@ pub(crate) fn append(io: &mut impl Writer, bytes: &[u8], built: &mut u16, pages:
     position
 }
 
-pub(crate) fn header(io: &mut impl Writer, values: &[u32; 20]) {
+pub(crate) fn header(io: &mut impl Writer, values: &[u32; 21]) {
     if !io.is_open() {
         io.log(Diagnostic::HeaderFileClosed, 0, 0);
         return;

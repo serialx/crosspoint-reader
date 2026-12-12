@@ -73,11 +73,11 @@ void lut(const std::shared_ptr<ReaderSectionInput>& epub, GfxRenderer& renderer)
     require(file.open("cache/sections/0.bin", "wb"), "fixture open");
     auto header = sectioncodec::header(spec(), count);
     header.values[0] = XP_SEC_VERSION;
-    header.values[15] = XP_SEC_HEADER_SIZE + count * 6;
-    header.values[16] = header.values[15] + count * 4;
-    header.values[17] = header.values[16] + 2;
-    header.values[18] = header.values[17] + 2 + count * 2;
-    header.values[19] = header.values[18] + count * 2;
+    header.values[16] = XP_SEC_HEADER_SIZE + count * 6;
+    header.values[17] = header.values[16] + count * 4;
+    header.values[18] = header.values[17] + 2;
+    header.values[19] = header.values[18] + 2 + count * 2;
+    header.values[20] = header.values[19] + count * 2;
     require(sectioncodec::write(file, header), "header");
     const uint8_t emptyPage[6]{};
     for (size_t i = 0; i < count; ++i) require(file.write(emptyPage, 6) == 6, "page");

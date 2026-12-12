@@ -518,7 +518,6 @@ impl Request<'_> {
             self.send(409, b"Target already exists");
             return Ok(());
         }
-        self.book(0, &path, None);
         self.file(Io::Close, 0);
         let success = self.book(2, &path, Some(&target));
         let (event, status, message): (_, _, &[u8]) = match (rename, success) {

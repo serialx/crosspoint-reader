@@ -180,3 +180,56 @@ TEST(BookMetadataCacheSizes, InterleavedEntriesAndWindowReloadsKeepTheirOwnCurso
   first.join();
   second.join();
 }
+
+TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
+  const ScopedTempDir tempDir;
+  zipEntrySizes.clear();
+  zipEntrySizes[chapterHref(0)] = 1000;
+  BookMetadataCache cache(tempDir.path().string());
+  ASSERT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+  cache.createSpineEntry(chapterHref(0));
+  ASSERT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+  cache.createTocEntry(
+      "\xC2\xAD"
+      "Ca\xC2\xADp\xC3\xADtu\xC2\xADlo 1\xC2\xAD"
+      // A soft hyphen between a letter and its combining mark must not stop them composing.
+      " caf"
+      "e\xC2\xAD\xCC\x81",
+      chapterHref(0), "", 1);
+  ASSERT_TRUE(cache.endTocPass() && cache.endWrite());
+  ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
+  ASSERT_TRUE(cache.load());
+  EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
+}
+
+TEST(BookMetadataCacheSizes, RejectsIncompleteRecordsWithoutTouchingProgress) {
+  const ScopedTempDir dir;
+  const auto book = dir.path() / "book.bin";
+  const auto progress = dir.path() / "progress.bin";
+  std::ofstream(progress) << "saved";
+  buildBook(dir.path().string(), 2);
+  std::ifstream in(book, std::ios::binary);
+  const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+  ASSERT_GT(bytes.size(), 13u);
+  auto check = [&](const std::string& bad) {
+    std::ofstream(book, std::ios::binary).write(bad.data(), bad.size());
+    BookMetadataCache cache(dir.path().string());
+    EXPECT_FALSE(cache.load()) << bad.size();
+    EXPECT_FALSE(cache.isLoaded());
+  };
+  for (size_t n = 0; n < bytes.size(); ++n) check(bytes.substr(0, n));
+  for (int delta : {-1, 1}) {
+    auto bad = bytes;
+    bad[0] += delta;
+    check(bad);
+  }
+  auto bad = bytes;
+  bad.replace(9, 4, 4, char(0xff));
+  check(bad);
+  buildBook(dir.path().string(), 2);
+  BookMetadataCache valid(dir.path().string());
+  EXPECT_TRUE(valid.load());
+  std::string saved;
+  std::ifstream(progress) >> saved;
+  EXPECT_EQ(saved, "saved");
+}

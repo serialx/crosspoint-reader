@@ -42,7 +42,7 @@ impl Bitmap {
                 return;
             }
             PaintKind::Shade => {
-                surface.shade(x, y, w, h);
+                surface.css_background(x, y, w, h);
                 return;
             }
             _ => {}

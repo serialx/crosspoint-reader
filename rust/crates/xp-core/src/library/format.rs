@@ -27,7 +27,7 @@ impl Default for Header {
         Self {
             magic: *b"CLX1",
             version: 2,
-            fold: 4,
+            fold: 5,
             flags: 0,
             metadata: 0,
             books: 0,
@@ -127,7 +127,7 @@ pub fn validate(h: &Header, size: u64, stale: bool) -> u8 {
     {
         return 6;
     }
-    if !stale && h.fold != 4 {
+    if !stale && h.fold != 5 {
         return 3;
     }
     0

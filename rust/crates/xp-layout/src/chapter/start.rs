@@ -1,7 +1,7 @@
 use super::*;
 use crate::xml::Event;
 
-fn fields<'a>(event: &'a Event<'a>) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
+pub(super) fn fields<'a>(event: &'a Event<'a>) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
     event
         .fields
         .get(1..)
@@ -35,6 +35,23 @@ fn internal_link(href: &[u8]) -> bool {
         .any(|p| href.starts_with(p))
 }
 impl State {
+    fn apply_first_line(&mut self, name: &[u8], classes: &[u8], id: &[u8]) {
+        if self.css.is_null() || !self.paragraph_exists() {
+            return;
+        }
+        let store = unsafe { &*self.css };
+        if !store.has_first_letter() {
+            return;
+        }
+        let count = usize::try_from(self.depth).unwrap_or(usize::MAX);
+        let ancestors = self.ancestors.get(..count).unwrap_or(&[]);
+        let css = Css(store.first_line(name, classes, id, ancestors));
+        if css.has(20) {
+            let mut style = self.paragraph_style();
+            style.first_line_caps = css.byte(68);
+            self.call_set_paragraph_style(&style);
+        }
+    }
     fn arm_drop(&mut self, name: &[u8], classes: &[u8], id: &[u8]) {
         if self.css.is_null() || self.table_depth > 0 || self.drop_cap.length > 0 {
             return;
@@ -491,6 +508,7 @@ impl State {
             self.push_block(accumulated);
             self.start_block(accumulated.without_bottom(), true);
             self.push_block_text(&css);
+            self.apply_first_line(name, classes, id);
             self.arm_drop(name, classes, id);
             self.bold_until = self.bold_until.min(self.depth);
             self.update_style();
@@ -516,6 +534,7 @@ impl State {
                 }
                 self.push_block_text(&css);
                 self.update_style();
+                self.apply_first_line(name, classes, id);
                 if tag != Tag::ListItem {
                     self.arm_drop(name, classes, id);
                 }
@@ -659,6 +678,8 @@ impl State {
         };
         let sized = css.has(19) || tag_scale > 0.0;
         if sized
+            || css.0.transform() != crate::css::Transform::Unset
+            || (cfg!(feature = "publisher-fonts") && css.has(31))
             || css.has(2)
             || css.has(1)
             || css.has(3)

@@ -1145,7 +1145,7 @@ void xp_textm_dimensions_utf8(const XpTextmFace*, const uint8_t*, size_t, int32_
 // owner and is reread after every callback. Each placement is consumed before the next query.
 typedef struct {
   uint32_t codepoint;
-  const void* glyph;  // Optional borrowed EpdGlyph; valid only during emission.
+  const void* glyph;  // Optional borrowed record in the selected font layout; valid only during emission.
   int32_t x, y;
   uint8_t scaleNum, scaleDen;
 } XpGlyphPlacement;
@@ -1986,7 +1986,8 @@ enum class XpSdfontLoadEvent : uint32_t {
 };
 #endif
 // Font tables are borrowed for this call. Miss callbacks can replace resident
-// tables; returned glyph pointers expire at the owner's next cache mutation.
+// tables. The returned record uses the face's layout and expires at the next
+// cache mutation. A synthetic solid always uses the full caller-supplied glyph.
 const void* xp_font_lookup(const void*, uint32_t);
 bool xp_font_coverage(const void*, uint32_t);
 int8_t xp_font_dynamic_kern(const void*, uint32_t, uint32_t);

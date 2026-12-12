@@ -44,9 +44,12 @@ class EpdFontFamily {
   }
   // The EpdFont owner is stable during a synchronous draw; its tables may change.
   const EpdFontData* const* getDataSlot(Style style) const { return &getFont(style)->data; }
+  const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& decoded, Style style = REGULAR) const {
+    return getFont(style)->getGlyph(cp, decoded);
+  }
   const EpdGlyph* getGlyph(uint32_t cp, Style style = REGULAR) const;
-  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback, Style style = REGULAR) const {
-    return getFont(style)->getGlyphMetrics(cp, solidFallback);
+  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR) const {
+    return getFont(style)->getGlyphMetrics(cp, scratch);
   }
   /// Returns true if the resolved style's font can render `cp` directly
   /// (interval coverage only — see EpdFont::hasCodepoint).

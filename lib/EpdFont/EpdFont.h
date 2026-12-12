@@ -10,12 +10,14 @@ class EpdFont {
   ~EpdFont() = default;
   void getTextDimensions(const char* string, int* w, int* h) const;
 
+  const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& decoded) const;
+  // Address-only queries are for full-width tables and callback glyphs.
   const EpdGlyph* getGlyph(uint32_t cp) const;
 
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
-  /// If the returned pointer is &solidFallback, draw a filled rectangle;
-  /// it has no bitmap. The caller owns the fallback storage.
-  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback) const;
+  /// Scratch holds either decoded metrics or a synthetic solid. The latter
+  /// has no bitmap and is only used when the face lacks the solid codepoint.
+  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch) const;
 
   /// Returns true if this font covers `cp`: either via its in-RAM interval
   /// table or, for SD card fonts, via the coverageHandler that consults the

@@ -6,11 +6,13 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rust_host import rust_link_flags
+from golden_fonts import extract
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 
 def record(source):
     with tempfile.TemporaryDirectory() as directory:
+        extract(Path(directory))
         cpp = Path(directory) / "layout.cpp"
         executable = Path(directory) / "layout"
         cpp.write_text(source)
@@ -20,7 +22,7 @@ def record(source):
             "-I", str(ROOT / "freeink-sdk/libs/hardware/XteinkDetect/test/host/stubs"),
             "-I", str(ROOT / "freeink-sdk/libs/hardware/BoardConfig/include"), "-I",
             str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"),
-            "-I", str(ROOT / "lib/EpdFont"), "-I", str(ROOT / "lib/Utf8"),
+            "-I", directory, "-I", str(ROOT / "lib/EpdFont"), "-I", str(ROOT / "lib/Utf8"),
             str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp"),
             str(ROOT / "lib/EpdFont/EpdFont.cpp"), str(ROOT / "lib/Utf8/Utf8.cpp"), *rust_link_flags(),
             str(cpp), "-o", str(executable),

@@ -25,7 +25,7 @@ pub struct Glyph {
 pub trait FontFace {
     /// Optional bitmap metadata for the most recent glyph query. The pointer
     /// expires at the next face/owner operation; consumers must finish synchronously.
-    fn glyph_pointer(&self, _cp: u32) -> *const crate::font::raw::Glyph {
+    fn glyph_pointer(&self, _cp: u32) -> *const core::ffi::c_void {
         core::ptr::null()
     }
 

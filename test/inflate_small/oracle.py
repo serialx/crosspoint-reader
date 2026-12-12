@@ -9,9 +9,12 @@ import random
 import re
 import struct
 import subprocess
+import sys
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test"))
+from golden_fonts import builtin_headers
 
 
 def raw(data, strategy=zlib.Z_DEFAULT_STRATEGY):
@@ -20,8 +23,9 @@ def raw(data, strategy=zlib.Z_DEFAULT_STRATEGY):
 
 
 def fonts():
-    for path in sorted((ROOT / 'lib/EpdFont/builtinFonts').glob('*.h')):
-        text = path.read_text()
+    for name, header in builtin_headers():
+        path = pathlib.Path(name)
+        text = header.decode()
         bitmap = re.search(r'uint8_t \w+Bitmaps\[.*?\] = \{(.*?)\};', text, re.S)
         groups = re.search(r'EpdFontGroup \w+Groups\[.*?\] = \{(.*?)\};', text, re.S)
         if not bitmap or not groups:

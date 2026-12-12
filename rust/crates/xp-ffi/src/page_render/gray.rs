@@ -184,11 +184,11 @@ impl GrayPlan {
             self.add_coverage(paint, p);
             return;
         }
-        let glyph = *p.glyph;
+        let glyph = (*paint.source.font).decode(p.glyph);
         if glyph.width == 0 || glyph.height == 0 {
             return;
         }
-        let Some(bits) = paint.source.resolve(p.glyph) else {
+        let Some(bits) = paint.source.resolve_record(p.glyph) else {
             self.index().valid.set(false);
             return;
         };
@@ -336,11 +336,11 @@ impl GrayPlan {
                 return;
             }
         };
-        let g = *p.glyph;
+        let g = (*paint.source.font).decode(p.glyph);
         if g.width == 0 || g.height == 0 {
             return;
         }
-        let Some(bits) = paint.source.resolve(p.glyph) else {
+        let Some(bits) = paint.source.resolve_record(p.glyph) else {
             self.invalidate();
             return;
         };
@@ -600,12 +600,12 @@ impl GrayPlan {
             }
             let data = &*source.font;
             let (_, g) = Font::new(data).glyph_with_pointer(e.cp);
-            let Some(bits) = source.resolve(g) else {
+            let Some(bits) = source.resolve_record(g) else {
                 self.index().valid.set(false);
                 break;
             };
             let d = Draw {
-                glyph: *g,
+                glyph: data.decode(g),
                 x: e.x.into(),
                 y: e.y.into(),
                 ascender: data.ascender,

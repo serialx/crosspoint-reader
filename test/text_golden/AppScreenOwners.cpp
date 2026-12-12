@@ -4,7 +4,6 @@
 #include <FreeInkUIIcon.h>
 #include <I18nKeys.h>
 #include <PreparedGfxTarget.h>
-#include <builtinFonts/all.h>
 #include <fontIds.h>
 #include <xp_dialog.h>
 #include <xp_ffi.h>
@@ -12,6 +11,7 @@
 #include <xp_ui_keyboard.h>
 
 #include "OwnerFixture.h"
+#include "OwnerFonts.h"
 #include "components/icons/listIcons.h"
 #include "components/themes/BaseTheme.h"
 #include "physical_defaults.h"
@@ -194,7 +194,8 @@ int main(int argc, char** argv) {
   panel = &display;
   gfx = &renderer;
   renderer.begin();
-  EpdFont regular(&ubuntu_10_regular), bold(&ubuntu_10_bold);
+  const auto faces = ownerFonts();
+  EpdFont regular(faces.small), bold(faces.smallBold);
   for (int id : {UI_10_FONT_ID, UI_12_FONT_ID, SMALL_FONT_ID}) renderer.insertFont(id, EpdFontFamily(&regular, &bold));
   FontDecompressor decompressor;
   assert(decompressor.init());

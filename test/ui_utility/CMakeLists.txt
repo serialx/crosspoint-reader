@@ -4,9 +4,11 @@ get_target_property(UTILITY_RENDERER_SOURCES TextGolden SOURCES)
 list(FILTER UTILITY_RENDERER_SOURCES EXCLUDE REGEX "TextGolden.cpp$")
 set_source_files_properties(${CMAKE_BINARY_DIR}/text_golden/instrumented/GfxRenderer.cpp
   ${CMAKE_BINARY_DIR}/text_golden/instrumented/RustUiRenderer.cpp PROPERTIES GENERATED TRUE)
+include(../cmake/golden_fonts.cmake)
 add_executable(UiUtilityPixels pixels.cpp ${UTILITY_RENDERER_SOURCES}
   ${CMAKE_BINARY_DIR}/text_golden/instrumented/RustUiRenderer.cpp
   ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
+use_golden_fonts(UiUtilityPixels pixels.cpp)
 target_include_directories(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,INCLUDE_DIRECTORIES>
   ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/include ${REPO_ROOT}/test/text_golden)
 target_compile_definitions(UiUtilityPixels PRIVATE $<TARGET_PROPERTY:TextGolden,COMPILE_DEFINITIONS>)

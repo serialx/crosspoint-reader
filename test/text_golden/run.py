@@ -9,13 +9,15 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-REVISION = 'c9330408c0ff5fd22a95d0dbb635b1ff5ffa5dca'
+sys.path.insert(0, str(ROOT / "test"))
+from golden_fonts import REVISION, builtin_headers
 SDK_REVISION = '37d272d42732c31065ebed4d9cb90cef7bfa7416'
 BUILTINS = {'noto12': 1597191560, 'noto14': -1413326613, 'noto16': 116566294,
             'noto18': -348426591, 'ubuntu8': -1769521860, 'ubuntu10': 1322569422,
@@ -101,8 +103,8 @@ def fonts(work, private):
     inventory = {}
     lines = []
     paths = []
-    for path in sorted((ROOT / 'lib/EpdFont/builtinFonts').glob('*.h')):
-        inventory[str(path.relative_to(ROOT))] = sha(path.read_bytes())
+    for name, header in builtin_headers():
+        inventory[f'lib/EpdFont/builtinFonts/{name}'] = sha(header)
     for index, path in enumerate(sorted((HERE / 'fonts').glob('*.cpfont.gz'))):
         paths.append(('S', 100 + index, 'sd-' + path.name.removesuffix('.cpfont.gz'), path))
     for index, family in enumerate(('NotoSans', 'NotoSansArabic', 'NotoSansHebrew')):

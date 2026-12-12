@@ -161,7 +161,7 @@ unsafe extern "C" fn glyph(
     if glyph.is_null() {
         return 0;
     }
-    let g = glyph.read();
+    let g = (*data).decode(glyph);
     out.write(Glyph {
         advance: g.advance_x,
         width: g.width,
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn xp_font_registry_source(
             .wrapping_add(last.last.wrapping_sub(last.first))
             .wrapping_add(1);
         if (*font).groups.is_null() && (*out).glyph_count != 0 {
-            let glyph = (*font).glyph.add((*out).glyph_count as usize - 1).read();
+            let glyph = (*font).glyph_at((*out).glyph_count as usize - 1);
             (*out).bitmap_len = glyph.data_offset.wrapping_add(u32::from(glyph.data_length));
         }
     }

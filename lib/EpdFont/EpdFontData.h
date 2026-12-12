@@ -141,6 +141,15 @@ typedef struct {
   uint32_t dataOffset;  ///< Pointer into EpdFont->bitmap (or within-group offset for compressed fonts)
 } EpdGlyph;
 
+// Firmware-generated faces only. SD fonts and scalable callbacks retain EpdGlyph.
+struct EpdBuiltinGlyph {
+  uint8_t width, height;
+  uint16_t advanceX;
+  int8_t left, top;
+  uint16_t dataOffset;
+};
+static_assert(sizeof(EpdBuiltinGlyph) == 8);
+
 /// Compressed font group: a DEFLATE-compressed block of glyph bitmaps
 typedef struct {
   uint32_t compressedOffset;  ///< Byte offset into compressed data array
@@ -175,16 +184,29 @@ typedef struct {
 } EPD_PACKED_ATTR EpdLigaturePair;
 EPD_PACKED_END
 
+// Keep both flags in the space before groups to preserve the SD descriptor size.
+struct EpdGlyphFormat {
+  bool twoBit;
+  bool compact = false;
+  // Generated aggregate initializers pass a bool for this field.
+  // cppcheck-suppress noExplicitConstructor
+  constexpr EpdGlyphFormat(bool twoBit = false) : twoBit(twoBit) {}
+  constexpr operator bool() const { return twoBit; }
+};
+
 /// Data stored for FONT AS A WHOLE
-typedef struct {
-  const uint8_t* bitmap;                ///< Glyph bitmaps, concatenated
-  const EpdGlyph* glyph;                ///< Glyph array
+struct EpdFontData {
+  const uint8_t* bitmap;  ///< Glyph bitmaps, concatenated
+  union {
+    const EpdGlyph* glyph;
+    const EpdBuiltinGlyph* builtinGlyphs;
+  };
   const EpdUnicodeInterval* intervals;  ///< Valid unicode intervals for this font
   uint32_t intervalCount;               ///< Number of unicode intervals.
   uint8_t advanceY;                     ///< Newline distance (y axis)
   int ascender;                         ///< Maximal height of a glyph above the base line
   int descender;                        ///< Maximal height of a glyph below the base line
-  bool is2Bit;
+  EpdGlyphFormat is2Bit;
   const EpdFontGroup* groups;                 ///< NULL for uncompressed fonts
   uint16_t groupCount;                        ///< 0 for uncompressed fonts
   const uint16_t* glyphToGroup;               ///< Per-glyph group ID (nullptr for contiguous-group fonts)
@@ -258,7 +280,29 @@ typedef struct {
   /// none). Shares glyphMissCtx. nullptr for built-in and SD fonts, whose
   /// kerning is baked into the tables above (all fonts zero-init this).
   int8_t (*kernHandler)(void* ctx, uint32_t leftCp, uint32_t rightCp);
-} EpdFontData;
+
+  const void* glyphTable() const { return is2Bit.compact ? static_cast<const void*>(builtinGlyphs) : glyph; }
+  unsigned glyphStride() const { return is2Bit.compact ? sizeof(EpdBuiltinGlyph) : sizeof(EpdGlyph); }
+
+  // SD caches identify resident glyphs by their original addresses.
+  const EpdGlyph& glyphAt(uint32_t index, EpdGlyph& decoded) const {
+    if (!is2Bit.compact) return glyph[index];
+    return decodeBuiltin(builtinGlyphs[index], decoded);
+  }
+
+  const EpdGlyph& decodeBuiltin(const EpdBuiltinGlyph& g, EpdGlyph& decoded) const {
+    const unsigned pixels = unsigned(g.width) * g.height;
+    const auto length = static_cast<uint16_t>(is2Bit ? (pixels + 3) / 4 : (pixels + 7) / 8);
+    decoded = {g.width, g.height, g.advanceX, g.left, g.top, length, g.dataOffset};
+    return decoded;
+  }
+};
+
+constexpr EpdFontData withBuiltinGlyphs(EpdFontData font, const EpdBuiltinGlyph* glyphs) {
+  font.builtinGlyphs = glyphs;
+  font.is2Bit.compact = true;
+  return font;
+}
 
 // Solid Unicode symbols can be drawn as rectangles when the font lacks them.
 namespace syntheticGlyph {

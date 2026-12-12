@@ -24,8 +24,9 @@ project = Path(env.subst("$PROJECT_DIR"))
 workspace = project / "rust"
 target_dir = Path(env.subst("$BUILD_DIR")) / "rust"
 mcu = env.BoardConfig().get("build.mcu")
+riscv = mcu in ("esp32c3", "esp32c61")
 command = [cargo]
-if mcu == "esp32c3":
+if riscv:
     target = "riscv32imc-unknown-none-elf"
 elif mcu == "esp32s3":
     target = "xtensa-esp32s3-none-elf"
@@ -44,8 +45,8 @@ sys.path.insert(0, str(project / "scripts"))
 from rust_display_features import display_features
 
 defines = env.ParseFlags(env.get("BUILD_FLAGS", [])).get("CPPDEFINES", [])
-toolchain_package = "toolchain-riscv32-esp" if mcu == "esp32c3" else "toolchain-xtensa-esp-elf"
-compiler_name = "riscv32-esp-elf-g++" if mcu == "esp32c3" else "xtensa-esp32s3-elf-g++"
+toolchain_package = "toolchain-riscv32-esp" if riscv else "toolchain-xtensa-esp-elf"
+compiler_name = "riscv32-esp-elf-g++" if riscv else "xtensa-esp32s3-elf-g++"
 compiler = Path(env.PioPlatform().get_package_dir(toolchain_package)) / "bin" / compiler_name
 try:
     panel_features = display_features(
@@ -63,7 +64,7 @@ env["XP_SIMPLE_BAND_COMPARE"] = compare
 env["XP_SSD1677_RESIDENT"] = "ssd1677-resident" in panel_features
 if compare:
     features.append("simple-band-compare")
-if any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
+if mcu == "esp32c61" or any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
     features.append("vector-fonts")
 command += ["--features", ",".join(features)]
 if mcu == "esp32s3":
@@ -83,7 +84,7 @@ for name in ("FREEINK_UC8279X4_GRAY_SPEED", "FREEINK_UC8279X4_QUALITY_COVERAGE_P
         process_env.pop(name, None)
     else:
         process_env[name] = value
-if mcu == "esp32c3":
+if riscv:
     # Preserve offline Rust backtraces in non-flashed DWARF before filtering EH.
     flag = "-Cllvm-args=--force-dwarf-frame-section"
     if "CARGO_ENCODED_RUSTFLAGS" in process_env:
@@ -104,7 +105,7 @@ library_dir = target_dir / target / "release"
 # Prebuilt C3 core/alloc retain unwind metadata through LTO despite panic=abort.
 # Keep Cargo's archive intact; only its LTO object is filtered in the link copy.
 # Prebuilt compiler_builtins keep their original EH metadata.
-if mcu == "esp32c3":
+if riscv:
     framework = Path(env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs"))
     config = (framework / mcu / "sdkconfig").read_text()
     if "# CONFIG_ESP_SYSTEM_USE_EH_FRAME is not set" in config:

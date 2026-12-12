@@ -276,6 +276,19 @@ add_subdirectory(reader_document_id)
 add_test(NAME PanelReferenceReaders
   COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/panel_reference -p "test_*.py")
 
+file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
+set(OT_SHAPER_INCLUDE_DIR ${REPO_ROOT}/lib/OtShaper)
+add_subdirectory(ot_shaper)
+add_subdirectory(indic_text)
+add_subdirectory(complex_shaper)
+add_subdirectory(scaled_glyph)
+add_subdirectory(flash_blob_cache)
+add_subdirectory(bmp_stream_writer)
+add_subdirectory(queued_turns)
+add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+  "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)
+
 xp_test_lanes()
 get_property(suite_dirs DIRECTORY PROPERTY SUBDIRECTORIES)
 foreach(dir IN LISTS suite_dirs)

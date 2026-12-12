@@ -11,6 +11,7 @@
 #include "StringUtils.h"
 
 namespace DictionaryRegistry {
+static_assert(MAX_NAME_BYTES == XP_DICTIONARY_REGISTRY_NAME_BYTES);
 namespace {
 struct Context {
   static_assert(XP_DICTIONARY_REGISTRY_SLOT_ROOT == 0 && XP_DICTIONARY_REGISTRY_SLOT_FOLDER == 1);

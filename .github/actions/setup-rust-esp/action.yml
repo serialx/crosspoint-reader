@@ -2,13 +2,13 @@ name: Set up Rust for ESP32
 description: Install the Rust toolchain required by the selected firmware MCU
 inputs:
   mcu:
-    description: Firmware MCU (esp32c3 or esp32s3)
+    description: Firmware MCU (esp32c3, esp32c61 or esp32s3)
     required: true
 runs:
   using: composite
   steps:
-    - name: Install Rust for ESP32-C3
-      if: inputs.mcu == 'esp32c3'
+    - name: Install Rust for ESP32-C3 and ESP32-C61
+      if: inputs.mcu == 'esp32c3' || inputs.mcu == 'esp32c61'
       shell: bash
       run: |
         rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy

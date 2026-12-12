@@ -1,0 +1,7 @@
+{
+  "name": "GfxRenderer",
+  "version": "0.0.0",
+  "build": {
+    "srcFilter": "+<*> -<ImagePackedWriter.cpp>"
+  }
+}

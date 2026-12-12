@@ -7,6 +7,8 @@
 #include <fstream>
 #include <vector>
 
+#include "test/ScopedTempDir.h"
+
 namespace {
 // Original Pillow-encoded gray pattern, with palette entry 3 transparent.
 std::vector<uint8_t> image() {
@@ -38,11 +40,11 @@ uint32_t le32(const std::vector<uint8_t>& bytes, size_t at) {
 
 class GifBmpTest : public ::testing::Test {
  protected:
+  ScopedTempDir temporary;
   std::filesystem::path path;
   HalFile file;
   void SetUp() override {
-    path = std::filesystem::temp_directory_path() /
-           (std::string("crosspoint-gif-bmp-") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    path = temporary.path() / "input.gif";
     open(image());
   }
   void TearDown() override {

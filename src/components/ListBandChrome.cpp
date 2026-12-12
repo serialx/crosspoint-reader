@@ -206,52 +206,59 @@ extern "C" void xp_native_home_band_forget(const void* owner) {
 }
 
 extern "C" void xp_app_column_damage(void* history, uint8_t screen, const XpUiPlan* plan, uint32_t seed,
-                                     const uint32_t pixels[99], XpDisplayHomeWindow* window);
+                                     XpDisplayHomeWindow* window);
 
 uint32_t ListBandPresentation::homePlanSignature() const {
   if (!listPlan || (original && statusLayers) || !BoardConfig::usesUc8279dBandPath()) return 0;
   return xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
 }
 
-void ListBandPresentation::setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, const uint32_t* pixels) {
-  const uint32_t seed = 2166136261u ^ static_cast<uint32_t>(wireInverted != invert);
+void ListBandPresentation::setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, uint32_t underlay) {
+  const uint32_t seed = 2166136261u ^ underlay ^ static_cast<uint32_t>(wireInverted != invert);
   homeSource.window = {};
-  xp_app_column_damage(history, static_cast<uint8_t>(screen), plan, seed, pixels, &homeSource.window);
+  xp_app_column_damage(history, static_cast<uint8_t>(screen), plan, seed, &homeSource.window);
   if (homeSource.window.current) homeSource.source.struct_size = sizeof(homeSource);
 }
 
-bool ListBandPresentation::listWindow(WindowScreen screen, void* history) {
+bool ListBandPresentation::listWindow(WindowScreen screen, void* history, const XpUiPlan* toolbar) {
   if (target.orientation != GfxRenderer::Portrait || !usesRecordedPainter()) return true;
-  if (BoardConfig::usesUc8279dBandPath() && (!listPlan || legacyUnderlay || popupMasks || immediateMessages))
-    return true;
+  if (BoardConfig::usesUc8279dBandPath() && (!listPlan || popupMasks || immediateMessages)) return true;
   if (recording) recording->listWindows = true;
   if (screen == WindowScreen::PopupUnderlay) {
-    setWindow(screen, nullptr, nullptr, nullptr);
+    setWindow(screen, nullptr, nullptr);
     return true;
   }
-  if (listPlan && !raster && !popupCount && !immediateMessages) {
-    setWindow(screen, history, listPlan.get(), nullptr);
+  if (toolbar) {
+    // The direct toolbar plan includes the action labels and dialog.
+    setWindow(screen, history, toolbar);
     return true;
   }
-  // Include the frozen underlay and every popup when hashing a composite source.
-  uint32_t columns[99];
-  std::fill_n(columns, 99, 2166136261u ^ static_cast<uint32_t>(wireInverted));
-  for (int y = 0; y < residentpanel::height(); y += residentpanel::bandRows) {
-    const int rows = std::min(residentpanel::bandRows, residentpanel::height() - y);
-    if (!paintRows(strip(), y, rows)) return false;
-    const auto* pixel = strip();
-    for (int row = 0; row < rows; ++row)
-      for (auto& column : columns) column = (column ^ *pixel++) * 16777619u;
+  if (immediateMessages || popupMasks || popupCount > 1 || (popupCount && !popupPlans)) return true;
+
+  uint32_t underlay = 0;
+  if (raster) {
+    // UC8279d records the toolbar and its dialog separately above the borrowed page.
+    if (screen != WindowScreen::Toolbar || !listPlan) return true;
+    if (hasActionUnderlay) {
+      const auto& actions = *static_cast<const ListBandPresentation*>(rasterOwner);
+      if (actions.immediateMessages || actions.popupMasks || !actions.popupPlans) return true;
+      for (unsigned i = 0; i < actions.popupCount; ++i)
+        underlay = xp_ui_plan_signature(actions.popupPlans[i].get(), underlay);
+    }
+    if (popupCount) underlay = xp_ui_plan_signature(listPlan.get(), underlay);
+  } else if (popupCount) {
+    // Replay verified the list below the popup.
+    if (!original || checkedPopups != 0) return true;
+    underlay = original->pixelDigest;
   }
-  // The X3 consumes its bottom band first, which was painted last above.
-  setWindow(screen, history, nullptr, columns);
+  setWindow(screen, history, popupCount ? popupPlans[0].get() : listPlan.get(), underlay);
   return true;
 }
 
 void ListBandPresentation::homeWindow(void* history) {
   if (listPlan && target.orientation == GfxRenderer::Portrait &&
       (display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath()))
-    setWindow(WindowScreen::List, history, listPlan.get(), nullptr);
+    setWindow(WindowScreen::List, history, listPlan.get());
 }
 
 extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiPaint* resources, void* owner,

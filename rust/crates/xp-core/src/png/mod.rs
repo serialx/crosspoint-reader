@@ -531,13 +531,16 @@ impl<'a> Decoder<'a> {
             let available = self.input(source);
             let start = self.window_next;
             let workspace = &mut *self.workspace;
-            let (status, used, wrote) = workspace.inflate.step(
-                &workspace.input[self.input_pos..self.input_end],
-                available,
-                &mut self.window,
-                start,
-                true,
-            );
+            let input = &workspace.input[self.input_pos..self.input_end];
+            let (status, used, wrote) = if self.mode == Mode::Bmp {
+                workspace
+                    .inflate
+                    .step_cover(input, available, &mut self.window, start)
+            } else {
+                workspace
+                    .inflate
+                    .step(input, available, &mut self.window, start, true)
+            };
             self.input_pos += used;
             if status < 0 {
                 return false;

@@ -399,7 +399,12 @@ static const LegacyEpubLeaves leaves = [] {
   UNUSED_LEAF(physical.framebuffer_restore);
   UNUSED_LEAF(physical.font_ascent);
   UNUSED_LEAF(physical.render_physical_query);
-  UNUSED_LEAF(physical.render_physical_operation);
+  // The host archive enables the A4 driver. Its idle hint is outside the book trace.
+  table.physical.render_physical_operation = [](const XpEpubPhysicalOp* op) -> uint32_t {
+    stable();
+    assert(op->kind == XP_EPUB_RENDER_IDLE_A4);
+    return 0;
+  };
   UNUSED_LEAF(physical.image_read_window);
   UNUSED_LEAF(physical.display_source);
   UNUSED_LEAF(physical.framebuffer_view);

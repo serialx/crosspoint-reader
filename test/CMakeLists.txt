@@ -141,6 +141,7 @@ add_subdirectory(txt_to_html)
 add_subdirectory(absolute_grayscale)
 
 add_subdirectory(gif_support)
+add_subdirectory(png_to_bmp)
 add_subdirectory(bmp_to_bmp)
 
 add_subdirectory(sd_card_font)
@@ -197,6 +198,7 @@ add_subdirectory(page_golden)
 add_subdirectory(line_render_golden)
 add_subdirectory(glyph_diff)
 add_subdirectory(xtc_diff)
+add_subdirectory(xtc_parser)
 
 add_subdirectory(inflate_small)
 add_subdirectory(sdfont_pool_diff)

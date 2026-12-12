@@ -48,6 +48,24 @@ impl<T: HuffmanStorage> DecoderState<T> {
         )
     }
 
+    /// PNG cover conversion still consumes the zlib wrapper but skips its checksum.
+    pub(crate) fn step_cover(
+        &mut self,
+        input: &[u8],
+        more_input: bool,
+        output: &mut [u8],
+        out_pos: usize,
+    ) -> (i32, usize, usize) {
+        let mut flags =
+            inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER | inflate_flags::TINFL_FLAG_IGNORE_ADLER32;
+        if more_input {
+            flags |= inflate_flags::TINFL_FLAG_HAS_MORE_INPUT;
+        }
+        let (status, consumed, produced) =
+            decompress(&mut self.decoder, input, output, out_pos, flags);
+        (wire_status(status), consumed, produced)
+    }
+
     pub fn step_with_limit(
         &mut self,
         input: &[u8],

@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+s3-images = []
 vector-owner = []
 vector-owner-test = ["vector-owner"]
 sd-font-catalog = []

@@ -9,6 +9,8 @@
 #include <freertos/task.h>
 #include <xp_ffi.h>
 
+#include "../GfxRenderer/BitmapHelpers.h"
+
 namespace {
 struct Context {
   HalFile& input;
@@ -49,7 +51,12 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
   Context context{pngFile, bmpOut, targetWidth, targetHeight, outOfMemory};
   const XpPngServices services{&context,  read, nullptr, write, progress, static_cast<uint32_t>(pngFile.size()),
                                diagnostic};
-  const XpPngBmpConfig config{targetWidth, targetHeight, oneBit, crop, originalThresholds};
+  const XpPngBmpConfig config{targetWidth,
+                              targetHeight,
+                              oneBit,
+                              crop,
+                              originalThresholds,
+                              {g_panelGrayLevels[0], g_panelGrayLevels[1], g_panelGrayLevels[2], g_panelGrayLevels[3]}};
   const size_t scratchBytes = xp_png_scratch_size();
   const bool ownScratch = buildscratch::preferOwned();
   auto owned = ownScratch ? makeUniqueNoThrow<uint8_t[]>(scratchBytes) : nullptr;
@@ -67,10 +74,12 @@ bool PngToBmpConverter::pngFileToBmpStream(HalFile& pngFile, Print& bmpOut, bool
                                     originalThresholds);
 }
 
+#ifndef ARDUINO
 bool PngToBmpConverter::pngFileToBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                    int targetMaxHeight) {
   return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, false);
 }
+#endif
 
 bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                        int targetMaxHeight, bool* outOfMemory) {

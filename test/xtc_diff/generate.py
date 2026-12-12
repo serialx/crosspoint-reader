@@ -43,6 +43,8 @@ def main():
 
     for depth in (1, 2):
         data = bytearray(book(depth))
+        other = b'XTCH' if depth == 1 else b'XTC\0'
+        (args.directory / f'synthetic-page-depth-{depth}.xtc').write_bytes(other + data[4:])
         table = struct.unpack_from('<Q', data, 24)[0]
         data[table + 16:table + 32] = data[table:table + 16]
         (args.directory / f'synthetic-overlap-{depth}.xtc').write_bytes(data)

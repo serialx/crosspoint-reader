@@ -225,6 +225,16 @@ uint32_t physicalRenderOperation(GfxRenderer& renderer, const XpEpubPhysicalOp& 
     case XP_EPUB_RENDER_COPY_MSB:
       renderer.copyGrayscaleMsbBuffers();
       break;
+    case XP_EPUB_RENDER_IDLE_A4:
+#if FREEINK_DEVICE_EEGO_A4
+      display.controllerIdle();
+#endif
+      break;
+    case XP_EPUB_RENDER_FULL_TONE:
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
+      display.setOverlayFullTone(op.value != 0);
+#endif
+      break;
     case XP_EPUB_RENDER_COPY_STATUS:
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
       renderer.copyStatusToStrip(static_cast<int32_t>(op.value), op.mode != 0);

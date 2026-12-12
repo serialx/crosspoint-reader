@@ -21,13 +21,13 @@ int main(int argc, char** argv) {
   GifCommon::Source source{file};
   source.path = "fixture.gif";
   source.cachePath = "fixture.px2";
-  source.targetWidth = 32;
-  source.targetHeight = 16;
+  source.targetWidth = 512;
+  source.targetHeight = 128;
   auto input = source.input();
   Sink sink;
   sink.fail = std::atoi(argv[2]);
   XpImageCallbacks output{&sink, Sink::target, Sink::write};
-  XpImageConfig config{0, 0, 32, 16, 528, 792, 0, 0, 1, 0, 0, 2};
+  XpImageConfig config{0, 0, 512, 128, 528, 792, 0, 0, 1, 0, 0, 2};
   bool ok = xp_gif_frame(&input, &config, &output, true);
   std::printf("%d\n", ok);
 }

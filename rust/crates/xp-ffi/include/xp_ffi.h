@@ -980,6 +980,7 @@ typedef struct {
 typedef struct {
   int32_t width, height;
   uint8_t one_bit, crop, original_thresholds;
+  uint8_t levels[4];
 } XpGifBmpConfig;
 typedef struct {
   void* context;
@@ -1576,6 +1577,7 @@ typedef struct {
 typedef struct {
   int32_t width, height;
   bool oneBit, crop, originalThresholds;
+  uint8_t levels[4];
 } XpPngBmpConfig;
 bool xp_png_dimensions(void*, XpPngRead, uint32_t size, uint32_t* width, uint32_t* height);
 bool xp_png_render(const XpPngServices*, const XpImageConfig*, bool cache);
@@ -1942,18 +1944,19 @@ void xp_assets_platform_free(void* data);
 typedef struct {
   int32_t width, height;
   bool one_bit, crop, original_thresholds;
+  uint8_t levels[4];
 } XpAssetJpegConfig;
 typedef bool (*XpAssetJpegBlock)(void*, int32_t, int32_t, int32_t, int32_t, int32_t, const uint8_t*);
 typedef struct {
   void* context;
-  void (*write)(void*, const uint8_t*, size_t);
+  bool (*write)(void*, const uint8_t*, size_t);
   void (*progress)(void*);
   void (*diagnostic)(void*, uint32_t, int32_t, int32_t, int32_t, int32_t);
   bool (*decode)(void*, void*, XpAssetJpegBlock);
 } XpAssetJpegServices;
 bool xp_assets_jpeg_bmp(int32_t, int32_t, bool, const XpAssetJpegConfig*, const XpAssetJpegServices*);
-// Screenshot result: 0 success, 1 write/geometry failure, 2 legacy row capacity exceeded.
-uint32_t xp_assets_screenshot(const uint8_t*, size_t, uint32_t, uint32_t, void*,
+// Screenshot result: 0 success, 1 write/geometry failure. Orientation matches XpImageTarget.
+uint32_t xp_assets_screenshot(const uint8_t*, size_t, uint32_t, uint32_t, uint8_t, void*,
                               bool (*)(void*, const uint8_t*, size_t));
 // QR bitmap uses contiguous row-major bits, MSB first, with no row padding.
 // plan returns required capacity; bitmap allocates nothing and sets size=0 on failure

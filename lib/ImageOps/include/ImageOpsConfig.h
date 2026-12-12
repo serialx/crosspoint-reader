@@ -7,7 +7,7 @@
 // Enable optimized image paths by default on ESP32-S3 only. A global 0/1
 // override applies on all targets; enabled non-S3 builds use scalar kernels.
 #ifndef CROSSPOINT_ACCELERATED_IMAGES
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3 && (!defined(ARDUINO) || defined(BOARD_HAS_PSRAM))
 #define CROSSPOINT_ACCELERATED_IMAGES 1
 #else
 #define CROSSPOINT_ACCELERATED_IMAGES 0

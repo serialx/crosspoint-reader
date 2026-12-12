@@ -221,7 +221,8 @@ void ListBandPresentation::setWindow(WindowScreen screen, void* history, const X
 }
 
 bool ListBandPresentation::listWindow(WindowScreen screen, void* history) {
-  if (target.orientation != GfxRenderer::Portrait || display.getController() != HalDisplay::Controller::UC8253)
+  if (target.orientation != GfxRenderer::Portrait || !usesRecordedPainter()) return true;
+  if (BoardConfig::usesUc8279dBandPath() && (!listPlan || legacyUnderlay || popupMasks || immediateMessages))
     return true;
   if (recording) recording->listWindows = true;
   if (screen == WindowScreen::PopupUnderlay) {
@@ -242,7 +243,7 @@ bool ListBandPresentation::listWindow(WindowScreen screen, void* history) {
     for (int row = 0; row < rows; ++row)
       for (auto& column : columns) column = (column ^ *pixel++) * 16777619u;
   }
-  // The UC8253 consumes its bottom band first, which was painted last above.
+  // The X3 consumes its bottom band first, which was painted last above.
   setWindow(screen, history, nullptr, columns);
   return true;
 }

@@ -24,8 +24,12 @@ const STATE_DIRECT_ON_PANEL: u16 = 1 << 7;
 const STATE_PENDING: u16 = 1 << 8;
 const STATE_PENDING_OFF: u16 = 1 << 9;
 const STATE_PENDING_GC: u16 = 1 << 10;
+const STATE_FINISHED_SOURCE: u16 = 1 << 11;
+const STATE_RESTORE_WINDOW: u16 = 1 << 12;
 
 pub struct Uc8279X3 {
+    generation: u32,
+    pending_columns: Option<(u8, u8)>,
     width: u16,
     height: u16,
     initial_fulls: u8,
@@ -46,6 +50,8 @@ impl Uc8279X3 {
 
     pub const fn new(width: u16, height: u16) -> Self {
         Self {
+            generation: 0,
+            pending_columns: None,
             state_flags: STATE_FIRST,
             width,
             height,
@@ -100,7 +106,7 @@ impl Uc8279X3 {
         Ok(())
     }
     fn upload_bw(
-        &self,
+        &mut self,
         bus: &mut impl Bus,
         cmd: u8,
         source: &mut dyn Source,
@@ -115,9 +121,19 @@ impl Uc8279X3 {
         let result = crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
             bus.reverse_columns(band, first, end)
         });
+        // Data Stop belongs inside partial mode, before restoring the full scan.
         bus.cmd(0x11);
-        bus.cmd_data(0x90, &[0, 0, 3, 0x17, 0, 0, 2, 0x0f, 1]);
+        self.set(STATE_RESTORE_WINDOW, true);
+        self.restore_window(bus)?;
         result
+    }
+    fn restore_window(&mut self, bus: &mut impl Bus) -> Result<(), u32> {
+        // On timeout the next operation must still restore the full address range.
+        Self::ready(bus)?;
+        bus.cmd_data(0x90, &[0, 0, 3, 0x17, 0, 0, 2, 0x0f, 1]);
+        Self::ready(bus)?;
+        self.set(STATE_RESTORE_WINDOW, false);
+        Ok(())
     }
     fn cdi(&self, bus: &mut impl Bus) {
         bus.cmd(0x50);
@@ -151,25 +167,91 @@ impl Uc8279X3 {
         mode: u32,
         off: bool,
     ) -> Result<(), u32> {
-        self.display_home(bus, data, mode, off, None)
+        self.start_bw(bus, data, mode, off, None)?;
+        self.finish_bw(bus, data, None)
     }
-    pub fn display_home(
+    fn ready(bus: &mut impl Bus) -> Result<(), u32> {
+        if bus.busy_level() == 0 {
+            bus.refresh_wait(DRF);
+            if bus.busy_level() == 0 {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+    pub fn interrupt(&mut self, bus: &mut impl Bus, operation: u32) -> Result<(), u32> {
+        self.set(STATE_FINISHED_SOURCE, false);
+        if operation != OP_QUERY || self.has(STATE_PENDING) {
+            self.generation = 0;
+            self.pending_columns = None;
+        }
+        if operation == OP_BEGIN {
+            self.set(STATE_RESTORE_WINDOW, false);
+        } else if operation != OP_QUERY && self.has(STATE_RESTORE_WINDOW) {
+            self.restore_window(bus)?;
+        } else if self.has(STATE_PENDING) && !matches!(operation, OP_DISPLAY_FINISH | OP_QUERY) {
+            Self::ready(bus)?;
+        }
+        Ok(())
+    }
+    pub fn update_source(
         &mut self,
         bus: &mut impl Bus,
         data: &mut dyn Source,
+        operation: u32,
         mode: u32,
-        off: bool,
-        home: Option<(crate::HomeUpdate, u32)>,
-    ) -> Result<(), u32> {
-        let columns = if self.has(STATE_OLD_VALID)
-            && !self.has(STATE_FIRST | STATE_FORCE_FULL | STATE_DIRECT_ON_PANEL | STATE_PENDING)
-        {
-            home.and_then(|(update, previous)| update.columns(previous))
-        } else {
-            None
-        };
-        self.start_bw(bus, data, mode, off, columns)?;
-        self.finish_bw(bus, data, columns)
+        update: crate::HomeUpdate,
+    ) -> Result<u32, u32> {
+        // A generation is provisional between START and a matching FINISH.
+        let generation = core::mem::take(&mut self.generation);
+        let pending = self.pending_columns.take();
+        let finished = self.has(STATE_FINISHED_SOURCE);
+        self.set(STATE_FINISHED_SOURCE, false);
+        if self.has(STATE_RESTORE_WINDOW) {
+            self.restore_window(bus)?;
+        }
+        let matched = generation != 0 && generation == update.current;
+        match operation {
+            OP_DISPLAY | OP_DISPLAY_START => {
+                let columns = if bus.busy_level() == 0 {
+                    Self::ready(bus)?;
+                    None
+                } else if self.has(STATE_OLD_VALID)
+                    && !self
+                        .has(STATE_FIRST | STATE_FORCE_FULL | STATE_DIRECT_ON_PANEL | STATE_PENDING)
+                {
+                    update.columns(generation)
+                } else {
+                    None
+                };
+                self.start_bw(bus, data, mode, false, columns)?;
+                if operation == OP_DISPLAY_START {
+                    self.pending_columns = columns;
+                    self.generation = update.current;
+                    return Ok(RESULT_COMMITTED | RESULT_ASYNC);
+                }
+                self.finish_bw(bus, data, columns)?;
+                self.generation = update.current;
+            }
+            OP_DISPLAY_FINISH => {
+                if self.has(STATE_PENDING) {
+                    self.finish_bw(bus, data, if matched { pending } else { None })?;
+                    if matched {
+                        self.generation = generation;
+                        self.set(STATE_FINISHED_SOURCE, true);
+                    }
+                }
+            }
+            OP_GRAY_CLEANUP => {
+                Self::ready(bus)?;
+                self.cleanup(bus, Some(data))?;
+                if finished && matched {
+                    self.generation = generation;
+                }
+            }
+            _ => return Err(UNSUPPORTED),
+        }
+        Ok(RESULT_COMMITTED)
     }
     pub fn start(
         &mut self,
@@ -248,10 +330,16 @@ impl Uc8279X3 {
         }
         self.set(STATE_PENDING, false);
         bus.refresh_wait(DRF);
+        if bus.busy_level() == 0 {
+            return Err(INVALID);
+        }
         bus.cmd(0x50);
         bus.data8(0xd7);
         self.upload_bw(bus, 0x10, data, columns)?;
         bus.cmd(0x92);
+        if columns.is_some() {
+            Self::ready(bus)?;
+        }
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_FIRST, false);
         self.set(STATE_FORCE_FULL, false);

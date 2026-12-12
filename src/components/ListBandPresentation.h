@@ -108,6 +108,7 @@ class ListBandPresentation {
   void accountUnderlay(size_t bytes) { underlayPlanBytes = bytes < 24 * 1024 ? bytes : 24 * 1024; }
   size_t planBytes() const;
   bool prepareOverlay(Raster paint, ListBandPresentation* owner, XpUiPaint bindings, Release release) {
+    legacyUnderlay = owner->popupMasks != nullptr;
     accountUnderlay(owner->planBytes());
     return prepareOverlay(paint, static_cast<void*>(owner), bindings, release);
   }
@@ -195,7 +196,7 @@ class ListBandPresentation {
   };
   using OwnedPlan = std::unique_ptr<XpUiPlan, DropPlan>;
   OwnedPlan listPlan;
-  bool preferListPlan = true, preparingList = false;
+  bool preferListPlan = true, preparingList = false, legacyUnderlay = false;
   bool nativePageRefused = false;
   bool recordList(Freeze freeze, void* owner);
   std::unique_ptr<OwnedPlan[]> popupPlans;

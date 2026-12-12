@@ -2,7 +2,17 @@ use super::*;
 use constants::*;
 
 #[derive(Default)]
-struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool, bool, bool);
+struct QuietBus(
+    u32,
+    u32,
+    u32,
+    u32,
+    Option<std::vec::Vec<Wire>>,
+    bool,
+    bool,
+    bool,
+    bool,
+);
 extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
@@ -27,6 +37,10 @@ impl Bus for QuietBus {
             assert!(!self.6, "command {command:02x} while BUSY");
         }
         self.6 |= command == 0x12;
+        if self.8 && command == 0x11 {
+            self.6 = true;
+            self.7 = true;
+        }
         self.record(Wire::Command(command));
         self.1 += u32::from(command == 0x12 || command == 0x20);
     }
@@ -448,6 +462,38 @@ fn home_window_requires_the_previous_successful_home_frame() {
 
 #[test]
 fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
+    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
+    check_deferred_window(|bus, source, operation, update| {
+        panel.execute_home_source(
+            bus,
+            Request {
+                operation,
+                mode: 2,
+                flags: FLAG_RESIDENT_SOURCE,
+                ..Request::default()
+            },
+            Some(source),
+            Some(update),
+        )
+    });
+}
+
+#[cfg(feature = "uc8279-x3")]
+#[test]
+fn uc8279_x3_deferred_window_requires_matching_finish_and_cleanup() {
+    let mut panel = ultrachip::x3::Uc8279X3::new(792, 528);
+    check_deferred_window(|bus, source, operation, update| {
+        if operation == OP_QUERY {
+            panel.interrupt(bus, operation)?;
+            return Ok(RESULT_COMMITTED);
+        }
+        panel.update_source(bus, source, operation, 2, update)
+    });
+}
+
+fn check_deferred_window(
+    mut execute: impl FnMut(&mut QuietBus, &mut dyn frame::Source, u32, HomeUpdate) -> Result<u32, u32>,
+) {
     struct Bands {
         bytes: [u8; 7920],
         fail: bool,
@@ -467,7 +513,6 @@ fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
         bytes: [255; 7920],
         fail: false,
     };
-    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
     let mut bus = QuietBus::default();
     bus.5 = true;
     let stuck = core::cell::Cell::new(false);
@@ -475,41 +520,36 @@ fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
         bus.4 = Some(std::vec::Vec::new());
         bus.7 = stuck.get();
         source.fail = fail;
-        let result = panel.execute_home_source(
+        let result = execute(
             &mut bus,
-            Request {
-                operation: op,
-                mode: 2,
-                flags: FLAG_RESIDENT_SOURCE,
-                ..Request::default()
-            },
-            Some(&mut source),
-            Some(HomeUpdate {
+            &mut source,
+            op,
+            HomeUpdate {
                 previous,
                 current,
                 first: 5,
                 end: 8,
-            }),
+            },
         );
         result.map(|_| {
             bus.4
                 .take()
                 .unwrap()
                 .iter()
-                .filter(|event| matches!(event, Wire::CommandData(0x90, _)))
+                .filter(|event| matches!(event, Wire::CommandData(0x90, data) if data[1] == 40))
                 .count()
         })
     };
     assert_eq!(submit(OP_DISPLAY, 0, 1, false), Ok(0));
-    assert_eq!(submit(OP_DISPLAY_START, 1, 2, false), Ok(2));
-    assert_eq!(submit(OP_DISPLAY_FINISH, 1, 2, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_START, 1, 2, false), Ok(1));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 1, 2, false), Ok(1));
     assert_eq!(submit(OP_GRAY_CLEANUP, 1, 2, false), Ok(0));
-    assert_eq!(submit(OP_DISPLAY_START, 2, 3, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_START, 2, 3, false), Ok(1));
 
     // A second press supersedes the unfinished transfer, even with its generation.
     assert_eq!(submit(OP_DISPLAY_START, 3, 4, false), Ok(0));
     assert_eq!(submit(OP_DISPLAY_FINISH, 3, 4, false), Ok(0));
-    assert_eq!(submit(OP_DISPLAY_START, 4, 5, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_START, 4, 5, false), Ok(1));
     assert_eq!(submit(OP_DISPLAY_FINISH, 4, 5, true), Err(INVALID));
     assert_eq!(submit(OP_DISPLAY_START, 5, 6, false), Ok(0));
 
@@ -526,11 +566,65 @@ fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
     assert_eq!(submit(OP_GRAY_CLEANUP, 10, 11, true), Err(INVALID));
     assert_eq!(submit(OP_DISPLAY, 11, 12, false), Ok(0));
 
-    assert_eq!(submit(OP_DISPLAY_START, 12, 13, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_START, 12, 13, false), Ok(1));
     stuck.set(true);
     assert_eq!(submit(OP_DISPLAY_FINISH, 12, 13, false), Err(INVALID));
     assert_eq!(submit(OP_DISPLAY_START, 13, 14, false), Err(INVALID));
     stuck.set(false);
     assert_eq!(submit(OP_DISPLAY_START, 14, 15, false), Ok(0));
     assert_eq!(submit(OP_DISPLAY_FINISH, 14, 15, false), Ok(0));
+}
+
+#[cfg(feature = "uc8279-x3")]
+#[test]
+fn uc8279_x3_restores_full_address_after_data_stop_timeout() {
+    struct Rows([u8; 7920]);
+    impl frame::Source for Rows {
+        fn rows(&self) -> u16 {
+            80
+        }
+        fn paint(&mut self, _: u16, n: u16) -> Result<&[u8], u32> {
+            Ok(&self.0[..usize::from(n) * 99])
+        }
+    }
+    let mut panel = ultrachip::x3::Uc8279X3::new(792, 528);
+    let mut rows = Rows([0; 7920]);
+    let mut bus = QuietBus::default();
+    bus.5 = true;
+    let mut send = |bus: &mut QuietBus, op, previous, current| {
+        panel.update_source(
+            bus,
+            &mut rows,
+            op,
+            2,
+            HomeUpdate {
+                previous,
+                current,
+                first: 5,
+                end: 8,
+            },
+        )
+    };
+    send(&mut bus, OP_DISPLAY, 0, 1).unwrap();
+    send(&mut bus, OP_DISPLAY_START, 1, 2).unwrap();
+    // Hold BUSY after the old plane's Data Stop, then release it on retry.
+    bus.8 = true;
+    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 1, 2), Err(INVALID));
+    bus.4 = Some(std::vec::Vec::new());
+    assert_eq!(send(&mut bus, OP_DISPLAY_START, 2, 3), Err(INVALID));
+    assert!(bus.4.as_ref().unwrap().is_empty());
+    bus.7 = false;
+    bus.8 = false;
+    send(&mut bus, OP_DISPLAY, 2, 3).unwrap();
+    let trace = bus.4.unwrap();
+    assert!(
+        matches!(trace.first(), Some(Wire::CommandData(0x90, b)) if b == &[0,0,3,23,0,0,2,15,1])
+    );
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|w| matches!(w, Wire::Bytes(b) if b.len() == 99))
+            .count(),
+        1056
+    );
 }

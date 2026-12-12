@@ -21,9 +21,6 @@ enum {
 typedef struct {
   const char* text;
   const char* labels[4];
-  void* owner;
-  void (*paint)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
-  uint8_t inside;  // paint never leaves the command rectangle
 } XpAppHomeBandLeaf;
 // Home's static service table and logical artwork operands survive activity exit.
 typedef struct {
@@ -31,11 +28,7 @@ typedef struct {
   int32_t value;
   uint8_t kind;
 } XpHomeSleepArt;
-typedef bool (*XpHomeSleepStamp)(void*, void*, void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect));
 uint8_t xp_app_home_sleep_operand(void*, const XpUiCommand*, XpAppHomeBandLeaf*, XpHomeSleepArt*);
-bool xp_app_home_sleep_stamp(const XpHomeSleepArt*, const char* base, XpUiRect screen, const XpUiCommand*, void*,
-                             XpHomeSleepStamp);
-uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*);
 void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history);
 uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay, bool detached);
 uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);

@@ -280,20 +280,17 @@ inline std::vector<ShortPowerButtonOption> shortPowerButtonOptions() {
   return options;
 }
 
-inline std::vector<StrId> buildShortPowerButtonValues() {
+inline std::vector<StrId> powerButtonLabels(const std::vector<ShortPowerButtonOption>& options) {
   std::vector<StrId> values;
-  const auto options = shortPowerButtonOptions();
   values.reserve(options.size());
   std::transform(options.begin(), options.end(), std::back_inserter(values),
                  [](const ShortPowerButtonOption& option) { return option.label; });
   return values;
 }
 
-inline uint8_t shortPowerButtonDisplayValue() {
-  const auto options = shortPowerButtonOptions();
-  const auto match = std::find_if(options.begin(), options.end(), [](const ShortPowerButtonOption& option) {
-    return option.value == SETTINGS.shortPwrBtn;
-  });
+inline uint8_t powerButtonDisplayValue(const std::vector<ShortPowerButtonOption>& options, uint8_t action) {
+  const auto match = std::find_if(options.begin(), options.end(),
+                                  [action](const ShortPowerButtonOption& option) { return option.value == action; });
   return match == options.end() ? CrossPointSettings::IGNORE : static_cast<uint8_t>(match - options.begin());
 }
 
@@ -303,8 +300,10 @@ inline void setShortPowerButtonFromDisplayValue(const uint8_t displayValue) {
 }
 
 inline SettingInfo buildShortPowerButtonSetting() {
-  return SettingInfo::DynamicEnum(StrId::STR_SHORT_PWR_BTN, buildShortPowerButtonValues(), shortPowerButtonDisplayValue,
-                                  setShortPowerButtonFromDisplayValue, "shortPwrBtn", StrId::STR_CAT_CONTROLS);
+  return SettingInfo::DynamicEnum(
+      StrId::STR_SHORT_PWR_BTN, powerButtonLabels(shortPowerButtonOptions()),
+      [] { return powerButtonDisplayValue(shortPowerButtonOptions(), SETTINGS.shortPwrBtn); },
+      setShortPowerButtonFromDisplayValue, "shortPwrBtn", StrId::STR_CAT_CONTROLS);
 }
 
 inline std::vector<ShortPowerButtonOption> doublePowerButtonOptions() {
@@ -314,18 +313,9 @@ inline std::vector<ShortPowerButtonOption> doublePowerButtonOptions() {
 }
 
 inline SettingInfo buildDoublePowerButtonSetting() {
-  std::vector<StrId> labels;
-  labels.reserve(CrossPointSettings::SHORT_PWRBTN_COUNT);
-  for (const auto& option : doublePowerButtonOptions()) labels.push_back(option.label);
   return SettingInfo::DynamicEnum(
-      StrId::STR_POWER_DOUBLE_CLICK, std::move(labels),
-      []() -> uint8_t {
-        const auto options = doublePowerButtonOptions();
-        for (size_t i = 0; i < options.size(); ++i) {
-          if (options[i].value == SETTINGS.doublePwrBtn) return static_cast<uint8_t>(i);
-        }
-        return 0;
-      },
+      StrId::STR_POWER_DOUBLE_CLICK, powerButtonLabels(doublePowerButtonOptions()),
+      [] { return powerButtonDisplayValue(doublePowerButtonOptions(), SETTINGS.doublePwrBtn); },
       [](uint8_t value) {
         const auto options = doublePowerButtonOptions();
         SETTINGS.doublePwrBtn = value < options.size() ? options[value].value : CrossPointSettings::IGNORE;

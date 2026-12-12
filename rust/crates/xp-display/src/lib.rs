@@ -2,6 +2,8 @@
 
 pub mod constants;
 pub mod frame;
+#[cfg(any(feature = "ssd1677", feature = "ssd2677"))]
+pub mod ssd;
 #[cfg(feature = "ssd1677")]
 pub mod ssd1677;
 #[cfg(feature = "ssd1677")]
@@ -111,7 +113,11 @@ mod tests;
 
 #[cfg(feature = "paper-mono")]
 pub mod papermono;
-#[cfg(any(feature = "paper-mono", feature = "ssd2677"))]
+#[cfg(any(
+    feature = "paper-mono",
+    feature = "ssd2677",
+    all(feature = "ssd1677", not(feature = "ssd1677-resident"))
+))]
 pub mod retained;
 #[cfg(feature = "ssd2677")]
 pub mod ssd2677;

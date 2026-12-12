@@ -18,7 +18,12 @@ class Sync200Oracle:
         self.directory = Path(__file__).resolve().parent / "sync-200-goldens"
         self.cases = json.loads((self.directory / "manifest.json").read_text())["cases"]
 
+        self.a4 = self.directory.parent / "a4-native"
+        self.a4_cases = json.loads((self.a4 / "manifest.json").read_text())["cases"]
+
     def expected(self, name, historical):
+        if name in self.a4_cases:
+            return lzma.decompress((self.a4 / self.a4_cases[name]).read_bytes())
         if name in self.x4_cases:
             trace = lzma.decompress((self.x4 / self.x4_cases[name]).read_bytes())
             # Probe variants with identical wire bytes share a trace after the controller label.

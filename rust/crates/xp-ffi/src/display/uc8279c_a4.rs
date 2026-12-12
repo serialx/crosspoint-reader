@@ -7,7 +7,7 @@ struct State {
     platform: *const Platform,
     panel: Uc8279cA4,
 }
-const _: () = assert!(size_of::<State>() <= 8 + 7 * size_of::<*const c_void>());
+const _: () = assert!(size_of::<State>() <= 16 + 9 * size_of::<*const c_void>());
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[inline(always)]
 pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
@@ -69,6 +69,22 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                     };
                     p.set_vcom(bus, value);
                 }
+                OP_BACKGROUND => p.background(r.arg != 0),
+                OP_READER_REFRESH => p.reader(r.arg != 0),
+                OP_OVERLAY_FULL_TONE => p.full_tone(r.arg != 0),
+                OP_IDLE => p.idle(bus),
+                OP_CAN_GRAY_WINDOW | OP_GRAY_WINDOW => {
+                    let ok = if r.operation == OP_CAN_GRAY_WINDOW {
+                        p.can_window()
+                    } else {
+                        d.is_some_and(|data| p.window(bus, data, [r.x, r.y, r.width, r.height]))
+                    };
+                    if !result.is_null() {
+                        *result = if ok { RESULT_COMMITTED } else { 0 };
+                    }
+                    return OK;
+                }
+
                 OP_SLEEP => p.sleep(bus),
                 OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START | OP_GRAY_BASE => {
                     let Some(d) = d else {
@@ -92,7 +108,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                     if r.mode > 2 || r.arg > 2 {
                         return INVALID;
                     }
-                    p.gray_begin(&mut memory, d, r.mode, r.arg);
+                    p.gray_begin(bus, &mut memory, d, r.mode, r.arg);
                 }
                 OP_GRAY_LSB => p.copy(&mut memory, d, 0, 0, 552),
                 OP_GRAY_MSB => p.copy(&mut memory, d, 1, 0, 552),
@@ -111,12 +127,10 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                 | OP_GRAY_REVERT
                 | OP_RESYNC
                 | OP_SKIP_INITIAL_RESYNC
-                | OP_OVERLAY_FULL_TONE | OP_READER_REFRESH | OP_BACKGROUND
                 | OP_BEGIN_WORK
                 | OP_ABORT_POST
                 | OP_QUERY
                 | OP_MAINTENANCE
-                | OP_IDLE
                 | OP_COMPLETE_NEXT
                 | OP_FULL_COMPLETES
                 | OP_ACCENT

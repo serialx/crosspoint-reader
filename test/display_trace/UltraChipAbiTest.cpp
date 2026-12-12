@@ -132,11 +132,14 @@ int main() {
         check(ctx.caps.empty());
       } else {
         check(ctx.caps.front() == XP_DISPLAY_ALLOC_PSRAM_ONLY);
-        const bool fallback = failPsram && controller == XP_DISPLAY_UC8279C_A4;
-        check(ctx.caps.size() == (fallback ? 2u : 1u));
-        if (fallback) check(ctx.caps.back() == XP_DISPLAY_ALLOC_DEFAULT);
+        check(ctx.caps.size() == 1u);
       }
       if (controller == XP_DISPLAY_UC8279C_A4) {
+        if (failPsram) {
+          check(ctx.allocated == 0);
+          xp_display_drop(state.data());
+          continue;
+        }
         check(std::all_of(ctx.lastAllocation, ctx.lastAllocation + width / 8, [](uint8_t b) { return b == 0x3c; }));
         check(std::all_of(ctx.lastAllocation + width / 8, ctx.lastAllocation + ctx.lastSize,
                           [](uint8_t b) { return b == 0; }));

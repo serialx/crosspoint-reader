@@ -50,15 +50,23 @@ def verify_linked_source(firmware, source, addr2line):
         raise ValueError("capture identity: ELF source symbol disagrees with expected commit")
 
 
-def identity(firmware, source, base, addr2line):
+def reference_identity(scenario):
+    if scenario == "file-transfer":
+        metadata = json.loads((HERE / "goldens/file-transfer.json").read_text())
+        return {field: metadata[field] for field in ("source", "firmware")}
+    return {"source": BASE_SOURCE, "firmware": BASE_FIRMWARE}
+
+
+def identity(firmware, source, base, addr2line, scenario=None):
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ValueError("expected the full firmware source commit")
     hashes = image_hashes(firmware)
-    if base and (source != BASE_SOURCE or hashes != BASE_FIRMWARE):
-        raise ValueError("expected frozen base firmware and source")
-    if not base and (hashes == BASE_FIRMWARE or source == BASE_SOURCE):
-        raise ValueError("candidate must be independent of the frozen base")
     observed = {"source": source, "firmware": hashes}
+    reference = reference_identity(scenario)
+    if base and observed != reference:
+        raise ValueError("expected frozen base firmware and source")
+    if not base and (hashes == reference["firmware"] or source == reference["source"]):
+        raise ValueError("candidate must be independent of the frozen base")
     if not base:
         record = firmware / "panel-build.json"
         if not record.is_file() or json.loads(record.read_text()) != observed:
@@ -268,7 +276,7 @@ def capture(a, expected):
 
     start = records(a.out / "emu/run.jsonl")[0]
     validate_launch(start, a)
-    if (identity(a.firmware, a.source, a.base, a.addr2line) != expected or sha(a.out / "emu/script.txt") != spec["script_sha256"]
+    if (identity(a.firmware, a.source, a.base, a.addr2line, a.scenario) != expected or sha(a.out / "emu/script.txt") != spec["script_sha256"]
             or inputs != {"tools": tool_hashes(a), "protocol": protocol(), "media": staged_hashes(a.out, start)}):
         raise ValueError("capture inputs changed during execution")
     record_wire(a.out, composed_sha256(a.firmware, "x3", a.cli))
@@ -281,7 +289,7 @@ def comparison_inputs(manifest):
 
 
 def golden_metadata(scenario, manifest, trace):
-    return {**workload(scenario), "source": BASE_SOURCE, "firmware": BASE_FIRMWARE,
+    return {**workload(scenario), **reference_identity(scenario),
             **comparison_inputs(manifest), "trace": scenario + ".txt.gz", "trace_sha256": sha(trace)}
 
 
@@ -330,9 +338,10 @@ if __name__ == "__main__":
     a.firmware = a.firmware.resolve()
     if a.pack_with and not a.base:
         p.error("--pack-with requires --base")
-    if a.base and a.permanent != 1:
-        p.error("--base requires the baseline allocation inventory")
-    expected = identity(a.firmware, a.source, a.base, a.addr2line)
+    base_permanent = 0 if a.scenario == "file-transfer" else 1
+    if a.base and a.permanent != base_permanent:
+        p.error(f"--base for {a.scenario} requires --permanent {base_permanent}")
+    expected = identity(a.firmware, a.source, a.base, a.addr2line, a.scenario)
     if not a.check_only:
         if None in (a.cli, a.qemu, a.wire_plugin, a.heap_plugin):
             p.error("capture requires --cli, --qemu, --wire-plugin and --heap-plugin")

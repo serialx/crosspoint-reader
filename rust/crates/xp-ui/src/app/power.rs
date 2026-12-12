@@ -206,6 +206,31 @@ mod tests {
     }
 
     #[test]
+    fn paper_mono_boot_guard_discards_delayed_zero_duration_click() {
+        let mut power = PowerButton::default();
+        let mut frame = |now: u32, released: bool| {
+            power.update(
+                Sample {
+                    released,
+                    ..release(now, 0)
+                },
+                400,
+                1,
+                10,
+                false,
+            );
+            if now < 7200 {
+                power.begin(false, false);
+            }
+            power.frame.click_sleep
+        };
+        assert!(!frame(7020, true));
+        assert!(!frame(7521, false));
+        assert!(!frame(7620, true));
+        assert!(frame(8121, false));
+    }
+
+    #[test]
     fn single_double_timeout_wrap_and_transfer() {
         let mut power = PowerButton::default();
         let mut step = |s| power.update(s, 400, 5, 10, false);

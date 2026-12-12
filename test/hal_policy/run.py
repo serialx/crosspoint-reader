@@ -51,6 +51,37 @@ def expected_current_trace(key, original):
         return original.replace(before, after, 1)
     return original
 
+def check_atomic(exe):
+    for variant in range(5):
+        trace = subprocess.check_output([exe, 'atomic', str(variant)], text=True)
+        lines = behavioral_trace(trace).splitlines()
+        expected = ['recursive take', 'recover /a']
+        if variant != 1:
+            expected.extend(['openFileForWrite SD /a.tmp', 'file create', 'file assign', 'file write 2'])
+            if variant != 2:
+                expected.append('file sync')
+            expected.append('file close')
+            expected.append('Could not finish write, keeping previous /a' if variant else 'publish /a.tmp /a')
+        expected.extend(['recursive give', 'saved 0' if variant else 'saved 1'])
+        if lines[lines.index('recursive take'):] != expected:
+            raise ValueError(f'unexpected atomic save trace {variant}: {lines}')
+
+
+def check_handoff(exe):
+    for variant in range(4):
+        trace = subprocess.check_output([exe, 'handoff', str(variant)], text=True, timeout=10)
+        lines = behavioral_trace(trace).splitlines()
+        expected = ['recursive take', 'sd shutdown' if variant < 2 else 'usb end']
+        if variant == 1:
+            expected.append('ERR SD Shutdown failed, continuing to sleep')
+        if variant == 3:
+            expected.append('ERR USB Drive flush failed, continuing teardown')
+        expected.append('recursive give')
+        expected.extend(['sleep'] if variant < 2 else ['delay 20', 'restart'])
+        if lines[lines.index('recursive take'):] != expected:
+            raise ValueError(f'unexpected handoff trace {variant}: {lines}')
+
+
 def run(root, archive):
     with tempfile.TemporaryDirectory(prefix='hal-policy-') as tmp:
         exe = str(Path(tmp) / 'check')
@@ -65,7 +96,8 @@ def run(root, archive):
         command += ['-I' + str(root / 'lib' / d) for d in ['hal', 'DeviceSecret', 'TrustedTime']]
         power = (root / 'lib/hal/HalPowerManager.cpp').read_text()
         start = power.index('void HalPowerManager::startDeepSleep')
-        end = power.index('uint16_t HalPowerManager::getBatteryPercentage')
+        end = power.index('bool HalPowerManager::readBatteryPercentage' if archive else
+                          'uint16_t HalPowerManager::getBatteryPercentage')
         power = power[:start] + power[end:]
         power = power.replace('static constexpr gpio_num_t XTEINK_C3_GPIO13 = GPIO_NUM_13;', '')
         power_file = Path(tmp) / 'power.cpp'
@@ -81,6 +113,13 @@ def run(root, archive):
         else:
             command += ['-DXP_HAL_FROZEN_ORACLE']
         subprocess.run(command + ['-o', exe], check=True)
+        if archive:
+            subprocess.check_output([exe, 'readings', '0'])
+            cable = subprocess.check_output([exe, 'cable', '0'], text=True)
+            if cable.splitlines().count('pinMode 11 2') != 1:
+                raise ValueError('missing USB detect pull-up')
+            check_handoff(exe)
+            check_atomic(exe)
         return {f'{name}/{v}': subprocess.check_output([exe, name, str(v)], text=True)
                 for name, count in CASES.items() for v in range(count)}
 

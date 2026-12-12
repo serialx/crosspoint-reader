@@ -104,6 +104,14 @@ def corpus(g37=True):
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
     save('close-and-cleanup-fail', [record()], failures={'close': 1, 'remove': 1},
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
+    if g37:
+        main = dict(path=hexbytes(target), bytes=hexbytes('old target'))
+        backup = dict(path=hexbytes(target+'.bak'), bytes=hexbytes('previous backup'))
+        temporary = dict(path=hexbytes(target+'.tmp'), bytes=hexbytes('stale temporary'))
+        save('fail-sync', [record()], fail='sync', files=[main])
+        save('fail-temporary-name', [record()], fail_temporary_name=True, files=[main])
+        save('recover-before-write', [record()], files=[main, backup, temporary])
+        save('fail-recovery-before-write', [record()], fail='rename', files=[backup, temporary])
     for field in ['xpath', 'summary', 'name', 'percentage', 'si', 'pc', 'pp', 'vo']:
         for label, value in [('null', None), ('bool', True), ('array', []), ('object', {}),
                              ('negative', -1), ('overflow', 4294967296), ('number-string', '0.5')]:
@@ -305,7 +313,7 @@ def main():
         # Keep the historical bytes and record the SDK storage changes separately.
         storage = json.loads(gzip.decompress((HERE/'g37-storage-golden.json.gz').read_bytes()))
         for case, fields in storage['native'].items():
-            expected[case].update(fields)
+            expected.setdefault(case, {}).update(fields)
     if args.rust_owner:
         current_expectation(expected)
         for case, fields in storage['rust'].items():

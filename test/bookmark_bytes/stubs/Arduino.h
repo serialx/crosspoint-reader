@@ -1,8 +1,13 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 
-// Successful String operations used by the production ArduinoJson adapters.
+namespace bookmark_test {
+inline bool failTemporaryName = false;
+}
+
+// String operations used by the production ArduinoJson adapters.
 class String {
   std::string value;
 
@@ -33,7 +38,10 @@ class String {
   const char* c_str() const { return value.c_str(); }
   unsigned int length() const { return value.size(); }
   bool isEmpty() const { return value.empty(); }
-  friend String operator+(const String& s, const char* tail) { return String(s.value + tail); }
+  friend String operator+(const String& s, const char* tail) {
+    if (bookmark_test::failTemporaryName && std::string_view(tail) == ".tmp") return s;
+    return String(s.value + tail);
+  }
 };
 struct HostSerial {
   explicit operator bool() const { return false; }

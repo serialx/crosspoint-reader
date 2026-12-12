@@ -200,6 +200,9 @@ int main(int argc,char** argv){
    input={};a.buildOk=r.paintOk=true;paint(a);
    if(action==0)input.pressed=1u<<unsigned(MappedInputManager::Button::Up);
    else input.rawPressed=3;
+   a.loop();assert(SETTINGS.writes==settings.writes);
+   input={};
+   input.released=1u<<unsigned(action==0?MappedInputManager::Button::Up:MappedInputManager::Button::Right);
    a.loop();assert(SETTINGS.writes==settings.writes+1);
    assert(a.finished==unsigned(action==2)+1);
   }

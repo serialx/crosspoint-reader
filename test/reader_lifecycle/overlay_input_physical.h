@@ -4,6 +4,10 @@ struct CrossPointSettings {
   enum { PREV_NEXT, NEXT_PREV, PREV_PREV, NEXT_NEXT, SIDE_BUTTONS_DISABLED };
   int sideButtonLayout = PREV_NEXT, focusReadingEnabled = 0;
   uint8_t frontButtonBack = 0, frontButtonConfirm = 1, frontButtonLeft = 2, frontButtonRight = 3;
+  enum { IGNORE = 0 };
+  static bool hasPowerDoubleClick() { return true; }
+  uint8_t doublePwrBtn = IGNORE;
+  bool sideButtonFollowOrientation = false;
   bool frontButtonFollowOrientation = true;
 } SETTINGS;
 struct HalGPIO {
@@ -45,6 +49,7 @@ struct MappedInputManager {
   bool mapButton(Button, bool (HalGPIO::*)(uint8_t) const) const;
   Button mapScreenDirection(Button) const;
   bool isNavDirectionSwapped() const;
+  bool areSidePageButtonsSwapped() const;
   bool isPressed(Button) const;
   bool wasPressed(Button) const;
   bool wasPressed(Button, HomeButtonAction) const;

@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <BitmapHelpers.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
@@ -811,6 +812,11 @@ void setupDisplayAndFonts(bool seamless = false) {
 #endif
 
   display.begin(seamless);
+  {
+    uint8_t levels[4];
+    display.imageGrayLevels(levels);
+    setPanelGrayLevels(levels);
+  }
   renderer.begin();
   activityManager.begin(appRuntime());
   LOG_DBG("MAIN", "Display initialized");

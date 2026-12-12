@@ -1,5 +1,6 @@
 #pragma once
 #include <cstring>
+#include <string_view>
 
 #include "../../hal_fake_strict.h"
 #include "WString.h"
@@ -142,7 +143,8 @@ struct StorageType {
   bool writeFile(const char* p, const String& s) {
     oracle::record("rewrite %s %zu %u", p, s.size(),
                    oracle::hash(reinterpret_cast<const uint8_t*>(s.data()), s.size()));
-    if (oracle::fault == "rewrite") return false;
+    if (oracle::fault == "rewrite" || (oracle::fault == "write" && std::string_view(p).ends_with(".json")))
+      return false;
     oracle::files[p] = std::vector<uint8_t>(s.begin(), s.end());
     return true;
   }

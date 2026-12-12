@@ -32,10 +32,11 @@ class HalFile {
   }
   explicit operator bool() const { return opened; }
   bool isOpen() const { return opened; }
-  void close() {
+  bool close() {
     hal_fake::requireImpl(hasImpl, "close", path.c_str());
     oracle::record("close %s", path.c_str());
     opened = false;
+    return oracle::fault != "close";
   }
   size_t fileSize() const {
     hal_fake::requireImpl(hasImpl, "fileSize", path.c_str());
@@ -43,6 +44,7 @@ class HalFile {
   }
   int read(uint8_t* p, size_t n) {
     hal_fake::requireImpl(hasImpl, "read", path.c_str());
+    if (oracle::fault == "read-error") return -1;
     size_t got = std::min(n, fileSize() - pos);
     if (oracle::fault == "read" && ++oracle::readCount == 2) got = 0;
     memcpy(p, oracle::files[path].data() + pos, got);
@@ -133,6 +135,10 @@ struct StorageType {
   }
   bool replaceFile(const char* a, const char* b) {
     oracle::record("replace %s %s", a, b);
+    if (oracle::fault == "lost-original") {
+      oracle::files.erase(b);
+      return false;
+    }
     if (oracle::fault == "replace") return false;
     oracle::files[b] = oracle::files[a];
     oracle::files.erase(a);

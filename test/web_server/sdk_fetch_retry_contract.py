@@ -42,20 +42,15 @@ int main() {
       app.registerRoutes();
       app.server->routes.at("1:/api/fetch")();
       const auto& requests = FakeNet::requests();
-      assert(requests.size() == (preconnect ? 2 : 1));
-      for (const auto& wire : requests) {
-        assert(wire.starts_with("POST /catalog HTTP/1.1\r\n"));
-        assert(wire.find("\r\nHost: example.test\r\n") != std::string::npos);
-        assert(wire.find("\r\nContent-Length: 3\r\n") != std::string::npos);
-        assert((wire.find("\r\nX-App: from-handler\r\n") != std::string::npos) == preconnect);
-        assert(wire.substr(wire.find("\r\n\r\n") + 4) == std::string("a\0b", 3));
-      }
-      if (preconnect) {
-        assert(requests[0] == requests[1]);
-        assert(host::files.at("/books/new.epub")->bytes == "book");
-      } else {
-        assert(!host::files.contains("/books/new.epub"));
-      }
+      // A preconnected socket is fresh until it has completed a response.
+      assert(requests.size() == 1);
+      const auto& wire = requests.front();
+      assert(wire.starts_with("POST /catalog HTTP/1.1\r\n"));
+      assert(wire.find("\r\nHost: example.test\r\n") != std::string::npos);
+      assert(wire.find("\r\nContent-Length: 3\r\n") != std::string::npos);
+      assert((wire.find("\r\nX-App: from-handler\r\n") != std::string::npos) == preconnect);
+      assert(wire.substr(wire.find("\r\n\r\n") + 4) == std::string("a\0b", 3));
+      assert(!host::files.contains("/books/new.epub"));
     });
   }
 }

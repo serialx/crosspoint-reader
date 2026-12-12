@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include <array>
+#include <cassert>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -314,6 +315,7 @@ struct StorageStub {
   }
 };
 inline StorageStub Storage;
+inline void sleepImageChanged(const char*) {}
 inline void clearBookCache(const char* p) { host::trace.push_back(std::string("cache:") + p); }
 inline bool removeBookFile(const char* p) {
   host::trace.push_back(std::string("removeBook:") + p);
@@ -366,12 +368,32 @@ struct NetworkClient {
   }
   void clear() { host::trace.emplace_back("client-clear"); }
 };
+using PGM_P = const char*;
+struct RequestHandler {
+  virtual ~RequestHandler() = default;
+  virtual bool canHandle(WebServer&, HTTPMethod, const String&) = 0;
+  virtual bool canUpload(WebServer&, const String&) = 0;
+  virtual bool handle(WebServer&, HTTPMethod, const String&) = 0;
+  virtual void upload(WebServer&, const String&, HTTPUpload&) = 0;
+};
+extern const std::vector<std::pair<HTTPMethod, const char*>> registeredPaths;
 class WebServer {
  public:
   static void* operator new(size_t size) noexcept { return host::fail("http-alloc") ? nullptr : ::operator new(size); }
   static void operator delete(void* ptr) noexcept { ::operator delete(ptr); }
   explicit WebServer(uint16_t = 80) {}
   virtual ~WebServer() = default;
+  NetworkClient _currentClient;
+  virtual size_t _currentClientWrite(const char*, size_t n) { return n; }
+  virtual size_t _currentClientWrite_P(PGM_P, size_t n) { return n; }
+  std::unique_ptr<RequestHandler> handler;
+  void addHandler(RequestHandler* p) {
+    handler.reset(p);
+    for (const auto& [method, path] : registeredPaths) {
+      assert(p->canHandle(*this, method, path));
+      on(path, method, [this, method, path] { assert(handler->handle(*this, method, path)); });
+    }
+  }
   String* _currentArgs = nullptr;
   String* _postArgs = nullptr;
   int _currentArgCount = 0, _postArgsLen = 0;
@@ -405,8 +427,9 @@ class WebServer {
   void collectHeaders(const char* const* names, size_t n) {
     for (size_t i = 0; i < n; ++i) host::trace.push_back(std::string("collect-header:") + names[i]);
   }
+  void addHandler(struct WebDAVHandler* p);
   template <class T>
-  void addHandler(T* p) {
+  void addDav(T* p) {
     delete p;
     host::trace.emplace_back("dav");
   }
@@ -463,14 +486,17 @@ class WebServer {
     }
     host::trace.push_back("response-hex:" + std::to_string(code) + ":" + type + ":" + hex);
   }
-  void sendContent(const char* body, size_t n) const { sendContent(String(body, n)); }
+  void sendContent(const char* body, size_t n) const { host::trace.push_back("chunk:" + std::string(body, n)); }
   void sendHeader(const char* name, const String& value, bool = false) const {
     if (host::beforeResponse) host::beforeResponse();
     host::trace.push_back(std::string("header:") + name + ":" + value);
   }
 };
 enum WStype_t { WStype_DISCONNECTED, WStype_CONNECTED, WStype_TEXT, WStype_BIN };
+#define WEBSOCKETS_SERVER_CLIENT_MAX 5
 struct WebSocketsServer {
+  bool clientIsConnected(uint8_t) const { return false; }
+  void disconnect(uint8_t) {}
   static void* operator new(size_t size) { return ::operator new(size); }
   static void* operator new(size_t size, const std::nothrow_t&) noexcept {
     return host::fail("ws-alloc") ? nullptr : ::operator new(size, std::nothrow);
@@ -490,25 +516,42 @@ struct WebSocketsServer {
     if (onSend) onSend(num, text);
   }
 };
-struct NetworkUDP {
-  bool begin(uint16_t port) {
-    host::trace.push_back("udp-begin:" + std::to_string(port));
-    return !host::fail("udp");
-  }
-  void stop() { host::trace.emplace_back("udp-stop"); }
-  int parsePacket() const { return host::discoveryPacket.size(); }
-  int read(char* out, size_t capacity) const {
-    const auto size = std::min(capacity, host::discoveryPacket.size());
-    std::memcpy(out, host::discoveryPacket.data(), size);
-    host::discoveryPacket.clear();
-    return size;
-  }
-  int remoteIP() const { return 0; }
-  int remotePort() const { return 0; }
-  void beginPacket(int, int) { host::trace.emplace_back("udp-reply-begin"); }
-  void write(const uint8_t* bytes, size_t size) { host::trace.push_back("udp-reply:" + host::hex(bytes, size)); }
-  void endPacket() { host::trace.emplace_back("udp-reply-end"); }
+#undef htons
+#undef htonl
+namespace discovery {
+struct sockaddr_in {
+  int sin_family, sin_port;
+  struct {
+    int s_addr;
+  } sin_addr;
 };
+using sockaddr = sockaddr_in;
+using socklen_t = unsigned;
+constexpr int AF_INET = 2, SOCK_DGRAM = 2, IPPROTO_UDP = 17, INADDR_ANY = 0, F_SETFL = 4, F_GETFL = 3, O_NONBLOCK = 4;
+inline int htons(int n) { return n; }
+inline int htonl(int n) { return n; }
+inline int socket(int, int, int) {
+  host::trace.emplace_back("udp-begin:8134");
+  return host::fail("udp") ? -1 : 1;
+}
+inline int bind(int, sockaddr*, size_t) { return 0; }
+inline int fcntl(int, int, int) { return 0; }
+inline int close(int) {
+  host::trace.emplace_back("udp-stop");
+  return 0;
+}
+inline int recvfrom(int, uint8_t* out, size_t capacity, int, sockaddr*, socklen_t*) {
+  const auto size = std::min(capacity, host::discoveryPacket.size());
+  std::memcpy(out, host::discoveryPacket.data(), size);
+  host::discoveryPacket.clear();
+  return size;
+}
+inline void sendto(int, const char* bytes, size_t size, int, sockaddr*, size_t) {
+  host::trace.emplace_back("udp-reply-begin");
+  host::trace.push_back("udp-reply:" + host::hex(reinterpret_cast<const uint8_t*>(bytes), size));
+  host::trace.emplace_back("udp-reply-end");
+}
+}  // namespace discovery
 
 // These helpers are supplied from the repository source by the extractor.
 namespace FsHelpers {

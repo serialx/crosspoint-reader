@@ -10,7 +10,7 @@ struct State {
     platform: *const Platform,
     panel: X4,
 }
-const _: () = assert!(size_of::<State>() <= 16 + 4 * size_of::<*const c_void>());
+const _: () = assert!(size_of::<State>() <= 20 + 5 * size_of::<*const c_void>());
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[cfg(feature = "display-uc8179")]
 #[inline(always)]
@@ -87,7 +87,14 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
             #[cfg(feature = "band-only")]
             let mut d: Option<&[u8]> = None;
             #[cfg(not(feature = "band-only"))]
-            let mut d = match data(r, 48000) {
+            let mut d = match data(
+                r,
+                if r.operation == OP_GRAY_STRIP {
+                    usize::from(r.height) * 100
+                } else {
+                    48000
+                },
+            ) {
                 Ok(d) => d,
                 Err(e) => return e,
             };
@@ -105,6 +112,28 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
             if !result.is_null() {
                 *result = value;
             }
+            OK
+        }
+        #[cfg(not(feature = "band-only"))]
+        Action::Extra {
+            storage,
+            operation: 1,
+            version: 1,
+            payload,
+            size,
+        } => {
+            use xp_display::ultrachip::x4::text::TextComposer;
+            if size as usize != size_of::<*const TextComposer>()
+                || payload.is_null()
+                || !payload.cast::<*const TextComposer>().is_aligned()
+            {
+                return INVALID;
+            }
+            let table = *payload.cast::<*const TextComposer>();
+            if table.is_null() || !table.is_aligned() {
+                return INVALID;
+            }
+            (*storage.cast::<State>()).panel.bind_text(&*table);
             OK
         }
         Action::Extra { .. } => UNSUPPORTED,
@@ -125,6 +154,29 @@ fn execute(
     match r.operation {
         OP_BEGIN => p.begin(bus, memory, resident),
         OP_SLEEP => p.sleep(bus),
+        OP_READER_REFRESH => p.reader(r.arg != 0),
+        OP_REFRESH_VCOM => p.measure(bus, memory)?,
+        OP_SET_VCOM => p.set_vcom(u8::try_from(r.arg).map_err(|_| INVALID)?),
+        OP_QUERY => {
+            if p.text_pending() {
+                value |= RESULT_GRAY_IN_FLIGHT;
+            }
+        }
+        OP_GRAY_BASE_START => {
+            let Some(d) = d else { return Err(INVALID) };
+            if r.mode > 2 {
+                return Err(INVALID);
+            }
+            p.gray_base_start(bus, d, r.mode, off)?;
+            value |= RESULT_ASYNC;
+        }
+        OP_GRAY_STRIP => {
+            if r.mode > 1 {
+                return Err(INVALID);
+            }
+            p.strip(bus, r.mode as u8, d.map(|d| d.bytes()), r.y, r.height)?;
+        }
+        OP_DISPLAY_FINISH if p.text_pending() => p.finish_text(bus),
         OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START => {
             let Some(d) = d else {
                 return Err(INVALID);
@@ -166,10 +218,10 @@ fn execute(
         OP_GRAY_CLEANUP => p.cleanup(bus, d)?,
         OP_RESYNC => p.resync(),
         OP_SKIP_INITIAL_RESYNC => p.skip_initial(),
-        OP_SEED_PREVIOUS | OP_GRAY_PRECONDITION | OP_GRAY_STRIP | OP_GRAY_PREPARE
-        | OP_GRAY_REVERT | OP_READER_REFRESH | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST | OP_QUERY
-        | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT
-        | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
+        OP_SEED_PREVIOUS | OP_GRAY_PRECONDITION | OP_GRAY_PREPARE | OP_GRAY_REVERT
+        | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST | OP_MAINTENANCE | OP_IDLE
+        | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT | OP_FAST_CUTOFF | OP_HOLD_FULL
+        | OP_CUSTOM_LUT => {}
         _ => return Err(UNSUPPORTED),
     }
     Ok(value)

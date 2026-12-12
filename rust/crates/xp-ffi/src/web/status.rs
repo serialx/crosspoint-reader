@@ -18,6 +18,7 @@ pub enum Number {
     Rssi,
     Heap,
     Time,
+    EmbeddedFonts,
 }
 #[repr(C)]
 pub struct Services {
@@ -105,6 +106,8 @@ impl Status<'_> {
         )?;
         self.integer(c"freeHeap", self.number(Number::Heap) as u32 as i64)?;
         self.integer(c"uptime", (self.number(Number::Time) as u32 / 1000) as i64)?;
+        self.object
+            .boolean(b"embeddedFonts", self.number(Number::EmbeddedFonts) != 0)?;
         self.identity()?;
         self.text(c"device", self.read(Text::Device))?;
         self.serial()

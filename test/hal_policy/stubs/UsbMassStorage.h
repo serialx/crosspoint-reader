@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-inline bool usbBegin = true;
+inline bool usbBegin = true, usbEnd = true;
 namespace freeink {
 enum class UsbMassStorageState { WaitingForHost, Connected, Accessed, Ejected, Disconnected, IoError, Idle };
 class UsbMassStorage {
@@ -14,7 +14,10 @@ class UsbMassStorage {
     return true;
   }
   bool hostSuspended() const { return false; }
-  void end() { puts("usb end"); }
+  bool end() {
+    puts("usb end");
+    return usbEnd;
+  }
   UsbMassStorageState state() const { return UsbMassStorageState::Idle; }
 };
 }  // namespace freeink

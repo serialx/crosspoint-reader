@@ -1,5 +1,5 @@
 use core::slice;
-fn alias(s: &[u8]) -> bool {
+pub(super) fn alias(s: &[u8]) -> bool {
     let Some(tilde) = s.iter().position(|&b| b == b'~') else {
         return false;
     };
@@ -8,6 +8,19 @@ fn alias(s: &[u8]) -> bool {
     }
     let dot = s.iter().position(|&b| b == b'.');
     dot.unwrap_or(s.len()) <= 8 && dot.map_or(0, |p| s.len() - p - 1) <= 3
+}
+// SdFat skips leading spaces and drops trailing dots and spaces.
+// Keep the leading dot flag even for names made entirely of dots.
+pub(super) fn fat_segment(segment: &[u8]) -> (&[u8], bool) {
+    let mut first = 0;
+    let mut last = segment.len();
+    while first < last && segment[first] == b' ' {
+        first += 1;
+    }
+    while last > first && matches!(segment[last - 1], b'.' | b' ') {
+        last -= 1;
+    }
+    (&segment[first..last], segment.get(first) == Some(&b'.'))
 }
 fn sensitive(path: &[u8], scratch: &mut [u8]) -> bool {
     let mut written = 0;
@@ -20,15 +33,7 @@ fn sensitive(path: &[u8], scratch: &mut [u8]) -> bool {
                 .unwrap_or(0);
             depth = depth.saturating_sub(1);
         } else {
-            let mut first = 0;
-            let mut last = segment.len();
-            while first < last && segment[first] == b' ' {
-                first += 1;
-            }
-            while last > first && matches!(segment[last - 1], b'.' | b' ') {
-                last -= 1;
-            }
-            let s = &segment[first..last];
+            let (s, _) = fat_segment(segment);
             if depth < 2 && alias(s) {
                 return true;
             }

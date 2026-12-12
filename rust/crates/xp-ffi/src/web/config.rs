@@ -24,6 +24,7 @@ struct Setting {
     has_value: bool,
     obfuscated: bool,
     off_on: bool,
+    string_capacity: usize,
 }
 impl Setting {
     const EMPTY: Self = Self {
@@ -41,6 +42,7 @@ impl Setting {
         has_value: false,
         obfuscated: false,
         off_on: false,
+        string_capacity: 0,
     };
 }
 #[repr(C)]
@@ -262,7 +264,14 @@ impl ConfigRequest<'_> {
     #[inline(never)]
     fn settings_get(&self) {
         let count = self.count(0);
+        let Ok(keys) = self.r.arg(b"keys\0") else {
+            self.r.send(503, b"Out of memory");
+            return;
+        };
+        let keys = keys.as_ref().map_or(&[][..], |v| v.bytes());
         self.begin_array();
+        let mut bytes = [0u8; 1024];
+        let mut out = Output::streaming(&mut bytes, &self.r);
         let mut seen = false;
         for index in 0..count {
             let mut s = Setting::EMPTY;
@@ -272,14 +281,21 @@ impl ConfigRequest<'_> {
             if s.key.data.is_null() || s.hidden || s.kind > 3 {
                 continue;
             }
-            let mut bytes = [0u8; 512];
-            if seen {
-                self.r.chunk(b",");
+            if !keys.is_empty()
+                && !keys
+                    .split(|&b| b == b',')
+                    .any(|key| key == unsafe { s.key.bytes() })
+            {
+                continue;
             }
-            let mut out = Output::streaming(&mut bytes, &self.r);
+            if seen {
+                out.add(b",");
+            }
             out.field(b"{\"key\":", s.key);
             out.field(b",\"name\":", s.name);
-            out.field(b",\"category\":", s.category);
+            if !s.category.data.is_null() {
+                out.field(b",\"category\":", s.category);
+            }
             out.add(b",\"type\":");
             out.quoted(match s.kind {
                 0 => b"toggle",
@@ -320,11 +336,11 @@ impl ConfigRequest<'_> {
                 }
             }
             out.add(b"}");
-            out.flush();
             seen = true;
             unsafe { (self.r.services.yield_task)(self.r.ctx) };
             self.r.watchdog();
         }
+        out.flush();
         self.end_array(Event::Settings, 0);
     }
     fn settings_post(&self) {
@@ -332,6 +348,34 @@ impl ConfigRequest<'_> {
             return;
         };
         let count = self.count(1);
+        // Validate fixed buffers before any setter can change a setting.
+        for index in 0..count {
+            let mut s = Setting::EMPTY;
+            unsafe {
+                (self.c.setting)(self.r.ctx, index, false, &mut s);
+            }
+            if s.hidden || s.key.data.is_null() || s.string_capacity == 0 {
+                continue;
+            }
+            let field = root.member(unsafe { s.key.bytes() });
+            if field.kind != Kind::String {
+                continue;
+            }
+            let Ok(value) = field.string_or_empty() else {
+                self.r.send(503, b"Out of memory");
+                return;
+            };
+            if value.len() >= s.string_capacity || value.contains(&0) {
+                let mut buf = [0; 256];
+                let mut msg = Output::new(&mut buf);
+                msg.add(unsafe { s.name.bytes() });
+                msg.add(b": at most ");
+                msg.number(s.string_capacity - 1);
+                msg.add(b" bytes, no NUL");
+                self.r.send(400, msg.bytes());
+                return;
+            }
+        }
         let mut applied = 0;
         for index in 0..count {
             let mut s = Setting::EMPTY;
@@ -379,6 +423,7 @@ impl ConfigRequest<'_> {
     }
     #[inline(never)]
     fn credentials_get(&self, wifi: bool) {
+        let mut emitted = false;
         let count = self.count(if wifi { 5 } else { 2 });
         self.begin_array();
         for index in 0..count {
@@ -420,9 +465,9 @@ impl ConfigRequest<'_> {
                 out.add(b"]");
             }
             out.add(b"}");
-            // Preserve the original index-based comma even if a prior item was skipped.
             if out.len < capacity {
-                self.item(&out, index != 0);
+                self.item(&out, if wifi { index != 0 } else { emitted });
+                emitted = true;
             }
         }
         self.end_array(

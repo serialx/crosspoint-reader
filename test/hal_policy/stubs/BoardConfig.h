@@ -6,7 +6,6 @@ enum class DisplayController { UC8253, UC8279 };
 enum class InputStyle { XteinkAdcLadder };
 struct Config {
   InputStyle inputStyle = InputStyle::XteinkAdcLadder;
-  bool usbDetectActiveHigh = true;
   int batteryAdc = 0;
   struct {
     int gaugeAddr = 0;
@@ -14,6 +13,7 @@ struct Config {
   Board board = Board::XteinkX4;
   DisplayController displayController = DisplayController::UC8253;
   int usbDetect = 20;
+  bool usbDetectActiveHigh = true;
   struct {
     int8_t back = -1, confirm = -1, left = -1, right = -1, up = -1, down = -1;
     int power = 6;

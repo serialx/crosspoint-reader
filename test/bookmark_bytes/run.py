@@ -2,6 +2,7 @@
 """Compare production bookmark persistence against a frozen native byte oracle."""
 import argparse
 import copy
+import gzip
 import hashlib
 import json
 import pathlib
@@ -13,7 +14,8 @@ from prepare_native import prepare
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASELINE = '2543f2a4ef2b092bb01483c5941f12008e2490ca'
-SDK = '50ba72b70d7556563bb869f2b1cf0714b244c8f6'
+SDK = 'f680234930f35af2eb31ce4bcb608348b257099c'
+BASELINE_SDK = '50ba72b70d7556563bb869f2b1cf0714b244c8f6'
 
 
 def hexbytes(value):
@@ -27,7 +29,7 @@ def record(**values):
     return result
 
 
-def corpus():
+def corpus(g37=True):
     cases = []
     path = '/books/example.epub'
     target = '/.crosspoint/bookmarks/books_example.json'
@@ -86,7 +88,8 @@ def corpus():
     load('short-read', good, read_limit=12)
     for op, nth in [('mkdir', 1), ('mkdir', 2), ('open-write', 1), ('write', 1),
                     ('close', 1), ('remove', 1), ('rename', 1)]:
-        save(f'fail-{op}-{nth}', [record()], fail=op, fail_at=nth,
+        # The first rename parks the old destination. Fail publication itself.
+        save(f'fail-{op}-{nth}', [record()], fail=op, fail_at=2 if g37 and op == 'rename' else nth,
              files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
     save('short-write', [record()], write_limit=17,
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
@@ -97,10 +100,18 @@ def corpus():
     save('stale-tmp-replaced', [record()],
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target')),
                 dict(path=hexbytes(target+'.tmp'), bytes=hexbytes('stale temporary'))])
-    save('rename-and-cleanup-fail', [record()], failures={'rename': 1, 'remove': 2},
+    save('rename-and-cleanup-fail', [record()], failures={'rename': 2, 'remove': 1} if g37 else {'rename': 1, 'remove': 2},
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
     save('close-and-cleanup-fail', [record()], failures={'close': 1, 'remove': 1},
          files=[dict(path=hexbytes(target), bytes=hexbytes('old target'))])
+    if g37:
+        main = dict(path=hexbytes(target), bytes=hexbytes('old target'))
+        backup = dict(path=hexbytes(target+'.bak'), bytes=hexbytes('previous backup'))
+        temporary = dict(path=hexbytes(target+'.tmp'), bytes=hexbytes('stale temporary'))
+        save('fail-sync', [record()], fail='sync', files=[main])
+        save('fail-temporary-name', [record()], fail_temporary_name=True, files=[main])
+        save('recover-before-write', [record()], files=[main, backup, temporary])
+        save('fail-recovery-before-write', [record()], fail='rename', files=[backup, temporary])
     for field in ['xpath', 'summary', 'name', 'percentage', 'si', 'pc', 'pp', 'vo']:
         for label, value in [('null', None), ('bool', True), ('array', []), ('object', {}),
                              ('negative', -1), ('overflow', 4294967296), ('number-string', '0.5')]:
@@ -170,6 +181,7 @@ def main():
     args = parser.parse_args()
     if args.rust_owner and args.capture_baseline:
         parser.error('Rust candidate cannot capture the native golden')
+    storage_reference = BASELINE_SDK if args.capture_baseline else SDK
     args.build.mkdir(parents=True, exist_ok=True)
     frozen = args.build / 'oracle-fixture'
     frozen_manifest = prepare(frozen)
@@ -183,7 +195,7 @@ def main():
                ROOT/'rust/crates/xp-ffi/src/settings.rs',
                ROOT/'lib/hal/HalStorage.cpp', ROOT/'platformio.ini', ROOT/'rust/Cargo.lock']
     manifest = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                    sdk=sdk_head, storage_reference=SDK, sources={str(p.relative_to(ROOT)):sha((p if p.exists() else HERE/'native_oracle'/(str(p.relative_to(ROOT))+'.txt')).read_bytes()) for p in sources}, native_oracle=frozen_manifest,
+                    sdk=sdk_head, storage_reference=storage_reference, sources={str(p.relative_to(ROOT)):sha((p if p.exists() else HERE/'native_oracle'/(str(p.relative_to(ROOT))+'.txt')).read_bytes()) for p in sources}, native_oracle=frozen_manifest,
                     extraction=[], arduinojson={str(p.relative_to(args.arduinojson)):sha(p.read_bytes())
                                               for p in sorted(args.arduinojson.rglob('*')) if p.is_file()})
     if args.rust_owner:
@@ -194,17 +206,22 @@ def main():
             manifest['sources'][str(source.relative_to(ROOT))] = sha(source.read_bytes())
     cpp = sdk/'libs/hardware/SDCardManager/src/SDCardManager.cpp'
     header = sdk/'libs/hardware/SDCardManager/include/SDCardManager.h'
+    storage_methods = ['bool SDCardManager::recoverWrittenFile(const char* path)',
+                       'bool SDCardManager::replaceFile(const char* tmpPath, const char* path)',
+                       'bool SDCardManager::openFileForReadWithBackup(const char* path, FsFile& file)']
+    inline_methods = [] if storage_reference == SDK else ['bool replaceFile(const char* tmpPath, const char* path)']
     for source, signatures, output in [
         (cpp, ['String SDCardManager::readFile(const char* path)',
                'bool SDCardManager::writeFile(const char* path, const String& content)',
                'bool SDCardManager::openFileForRead(const char* moduleName, const char* path, FsFile& file)',
-               'bool SDCardManager::openFileForWrite(const char* moduleName, const char* path, FsFile& file)'],
+               'bool SDCardManager::openFileForWrite(const char* moduleName, const char* path, FsFile& file)',
+               *(storage_methods if storage_reference == SDK else [])],
          args.build/'SdkStorage.cpp'),
         (header, ['bool mkdir(const char* path, const bool pFlag = true)',
-                  'bool exists(const char* path)', 'bool remove(const char* path)', 'bool replaceFile(const char* tmpPath, const char* path)'],
+                  'bool exists(const char* path)', 'bool remove(const char* path)', *inline_methods],
          args.build/'SdkInline.inc')]:
-        pinned = subprocess.check_output(['git', '-C', str(sdk), 'show', SDK+':'+str(source.relative_to(sdk))])
-        assert source.read_bytes() == pinned, f'SDK source differs from pinned {SDK}: {source}'
+        pinned = subprocess.check_output(['git', '-C', str(sdk), 'show', storage_reference+':'+str(source.relative_to(sdk))])
+        assert source.read_bytes() == pinned, f'SDK source differs from pinned {storage_reference}: {source}'
         original = pinned.decode()
         pieces = []
         for signature in signatures:
@@ -215,7 +232,13 @@ def main():
                                                start_byte=len(original[:start].encode()), end_byte=len(original[:end].encode()),
                                                sha256=sha(body.encode())))
             pieces.append(body)
-        output.write_text(('#include <HalStorage.h>\n' if source == cpp else '') + '\n\n'.join(pieces)+'\n')
+        if source == cpp:
+            pieces.insert(0, '#include <HalStorage.h>')
+        elif storage_reference == SDK:
+            declaration = 'bool replaceFile(const char* tmpPath, const char* path);'
+            assert declaration in original
+            pieces.insert(0, declaration)
+        output.write_text('\n\n'.join(pieces)+'\n')
     hal_source = ROOT/'lib/hal/HalStorage.cpp'
     hal_body, start, end = extract(hal_source.read_text(), 'bool HalStorage::writeFileAtomic(')
     (args.build/'HalAtomic.cpp').write_text('#include <HalStorage.h>\n' + hal_body + '\n')
@@ -258,7 +281,7 @@ def main():
     manifest['configuration_sha256'] = sha('\n'.join(manifest['configuration']).encode())
     manifest['arduinojson_tree_sha256'] = sha(json.dumps(manifest['arduinojson'], sort_keys=True).encode())
     manifest['arduinojson_release'] = '7.4.2'
-    cases = corpus()
+    cases = corpus(g37=storage_reference == SDK)
     manifest['corpus_sha256'] = sha(json.dumps(cases, sort_keys=True).encode())
     manifest['archive_sha256'] = sha(args.archive.read_bytes())
     (args.build/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
@@ -286,8 +309,15 @@ def main():
             assert frozen.keys() < actual.keys(), 'Only new baseline cases may be appended; frozen cases cannot change'
         args.golden.write_text(json.dumps(actual, indent=2)+'\n')
     expected = json.loads(args.golden.read_text())
+    if storage_reference == SDK:
+        # Keep the historical bytes and record the SDK storage changes separately.
+        storage = json.loads(gzip.decompress((HERE/'g37-storage-golden.json.gz').read_bytes()))
+        for case, fields in storage['native'].items():
+            expected.setdefault(case, {}).update(fields)
     if args.rust_owner:
         current_expectation(expected)
+        for case, fields in storage['rust'].items():
+            expected[case].update(fields)
     compare(expected, actual)
     for name, row in actual.items():
         dest = args.build/'raw'/name

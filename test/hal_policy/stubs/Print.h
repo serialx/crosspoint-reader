@@ -4,6 +4,7 @@
 #include <string>
 struct String {
   std::string value;
+  size_t length() const { return value.size(); }
   const char* c_str() const { return value.c_str(); }
   friend String operator+(const String& left, const char* right) { return {left.value + right}; }
 };

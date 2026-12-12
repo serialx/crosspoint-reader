@@ -43,7 +43,8 @@ struct {
   unsigned getMaxAllocHeap() { return 100; }
 } ESP;
 struct HttpDownloader {
-  enum DownloadError { OK, HTTP_ERROR };
+  enum DownloadError { OK, HTTP_ERROR, UNAUTHORIZED };
+  static int lastStatus() { return 200; }
   struct Header {};
   static constexpr unsigned MIN_TLS_FREE_HEAP = 20, MIN_TLS_MAX_ALLOC = 10;
   template<class... Args> static DownloadError postToFile(Args&&...) { assert(!rendering); return OK; }
@@ -55,12 +56,13 @@ void xp_ui_catalog_mode(int*, int) {}
 struct CatalogActivity {
   Renderer renderer;
   int ui = 0;
+  int lastDownloadStatus = 0;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
   void onDownloadProgress(size_t, size_t) {}
   HttpDownloader::DownloadError downloadFile(const std::string&, const std::string&, const std::string&,
                                             const std::string&, const std::vector<HttpDownloader::Header>&,
-                                            const std::string*, const char*);
+                                            const std::string*, const char*, std::string* = nullptr);
 };
 """ + source + r"""
 int main() {

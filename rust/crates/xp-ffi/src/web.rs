@@ -157,6 +157,7 @@ enum Io {
     ClientClear,
     Create,
     Available,
+    #[cfg_attr(feature = "sd-font-catalog", allow(dead_code))] // Retained in the catalog-off ABI.
     OpenRead,
     EnsureDir,
     Replace,
@@ -171,7 +172,6 @@ enum Event {
     ListOpen,
     ListNotDir,
     ListScan,
-    ListSkip,
     ListDone,
     StreamOom,
     FolderUnsafe,
@@ -603,7 +603,7 @@ impl Request<'_> {
         }
         Ok(())
     }
-    // Keep the 1 KB listing buffers off other routes' stack frames.
+    // Keep the listing buffers off other routes' stack frames.
     #[inline(never)]
     fn list(&self) -> Result<()> {
         let path = self.arg_or(b"path\0", b"/")?.normalized()?;
@@ -611,7 +611,9 @@ impl Request<'_> {
             (self.services.length)(self.ctx, usize::MAX);
             (self.services.send)(self.ctx, 200, c"application/json".as_ptr(), Span::new(b""));
         }
-        self.chunk(b"[");
+        let mut bytes = [0; 1024];
+        let mut out = Output::streaming(&mut bytes, self);
+        out.add(b"[");
         if self.fs(Io::Open, 0, &path) == 0 {
             self.event(Event::ListOpen, path.bytes(), b"");
         } else if self.file(Io::IsDir, 0) == 0 {
@@ -633,8 +635,10 @@ impl Request<'_> {
                 if !(hidden(name) || self.flags() & 4 == 0 && name.starts_with(b".")) {
                     let dir = self.file(Io::IsDir, 2) != 0;
                     let size = if dir { 0 } else { self.file(Io::Size, 2) };
-                    let mut bytes = [0u8; 512];
-                    let mut out = Output::new(&mut bytes);
+                    if seen {
+                        out.add(b",");
+                    }
+                    seen = true;
                     out.add(b"{\"name\":");
                     out.quoted(name);
                     out.add(b",\"size\":");
@@ -648,15 +652,6 @@ impl Request<'_> {
                         b"false"
                     });
                     out.add(b"}");
-                    if out.len >= 512 {
-                        self.event(Event::ListSkip, name, b"");
-                    } else {
-                        if seen {
-                            self.chunk(b",");
-                        }
-                        seen = true;
-                        self.chunk(out.bytes());
-                    }
                 }
                 self.file(Io::Close, 2);
                 unsafe {
@@ -666,7 +661,8 @@ impl Request<'_> {
             }
             self.file(Io::Close, 0);
         }
-        self.chunk(b"]");
+        out.add(b"]");
+        out.flush();
         self.chunk(b"");
         self.event(Event::ListDone, path.bytes(), b"");
         Ok(())

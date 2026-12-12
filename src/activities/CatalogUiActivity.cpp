@@ -13,12 +13,13 @@
 #include "components/icons/headerIcons.h"
 #include "components/icons/opdsIcons.h"
 #include "components/icons/search32.h"
+#include "fontIds.h"
 #include "util/QrUtils.h"
 static_assert(sizeof(XpUiCatalogState) == 84);
 static_assert(offsetof(XpUiCatalogState, mode) == 61);
 static_assert(sizeof(XpUiCatalogHits) == 288);
 static_assert(offsetof(XpUiCatalogHits, controls) == 140);
-static_assert(sizeof(XpUiCatalogLayout) == 104);
+static_assert(sizeof(XpUiCatalogLayout) == 108);
 static_assert(offsetof(XpUiCatalogLayout, search_button) == 48);
 static_assert(sizeof(XpUiCatalogRow) == 4 * sizeof(void*));
 static_assert(offsetof(XpUiCatalogResources, count) == 6 * sizeof(void*));
@@ -651,6 +652,13 @@ void CatalogUiActivity::fillCatalogLayout(XpUiCatalogLayout& layout) {
                  static_cast<int16_t>(safe.height)};
   layout.small_font = fonts.smallFontId;
   layout.title_font = fonts.titleFontId;
+  if (ui.kind == XP_UI_CATALOG_BROWSER && catalogText(XP_UI_CATALOG_TRUNCATION)) {
+#ifdef OMIT_FONTS
+    layout.notice_font = NOTOSANS_14_FONT_ID;
+#else
+    layout.notice_font = NOTOSANS_12_FONT_ID;
+#endif
+  }
   layout.top_padding = m.topPadding;
   layout.header_height = m.headerHeight;
   layout.hints_height = m.buttonHintsHeight;

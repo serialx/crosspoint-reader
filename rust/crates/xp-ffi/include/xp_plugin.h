@@ -205,20 +205,8 @@ typedef struct {
   void (*clear)(void*);
 } XpPluginFindOps;
 void xp_plugin_find(const XpPluginFindOps*, bool enabled, bool quarantine);
-// ALLOWED/READ/EXTRACT/OPEN -> bool; SERIALIZE -> byte count; WRITE -> bytes
-// written. SHORT(argument = written count) is diagnostic. Others return nothing.
-// Save appends the complete document before OPEN/WRITE/FLUSH. Short writes
-// close and remove the partial file. The context owns normal close.
-typedef enum {
-  XP_PLUGIN_TOKEN_ALLOWED,
-  XP_PLUGIN_TOKEN_READ,
-  XP_PLUGIN_TOKEN_EXTRACT,
-  XP_PLUGIN_TOKEN_OPEN,
-  XP_PLUGIN_TOKEN_FLUSH,
-  XP_PLUGIN_TOKEN_CLOSE,
-  XP_PLUGIN_TOKEN_REMOVE,
-  XP_PLUGIN_TOKEN_SHORT
-} XpPluginTokenOp;
+// Save hands one complete document to the SDK replacement transaction.
+typedef enum { XP_PLUGIN_TOKEN_ALLOWED, XP_PLUGIN_TOKEN_READ, XP_PLUGIN_TOKEN_EXTRACT } XpPluginTokenOp;
 // Validates book metadata and normalizes unquoted, zero-padded integer IDs in memory.
 bool xp_plugin_saved_document(const uint8_t*, size_t, bool token, XpJsonView*);
 bool xp_plugin_sidecar_document(uint8_t* data, size_t len);

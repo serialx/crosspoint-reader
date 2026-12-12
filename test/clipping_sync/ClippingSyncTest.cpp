@@ -15,7 +15,9 @@ static std::atomic<unsigned> clippingRenderDepth{0};
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <SecureHttpClient.h>
+#include <strings.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <optional>
@@ -85,6 +87,8 @@ void reset() {
   fake::incomplete = false;
   fake::remoteResponse = "{\"cursor\":0,\"more\":false,\"items\":[]}";
   syncCredentials.enabled = true;
+  fake::headers.clear();
+  syncCredentials.customHeaders.clear();
 }
 void released() {
   assert(!clippingRenderDepth && !syncLoanActive);
@@ -137,12 +141,13 @@ void differentTaskHolder() {
   worker.join();
   assert(completed && !clippingRenderDepth);
 }
-void add(const std::string& text) {
+void add(const std::string& text, uint8_t id = 0) {
   assert(ClippingStoreFacade::loadForBook(book, "Book", "Author", "epub"));
   XpClippingRecord row{};
   row.page_count = 1;
   row.word_count = 1;
   row.end_offset = 3;
+  row.id[0] = id;
   row.pending = 1;
   row.signature = 1;
   const auto wire = [](const std::string& value) -> XpAppText {
@@ -227,6 +232,41 @@ void maximumTextRoundTrip() {
   assert(stored == text);
   ClippingStoreFacade::unload();
 }
+bool hasHeader(const fake::Headers& headers, const std::string& name, const std::string& value) {
+  return std::find(headers.begin(), headers.end(), std::make_pair(name, value)) != headers.end();
+}
+// Every clipping request sends one Authorization header: the configured one, else the Basic auth of progress sync.
+void everyRequestSendsAuthHeaders(const SyncCredentials::Header& custom, const std::string& authorization) {
+  reset();
+  syncCredentials.customHeaders = {custom};
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
+  fake::syncHeap = 100000;
+#endif
+  // The fixture random source otherwise gives both rows the same identity.
+  add("kept", '1');
+  add("removed", '2');
+  assert(runSync());  // Probe, two uploads, pull.
+  released();
+  assert(ClippingStoreFacade::loadForBook(book, "", "", "epub"));
+  assert(xp_epub_test_clipping_remove(clippingReader, 1));
+  ClippingStoreFacade::unload();
+  fake::uploads.clear();
+  assert(runSync());  // Probe, delete, pull.
+  released();
+  assert(fake::uploads.size() == 1);
+  assert(fake::uploads.front().find("\"deleted\":1") != std::string::npos);
+  assert(fake::requests == 7 && fake::headers.size() == 7);
+  for (const auto& headers : fake::headers) {
+    assert(hasHeader(headers, "x-auth-user", "reader"));
+    assert(hasHeader(headers, "x-auth-key", "key"));
+    if (!custom.name.empty()) assert(hasHeader(headers, custom.name, custom.value));
+    std::vector<std::string> values;
+    for (const auto& [name, value] : headers) {
+      if (strcasecmp(name.c_str(), "Authorization") == 0) values.push_back(value);
+    }
+    assert(values == std::vector<std::string>{authorization});
+  }
+}
 }  // namespace
 
 int main() {
@@ -271,6 +311,12 @@ int main() {
   facadeLockContracts(true);
   differentTaskHolder();
   maximumTextRoundTrip();
+  const std::string basic = "Basic cmVhZGVyOnBhc3M=";
+  everyRequestSendsAuthHeaders({}, basic);
+  everyRequestSendsAuthHeaders({"CF-Access-Client-Id", "client"}, basic);
+  for (const char* name : {"Authorization", "authorization", "AuThOrIzAtIoN"}) {
+    everyRequestSendsAuthHeaders({name, "Bearer fixture"}, "Bearer fixture");
+  }
   for (int failure = 0; failure < 4; ++failure) {
     reset();
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3

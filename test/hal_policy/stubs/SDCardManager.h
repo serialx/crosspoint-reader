@@ -5,6 +5,7 @@
 #include <cstring>
 #include <utility>
 #include <vector>
+inline bool shutdownOk = true, syncOk = true, closeOk = true, recoverOk = true;
 inline bool fileOk = true, directory = false, detachOk = true, mountOk = true;
 inline size_t fileLength = 40;
 inline int readLength = -2;
@@ -23,10 +24,14 @@ class FsFile {
     return *this;
   }
   ~FsFile() { close(); }
+  bool sync() {
+    puts("file sync");
+    return syncOk;
+  }
   bool close() {
     if (live) puts("file close");
     live = false;
-    return true;
+    return closeOk;
   }
   explicit operator bool() const { return isOpen(); }
   bool isOpen() const {
@@ -102,7 +107,15 @@ struct SDCardManager {
     return mountOk;
   }
   bool ready() const { return true; }
-  void shutdown() { puts("sd shutdown"); }
+  bool shutdown() {
+    puts("sd shutdown");
+    return shutdownOk;
+  }
+  uint64_t sdTotalBytes() const { return 8192; }
+  bool sdUsedBytes(uint64_t& used) {
+    used = 0;
+    return fileOk;
+  }
   int* detachFilesystemForRawAccess() {
     puts("sd detach");
     static int block = 0;
@@ -156,9 +169,13 @@ struct SDCardManager {
   size_t rename(T&&...) {
     return 0;
   }
-  template <typename... T>
-  size_t replaceFile(T&&...) {
-    return 0;
+  bool recoverWrittenFile(const char* path) {
+    printf("recover %s\n", path);
+    return recoverOk;
+  }
+  bool replaceFile(const char* tmp, const char* path) {
+    printf("publish %s %s\n", tmp, path);
+    return true;
   }
   template <typename... T>
   size_t rmdir(T&&...) {

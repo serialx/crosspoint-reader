@@ -12,11 +12,20 @@ struct QuietBus(
     bool,
     bool,
     bool,
+    DelayedAssertion,
 );
+
+#[derive(Default)]
+struct DelayedAssertion {
+    delay: u32,
+    elapsed: u32,
+    late_waits: u32,
+}
 extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
     Command(u8),
+    Data(u8),
     CommandData(u8, std::vec::Vec<u8>),
     Begin,
     Row(u16),
@@ -36,7 +45,10 @@ impl Bus for QuietBus {
         if self.5 {
             assert!(!self.6, "command {command:02x} while BUSY");
         }
-        self.6 |= command == 0x12;
+        if command == 0x12 {
+            self.6 = true;
+            self.9.elapsed = 0;
+        }
         if self.8 && command == 0x11 {
             self.6 = true;
             self.7 = true;
@@ -44,7 +56,8 @@ impl Bus for QuietBus {
         self.record(Wire::Command(command));
         self.1 += u32::from(command == 0x12 || command == 0x20);
     }
-    fn data8(&mut self, _: u8) {
+    fn data8(&mut self, value: u8) {
+        self.record(Wire::Data(value));
         self.0 += 1;
     }
     fn data_span(&mut self, _: &[u8]) {
@@ -99,24 +112,31 @@ impl Bus for QuietBus {
         self.0 += 1;
     }
     fn busy_level(&mut self) -> u8 {
-        u8::from(!self.6)
+        u8::from(!self.6 || self.9.elapsed < self.9.delay)
     }
-    fn busy_wait(&mut self, _: u32, _: u32) {
+    fn busy_wait(&mut self, kind: u32, _: u32) {
+        if self.6 && self.9.elapsed < self.9.delay {
+            assert_eq!(kind, 2);
+            self.9.elapsed = self.9.delay;
+            self.9.late_waits += 1;
+        }
         self.6 = false;
         self.0 += 1;
     }
     fn refresh_wait(&mut self, _: u32) {
+        assert!(!self.6 || self.9.elapsed >= self.9.delay);
         self.6 = self.7;
         self.0 += 1;
     }
-    fn delay_ms(&mut self, _: u32) {
+    fn delay_ms(&mut self, ms: u32) {
+        self.9.elapsed += ms;
         self.0 += 1;
     }
     fn delay_us(&mut self, _: u32) {
         self.0 += 1;
     }
     fn clock_ms(&mut self) -> u32 {
-        0
+        self.9.elapsed
     }
     fn probe(&mut self, _: u32, _: u32) -> u32 {
         0
@@ -461,6 +481,88 @@ fn home_window_requires_the_previous_successful_home_frame() {
 }
 
 #[test]
+fn uc8253_gray_reader_invalidates_menu_window_until_mono_finish() {
+    struct Rows([u8; 7920]);
+    impl frame::Source for Rows {
+        fn rows(&self) -> u16 {
+            80
+        }
+        fn paint(&mut self, _: u16, n: u16) -> Result<&[u8], u32> {
+            Ok(&self.0[..usize::from(n) * 99])
+        }
+    }
+    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
+    let mut rows = Rows([0; 7920]);
+    let mut bus = QuietBus::default();
+    bus.5 = true;
+    panel.begin(&mut bus);
+    let mut send = |bus: &mut QuietBus, operation, previous, current| {
+        bus.4 = Some(std::vec::Vec::new());
+        panel
+            .execute_home_source(
+                bus,
+                Request {
+                    operation,
+                    mode: if operation == OP_GRAY_BEGIN { 0 } else { 2 },
+                    arg: 2,
+                    flags: FLAG_RESIDENT_SOURCE,
+                    ..Request::default()
+                },
+                Some(&mut rows),
+                Some(HomeUpdate {
+                    previous,
+                    current,
+                    first: 5,
+                    end: 8,
+                }),
+            )
+            .unwrap();
+        bus.4
+            .take()
+            .unwrap()
+            .iter()
+            .filter_map(|w| match w {
+                Wire::Bytes(b) => Some(b.len()),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    send(&mut bus, OP_DISPLAY, 0, 1);
+    send(&mut bus, OP_DISPLAY, 1, 2);
+    assert_eq!(send(&mut bus, OP_DISPLAY, 2, 3), 2 * 3 * 528);
+    let before = bus.1;
+    for op in [
+        OP_GRAY_BEGIN,
+        OP_GRAY_LSB,
+        OP_GRAY_MSB,
+        OP_GRAY_DISPLAY,
+        OP_GRAY_CLEANUP,
+    ] {
+        send(&mut bus, op, 2, 3);
+    }
+    assert_eq!(bus.1 - before, 2);
+    // A late assertion beyond the normal poll requires the two-phase wait.
+    bus.9.delay = 85;
+    assert_eq!(send(&mut bus, OP_DISPLAY_START, 3, 4), 52272);
+    assert_eq!(bus.9.late_waits, 1);
+    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 3, 4), 52272);
+    bus.9.delay = 17;
+    assert_eq!(send(&mut bus, OP_DISPLAY_START, 4, 5), 3 * 528);
+    assert!(bus.6);
+    assert_eq!(bus.9.elapsed, 17);
+    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 4, 5), 3 * 528);
+    assert!(!bus.6);
+
+    // A query forgets the provisional generation, but sleep still has to wait.
+    assert_eq!(send(&mut bus, OP_DISPLAY_START, 5, 6), 3 * 528);
+    send(&mut bus, OP_QUERY, 5, 6);
+    assert!(bus.6);
+    send(&mut bus, OP_SLEEP, 5, 6);
+    assert!(!bus.6);
+    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 5, 6), 0);
+}
+
+#[test]
 fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
     let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
     check_deferred_window(|bus, source, operation, update| {
@@ -606,16 +708,42 @@ fn uc8279_x3_restores_full_address_after_data_stop_timeout() {
         )
     };
     send(&mut bus, OP_DISPLAY, 0, 1).unwrap();
-    send(&mut bus, OP_DISPLAY_START, 1, 2).unwrap();
+    bus.4 = Some(std::vec::Vec::new());
+    send(&mut bus, OP_DISPLAY, 1, 2).unwrap();
+    let trace = bus.4.take().unwrap();
+    let commands: std::vec::Vec<_> = trace
+        .iter()
+        .filter_map(|event| match event {
+            Wire::Command(c) | Wire::CommandData(c, _) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&commands[..6], &[0x91, 0x90, 0x13, 0x11, 0x90, 0x50]);
+    assert!(commands.ends_with(&[0x12, 0x50, 0x90, 0x10, 0x11, 0x90, 0x92]));
+    assert_eq!(
+        trace
+            .windows(2)
+            .filter(|pair| matches!(pair, [Wire::Command(0x50), Wire::Data(0xd7)]))
+            .count(),
+        2
+    );
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| matches!(event, Wire::Bytes(row) if row.len() == 3))
+            .count(),
+        1056
+    );
+    send(&mut bus, OP_DISPLAY_START, 2, 3).unwrap();
     // Hold BUSY after the old plane's Data Stop, then release it on retry.
     bus.8 = true;
-    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 1, 2), Err(INVALID));
+    assert_eq!(send(&mut bus, OP_DISPLAY_FINISH, 2, 3), Err(INVALID));
     bus.4 = Some(std::vec::Vec::new());
-    assert_eq!(send(&mut bus, OP_DISPLAY_START, 2, 3), Err(INVALID));
+    assert_eq!(send(&mut bus, OP_DISPLAY_START, 3, 4), Err(INVALID));
     assert!(bus.4.as_ref().unwrap().is_empty());
     bus.7 = false;
     bus.8 = false;
-    send(&mut bus, OP_DISPLAY, 2, 3).unwrap();
+    send(&mut bus, OP_DISPLAY, 3, 4).unwrap();
     let trace = bus.4.unwrap();
     assert!(
         matches!(trace.first(), Some(Wire::CommandData(0x90, b)) if b == &[0,0,3,23,0,0,2,15,1])

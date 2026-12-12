@@ -14,8 +14,6 @@ pub const TAG_UC8279_X3_DIRECT_GRAY_DRF: u32 = 35;
 #[cfg(feature = "uc8279-x3")]
 pub const TAG_UC8279_X3_GRAY_POF: u32 = 36;
 #[cfg(feature = "uc8279-x3")]
-pub const TAG_UC8279_X3_BW_TARGET_DRF: u32 = 37;
-#[cfg(feature = "uc8279-x3")]
 pub const TAG_UC8279_X3_POWER_DOWN: u32 = 38;
 #[cfg(any(feature = "uc8179", feature = "uc8279-x4"))]
 pub const TAG_UC8279_X4_PON: u32 = 40;

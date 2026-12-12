@@ -10,7 +10,6 @@ const GRAY_PON: u32 = TAG_UC8279_X3_GRAY_PON;
 const GRAY_DRF: u32 = TAG_UC8279_X3_GRAY_DRF;
 const DIRECT_DRF: u32 = TAG_UC8279_X3_DIRECT_GRAY_DRF;
 const GRAY_POF: u32 = TAG_UC8279_X3_GRAY_POF;
-const BW_TARGET: u32 = TAG_UC8279_X3_BW_TARGET_DRF;
 const POWER_DOWN: u32 = TAG_UC8279_X3_POWER_DOWN;
 
 const STATE_SCREEN_ON: u16 = 1 << 0;
@@ -85,23 +84,8 @@ impl Uc8279X3 {
         bus: &mut impl Bus,
         cmd: u8,
         source: &mut dyn Source,
-        invert: bool,
     ) -> Result<(), u32> {
-        crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
-            if invert {
-                let mut row = [0; 99];
-                for input in band.rchunks_exact(99) {
-                    for (dst, src) in row.iter_mut().zip(input) {
-                        *dst = !*src;
-                    }
-                    bus.txn_write(&row);
-                }
-                Ok(())
-            } else {
-                bus.reverse_band(band)
-            }
-        })?;
-
+        crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| bus.reverse_band(band))?;
         bus.cmd(0x11);
         Ok(())
     }
@@ -113,7 +97,7 @@ impl Uc8279X3 {
         columns: Option<(u8, u8)>,
     ) -> Result<(), u32> {
         let Some((first, end)) = columns else {
-            return self.plane(bus, cmd, source, false);
+            return self.plane(bus, cmd, source);
         };
         let xs = (u16::from(first) * 8).to_be_bytes();
         let xe = (u16::from(end) * 8 - 1).to_be_bytes();
@@ -270,28 +254,16 @@ impl Uc8279X3 {
         off: bool,
         columns: Option<(u8, u8)>,
     ) -> Result<(), u32> {
-        let paint = self.has(STATE_DIRECT_ON_PANEL);
+        let unknown_old = self.has(STATE_DIRECT_ON_PANEL) || !self.has(STATE_OLD_VALID);
         self.set(STATE_DIRECT_ON_PANEL, false);
         self.set(STATE_DIRECT_PASS, false);
-        let gc = mode != 2
-            || !self.has(STATE_OLD_VALID)
-            || self.has(STATE_FORCE_FULL)
-            || self.initial_fulls > 0;
-        if paint {
+        let gc = mode != 2 || unknown_old || self.has(STATE_FORCE_FULL) || self.initial_fulls > 0;
+        if unknown_old {
+            // Matching OLD and NEW select the balanced WW and BB rows of GC.
             Self::window(bus);
-            self.plane(bus, 0x10, data, true)?;
-            self.plane(bus, 0x13, data, false)?;
-            self.cdi(bus);
-            Self::bank(bus, &BW_DU);
-            self.power_on(bus, PON);
-            bus.cmd(0x12);
-            Self::wait(bus, BW_TARGET);
-            bus.cmd(0x92);
-        }
-        bus.cmd(0x91);
-        if !self.has(STATE_OLD_VALID) {
-            fill(bus, 0x10, self.height, self.width / 8);
-            bus.cmd(0x11);
+            self.plane(bus, 0x10, data)?;
+        } else {
+            bus.cmd(0x91);
         }
         self.upload_bw(bus, 0x13, data, columns)?;
         self.cdi(bus);
@@ -391,7 +363,7 @@ impl Uc8279X3 {
             return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x10, data, false)?;
+        self.plane(bus, 0x10, data)?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, true);
         Ok(())
@@ -404,7 +376,7 @@ impl Uc8279X3 {
             return Ok(());
         }
         Self::window(bus);
-        self.plane(bus, 0x13, data, false)?;
+        self.plane(bus, 0x13, data)?;
         bus.cmd(0x92);
         Ok(())
     }

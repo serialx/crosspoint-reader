@@ -1,5 +1,6 @@
 #include "PluginEvents.h"
 
+#include <Arduino.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
@@ -16,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "BookCacheUtils.h"
+#include "PluginDrainBudget.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
 #include "components/UITheme.h"
@@ -91,9 +94,10 @@ extern "C" bool xp_native_plugin_metadata(XpPluginMetadataStorage* storage, cons
 
 namespace pluginevents {
 
-void refreshSubscriptions() {
+void refreshSubscriptions() { refreshSubscriptions(PluginLocations::scanPlugins()); }
+void refreshSubscriptions(const std::vector<PluginLocations::Entry>& entries) {
   struct Context {
-    std::vector<PluginLocations::Entry> entries = PluginLocations::scanPlugins();
+    const std::vector<PluginLocations::Entry>& entries;
     std::string raw;
     pluginhttp::Value events, value;
     std::string name, metaKey;
@@ -109,7 +113,7 @@ void refreshSubscriptions() {
       name = key.text();
       return name.c_str();
     }
-  } context;
+  } context{entries, {}, {}, {}, {}, {}};
   static const XpPluginSubscriptionOps opsCallbacks{
       nullptr,
       [](void* p) { return static_cast<Context*>(p)->entries.size(); },
@@ -416,7 +420,7 @@ std::string drainSubstituted(std::string tpl, const std::string& token, const pl
 // `token` is shared across the drain: a 401-minted refresh persists to the
 // remaining lines instead of re-minting per line.
 bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::string& token,
-                 const pluginhttp::Headers& config, GfxRenderer* renderer) {
+                 const pluginhttp::Headers& config, GfxRenderer* renderer, DrainBudget& attempts) {
   pluginhttp::Value doc;
   const bool parsed =
       xp_plugin_saved_document(reinterpret_cast<const uint8_t*>(lineText.data()), lineText.size(), false, &doc.view);
@@ -453,6 +457,8 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
     GfxRenderer* renderer;
     pluginhttp::Headers headers;
     std::string dest, minted;
+    DrainBudget& attempts;
+    std::function<bool()> shouldAbort;
     std::string substituted(const std::string& text) const {
       return drainSubstituted(text, token, config, meta, vars, ts, id);
     }
@@ -461,7 +467,8 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
       std::transform(req.headers.begin(), req.headers.end(), std::back_inserter(out),
                      [&](const auto& h) { return std::make_pair(h.first, substituted(h.second)); });
     }
-  } context{mf, *handler, token, config, meta, vars, ts, id.c_str(), renderer, {}, {}, {}};
+  } context{mf, *handler, token, config, meta, vars, ts, id.c_str(), renderer, {}, {}, {}, attempts, {}};
+  if (attempts.hasDeadline()) context.shouldAbort = [&attempts] { return !attempts.timeAvailable(); };
   const XpPluginOps ops{
       &context, [](void* p, uint32_t operation, uint64_t) -> uint64_t {
         auto& c = *static_cast<DeliveryContext*>(p);
@@ -473,10 +480,11 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
             c.dest = c.substituted(c.handler.dest);
             return protectedpaths::isPluginPath(c.dest);
           case XP_PLUGIN_DELIVERY_DOWNLOAD: {
+            if (!c.attempts.beginAttempt()) return static_cast<uint64_t>(-1);
             const std::string tmp = c.dest + ".part";
-            const int status =
-                pluginhttp::requestToFile(nullptr, c.substituted(c.handler.req.url), c.handler.req.method,
-                                          c.substituted(c.handler.req.body), c.headers, tmp.c_str(), 1024 * 1024);
+            const int status = pluginhttp::requestToFile(nullptr, c.substituted(c.handler.req.url),
+                                                         c.handler.req.method, c.substituted(c.handler.req.body),
+                                                         c.headers, tmp.c_str(), 1024 * 1024, c.shouldAbort);
             struct InstallContext {
               const std::string& dest;
               const std::string& tmp;
@@ -501,6 +509,7 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
                                             Storage.remove(c.tmp.c_str());
                                             break;
                                           case XP_PLUGIN_INSTALL_COMMIT:
+                                            sleepImageChanged(c.dest.c_str());
                                             if (library::isLibraryBookFile(c.dest)) library::markLibraryIndexDirty();
                                             break;
                                           case XP_PLUGIN_INSTALL_RESTORE_ERROR:
@@ -512,9 +521,11 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
             return xp_plugin_install_download(status, &fileOps);
           }
           case XP_PLUGIN_DELIVERY_RESPONSE: {
+            if (!c.attempts.beginAttempt()) return static_cast<uint64_t>(-1);
             String body;
             return pluginhttp::request(nullptr, c.substituted(c.handler.req.url), c.handler.req.method,
-                                       c.substituted(c.handler.req.body), c.headers, body, MAX_EVENT_RESPONSE);
+                                       c.substituted(c.handler.req.body), c.headers, body, MAX_EVENT_RESPONSE, nullptr,
+                                       c.shouldAbort);
           }
           case XP_PLUGIN_DELIVERY_RELEASE:
             pluginhttp::Headers{}.swap(c.headers);
@@ -524,11 +535,12 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
             LOG_ERR("PEVT", "unsafe download dest rejected: %s", c.dest.c_str());
             break;
           case XP_PLUGIN_DELIVERY_MINT: {
+            if (!c.attempts.beginAttempt()) return false;
             pluginhttp::Headers authHeaders;
             c.prepare(c.mf.authReq, authHeaders);
             return pluginhttp::mintPasswordToken(nullptr, c.substituted(c.mf.authReq.url), c.mf.authReq.method,
                                                  c.substituted(c.mf.authReq.body), authHeaders, c.mf.authTokenPath,
-                                                 c.minted);
+                                                 c.minted, c.shouldAbort);
           }
           case XP_PLUGIN_DELIVERY_SAVE:
             pluginhttp::saveTokenToFile(c.mf.tokenFile, c.mf.tokenPath, c.minted);
@@ -551,7 +563,7 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
 }  // namespace
 
 namespace {
-void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
+void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget, DrainBudget& attempts) {
   struct Context {
     const Subscriber& sub;
     GfxRenderer* renderer;
@@ -559,7 +571,8 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
     DrainManifest manifest;
     std::string token;
     pluginhttp::Headers config;
-  } context{sub, renderer, outboxPath(sub), {}, {}, {}, {}};
+    DrainBudget& attempts;
+  } context{sub, renderer, outboxPath(sub), {}, {}, {}, {}, attempts};
   static const XpPluginDrainFileOps opsCallbacks{
       nullptr,
       [](void* p) { return Storage.exists(static_cast<Context*>(p)->path.c_str()); },
@@ -584,9 +597,10 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
         const XpPluginDrainOps lines{p,
                                      [](void* p, XpPluginSpan line) {
                                        auto& c = *static_cast<Context*>(p);
+                                       if (!c.attempts.available()) return false;
                                        return deliverLine(
                                            c.manifest, std::string(reinterpret_cast<const char*>(line.data), line.len),
-                                           c.token, c.config, c.renderer);
+                                           c.token, c.config, c.renderer, c.attempts);
                                      },
                                      [](void* p) { Storage.remove(static_cast<Context*>(p)->path.c_str()); },
                                      [](void* p, size_t pos) {
@@ -611,9 +625,14 @@ void drainFile(const Subscriber& sub, GfxRenderer* renderer, size_t* budget) {
   xp_plugin_drain_file(budget, &ops);
 }
 }  // namespace
-void drain(GfxRenderer* renderer, const size_t maxEvents) {
-  xp_plugin_drain_all(subscribers, maxEvents, renderer, [](void* p, const Subscriber* sub, size_t* budget) {
-    drainFile(*sub, static_cast<GfxRenderer*>(p), budget);
+void drain(GfxRenderer* renderer, const size_t maxEvents, const DrainLimits limits) {
+  struct Drain {
+    GfxRenderer* renderer;
+    DrainBudget attempts;
+  } state{renderer, {limits.maxAttempts, limits.maxElapsedMs, []() -> uint32_t { return millis(); }}};
+  xp_plugin_drain_all(subscribers, maxEvents, &state, [](void* p, const Subscriber* sub, size_t* budget) {
+    auto& drain = *static_cast<Drain*>(p);
+    if (drain.attempts.available()) drainFile(*sub, drain.renderer, budget, drain.attempts);
   });
 }
 

@@ -13,7 +13,6 @@ pub struct State {
 pub enum Op {
     NetworkMode,
     StaConnected,
-    ApStations,
     HttpPresent,
     WsPresent,
     WsActive,
@@ -37,7 +36,6 @@ pub enum Op {
     HttpPump,
     WsPump,
     Clock,
-    UdpSize,
 }
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -115,7 +113,7 @@ impl Session<'_> {
         }
         let mode = self.op(Op::NetworkMode);
         let sta = mode & 1 != 0 && self.op(Op::StaConnected) != 0;
-        let ap = mode & 2 != 0 && self.op(Op::ApStations) != 0;
+        let ap = mode & 2 != 0;
         if !sta && !ap {
             unsafe {
                 (self.services.diagnostic)(self.ctx, Log::NoNetwork, mode as u32);
@@ -220,7 +218,7 @@ impl Session<'_> {
         if self.op(Op::WsPresent) != 0 {
             self.op(Op::WsPump);
         }
-        if !self.udp() || self.op(Op::UdpSize) as i32 <= 0 {
+        if !self.udp() {
             return;
         }
         let mut packet = [0u8; 16];

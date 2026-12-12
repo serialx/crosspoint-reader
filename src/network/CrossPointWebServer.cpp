@@ -16,11 +16,13 @@
 #include <ResumableFetch.h>
 #include <SecureHttpClient.h>
 #include <Util.h>
+#include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <WolfsslCrypto.h>
 #include <base64.h>
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
+#include <fcntl.h>
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/hash.h>
 #include <xp_web.h>
@@ -99,6 +101,28 @@ class CrossPointHttpServer final : public WebServer {
     }
     _postArgsLen = 0;
   }
+
+ protected:
+  // NetworkClient::write gives up after ten seconds without progress and
+  // returns a short count, but WebServer ignores it and writes the next chunk,
+  // so a stalled reply blocks the server for minutes. Close the client instead:
+  // later writes then fail at once and the handler soon returns.
+  size_t _currentClientWrite(const char* b, const size_t l) override {
+    return checkedWrite(l, WebServer::_currentClientWrite(b, l));
+  }
+  size_t _currentClientWrite_P(PGM_P b, const size_t l) override {
+    return checkedWrite(l, WebServer::_currentClientWrite_P(b, l));
+  }
+
+ private:
+  size_t checkedWrite(const size_t wanted, const size_t sent) {
+    if (sent < wanted && _currentClient.connected()) {
+      LOG_ERR("WEB", "Client stalled after %u of %u bytes, closing it", static_cast<unsigned>(sent),
+              static_cast<unsigned>(wanted));
+      _currentClient.stop();
+    }
+    return sent;
+  }
 };
 
 void releaseRequestArguments(WebServer* server) {
@@ -107,6 +131,30 @@ void releaseRequestArguments(WebServer* server) {
 
 // Static pointer for WebSocket callback (WebSocketsServer requires C-style callback)
 CrossPointWebServer* wsInstance = nullptr;
+// millis() of each client's last event, 0 for a free slot.
+uint32_t wsLastActivity[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
+
+// A client that vanishes mid-upload (phone asleep, Wi-Fi lost) would keep its
+// slot and the upload lock until TCP gives up. Clients send START right after
+// connecting and then data without pause, so close one that has sent nothing
+// for two minutes; a browser runs timers in a hidden tab only once a minute.
+// A ping heartbeat would not do: the Calibre plugin does not answer pings while
+// it uploads.
+constexpr uint32_t WS_IDLE_TIMEOUT_MS = 120000;
+
+void closeIdleWsClients(WebSocketsServer& ws) {
+  const uint32_t now = millis();
+  for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) {
+    if (wsLastActivity[i] == 0) {
+      // Time a new client from its first sight, so one that never finishes the
+      // handshake (and so never raises an event) is closed too.
+      if (ws.clientIsConnected(i)) wsLastActivity[i] = now;
+    } else if (now - wsLastActivity[i] > WS_IDLE_TIMEOUT_MS && ws.clientIsConnected(i)) {
+      LOG_INF("WS", "Client %u sent nothing for %u s, closing it", i, (unsigned)(WS_IDLE_TIMEOUT_MS / 1000));
+      ws.disconnect(i);  // Its DISCONNECTED event frees the slot's time
+    }
+  }
+}
 
 // WebSocket upload state
 HalFile wsUploadFile;
@@ -315,8 +363,11 @@ const XpWebServices WebFileBridge::services = {
             case XP_WEB_REMOVE_BOOK:
               return removeBookFile(path);
             case XP_WEB_MOVE_BOOK:
-              return ClippingStoreFacade::moveBook(path, target);
+              if (!ClippingStoreFacade::moveBook(path, target)) return false;
+              sleepImageChanged(target);
+              return true;
             case XP_WEB_LIBRARY_BOOK:
+              sleepImageChanged(path);
               if (library::isLibraryBookFile(path)) library::markLibraryIndexDirty();
               return true;
           }
@@ -353,9 +404,6 @@ const XpWebServices WebFileBridge::services = {
               break;
             case XP_WEB_LIST_SCAN:
               LOG_DBG("WEB", "Scanning files in: %.*s", int(a.len), x);
-              break;
-            case XP_WEB_LIST_SKIP:
-              LOG_DBG("WEB", "Skipping file entry with oversized JSON for name: %.*s", int(a.len), x);
               break;
             case XP_WEB_LIST_DONE:
               LOG_DBG("WEB", "Served file listing page for path: %.*s", int(a.len), x);
@@ -403,9 +451,33 @@ const XpWebServices WebFileBridge::services = {
         },
     .memory_error = [](void*) { return tr(STR_MEMORY_ERROR); }};
 
+// Discovery uses a plain socket: NetworkUDP keeps a 1,460-byte send buffer
+// while it is open, for a reply of a few dozen bytes.
+void CrossPointWebServer::openDiscoverySocket() {
+  if (discoverySocket >= 0) return;
+  const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd < 0) return;
+  sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(8134);
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
+      fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK) < 0) {
+    close(fd);
+    return;
+  }
+  discoverySocket = fd;
+}
+
+void CrossPointWebServer::closeDiscoverySocket() {
+  if (discoverySocket < 0) return;
+  close(discoverySocket);
+  discoverySocket = -1;
+}
+
 struct WebLifeBridge {
   CrossPointWebServer& owner;
-  String hostname;
+  sockaddr_in peer{};
   static WebLifeBridge& self(void* ctx) { return *static_cast<WebLifeBridge*>(ctx); }
   static const XpWebLifeServices services;
   static void run(CrossPointWebServer& owner, XpWebLifeAction action) {
@@ -422,9 +494,6 @@ const XpWebLifeServices WebLifeBridge::services = {
         }
         case XP_WEB_LIFE_STA_CONNECTED: {
           return WiFi.status() == WL_CONNECTED;
-        }
-        case XP_WEB_LIFE_AP_STATIONS: {
-          return WiFi.softAPgetStationNum() >= 0;
         }
         case XP_WEB_LIFE_HTTP_PRESENT: {
           return bool(o.server);
@@ -465,15 +534,17 @@ const XpWebLifeServices WebLifeBridge::services = {
           return bool(o.wsServer);
         }
         case XP_WEB_LIFE_WS_BEGIN: {
+          std::fill(std::begin(wsLastActivity), std::end(wsLastActivity), 0);
           o.wsServer->begin();
           o.wsServer->onEvent(CrossPointWebServer::wsEventCallback);
           break;
         }
         case XP_WEB_LIFE_UDP_BEGIN: {
-          return o.udp.begin(8134);
+          o.openDiscoverySocket();
+          return o.discoverySocket >= 0;
         }
         case XP_WEB_LIFE_UDP_STOP: {
-          o.udp.stop();
+          o.closeDiscoverySocket();
           break;
         }
         case XP_WEB_LIFE_WS_CLOSE: {
@@ -515,13 +586,11 @@ const XpWebLifeServices WebLifeBridge::services = {
         }
         case XP_WEB_LIFE_WS_PUMP: {
           o.wsServer->loop();
+          closeIdleWsClients(*o.wsServer);
           break;
         }
         case XP_WEB_LIFE_CLOCK: {
           return millis();
-        }
-        case XP_WEB_LIFE_UDP_SIZE: {
-          return o.udp.parsePacket();
         }
       }
       return 0;
@@ -646,34 +715,23 @@ const XpWebLifeServices WebLifeBridge::services = {
           }
         },
     .read_packet = [](void* ctx, uint8_t* bytes, size_t cap) -> int32_t {
-      return self(ctx).owner.udp.read(reinterpret_cast<char*>(bytes), cap);
-    },
-    .hostname = [](void* ctx) -> XpWebText {
       auto& b = self(ctx);
-      b.hostname = WiFi.getHostname();
-      return WebFileBridge::span(b.hostname);
+      socklen_t size = sizeof(b.peer);
+      return recvfrom(b.owner.discoverySocket, bytes, cap, 0, reinterpret_cast<sockaddr*>(&b.peer), &size);
+    },
+    .hostname = [](void*) -> XpWebText {
+      const char* name = WiFi.getHostname();
+      return {reinterpret_cast<const uint8_t*>(name), name ? strlen(name) : 0};
     },
     .reply =
         [](void* ctx, XpWebText prefix, XpWebText host, XpWebText suffix) {
-          auto& udp = self(ctx).owner.udp;
-          String message = [&] {
-            // An invalid sum preserves the original prefix constructor allocation.
-            StringSumHelper sum(static_cast<const char*>(nullptr));
-            const auto append = [&sum](XpWebText text) {
-              if (!sum.concat(reinterpret_cast<const char*>(text.data), text.len)) {
-                static_cast<String&>(sum) = static_cast<const char*>(nullptr);
-              }
-            };
-            append(prefix);
-            append(host);
-            // Preserve StringSumHelper's separate punctuation/port failures and final copy.
-            append({suffix.data, 2});
-            append({suffix.data + 2, suffix.len - 2});
-            return String(sum);
-          }();
-          udp.beginPacket(udp.remoteIP(), udp.remotePort());
-          udp.write(reinterpret_cast<const uint8_t*>(message.c_str()), message.length());
-          udp.endPacket();
+          auto& b = self(ctx);
+          char message[96];
+          const int len = snprintf(message, sizeof(message), "%.*s%.*s%.*s", static_cast<int>(prefix.len), prefix.data,
+                                   static_cast<int>(host.len), host.data, static_cast<int>(suffix.len), suffix.data);
+          if (len <= 0) return;
+          sendto(b.owner.discoverySocket, message, std::min(static_cast<size_t>(len), sizeof(message) - 1), 0,
+                 reinterpret_cast<sockaddr*>(&b.peer), sizeof(b.peer));
         }};
 void CrossPointWebServer::begin() { WebLifeBridge::run(*this, XP_WEB_BEGIN); }
 void CrossPointWebServer::stop() { WebLifeBridge::run(*this, XP_WEB_STOP); }
@@ -681,9 +739,95 @@ void CrossPointWebServer::handleClient() { WebLifeBridge::run(*this, XP_WEB_PUMP
 void CrossPointWebServer::suspendTransferServices() { WebLifeBridge::run(*this, XP_WEB_SUSPEND); }
 void CrossPointWebServer::resumeTransferServices() { WebLifeBridge::run(*this, XP_WEB_RESUME); }
 
-CrossPointWebServer::CrossPointWebServer() : XpWebLifecycle{} { xp_web_job_init(&pluginJobs); }
+CrossPointWebServer::CrossPointWebServer() : XpWebLifecycle{} {}
 
 CrossPointWebServer::~CrossPointWebServer() { stop(); }
+
+class CrossPointWebServer::RouteHandler final : public RequestHandler {
+ public:
+  explicit RouteHandler(CrossPointWebServer& owner) : owner_(owner) {}
+
+  bool canHandle(WebServer&, const HTTPMethod method, const String& uri) override {
+    return find(method, uri) != nullptr;
+  }
+  bool canUpload(WebServer&, const String& uri) override {
+    const Route* route = find(HTTP_POST, uri);
+    return route && route->upload;
+  }
+  bool handle(WebServer&, const HTTPMethod method, const String& uri) override {
+    const Route* route = find(method, uri);
+    if (!route) return false;
+    route->handle(owner_);
+    return true;
+  }
+  void upload(WebServer&, const String& uri, HTTPUpload&) override {
+    const Route* route = find(HTTP_POST, uri);
+    if (route && route->upload) route->upload(owner_);
+  }
+
+ private:
+  using Action = void (*)(CrossPointWebServer&);
+  struct Route {
+    const char* path;
+    HTTPMethod method;
+    Action handle;
+    Action upload;  // Multipart file parts, or nullptr
+  };
+
+  static const Route* find(const HTTPMethod method, const String& uri) {
+    using S = CrossPointWebServer;
+    static constexpr Route ROUTES[] = {
+        {"/", HTTP_GET, [](S& s) { s.handleRoot(); }, nullptr},
+        {"/files", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/js/jszip.min.js", HTTP_GET, [](S& s) { s.handleJszip(); }, nullptr},
+        {"/js/epub-optimizer.js", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_EPUB_OPTIMIZER); }, nullptr},
+        {"/js/plugin-host.js", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_PLUGIN_HOST); }, nullptr},
+        {"/assets/web.css", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_CSS); }, nullptr},
+        {"/assets/icons.svg", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_ICONS); }, nullptr},
+        {"/assets/crosspoint-icon.svg", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_ICON); }, nullptr},
+        {"/api/status", HTTP_GET, [](S& s) { s.handleStatus(); }, nullptr},
+        {"/api/files", HTTP_GET, [](S& s) { s.handleFileListData(); }, nullptr},
+        {"/download", HTTP_GET, [](S& s) { s.handleDownload(); }, nullptr},
+        {"/upload", HTTP_POST, [](S& s) { s.handleUploadPost(s.upload); }, [](S& s) { s.handleUpload(s.upload); }},
+        {"/mkdir", HTTP_POST, [](S& s) { s.handleCreateFolder(); }, nullptr},
+        {"/rename", HTTP_POST, [](S& s) { s.handleRename(); }, nullptr},
+        {"/move", HTTP_POST, [](S& s) { s.handleMove(); }, nullptr},
+        {"/delete", HTTP_POST, [](S& s) { s.handleDelete(); }, nullptr},
+        {"/settings", HTTP_GET, [](S& s) { s.handleSettingsPage(); }, nullptr},
+        {"/api/settings", HTTP_GET, [](S& s) { s.handleGetSettings(); }, nullptr},
+        {"/api/settings", HTTP_POST, [](S& s) { s.handlePostSettings(); }, nullptr},
+        {"/fonts", HTTP_GET, [](S& s) { s.handleFontsPage(); }, nullptr},
+        {"/api/fonts", HTTP_GET, [](S& s) { s.handleFontList(); }, nullptr},
+        {"/api/fonts/upload", HTTP_POST, [](S& s) { s.handleFontUpload(); }, [](S& s) { s.handleFontUploadData(); }},
+        {"/api/fonts/delete", HTTP_POST, [](S& s) { s.handleFontDelete(); }, nullptr},
+        {"/api/opds", HTTP_GET, [](S& s) { s.handleGetOpdsServers(); }, nullptr},
+        {"/api/opds", HTTP_POST, [](S& s) { s.handlePostOpdsServer(); }, nullptr},
+        {"/api/opds/delete", HTTP_POST, [](S& s) { s.handleDeleteOpdsServer(); }, nullptr},
+        {"/api/plugins", HTTP_GET, [](S& s) { s.handlePluginList(); }, nullptr},
+        {"/plugin", HTTP_GET, [](S& s) { s.handlePluginFile(); }, nullptr},
+        {"/plugins", HTTP_GET, [](S& s) { WebFileBridge::page(s, XP_WEB_PAGE_PLUGINS); }, nullptr},
+        {"/plugins-run", HTTP_GET, [](S& s) { s.handlePluginRunnerPage(); }, nullptr},
+        {"/api/plugin-jobs", HTTP_POST, [](S& s) { s.handlePluginJobSubmit(); }, nullptr},
+        {"/api/plugin-jobs/claim", HTTP_GET, [](S& s) { s.handlePluginJobClaim(); }, nullptr},
+        {"/api/plugin-jobs/complete", HTTP_POST, [](S& s) { s.handlePluginJobComplete(); }, nullptr},
+        {"/api/plugin-jobs/status", HTTP_GET, [](S& s) { s.handlePluginJobStatus(); }, nullptr},
+        {"/api/relay", HTTP_POST, [](S& s) { s.handleRelay(); }, nullptr},
+        {"/api/crypto", HTTP_POST, [](S& s) { s.handleCrypto(); }, nullptr},
+        {"/api/fetch", HTTP_POST, [](S& s) { s.handleFetch(); }, nullptr},
+        {"/api/book-key", HTTP_POST, [](S& s) { s.handleBookKey(); }, nullptr},
+        {"/api/plugin-fs", HTTP_POST, [](S& s) { s.handlePluginFs(); }, [](S& s) { s.handlePluginFsUpload(); }},
+        {"/api/wifi", HTTP_GET, [](S& s) { s.handleGetWifiNetworks(); }, nullptr},
+        {"/api/wifi", HTTP_POST, [](S& s) { s.handlePostWifiNetwork(); }, nullptr},
+        {"/api/wifi/delete", HTTP_POST, [](S& s) { s.handleDeleteWifiNetwork(); }, nullptr},
+    };
+    for (const Route& route : ROUTES) {
+      if (route.method == method && uri == route.path) return &route;
+    }
+    return nullptr;
+  }
+
+  CrossPointWebServer& owner_;
+};
 
 void CrossPointWebServer::registerRoutes() {
   // Add Access-Control-Allow-* headers to every response so web-based clients
@@ -704,71 +848,7 @@ void CrossPointWebServer::registerRoutes() {
 
   // Setup routes
   LOG_DBG("WEB", "Setting up routes...");
-  server->on("/", HTTP_GET, [this] { handleRoot(); });
-  server->on("/files", HTTP_GET, [this] { handleFileList(); });
-  server->on("/js/jszip.min.js", HTTP_GET, [this] { handleJszip(); });
-
-  server->on("/js/epub-optimizer.js", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_EPUB_OPTIMIZER); });
-  server->on("/js/plugin-host.js", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_PLUGIN_HOST); });
-  server->on("/assets/web.css", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_CSS); });
-  server->on("/assets/icons.svg", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_ICONS); });
-  server->on("/assets/crosspoint-icon.svg", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_ICON); });
-
-  server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
-  server->on("/api/files", HTTP_GET, [this] { handleFileListData(); });
-  server->on("/download", HTTP_GET, [this] { handleDownload(); });
-
-  // Upload endpoint with special handling for multipart form data
-  server->on("/upload", HTTP_POST, [this] { handleUploadPost(upload); }, [this] { handleUpload(upload); });
-
-  // Create folder endpoint
-  server->on("/mkdir", HTTP_POST, [this] { handleCreateFolder(); });
-
-  // Rename file endpoint
-  server->on("/rename", HTTP_POST, [this] { handleRename(); });
-
-  // Move file endpoint
-  server->on("/move", HTTP_POST, [this] { handleMove(); });
-
-  // Delete file/folder endpoint
-  server->on("/delete", HTTP_POST, [this] { handleDelete(); });
-
-  // Settings endpoints
-  server->on("/settings", HTTP_GET, [this] { handleSettingsPage(); });
-  server->on("/api/settings", HTTP_GET, [this] { handleGetSettings(); });
-  server->on("/api/settings", HTTP_POST, [this] { handlePostSettings(); });
-
-  // Font management endpoints
-  server->on("/fonts", HTTP_GET, [this] { handleFontsPage(); });
-  server->on("/api/fonts", HTTP_GET, [this] { handleFontList(); });
-  server->on("/api/fonts/upload", HTTP_POST, [this] { handleFontUpload(); }, [this] { handleFontUploadData(); });
-  server->on("/api/fonts/delete", HTTP_POST, [this] { handleFontDelete(); });
-
-  // OPDS server endpoints
-  server->on("/api/opds", HTTP_GET, [this] { handleGetOpdsServers(); });
-  server->on("/api/opds", HTTP_POST, [this] { handlePostOpdsServer(); });
-  server->on("/api/opds/delete", HTTP_POST, [this] { handleDeleteOpdsServer(); });
-
-  // Browser-side plugins (JS on the SD card) + their generic capabilities.
-  server->on("/api/plugins", HTTP_GET, [this] { handlePluginList(); });
-  server->on("/plugin", HTTP_GET, [this] { handlePluginFile(); });
-  server->on("/plugins", HTTP_GET, [this] { WebFileBridge::page(*this, XP_WEB_PAGE_PLUGINS); });
-  server->on("/plugins-run", HTTP_GET, [this] { handlePluginRunnerPage(); });
-  server->on("/api/plugin-jobs", HTTP_POST, [this] { handlePluginJobSubmit(); });
-  server->on("/api/plugin-jobs/claim", HTTP_GET, [this] { handlePluginJobClaim(); });
-  server->on("/api/plugin-jobs/complete", HTTP_POST, [this] { handlePluginJobComplete(); });
-  server->on("/api/plugin-jobs/status", HTTP_GET, [this] { handlePluginJobStatus(); });
-  server->on("/api/relay", HTTP_POST, [this] { handleRelay(); });
-  server->on("/api/crypto", HTTP_POST, [this] { handleCrypto(); });
-  server->on("/api/fetch", HTTP_POST, [this] { handleFetch(); });
-  server->on("/api/book-key", HTTP_POST, [this] { handleBookKey(); });
-  server->on("/api/plugin-fs", HTTP_POST, [this] { handlePluginFs(); }, [this] { handlePluginFsUpload(); });
-
-  // Wi-Fi credential endpoints
-  server->on("/api/wifi", HTTP_GET, [this] { handleGetWifiNetworks(); });
-  server->on("/api/wifi", HTTP_POST, [this] { handlePostWifiNetwork(); });
-  server->on("/api/wifi/delete", HTTP_POST, [this] { handleDeleteWifiNetwork(); });
-
+  server->addHandler(new RouteHandler(*this));
   server->onNotFound([this] { handleNotFound(); });
   LOG_DBG("WEB", "[MEM] Free heap after route setup: %d bytes", ESP.getFreeHeap());
 
@@ -900,6 +980,8 @@ const XpWebStatusServices WebStatusBridge::services = {
           return WiFi.RSSI();
         case XP_WEB_STATUS_HEAP:
           return ESP.getFreeHeap();
+        case XP_WEB_STATUS_EMBEDDED_FONTS:
+          return CROSSPOINT_VECTOR_FONTS != 0;
         case XP_WEB_STATUS_TIME:
           return millis();
       }
@@ -1109,9 +1191,11 @@ void CrossPointWebServer::handleUpload(UploadState& state) const {
 void CrossPointWebServer::handleUploadPost(UploadState& state) const {
   if (state.requestFailed && state.policy.success) {
     server->send(400, "text/plain", "An earlier file in this upload failed");
-    return;
+  } else {
+    WebFileBridge::http(*this, state, 4);
   }
-  WebFileBridge::http(*this, state, 4);
+  state.policy.success = false;
+  state.error = "";
 }
 
 void CrossPointWebServer::handleCreateFolder() const { WebFileBridge::route(*this, XP_WEB_MKDIR_ROUTE); }
@@ -1197,7 +1281,7 @@ const XpWebConfig WebConfigBridge::services = {
           out->key = view(s.key);
           out->hidden = s.webHidden;
           out->name = view(I18N.get(s.nameId));
-          out->category = view(I18N.get(s.category));
+          if (s.category != StrId::STR_NONE_OPT) out->category = view(I18N.get(s.category));
           out->obfuscated = s.obfuscated;
           switch (s.type) {
             case SettingType::TOGGLE:
@@ -1211,6 +1295,7 @@ const XpWebConfig WebConfigBridge::services = {
               break;
             case SettingType::STRING:
               out->kind = XP_WEB_STRING;
+              if (!s.stringSetter) out->string_capacity = s.stringMaxLen;
               break;
             default:
               out->kind = XP_WEB_ACTION;
@@ -1426,7 +1511,7 @@ const XpWebPlugins WebPluginBridge::services = {
     .entry =
         [](void* ctx, size_t index, XpWebPluginEntry* out) {
           const auto& entry = plugins(ctx).entries[index];
-          *out = {span(entry.name), span(entry.dir), entry.hasPluginJs, entry.hasManifest};
+          *out = {span(entry.name), span(entry.dir), entry.hasPluginJs, entry.hasManifest, entry.hasDevice};
         },
     .find = [](void* ctx, const char* name) -> XpWebText {
       auto& b = plugins(ctx);
@@ -1439,7 +1524,8 @@ const XpWebPlugins WebPluginBridge::services = {
         std::string{}.swap(b.scratch);
         return {nullptr, 0};
       }
-      if (!Storage.readFileToString("WEB", path, 64 * 1024, b.scratch)) return {nullptr, 0};
+      const size_t maxBytes = std::string_view(path).ends_with("/manifest.json") ? 64 * 1024 : 8192;
+      if (!Storage.readFileToString("WEB", path, maxBytes, b.scratch)) return {nullptr, 0};
       return span(b.scratch);
     },
     .decode = [](XpWebText text, uint8_t* out, size_t capacity) -> int32_t {
@@ -1515,8 +1601,9 @@ struct WebRelayBridge : WebRpcBridge {
   explicit WebRelayBridge(CrossPointWebServer& owner) : WebRpcBridge(owner), mutableOwner(owner) {}
   CrossPointWebServer& mutableOwner;
   std::string url, method, body;
-  pluginhttp::Headers headers, responseHeaders;
-  String responseBody;
+  pluginhttp::Headers headers;
+  const pluginhttp::Headers* responseHeaders = nullptr;
+  long length = -1;
   static WebRelayBridge& relay(void* ctx) { return static_cast<WebRelayBridge&>(self(ctx)); }
   static const XpWebRelay services;
 };
@@ -1535,28 +1622,49 @@ const XpWebRelay WebRelayBridge::services = {
           if (suspend) {
             b.mutableOwner.suspendTransferServices();
           } else {
-            // Reclaim upstream response storage before restarting network services.
-            b.responseBody = static_cast<const char*>(nullptr);
-            pluginhttp::Headers{}.swap(b.responseHeaders);
             b.mutableOwner.resumeTransferServices();
           }
         },
-    .request_tls = [](void* ctx, size_t limit) -> int32_t {
-      auto& b = relay(ctx);
-      LOG_DBG("WEB", "Relay TLS start: heap %u, max block %u: %s", (unsigned)ESP.getFreeHeap(),
-              (unsigned)ESP.getMaxAllocHeap(), b.url.c_str());
-      return pluginhttp::request(nullptr, b.url, b.method, b.body, b.headers, b.responseBody, limit, &b.responseHeaders,
-                                 [] {
-                                   resetTaskWatchdogIfSubscribed();
-                                   return false;
-                                 });
-    },
-    .header_count = [](void* ctx) -> size_t {
-      auto& b = relay(ctx);
-      return b.responseHeaders.size();
-    },
+    .request_tls =
+        [](void* ctx, size_t limit, const XpWebRelay* policy, bool (*start)(const XpWebRelay*, void*, int32_t)) {
+          auto& b = relay(ctx);
+          auto& server = *b.owner.server;
+          size_t sent = 0;
+          bool complete = false;
+          LOG_DBG("WEB", "Relay TLS start: heap %u, max block %u", (unsigned)ESP.getFreeHeap(),
+                  (unsigned)ESP.getMaxAllocHeap());
+          const int status = pluginhttp::requestStream(
+              nullptr, b.url, b.method, b.body, b.headers,
+              [&](int code, const pluginhttp::Headers& headers, long length) {
+                if (length > static_cast<long>(limit)) return false;
+                b.length = length;
+                b.responseHeaders = &headers;
+                const bool accepted = start(policy, ctx, code);
+                b.responseHeaders = nullptr;
+                return accepted;
+              },
+              [&](const uint8_t* data, size_t len) {
+                if (len > limit - sent) return false;
+                server.sendContent(reinterpret_cast<const char*>(data), len);
+                sent += len;
+                return server.client().connected() != 0;
+              },
+              complete,
+              [] {
+                resetTaskWatchdogIfSubscribed();
+                return false;
+              });
+          if (status < 0) return false;
+          // A response already started. Never mark a truncated body complete.
+          if (!complete)
+            server.client().stop();
+          else if (b.length < 0)
+            server.sendContent("");
+          return true;
+        },
+    .header_count = [](void* ctx) -> size_t { return relay(ctx).responseHeaders->size(); },
     .header = [](void* ctx, size_t index) -> XpWebHeader {
-      const auto& h = relay(ctx).responseHeaders[index];
+      const auto& h = (*relay(ctx).responseHeaders)[index];
       return {span(h.first), span(h.second)};
     },
     .request_header =
@@ -1569,7 +1677,8 @@ const XpWebRelay WebRelayBridge::services = {
           auto& b = relay(ctx);
           b.owner.server->sendHeader(statusHeader, String(upstreamStatus));
           b.owner.server->sendHeader(headersHeader, string(headers));
-          b.owner.server->send(status, contentType, b.responseBody);
+          b.owner.server->setContentLength(b.length < 0 ? CONTENT_LENGTH_UNKNOWN : static_cast<size_t>(b.length));
+          b.owner.server->send(status, contentType, "");
         },
 };
 
@@ -1794,9 +1903,18 @@ void CrossPointWebServer::handleFetch() {
 }
 
 struct WebJobBridge : WebFileBridge {
+  std::unique_ptr<XpWebJobQueue>& queue;
+  static XpWebJobQueue* allocate(void* ctx) {
+    auto& jobs = static_cast<WebJobBridge&>(self(ctx)).queue;
+    if (!jobs) {
+      jobs = makeUniqueNoThrow<XpWebJobQueue>();
+      if (jobs) xp_web_job_init(jobs.get());
+    }
+    return jobs.get();
+  }
   static void route(CrossPointWebServer& owner, XpWebJobRoute route) {
-    WebFileBridge bridge(owner);
-    xp_web_job_route(&bridge, &services, &owner.pluginJobs, route);
+    WebJobBridge bridge{WebFileBridge(owner), owner.pluginJobs};
+    xp_web_job_route(static_cast<WebFileBridge*>(&bridge), &services, owner.pluginJobs.get(), allocate, route);
   }
   static const XpWebJobServices services;
 };
@@ -1845,6 +1963,7 @@ void CrossPointWebServer::wsEventCallback(uint8_t num, WStype_t type, uint8_t* p
 //   3. Server sends TEXT "PROGRESS:<received>:<total>" after each chunk
 //   4. Server sends TEXT "DONE" or "ERROR:<message>" when complete
 void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
+  if (num < WEBSOCKETS_SERVER_CLIENT_MAX) wsLastActivity[num] = type == WStype_DISCONNECTED ? 0 : millis();
   switch (type) {
     case WStype_DISCONNECTED:
       if (wsSending) {

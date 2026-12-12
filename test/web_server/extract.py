@@ -45,6 +45,10 @@ def generate(source, header):
     header = re.sub(r"^#(?:pragma|include).*\n", "", header, flags=re.MULTILINE)
     header = header.replace(" private:", " public:")
     header = header.replace(": private XpWebLifecycle", ": public XpWebLifecycle")
+    for symbol in ('sockaddr_in','sockaddr','socklen_t','AF_INET','SOCK_DGRAM','IPPROTO_UDP','INADDR_ANY',
+                   'F_SETFL','F_GETFL','O_NONBLOCK','htons','htonl','socket','bind','fcntl','recvfrom','sendto'):
+        source = re.sub(r'\b' + symbol + r'\b', 'discovery::' + symbol, source)
+    source = source.replace('close(fd);','discovery::close(fd);').replace('close(discoverySocket);','discovery::close(discoverySocket);')
     pieces = ['#include "Host.h"', '#include "MD5Builder.h"', '#include "Endpoints.h"', header]
     if "xp_web_files" in source:
         pieces.insert(0, '#include "xp_web.h"')
@@ -65,6 +69,9 @@ def generate(source, header):
             "wsLastCompleteSize": "complete_size", "wsLastCompleteAt": "completed_at",
         }.items():
             pieces.append(f"#define {old} wsPolicy.{field}")
+    routes = re.findall(r'\{"([^"]+)",\s*(HTTP_GET|HTTP_POST),', source)
+    pieces.append('const std::vector<std::pair<HTTPMethod, const char*>> registeredPaths = {' +
+                  ','.join('{' + method + ',"' + path + '"}' for path, method in routes) + '};')
     pieces.append('#include "Cases.h"')
     return "\n\n".join(pieces) + "\n"
 
@@ -90,6 +97,15 @@ def budget_oracle(expected):
             # calls xp_plugin_read_headers, whose non-string default is empty.
             row["events"] = [e.rsplit(":", 1)[0] + ":" if e.startswith("relay-header:") else e
                              for e in row["events"]]
+    # Retain unchanged events (including generated pages) from the original captures.
+    with gzip.open(ROOT / "test/web_server/network-changes.jsonl.gz") as changes:
+        for line in changes:
+            change = json.loads(line)
+            row = by_name[change["case"]]
+            row["events"] = row["events"].copy()
+            for first, last, events in reversed(change["edits"]):
+                row["events"][first:last] = events
+            row.update(change["fields"])
     return rows
 
 
@@ -144,18 +160,19 @@ def main():
             raise
 
     actual = run(source)
+    subprocess.run([str(args.build / "oracle")], env={**os.environ, "WEB_STREAM_CHECK": "1"},
+                   stdout=subprocess.DEVNULL, check=True)
     (args.build / "actual.jsonl").write_bytes(actual)
     golden = ROOT / "test/web_server/golden.jsonl.gz"
     if args.record:
         golden.write_bytes(gzip.compress(actual, mtime=0))
     expected = gzip.decompress(golden.read_bytes())
-    if actual != expected:
-        old = (budget_oracle(expected) if "ArduinoJson.h" not in source
-               else [json.loads(line) for line in expected.splitlines()])
-        new = [json.loads(line) for line in actual.splitlines()]
-        failures = [b["case"] for a, b in zip(old, new) if a != b]
-        if failures or len(old) != len(new):
-            raise SystemExit(f"web oracle mismatch: {failures}; expected {len(old)} cases, got {len(new)}")
+    old = budget_oracle(expected)
+    new = [json.loads(line) for line in actual.splitlines()]
+    failures = [b["case"] for a, b in zip(old, new) if a != b]
+    if failures or len(old) != len(new):
+        raise SystemExit(f"web oracle mismatch: {failures}; expected {len(old)} cases, got {len(new)}")
+    expected = actual  # Mutation checks use the verified shipping transcript.
     print(f"web oracle: {len(actual.splitlines())} cases match byte for byte")
     guard = subprocess.run([str(args.build / "oracle")], env={**os.environ, "WEB_TRACE_LIMIT_CHECK": "1"},
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

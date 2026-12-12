@@ -756,3 +756,83 @@ fn uc8279_x3_restores_full_address_after_data_stop_timeout() {
         1056
     );
 }
+
+#[cfg(feature = "ssd1677-resident")]
+#[test]
+fn x4_band_replay_holds_select_across_each_native_plane() {
+    struct Band {
+        bytes: [u8; 3700],
+        calls: usize,
+    }
+    impl frame::Source for Band {
+        fn rows(&self) -> u16 {
+            37
+        }
+        fn paint(&mut self, y: u16, rows: u16) -> Result<&[u8], u32> {
+            self.calls += 1;
+            let bytes = &mut self.bytes[..usize::from(rows) * 100];
+            for (i, b) in bytes.iter_mut().enumerate() {
+                *b = (usize::from(y) * 100 + i) as u8;
+            }
+            Ok(bytes)
+        }
+    }
+    let mut panel = ssd1677::Ssd1677::new(800, 480, SSD1677_X4, 0).unwrap();
+    let mut bus = QuietBus::default();
+    panel.begin(&mut bus);
+    bus.4 = Some(std::vec::Vec::new());
+    bus.5 = true;
+    let mut band = Band {
+        bytes: [0; 3700],
+        calls: 0,
+    };
+    let mut frame = frame::Frame::streamed(&mut band).unwrap();
+    frame.set_resident();
+    panel
+        .display_frame(
+            &mut bus,
+            &mut frame,
+            None,
+            ssd1677::Refresh::Fast,
+            false,
+            false,
+        )
+        .unwrap();
+    panel.begin_gray(&mut bus, &[], 1, ssd1677::Refresh::Fast, false);
+    panel
+        .resident_gray_plane(&mut bus, &mut frame, false)
+        .unwrap();
+    panel
+        .resident_gray_plane(&mut bus, &mut frame, true)
+        .unwrap();
+    let mut planes = 0;
+    let mut bytes = 0;
+    let mut selected = false;
+    for event in bus.4.unwrap() {
+        match event {
+            Wire::Begin => {
+                assert!(!selected);
+                selected = true;
+                bytes = 0;
+            }
+            Wire::Bytes(chunk) => {
+                assert!(selected);
+                for b in chunk {
+                    let pixel = bytes as u8;
+                    assert_eq!(b, if planes >= 4 { !pixel } else { pixel });
+                    bytes += 1;
+                }
+            }
+            Wire::End => {
+                assert!(selected);
+                assert_eq!(bytes, 48000);
+                selected = false;
+                planes += 1;
+            }
+            _ => assert!(!selected),
+        }
+    }
+    assert!(!selected);
+    assert_eq!(planes, 6);
+    assert_eq!(band.calls, 6 * 13);
+}

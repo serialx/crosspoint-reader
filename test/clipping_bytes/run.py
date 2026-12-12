@@ -14,7 +14,8 @@ from prepare_native import prepare
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASELINE = 'deafbe1070b58ecfee66fc03e888aeb0bfd7b098'
-SDK = '50ba72b70d7556563bb869f2b1cf0714b244c8f6'
+SDK = 'f680234930f35af2eb31ce4bcb608348b257099c'
+BASELINE_SDK = '50ba72b70d7556563bb869f2b1cf0714b244c8f6'
 
 BOOK_A = b'/books/alpha.epub'
 BOOK_B = b'/books/beta.epub'
@@ -564,7 +565,7 @@ def collect_sources(arduinojson):
     return sources
 
 
-def build(build_dir, arduinojson, archive, rust_owner=False, rust_export=False):
+def build(build_dir, arduinojson, archive, rust_owner=False, rust_export=False, storage_reference=SDK):
     build_dir.mkdir(parents=True, exist_ok=True)
     frozen = build_dir / 'native'
     frozen_manifest = prepare(frozen)
@@ -573,7 +574,7 @@ def build(build_dir, arduinojson, archive, rust_owner=False, rust_export=False):
     gitlink = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD:freeink-sdk'], text=True).strip()
     assert sdk_head == gitlink, f'SDK checkout {sdk_head} differs from reader pin {gitlink}'
     manifest = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                    sdk=sdk_head, storage_reference=SDK, sources=collect_sources(arduinojson), extraction=[], native_oracle=frozen_manifest)
+                    sdk=sdk_head, storage_reference=storage_reference, sources=collect_sources(arduinojson), extraction=[], native_oracle=frozen_manifest)
     cpp = sdk / 'libs/hardware/SDCardManager/src/SDCardManager.cpp'
     header = sdk / 'libs/hardware/SDCardManager/include/SDCardManager.h'
     extractions = [
@@ -587,8 +588,8 @@ def build(build_dir, arduinojson, archive, rust_owner=False, rust_export=False):
     ]
     pieces = {}
     for source, signature, output, prefix in extractions:
-        pinned = subprocess.check_output(['git', '-C', str(sdk), 'show', SDK + ':' + str(source.relative_to(sdk))])
-        assert source.read_bytes() == pinned, f'SDK source differs from pinned {SDK}: {source}'
+        pinned = subprocess.check_output(['git', '-C', str(sdk), 'show', storage_reference + ':' + str(source.relative_to(sdk))])
+        assert source.read_bytes() == pinned, f'SDK source differs from pinned {storage_reference}: {source}'
         original = pinned.decode()
         body, start, end = extract(original, signature)
         manifest['extraction'].append(dict(source=str(source.relative_to(sdk)), file_sha256=sha(source.read_bytes()),
@@ -738,7 +739,8 @@ def main():
     args = parser.parse_args()
     if (args.rust_owner or args.rust_export) and args.capture_baseline:
         parser.error('Rust candidate cannot capture the native golden')
-    manifest, binary = build(args.build, args.arduinojson, args.archive, args.rust_owner, args.rust_export)
+    storage_reference = BASELINE_SDK if args.capture_baseline else SDK
+    manifest, binary = build(args.build, args.arduinojson, args.archive, args.rust_owner, args.rust_export, storage_reference)
 
     if args.rust_owner or args.rust_export:
         inputs = json.loads(gzip.decompress((HERE / 'inputs.json.gz').read_bytes()))

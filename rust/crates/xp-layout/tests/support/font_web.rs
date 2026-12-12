@@ -113,6 +113,7 @@ struct Context {
     owner: *const Owner,
     response: Vec<u8>,
     paths: Vec<Vec<u8>>,
+    cursor: usize,
     events: Vec<u32>,
     // Production indexes a separate HalFile by slot: an open attempt installs the impl, close
     // only ends I/O, so the impl survives repeated close and never-opened slots have none.
@@ -194,10 +195,43 @@ unsafe extern "C" fn io(
     op: u32,
     slot: u32,
     path: *const c_char,
-    _: *mut u8,
-    _: usize,
+    data: *mut u8,
+    len: usize,
 ) -> usize {
-    slot_io(&mut *ctx.cast::<Context>(), op, slot, path)
+    // Return directory entries out of order. The response follows catalog order.
+    let entries = [c"ShortFont_18.cpfont", c"ignored", c"ShortFont_14.cpfont"];
+    let c = &mut *ctx.cast::<Context>();
+    if op == Io::Open as u32 {
+        c.cursor = 0;
+        return slot_io(c, OPEN_READ, slot, path);
+    }
+    if op == Io::Next as u32 {
+        require_impl(c, slot, "Next");
+        assert!(c.open[0] && !c.open[2]);
+        if c.cursor == entries.len() {
+            return 0;
+        }
+        c.cursor += 1;
+        c.impls[2] = true;
+        c.open[2] = true;
+        return 1;
+    }
+    if op == Io::IsDir as u32 {
+        require_impl(c, slot, "IsDir");
+        return 0;
+    }
+    if op == Io::Name as u32 {
+        require_impl(c, slot, "Name");
+        let name = entries[c.cursor - 1].to_bytes_with_nul();
+        assert!(len >= name.len());
+        std::ptr::copy_nonoverlapping(name.as_ptr(), data, name.len());
+        return name.len() - 1;
+    }
+    if op == SIZE && slot == 2 {
+        require_impl(c, slot, "Size");
+        return 70 + c.cursor;
+    }
+    slot_io(c, op, slot, path)
 }
 unsafe extern "C" fn owner(ctx: *mut c_void, vectors: *mut bool) -> *const Owner {
     *vectors = false;
@@ -284,6 +318,7 @@ fn activated_font_list_matches_native_response_and_file_operation_order() {
             owner,
             response: Vec::new(),
             paths: Vec::new(),
+            cursor: 0,
             events: Vec::new(),
             fail_open: false,
             impls: [false; SLOTS],
@@ -292,15 +327,10 @@ fn activated_font_list_matches_native_response_and_file_operation_order() {
         xp_web_fonts((&mut context as *mut Context).cast(), &fonts, 0);
         assert_eq!(
             String::from_utf8(context.response).unwrap(),
-            r#"{"maxFamilies":128,"vectorFonts":false,"families":[{"name":"ShortFont","sizes":[14,18],"files":[{"name":"ShortFont_14.cpfont","size":73},{"name":"ShortFont_18.cpfont","size":73}]}]}"#
+            r#"{"maxFamilies":128,"vectorFonts":false,"families":[{"name":"ShortFont","sizes":[14,18],"files":[{"name":"ShortFont_14.cpfont","size":73},{"name":"ShortFont_18.cpfont","size":71}]}]}"#
         );
-        assert_eq!(
-            context.paths,
-            [
-                b"/.fonts/ShortFont/ShortFont_14.cpfont".to_vec(),
-                b"/.fonts/ShortFont/ShortFont_18.cpfont".to_vec()
-            ]
-        );
+        assert_eq!(context.paths, [b"/.fonts/ShortFont".to_vec()]);
+        assert!(!context.open.iter().any(|&open| open));
         assert!(context.events.is_empty());
         font_registry::xp_font_registry_drop(owner);
     }
@@ -479,6 +509,7 @@ fn activated_config_borrows_then_copies_rust_choices_and_keeps_response_bytes() 
             owner,
             response: Vec::new(),
             paths: Vec::new(),
+            cursor: 0,
             events: Vec::new(),
             fail_open: false,
             impls: [false; SLOTS],
@@ -647,6 +678,7 @@ fn activated_upload_selects_root_and_path_before_native_storage_effect() {
                 owner,
                 response: Vec::new(),
                 paths: Vec::new(),
+                cursor: 0,
                 events: Vec::new(),
                 fail_open: false,
                 impls: [false; SLOTS],
@@ -692,6 +724,7 @@ fn slot_context() -> Context {
         owner: ptr::null(),
         response: Vec::new(),
         paths: Vec::new(),
+        cursor: 0,
         events: Vec::new(),
         fail_open: false,
         impls: [false; SLOTS],

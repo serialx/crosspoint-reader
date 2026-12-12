@@ -72,7 +72,7 @@ pub trait Rows {
         true
     }
 }
-struct Labels;
+pub(crate) struct Labels;
 impl Rows for Labels {
     fn height(&mut self, _: u16, _: i16, style: Style) -> Result<i16, Error> {
         Ok(style.row_height)
@@ -111,7 +111,7 @@ pub fn view(
     count: u16,
     generation: u32,
 ) -> Result<ListState, Error> {
-    view_rows(arena, state, style, count, generation, &mut Labels)
+    view_rows(arena, state, style, count, generation, false, &mut Labels)
 }
 
 pub fn view_rows(
@@ -120,6 +120,7 @@ pub fn view_rows(
     style: Style,
     count: u16,
     generation: u32,
+    touch: bool,
     rows: &mut dyn Rows,
 ) -> Result<ListState, Error> {
     if !(-1..=65535).contains(&state.selected)
@@ -278,7 +279,7 @@ pub fn view_rows(
             ..Command::default()
         })?;
         rows.paint(arena, index as u16, rect, style, foreground, generation)?;
-        if !partial {
+        if !partial || (touch && y < bottom) {
             let mut hit = Rect {
                 x: rect.x
                     - if !overflows && style.scroll_left != 0 {
@@ -306,6 +307,9 @@ pub fn view_rows(
             if right - i32::from(hit.x) - i32::from(hit.w) < 12 {
                 hit.w = (right - i32::from(hit.x)) as i16;
             }
+            if partial {
+                hit.h = (bottom - y) as i16;
+            }
             arena.hit(Interaction {
                 rect: hit,
                 action: rows.action(),
@@ -314,6 +318,8 @@ pub fn view_rows(
                 inputs: 1,
                 flags: 0,
             })?;
+        }
+        if !partial {
             drawn += 1;
             if selected && style.selection == 2 {
                 arena.push(Command {
@@ -338,8 +344,6 @@ pub fn view_rows(
                     ..Command::default()
                 })?;
             }
-        }
-        if !partial {
             rows.overlay(arena, index as u16, rect, style, generation)?;
         }
         y += row_height + gap;

@@ -177,12 +177,7 @@ impl Rows {
         let mut images = Vec::new();
         let mut overlays = Default::default();
         if !matches!(&recipe.decoration, Decoration::Notice(n) if n.message.len == 0) {
-            overlays = Overlay::prepare(
-                leaves,
-                || recipe.decoration.paint(resources),
-                &scratch,
-                resources,
-            )?;
+            overlays = Overlay::prepare(|| recipe.decoration.paint(resources));
         }
         let _lease = FontReadLease::acquire(target.fonts)?;
         let shared = bytes.and_then(|arena| {

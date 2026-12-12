@@ -10,6 +10,7 @@ struct Entry {
     dir: Span,
     js: bool,
     manifest: bool,
+    device: bool,
 }
 #[repr(C)]
 pub struct Upload {
@@ -73,34 +74,38 @@ impl PluginRequest<'_> {
                 dir: EMPTY,
                 js: false,
                 manifest: false,
+                device: false,
             };
             unsafe {
                 (self.p.entry)(self.r().ctx, index, &mut entry);
             }
-            if !entry.js {
-                continue;
-            }
             let name = unsafe { entry.name.bytes() };
             let dir = unsafe { entry.dir.bytes() };
-            use super::alloc::borrow::Cow;
-            let mut title = Cow::Borrowed(name);
-            let mut mount = Cow::Borrowed(b"settings".as_slice());
-            if entry.manifest {
+            let keys = [b"title".as_slice(), b"version", b"author", b"mount"];
+            let mut fields: [Option<Text>; 4] = [None, None, None, None];
+            for (present, file) in [
+                (entry.manifest, b"/manifest.json".as_slice()),
+                (entry.device, b"/device.json"),
+            ] {
+                if !present {
+                    continue;
+                }
                 let mut path = Text::new(dir)?;
-                path.append(b"/manifest.json")?;
-                let manifest = unsafe { (self.p.read)(self.r().ctx, path.ptr()) };
+                path.append(file)?;
+                let data = unsafe { (self.p.read)(self.r().ctx, path.ptr()) };
                 if let Ok(root) = crate::json::Value::parse(
-                    unsafe { manifest.bytes() },
+                    unsafe { data.bytes() },
                     xp_core::json::reader::MAX_DEPTH,
                 ) {
-                    let value = root.member(b"title");
-                    if value.kind == xp_core::json::reader::Kind::String {
-                        title = value.string_or_empty()?;
+                    for (key, slot) in keys.iter().zip(&mut fields) {
+                        let value = root.member(key);
+                        if value.kind == xp_core::json::reader::Kind::String {
+                            *slot = Some(Text::new(&value.string_or_empty()?)?);
+                        }
                     }
-                    let value = root.member(b"mount");
-                    if value.kind == xp_core::json::reader::Kind::String {
-                        mount = value.string_or_empty()?;
-                    }
+                }
+                unsafe {
+                    (self.p.read)(self.r().ctx, core::ptr::null());
                 }
             }
             if comma {
@@ -112,13 +117,23 @@ impl PluginRequest<'_> {
             out.append(b",\"dir\":")?;
             out.quoted(dir)?;
             out.append(b",\"title\":")?;
-            out.quoted(&title)?;
+            out.quoted(fields[0].as_ref().map_or(name, Text::bytes))?;
             out.append(b",\"mount\":")?;
-            out.quoted(&mount)?;
-            out.append(b"}")?;
-            unsafe {
-                (self.p.read)(self.r().ctx, core::ptr::null());
+            out.quoted(fields[3].as_ref().map_or(b"settings", Text::bytes))?;
+            out.append(if entry.js {
+                b",\"hasPluginJs\":true"
+            } else {
+                b",\"hasPluginJs\":false"
+            })?;
+            for i in [1, 2] {
+                if let Some(value) = &fields[i] {
+                    out.append(b",")?;
+                    out.quoted(keys[i])?;
+                    out.append(b":")?;
+                    out.quoted(value.bytes())?;
+                }
             }
+            out.append(b"}")?;
         }
         out.append(b"]")?;
         self.json(200, out.bytes());

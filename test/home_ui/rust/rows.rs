@@ -108,7 +108,8 @@ fn main() {
                     };
                     let mut content = rows::Content::new(&mut data, 19, 24, kind == 0, 0, 0, 4);
                     let next =
-                        list::view_rows(&mut arena, state, style, 19, 1, &mut content).unwrap();
+                        list::view_rows(&mut arena, state, style, 19, 1, false, &mut content)
+                            .unwrap();
                     let scene = arena.finish(Refresh::Fast, 1).unwrap();
                     for c in scene.commands {
                         let r = c.rect;

@@ -49,7 +49,6 @@ typedef enum {
   XP_WEB_LIST_OPEN,
   XP_WEB_LIST_NOT_DIR,
   XP_WEB_LIST_SCAN,
-  XP_WEB_LIST_SKIP,
   XP_WEB_LIST_DONE,
   XP_WEB_STREAM_OOM,
   XP_WEB_FOLDER_UNSAFE,
@@ -201,6 +200,7 @@ typedef struct {
   uint32_t kind, options;
   int32_t value, min, max, step;
   bool hidden, has_value, obfuscated, off_on;
+  size_t string_capacity;
 } XpWebSetting;
 typedef struct {
   XpWebText name, value;
@@ -371,7 +371,7 @@ extern "C" {
 // error points to immutable static storage. Callback spans must not be retained.
 typedef struct {
   XpWebText name, dir;
-  bool js, manifest;
+  bool js, manifest, device;
 } XpWebPluginEntry;
 typedef struct {
   size_t bytes;
@@ -403,8 +403,8 @@ void xp_web_plugin_upload(void*, const XpWebPlugins*, XpWebPluginUpload*, uint32
 #ifdef __cplusplus
 extern "C" {
 #endif
-// Opaque, inline Rust queue: six slots and two counters, no owned allocations.
-// Initialize once at server construction; stop/begin retain it. Serialized calls
+// Opaque Rust queue: six slots and two counters.
+// Initialize on the first valid submission; stop/begin retain it. Serialized calls
 // loan it exclusively; callbacks must neither access it nor reenter job routes.
 typedef struct {
   uint32_t words[674];
@@ -425,7 +425,7 @@ typedef struct {
   void (*diagnostic)(void*, uint32_t, uint32_t, XpWebText, XpWebText);
 } XpWebJobServices;
 void xp_web_job_init(XpWebJobQueue*);
-void xp_web_job_route(void*, const XpWebJobServices*, XpWebJobQueue*, uint32_t);
+void xp_web_job_route(void*, const XpWebJobServices*, XpWebJobQueue*, XpWebJobQueue* (*allocate)(void*), uint32_t);
 #ifdef __cplusplus
 }
 #endif
@@ -452,11 +452,12 @@ typedef struct {
   void (*send)(void*, uint16_t, const char*);
   void (*release)(void*, bool arguments);
 } XpWebRpc;
-typedef struct {
+typedef struct XpWebRelay {
   const XpWebRpc* request;
   void (*prepare)(void*, XpWebText url, XpWebText method, XpWebText body);
   void (*suspend)(void*, bool);
-  int32_t (*request_tls)(void*, size_t limit);
+  bool (*request_tls)(void*, size_t limit, const struct XpWebRelay*,
+                      bool (*start)(const struct XpWebRelay*, void*, int32_t));
   size_t (*header_count)(void*);
   XpWebHeader (*header)(void*, size_t);
   void (*request_header)(void*, XpWebHeader);
@@ -528,7 +529,6 @@ typedef struct {
 typedef enum {
   XP_WEB_LIFE_NETWORK_MODE,
   XP_WEB_LIFE_STA_CONNECTED,
-  XP_WEB_LIFE_AP_STATIONS,
   XP_WEB_LIFE_HTTP_PRESENT,
   XP_WEB_LIFE_WS_PRESENT,
   XP_WEB_LIFE_WS_ACTIVE,
@@ -551,8 +551,7 @@ typedef enum {
   XP_WEB_LIFE_HTTP_DELETE,
   XP_WEB_LIFE_HTTP_PUMP,
   XP_WEB_LIFE_WS_PUMP,
-  XP_WEB_LIFE_CLOCK,
-  XP_WEB_LIFE_UDP_SIZE
+  XP_WEB_LIFE_CLOCK
 } XpWebLifeOp;
 typedef enum {
   XP_WEB_LIFE_LOG_ALREADY_RUNNING,
@@ -608,7 +607,13 @@ typedef enum {
   XP_WEB_STATUS_IP,
   XP_WEB_STATUS_DEVICE
 } XpWebStatusText;
-typedef enum { XP_WEB_STATUS_API, XP_WEB_STATUS_RSSI, XP_WEB_STATUS_HEAP, XP_WEB_STATUS_TIME } XpWebStatusNumber;
+typedef enum {
+  XP_WEB_STATUS_API,
+  XP_WEB_STATUS_RSSI,
+  XP_WEB_STATUS_HEAP,
+  XP_WEB_STATUS_TIME,
+  XP_WEB_STATUS_EMBEDDED_FONTS
+} XpWebStatusNumber;
 typedef struct {
   // IP/plugin spans may be invalidated by the next scratch-backed read.
   XpWebText (*read)(void* ctx, XpWebStatusText field, bool ap);

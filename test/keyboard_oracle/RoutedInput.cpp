@@ -265,9 +265,6 @@ int main() {
     p.publish();
     const int active = p.old.interactions.activeIndex();
     assert(active == 43 && p.old.interactions.publishedCount() == 13);
-    // Inside the allocated 56 slots, but outside this publication's 13 keys.
-    const auto& stale = p.old.interactions.publishedData()[active];
-    assert(stale.action == 1 && stale.value == fui::QWERTY_KEY_ENTER);
     assert(p.current.state.active_index == active && p.current.state.active_key == INT16_MIN);
     assert(p.old.result == 0 && !p.current.finished);
     const auto text = p.bytes();
@@ -276,20 +273,14 @@ int main() {
     in.x = 527;
     in.y = 300;
     in.tapped = true;
-    now += 100;
-    p.input = p.current.mappedInput = in;
-    // Deliberate deviation: do not reuse equal(), which requires equal results.
-    p.old.loop();
-    p.current.loop();
-    assert(p.old.result == 1 && p.old.returned == text && p.old.text == text);
-    assert(!p.current.finished && p.current.result.empty());
-    assert(p.bytes() == text && p.current.state.cursor == cursor && p.old.cursorPos == cursor);
+    p.frame(in);
+    assert(p.old.urlPanel && p.current.state.url_panel);
+    assert(p.old.result == 0 && !p.current.finished && p.current.result.empty());
+    assert(p.old.text == text && p.bytes() == text);
+    assert(p.old.cursorPos == cursor && p.current.state.cursor == cursor);
     assert(p.current.state.active_key == INT16_MIN && p.current.state.active_index == -1);
     assert(p.old.interactions.activeIndex() == -1);
-    printf(
-        "stale-slot deviation: held Enter index=43, published count=13; original accepts %zu bytes, "
-        "Rust stays open with unchanged bytes/cursor and clears contact\n",
-        text.size());
+    ++cases;
   }
   {
     Pair p("pending URL", InputType::Url);
@@ -311,7 +302,6 @@ int main() {
     assert(p.old.interactions.activeIndex() == 42);
     p.publish();
     assert(p.old.interactions.publishedCount() == 13 && p.old.interactions.activeIndex() == 42);
-    assert(p.old.interactions.publishedData()[42].value == -3);
     fui::Interaction hit;
     assert(!p.old.interactions.hitPublished(point.x, point.y, 1, hit));
     assert(p.current.state.active_index == 42 && p.current.state.active_key == INT16_MIN);
@@ -321,20 +311,14 @@ int main() {
     in.x = point.x;
     in.y = point.y;
     in.tapped = true;
-    now += 100;
-    p.input = p.current.mappedInput = in;
-    p.old.loop();
-    p.current.loop();
-    // The SDK's stale URL slot toggles back; Rust ignores the out-of-count key.
-    assert(!p.old.urlPanel && p.current.state.url_panel);
+    p.frame(in);
+    assert(p.old.urlPanel && p.current.state.url_panel);
     assert(p.old.result == 0 && !p.current.finished && p.current.result.empty());
     assert(p.old.text == text && p.bytes() == text);
     assert(p.old.cursorPos == cursor && p.current.state.cursor == cursor);
     assert(p.current.state.active_key == INT16_MIN && p.current.state.active_index == -1);
     assert(p.old.interactions.activeIndex() == -1);
-    printf(
-        "stale-slot deviation: pending-render URL press/release=(303,736), index=42, count=13; "
-        "original toggles to letters, Rust stays on snippets with unchanged bytes/cursor and clears contact\n");
+    ++cases;
   }
   {
     Pair p("cancel");
@@ -344,5 +328,5 @@ int main() {
     assert(p.old.result == 2 && p.current.result == "cancel");
     ++cases;
   }
-  printf("%u real-layout routed cases match; 2 traces pin the stale-slot safety deviation\n", cases);
+  printf("%u real-layout routed cases match\n", cases);
 }

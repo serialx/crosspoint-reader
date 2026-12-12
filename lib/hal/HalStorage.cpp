@@ -49,6 +49,7 @@ class HalStorage::StorageLock {
 
 void HalStorage::prepareForDeepSleep() {
   StorageLock lock;
+  // Sleep still proceeds if the card sync fails.
   if (!SDCard.shutdown()) LOG_ERR("SD", "Shutdown failed, continuing to sleep");
 }
 
@@ -101,6 +102,7 @@ bool HalStorage::usbDriveHostSuspended() const {
 void HalStorage::endUsbDrive() {
 #if FREEINK_CAP_USB_MSC
   StorageLock lock;
+  // The USB owner still restarts if the flush fails.
   if (!usbMassStorage.end()) LOG_ERR("USB", "Drive flush failed, continuing teardown");
 #endif
 }

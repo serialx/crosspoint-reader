@@ -20,6 +20,7 @@ extern "C" {
         labels: *const ActionLabels,
         deferred: bool,
         staged_bytes: usize,
+        history: *mut c_void,
     ) -> *mut c_void;
     fn xp_native_toolbar_release(frame: *mut c_void, previous: *const c_void) -> bool;
 }
@@ -229,12 +230,11 @@ impl EpubSession {
                 reader: self,
                 receipt: ptr::null(),
             };
+            let Some(super::children::ToolbarTarget::Owned(toolbar)) = self.toolbar(access) else {
+                continue;
+            };
             let previous =
                 if super::render::xp_native_reader_source(ptr::from_mut(&mut query).cast(), 5) {
-                    let Some(super::children::ToolbarTarget::Owned(toolbar)) = self.toolbar(access)
-                    else {
-                        continue;
-                    };
                     let Some(previous) = toolbar.as_ref().stage_replacement() else {
                         continue;
                     };
@@ -242,6 +242,8 @@ impl EpubSession {
                 } else {
                     None
                 };
+            let screen = self.model(|state| state.overlay as u8) * 2 + u8::from(popup.is_some());
+            let damage = (&mut *toolbar.as_ref().damage.get()).screen(screen);
             let mut frame = ptr::null_mut();
             self.render_overlay_to(access, &mut |view, paint| {
                 frame = xp_native_toolbar_prepare(
@@ -255,6 +257,7 @@ impl EpubSession {
                     previous
                         .as_ref()
                         .map_or(0, |(_, frame)| frame.staged_bytes()),
+                    ptr::from_mut(damage).cast(),
                 );
                 !frame.is_null()
             });

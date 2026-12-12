@@ -71,15 +71,19 @@ class ListBandPresentation {
     HeaderSample status;
     uint32_t pixelDigest;
     uint16_t commands;
-    bool planned = false;
-    bool operationDigest = false;
+    bool planned : 1 = false;
+    bool operationDigest : 1 = false;
+    bool listWindows : 1 = false;
     mutable Popup popups[2]{};
     mutable uint32_t popupDigest = 0;
   };
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
   static bool usesRecordedPainter();
+  enum class WindowScreen : uint8_t { None, PopupUnderlay, List, Keyboard, ReaderMenu, Popup, Toolbar };
+  bool listWindow(WindowScreen screen, void* history = nullptr);
   void homeWindow(void* history);
+
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
@@ -174,6 +178,7 @@ class ListBandPresentation {
   const bool invert;
   bool wireInverted = false;
 #ifndef XP_HOME_BAND_TEST
+  void setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, const uint32_t* pixels);
   uint8_t planCapacity = 0;
   const DetachedRows* detachedUnderlay = nullptr;
   Raster raster = nullptr;

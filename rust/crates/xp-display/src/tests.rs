@@ -2,7 +2,7 @@ use super::*;
 use constants::*;
 
 #[derive(Default)]
-struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool, bool);
+struct QuietBus(u32, u32, u32, u32, Option<std::vec::Vec<Wire>>, bool, bool, bool);
 extern crate std;
 #[derive(Debug, PartialEq)]
 enum Wire {
@@ -92,7 +92,7 @@ impl Bus for QuietBus {
         self.0 += 1;
     }
     fn refresh_wait(&mut self, _: u32) {
-        self.6 = false;
+        self.6 = self.7;
         self.0 += 1;
     }
     fn delay_ms(&mut self, _: u32) {
@@ -444,4 +444,93 @@ fn home_window_requires_the_previous_successful_home_frame() {
     paint(4, 5, 8, false, true);
     paint(5, 6, 8, true, false);
     paint(6, 7, 8, false, true);
+}
+
+#[test]
+fn deferred_window_commits_after_matching_finish_and_mono_cleanup() {
+    struct Bands {
+        bytes: [u8; 7920],
+        fail: bool,
+    }
+    impl frame::Source for Bands {
+        fn rows(&self) -> u16 {
+            80
+        }
+        fn paint(&mut self, _: u16, rows: u16) -> Result<&[u8], u32> {
+            if self.fail {
+                return Err(INVALID);
+            }
+            Ok(&self.bytes[..usize::from(rows) * 99])
+        }
+    }
+    let mut source = Bands {
+        bytes: [255; 7920],
+        fail: false,
+    };
+    let mut panel = unsafe { Uc8253::new(792, 528, core::ptr::null()).unwrap() };
+    let mut bus = QuietBus::default();
+    bus.5 = true;
+    let stuck = core::cell::Cell::new(false);
+    let mut submit = |op, previous, current, fail| {
+        bus.4 = Some(std::vec::Vec::new());
+        bus.7 = stuck.get();
+        source.fail = fail;
+        let result = panel.execute_home_source(
+            &mut bus,
+            Request {
+                operation: op,
+                mode: 2,
+                flags: FLAG_RESIDENT_SOURCE,
+                ..Request::default()
+            },
+            Some(&mut source),
+            Some(HomeUpdate {
+                previous,
+                current,
+                first: 5,
+                end: 8,
+            }),
+        );
+        result.map(|_| {
+            bus.4
+                .take()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, Wire::CommandData(0x90, _)))
+                .count()
+        })
+    };
+    assert_eq!(submit(OP_DISPLAY, 0, 1, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 1, 2, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 1, 2, false), Ok(2));
+    assert_eq!(submit(OP_GRAY_CLEANUP, 1, 2, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 2, 3, false), Ok(2));
+
+    // A second press supersedes the unfinished transfer, even with its generation.
+    assert_eq!(submit(OP_DISPLAY_START, 3, 4, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 3, 4, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 4, 5, false), Ok(2));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 4, 5, true), Err(INVALID));
+    assert_eq!(submit(OP_DISPLAY_START, 5, 6, false), Ok(0));
+
+    assert_eq!(submit(OP_QUERY, 5, 6, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 5, 6, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 6, 7, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 6, 8, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 8, 9, false), Ok(0));
+
+    assert_eq!(submit(OP_DISPLAY_FINISH, 8, 9, false), Ok(0));
+    assert_eq!(submit(OP_GRAY_CLEANUP, 8, 10, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_START, 10, 11, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 10, 11, false), Ok(0));
+    assert_eq!(submit(OP_GRAY_CLEANUP, 10, 11, true), Err(INVALID));
+    assert_eq!(submit(OP_DISPLAY, 11, 12, false), Ok(0));
+
+    assert_eq!(submit(OP_DISPLAY_START, 12, 13, false), Ok(2));
+    stuck.set(true);
+    assert_eq!(submit(OP_DISPLAY_FINISH, 12, 13, false), Err(INVALID));
+    assert_eq!(submit(OP_DISPLAY_START, 13, 14, false), Err(INVALID));
+    stuck.set(false);
+    assert_eq!(submit(OP_DISPLAY_START, 14, 15, false), Ok(0));
+    assert_eq!(submit(OP_DISPLAY_FINISH, 14, 15, false), Ok(0));
 }

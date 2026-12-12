@@ -115,12 +115,8 @@ unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
 
 // Fold resolved drawing commands in paint order into every byte column they reach.
 // The existing record signature includes glyph pixels, selected layers and cover masks.
-#[no_mangle]
-pub unsafe extern "C" fn xp_ui_plan_home_columns(
-    plan: &Plan,
-    seed: u32,
-    columns: &mut [u32; 99],
-) -> bool {
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+pub(crate) unsafe fn plan_columns(plan: &Plan, seed: u32, columns: &mut [u32; 99]) -> bool {
     if plan.failed || plan.width != 792 || plan.height != 528 {
         return false;
     }

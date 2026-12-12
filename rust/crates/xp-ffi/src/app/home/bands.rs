@@ -3,6 +3,7 @@ use super::{
     home_books, view, Bitmap, Command, GlyphTarget, Home, Paint, PaintContext, Rect, Resource,
     SceneView,
 };
+use crate::app::column_damage::History;
 use crate::app::{
     home_thumbnail::Thumbnail,
     stable_owner::{self, StableOwner},
@@ -339,56 +340,4 @@ fn ribbon_spans(r: Rect, mut emit: impl FnMut(i32, i32, i32)) {
             emit(pair[0], row, pair[1] - pair[0] + 1);
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct History {
-    columns: Option<alloc::boxed::Box<[u32; 99]>>,
-    generation: u32,
-}
-
-#[repr(C)]
-struct Window {
-    previous: u32,
-    current: u32,
-    first: u16,
-    end: u16,
-}
-
-// The prepared Home presentation holds the render lock and freezes all operands.
-#[no_mangle]
-unsafe extern "C" fn xp_app_home_damage(
-    history: *mut c_void,
-    columns: &[u32; 99],
-    out: &mut Window,
-) {
-    let history = &mut *history.cast::<History>();
-    let mut first = 99;
-    let mut end = 0;
-    if let Some(previous) = history.columns.as_mut() {
-        for (i, (old, new)) in previous.iter().zip(columns).enumerate() {
-            if old != new {
-                first = first.min(i.saturating_sub(1));
-                end = (i + 2).min(99);
-            }
-        }
-        **previous = *columns;
-    } else {
-        history.columns = stable_owner::allocate(|p: *mut [u32; 99]| p.write(*columns));
-        if history.columns.is_none() {
-            return;
-        }
-    }
-    let previous = history.generation;
-    // IDs span Home visits, including frames prepared but never presented.
-    use core::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
-    history.generation = NEXT.load(Ordering::Relaxed);
-    NEXT.store(history.generation.wrapping_add(1).max(1), Ordering::Relaxed);
-    *out = Window {
-        previous,
-        current: history.generation,
-        first: first as u16,
-        end: end as u16,
-    };
 }

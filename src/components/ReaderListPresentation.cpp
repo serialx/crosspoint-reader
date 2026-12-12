@@ -214,7 +214,9 @@ bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, cons
     return source.resource &&
            frame.stamp(ListBandPresentation::Ink::Both, source.resource, source.context, c, clip, true);
   };
-  if (!frame.collect(paint, true) || !frame.freezeResources(freeze, &current) || !frame.install()) return false;
+  if (!frame.collect(paint, true) || !frame.freezeResources(freeze, &current) || !frame.install() ||
+      !frame.listWindow(ListBandPresentation::WindowScreen::ReaderMenu))
+    return false;
   if (args.observed) *args.observed = static_cast<const ReaderRecord*>(args.storage)->receipt.status;
   return true;
 }

@@ -472,6 +472,13 @@ impl ToolbarFrame {
 }
 
 pub(crate) struct Toolbar {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) damage: UnsafeCell<crate::app::column_damage::Visit>,
     pub(super) model: ModelCell<ToolbarPublication>,
     pub(super) frame: UnsafeCell<ToolbarFrame>,
 }
@@ -527,6 +534,13 @@ impl Toolbar {
     pub(super) fn try_new(runtime: &'static abi::Runtime) -> Option<Box<Self>> {
         unsafe {
             allocate(|out: *mut Self| {
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                ptr::addr_of_mut!((*out).damage).write(UnsafeCell::default());
                 ptr::addr_of_mut!((*out).model).write(ModelCell::new(
                     ToolbarPublication {
                         navigation: ListState::new(0),

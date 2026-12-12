@@ -42,7 +42,7 @@ pub struct Home {
 
 struct Frame {
     #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-    history: bands::History,
+    history: super::column_damage::History,
     commands: Vec<Command>,
     paint: PaintState,
 }
@@ -107,7 +107,7 @@ impl Home {
         let frame = addr_of_mut!((*out).render).cast::<Frame>();
         addr_of_mut!((*frame).commands).write(Vec::new());
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-        addr_of_mut!((*frame).history).write(bands::History::default());
+        addr_of_mut!((*frame).history).write(super::column_damage::History::default());
         PaintState::initialize(addr_of_mut!((*frame).paint));
         addr_of_mut!((*out).services).write(services);
         addr_of_mut!((*out).runtime).write(runtime);
@@ -192,7 +192,7 @@ impl Home {
         self.release_masks();
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         {
-            unsafe { (*self.render.get()).history = bands::History::default() };
+            unsafe { (*self.render.get()).history = super::column_damage::History::default() };
             bands::handoff(self, _widths);
         }
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
@@ -476,7 +476,7 @@ impl Home {
         // Cover identities may change without changing their scene handles.
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         unsafe {
-            (*self.render.get()).history = bands::History::default()
+            (*self.render.get()).history = super::column_damage::History::default()
         };
         // A progress popup can synchronously replay the committed Home scene.
         // Release all borrows of that scene before invoking a book service.

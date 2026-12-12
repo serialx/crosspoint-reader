@@ -151,5 +151,13 @@ def rust_libflags(target, source, env, for_signature):
 env["_RUST_LIBFLAGS"] = rust_libflags
 env["_LIBFLAGS"] = "${_RUST_LIBFLAGS}"
 env.Append(CPPPATH=[str(workspace / "crates" / "xp-ffi" / "include")])
+# The SDK factory owns the storage sized by the Rust display ABI.
+def panel_factory(build_env, node):
+    header = workspace / "crates" / "xp-display" / "include" / "xp_display.h"
+    build_env.Depends(node.get_abspath() + ".o", str(header))
+    return node
+
+
+env.AddBuildMiddleware(panel_factory, "*/driver/RustPanelDriver.cpp")
 # Track the real archive so Rust-only edits relink the ELF without a stamp file.
 env.Depends("$BUILD_DIR/${PROGNAME}.elf", str(library_dir / "libxp_ffi.a"))

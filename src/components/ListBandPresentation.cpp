@@ -1460,6 +1460,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   if (popupsDeferred) {
     while (index < 2 && original->popups[index].kind != Popup::Kind::Empty) ++index;
   }
+  const unsigned previousCount = index;
   Popup next{};
   if (request.options) {
     if (index && original->popups[index - 1].kind == Popup::Kind::Options &&
@@ -1495,7 +1496,8 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   if (!paintRows(scratch.get(), residentpanel::first(), residentpanel::firstRows())) return false;
   Receipt commit{};
   record(commit);
-  if (!install()) return false;
+  if (!install() || (original->listWindows && !listWindow(WindowScreen::Popup))) return false;
+  if (index == previousCount) homeSource.window.previous = 0;
   if (request.options) request.options->publishGeometry();
   request.refresh(renderer);
   if (completedRows == residentpanel::height() && complete && (request.options || esp_ptr_in_drom(next.message))) {

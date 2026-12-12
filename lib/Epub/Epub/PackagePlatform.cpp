@@ -69,8 +69,13 @@ struct BookMetadataCache::ReadContext {
         break;
       }
       case XP_BOOK_CACHE_SEEK: {
-        const_cast<BookMetadataCache&>(self).bookFile.seek(argument);
-        break;
+        return const_cast<BookMetadataCache&>(self).bookFile.seek(argument);
+      }
+      case XP_BOOK_CACHE_POSITION: {
+        return const_cast<BookMetadataCache&>(self).bookFile.position();
+      }
+      case XP_BOOK_CACHE_SIZE: {
+        return const_cast<BookMetadataCache&>(self).bookFile.size();
       }
 
       case XP_BOOK_CACHE_ADD_WINDOW_START: {

@@ -10,6 +10,7 @@ fn all_elements_round_trip_unaligned_and_capacity_failures() {
     };
     block.values[15] = 42;
     let line = PackedLine {
+        display: Some(&&[b"ONE".as_slice(), b"".as_slice()][..]),
         text: b"one\0two\0",
         offsets: &[0, 4],
         positions: &[-3, 20],
@@ -96,6 +97,7 @@ fn all_elements_round_trip_unaligned_and_capacity_failures() {
     let line = page.element(0).unwrap().line().unwrap();
     let word = line.word(0, 7).unwrap();
     assert_eq!(word.text, b"one");
+    assert_eq!(line.display_bytes, 4);
     assert_eq!(word.font, 99);
     assert_eq!(word.style, 128);
     assert!(word.discretionary_hyphen && word.small_caps && word.starts_paragraph);
@@ -105,9 +107,46 @@ fn all_elements_round_trip_unaligned_and_capacity_failures() {
     let mut output = [0; 2048];
     let len = page.encode(&mut output).unwrap();
     assert_eq!(&output[..len], wire);
+    // Page count, line position, text header, display length and two focused words.
+    let first_display = 2 + 5 + 7 + 2 + 14 * 2;
+    assert_eq!(&wire[first_display..first_display + 4], &[0, 0, 255, 255]);
+    for bad in [1u16, 4, 65534] {
+        output[first_display..first_display + 2].copy_from_slice(&bad.to_le_bytes());
+        assert!(inspect(&output[..len]).is_err());
+    }
     for cut in 0..wire.len() {
         assert!(inspect(&wire[..cut]).is_err(), "cut {cut}");
     }
+}
+
+#[test]
+fn empty_display_forms_do_not_change_plain_wire() {
+    let build = |display: Option<&dyn builder::Rubies>| {
+        let mut wire = [0; 128];
+        let mut builder = Builder::new(&mut wire).unwrap();
+        let line = PackedLine {
+            display,
+            text: "क\0".as_bytes(),
+            offsets: &[0],
+            positions: &[0],
+            styles: &[0],
+            boundaries: &[],
+            suffixes: &[],
+            sources: &[0, 3],
+            ruby: &&[b"".as_slice()][..],
+            paragraph_start: 0,
+            block: section::Record {
+                kind: Kind::BlockStyle as u32,
+                ..Default::default()
+            },
+            fonts: None,
+        };
+        builder.append(0, 0, Content::Line(&line)).unwrap();
+        builder.finish().unwrap().to_vec()
+    };
+    let plain = build(None);
+    assert_eq!(plain, build(Some(&&[b"".as_slice()][..])));
+    assert!(inspect(&plain).is_ok());
 }
 #[test]
 fn builder_failure_is_atomic_and_retryable() {
@@ -306,6 +345,7 @@ fn line_capacity_bounds_random_and_boundary_pages() {
             let suffixes = vec![0; boundaries.len()];
             let ruby_refs: Vec<&[u8]> = rubies.iter().map(Vec::as_slice).collect();
             let line = PackedLine {
+                display: None,
                 text,
                 offsets,
                 positions: &positions,

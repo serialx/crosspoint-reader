@@ -98,6 +98,12 @@ impl Pending {
                     skip_css,
                 )?;
                 let raw = ReaderBook::into_raw(book);
+                #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+                if !skip_css {
+                    unsafe {
+                        ReaderBook::open_publisher(raw);
+                    }
+                }
                 #[cfg(feature = "app-test")]
                 {
                     let Ok(loaded) = allocate(Loaded::Reader(raw)) else {

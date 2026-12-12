@@ -151,7 +151,11 @@ impl<R: Resources> Renderer<'_, R> {
                 - i32::from(self.engine.face(font).line_height()))
                 / 2;
         }
+        let small = self.engine.companion(font, t.style, self.scanning());
         if self.scanning() {
+            if let Some(small) = small {
+                self.record(small, t.style, visual);
+            }
             self.record(font, t.style, visual);
             return;
         }
@@ -165,6 +169,12 @@ impl<R: Resources> Renderer<'_, R> {
                 self.services
                     .resident(font, t.style, visual.as_ptr(), visual.len());
             }
+            let mut companion = small.and_then(|id| {
+                if !self.select(id, t.style) {
+                    return None;
+                }
+                Some(DrawingFace::new(self.slot, self.provider, id))
+            });
             if !self.select(font, t.style) {
                 #[cfg(feature = "display-uc8253")]
                 if let Some(recording) = self.recording.as_mut() {
@@ -175,27 +185,57 @@ impl<R: Resources> Renderer<'_, R> {
             (*self.paint).x = t.x;
             (*self.paint).y = t.y + baseline;
             let mut face = DrawingFace::new(self.slot, self.provider, font);
+            let paint = self.paint;
+            let services = self.services;
+            let mut select = |alternate: bool| {
+                let id = if alternate {
+                    small.unwrap_or(font)
+                } else {
+                    font
+                };
+                services.source(id, t.style, ptr::addr_of_mut!((*paint).source));
+            };
+            // The final glyph can leave the bitmap source on the companion.
+            if companion.is_some() {
+                self.slot = ptr::null();
+            }
             #[cfg(feature = "display-uc8253")]
             if let Some(Recording::Gray(plan)) = self.recording.as_mut() {
                 #[cfg(feature = "band-only")]
-                face.use_resident_fallback(self.engine);
-                textm::draw::walk_glyphs(
+                {
+                    face.use_resident_fallback(self.engine);
+                    if let Some(small) = companion.as_mut() {
+                        small.use_resident_fallback(self.engine);
+                    }
+                }
+                textm::draw::walk_pair(
                     &mut face,
+                    companion.as_mut(),
                     Codepoints(visual),
                     t.style,
                     t.tracking,
                     false,
-                    &mut |placement| plan.add(&*self.paint, font, t.style, placement),
+                    &mut select,
+                    &mut |placement, other| {
+                        plan.add(
+                            &*self.paint,
+                            if other { small.unwrap_or(font) } else { font },
+                            t.style,
+                            placement,
+                        )
+                    },
                 );
                 return;
             }
-            textm::draw::walk_glyphs(
+            textm::draw::walk_pair(
                 &mut face,
+                companion.as_mut(),
                 Codepoints(visual),
                 t.style,
                 t.tracking,
                 false,
-                &mut |placement| {
+                &mut select,
+                &mut |placement, _| {
                     #[cfg(feature = "strip-spike")]
                     if let Some(s) = self.strip.as_mut() {
                         s.stats.glyphs += 1;
@@ -321,6 +361,18 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     fn top(&self, font: i32, cp: u32, style: u8) -> Option<i32> {
         textm::codepoint_metrics(&mut self.engine.face(font), cp, style).map(|(_, top)| top)
     }
+    fn displayed(&mut self, t: &Text<'_>, visual: &[u8]) {
+        let font = self.engine.resolve(t.font, t.bytes, t.style);
+        #[cfg(feature = "reader-strips")]
+        {
+            self.record_command(page_plan::Command::text(*t));
+            #[cfg(feature = "complex-shaping")]
+            if let Some(plan) = self.plan.as_mut() {
+                plan.keep_visual(font, visual);
+            }
+        }
+        self.paint_visual(t, font, visual);
+    }
     fn text(&mut self, t: &Text<'_>) {
         #[cfg(feature = "reader-strips")]
         self.record_command(page_plan::Command::text(*t));
@@ -437,7 +489,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
             }
             let mut surface = Surface::from_validated(target, buffer);
             if shade {
-                surface.shade(x, y, w, h);
+                surface.css_background(x, y, w, h);
             } else {
                 surface.fill(x, y, w, h, true);
             }

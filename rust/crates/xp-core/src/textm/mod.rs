@@ -203,6 +203,18 @@ pub fn text_advance_x(
 }
 pub fn advance_stream(
     face: &mut impl FontFace,
+    visual: impl Iterator<Item = u32> + Clone,
+    style: u8,
+    tracking: i8,
+    mode: MeasureMode,
+    transparent: impl Fn(u32) -> bool,
+) -> i32 {
+    advance_pair(face, None, visual, style, tracking, mode, transparent)
+}
+
+fn advance_pair<F: FontFace>(
+    primary: &mut F,
+    mut companion: Option<&mut F>,
     mut visual: impl Iterator<Item = u32> + Clone,
     style: u8,
     tracking: i8,
@@ -211,8 +223,8 @@ pub fn advance_stream(
 ) -> i32 {
     let mut pending = Pending::default();
     let mut prev = 0;
-    if mode == MeasureMode::Layout && face.has_advance_table() {
-        let resolved = face.resolve_style(style);
+    if mode == MeasureMode::Layout && primary.has_advance_table() {
+        let resolved = primary.resolve_style(style);
         let mut width = 0i32;
         for cp in visual {
             if cp == 0 {
@@ -226,6 +238,17 @@ pub fn advance_stream(
             } else {
                 cp
             };
+            let alternate = mapped != cp && companion.is_some();
+            let face = if alternate {
+                companion.as_deref_mut().unwrap()
+            } else {
+                &mut *primary
+            };
+            let resolved = if alternate {
+                face.resolve_style(style)
+            } else {
+                resolved
+            };
             let advance = pending.advance.take().unwrap_or_else(|| {
                 let mut advance = i32::from(face.advance(mapped, resolved));
                 if advance == 0 || (solid(mapped) && !face.has_codepoint(mapped, style)) {
@@ -236,13 +259,14 @@ pub fn advance_stream(
             });
             width = width
                 .wrapping_add(tracking_between(prev, mapped, tracking))
-                .wrapping_add(to_pixel(scaled(advance, style, mapped != cp)));
+                .wrapping_add(to_pixel(scaled(advance, style, mapped != cp && !alternate)));
             prev = mapped;
         }
         return width;
     }
     let mut width = 0i32;
     let mut previous_advance = 0;
+    let mut previous_small = false;
     while let Some(cp) = visual.next() {
         if cp == 0 {
             break;
@@ -255,13 +279,23 @@ pub fn advance_stream(
         } else {
             cp
         };
+        let alternate = small != cp && companion.is_some();
+        let face = if alternate {
+            companion.as_deref_mut().unwrap()
+        } else {
+            &mut *primary
+        };
         let mapped = if style & SMALL_CAPS != 0 {
             small
         } else {
             apply_ligatures(face, cp, &mut visual, style)
         };
         if prev != 0 {
-            let kern = pair_kern(face, prev, mapped, style);
+            let kern = if previous_small == alternate {
+                pair_kern(face, prev, mapped, style)
+            } else {
+                0
+            };
             width = width
                 .wrapping_add(to_pixel(previous_advance + kern))
                 .wrapping_add(tracking_between(prev, mapped, tracking));
@@ -269,7 +303,8 @@ pub fn advance_stream(
         let advance = pending.advance.take().unwrap_or_else(|| {
             glyph_metrics(face, mapped, style).map_or(0, |g| i32::from(g.advance))
         });
-        previous_advance = scaled(advance, style, small != cp);
+        previous_advance = scaled(advance, style, small != cp && !alternate);
+        previous_small = alternate;
         prev = mapped;
     }
     width.wrapping_add(to_pixel(previous_advance))

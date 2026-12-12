@@ -76,7 +76,7 @@ class CssParser {
    * @param source Open file handle to read from
    * @return Complete unless bounded storage stopped rule growth or the source was invalid
    */
-  ParseResult loadFromStream(HalFile& source);
+  ParseResult loadFromStream(HalFile& source, const std::string& path = {});
 
   /**
    * Look up the style for an HTML element, merging every matching rule in specificity order.

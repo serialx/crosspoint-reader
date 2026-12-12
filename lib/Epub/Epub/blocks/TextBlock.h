@@ -93,7 +93,7 @@ class TextBlock final : public Block {
 #ifdef XP_PAGE_CODEC_TEST
   static size_t arenaSize(uint16_t wordCount, bool hasFocus, uint16_t textBytes);
 #endif
-  void bindArenaPointers(const uint8_t* base);
+  void bindArenaPointers(const uint8_t* base, bool display = false);
 #ifdef XP_PAGE_CODEC_TEST
   bool initializeLayout(size_t count, std::span<const int16_t> xpos, std::span<const EpdFontFamily::Style> styles,
                         std::span<const uint8_t> boundary, std::span<const uint16_t> suffix,
@@ -138,7 +138,7 @@ class TextBlock final : public Block {
     const uint8_t* fonts;
     const uint8_t* rubies;
     uint16_t count, paragraphStart, textBytes;
-    bool focus, ruby;
+    bool focus, ruby, display;
   };
   static bool resolveView(const uint8_t* page, size_t size, uint16_t element, ViewData& out);
   TextBlock(View, const uint8_t* page, const ViewData& data);

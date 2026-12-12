@@ -54,6 +54,7 @@ impl Rubies for &[&[u8]] {
 pub struct PackedLine<'a> {
     pub text: &'a [u8],
     pub offsets: &'a [u16],
+    pub display: Option<&'a dyn Rubies>,
     pub positions: &'a [i16],
     pub styles: &'a [u8],
     pub boundaries: &'a [u8],
@@ -161,15 +162,33 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     if total > u16::MAX as usize {
         return Err(Error::Invalid);
     }
+    let mut display_bytes = 0;
+    if let Some(words) = l.display {
+        if words.len() != n {
+            return Err(Error::Invalid);
+        }
+        for i in 0..n {
+            let bytes = words.get(i);
+            if !bytes.is_empty() {
+                if bytes.contains(&0) || bytes.len() >= 65534 - display_bytes {
+                    return Err(Error::Invalid);
+                }
+                display_bytes += bytes.len() + 1;
+            }
+        }
+    }
     w.record(
         Kind::TextHeader,
         &[
             n as u32,
-            focus as u32,
+            focus as u32 | (u32::from(display_bytes != 0) << 1),
             total as u32,
             u32::from(l.paragraph_start),
         ],
     )?;
+    if display_bytes != 0 {
+        w.bytes(&(display_bytes as u16).to_le_bytes())?;
+    }
     for source in l.sources {
         w.bytes(&source.to_le_bytes())?;
     }
@@ -186,12 +205,33 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
             w.bytes(&x.to_le_bytes())?;
         }
     }
+    if let Some(words) = l.display.filter(|_| display_bytes != 0) {
+        let mut offset = 0u16;
+        for i in 0..n {
+            let bytes = words.get(i);
+            if bytes.is_empty() {
+                w.bytes(&u16::MAX.to_le_bytes())?;
+            } else {
+                w.bytes(&offset.to_le_bytes())?;
+                offset += bytes.len() as u16 + 1;
+            }
+        }
+    }
     w.bytes(l.styles)?;
     if focus {
         w.bytes(l.boundaries)?;
     }
     for i in 0..n {
         w.bytes(word(i)?)?;
+    }
+    if let Some(words) = l.display.filter(|_| display_bytes != 0) {
+        for i in 0..n {
+            let bytes = words.get(i);
+            if !bytes.is_empty() {
+                w.bytes(bytes)?;
+                w.bytes(&[0])?;
+            }
+        }
     }
     for i in 0..n {
         w.string(if l.ruby.is_empty() {

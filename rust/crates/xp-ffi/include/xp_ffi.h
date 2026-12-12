@@ -104,6 +104,8 @@ typedef struct XpCssStyleView {
   uint8_t text_align, font_style, font_weight, text_decoration, direction;
   uint8_t display, vertical_align, list_style_type, small_caps, page_break_before, page_break_after;
   uint8_t borders[8], border_components, shaded, float_left, initial_letter, preserve_whitespace;
+  uint8_t text_transform;
+  uint32_t font_family;
 } XpCssStyleView;
 // Return 1 for a valid view; rejection leaves out unchanged.
 uint8_t xp_css_resolve(const XpCss* handle, XpCssSlice tag, XpCssSlice classes, XpCssSlice id,
@@ -194,7 +196,8 @@ uint8_t xp_tokens_record_absorbed(XpTokens* state, uint32_t offset);
 // Updates the NFC cursor; requires exclusive access despite being a logical lookup.
 uint32_t xp_tokens_source_after(XpTokens* state, uint32_t start, uint32_t rendered);
 
-// Paragraph owner in 64 pointer-sized, pointer-aligned words. Initialize/destroy once.
+// Paragraph owner in 64 pointer-aligned words plus four uint32_t family hashes
+// on vector-font boards. Initialize and destroy once.
 // Callback spans are borrowed for one call. Metrics cannot reenter the paragraph; the
 // line sink may query scalars, but cannot mutate/destroy it or retain its spans.
 typedef struct XpParagraph XpParagraph;
@@ -225,6 +228,7 @@ typedef struct {
   uint8_t break_before;
   uint8_t break_after;
   uint8_t keep_with_next;
+  uint8_t first_line_caps;
 } XpParaBlock;
 typedef struct XpNativeProvider XpNativeProvider;
 // Callback backend: native is null; advance/space/kerning/space_advance/ascender,
@@ -270,6 +274,7 @@ typedef struct {
   uint32_t visible_offset;
   const uint8_t* font_slots;
   const int32_t* fonts;
+  const void* display;
 } XpParaLine;
 typedef struct {
   int32_t font;
@@ -585,7 +590,7 @@ uint16_t xp_pkg_cache_count(const XpPkgCache*, uint8_t toc);
 // NULL is permitted only for zero-length buffers. Status: 0 OK, 1 NEED_INPUT,
 // 2 NEED_OUTPUT, 3 INVALID. Failed encode leaves output untouched.
 enum { XP_SEC_OK = 0, XP_SEC_NEED_INPUT = 1, XP_SEC_NEED_OUTPUT = 2, XP_SEC_INVALID = 3 };
-enum { XP_SEC_VERSION = 73, XP_SEC_PARTIAL_VERSION = 209, XP_SEC_HEADER_SIZE = 44 };
+enum { XP_SEC_VERSION = 73, XP_SEC_PARTIAL_VERSION = 209, XP_SEC_HEADER_SIZE = 45 };
 typedef enum {
   XP_SEC_U8,
   XP_SEC_U16,
@@ -606,7 +611,7 @@ typedef enum {
 } XpSecKind;
 typedef struct {
   uint32_t kind;
-  uint32_t values[20];
+  uint32_t values[21];
 } XpSecRecord;
 size_t xp_sec_arena_size(uint16_t words, uint8_t focus, uint16_t text_bytes);
 
@@ -657,6 +662,7 @@ typedef struct {
   uint8_t break_before;
   uint8_t break_after;
   uint8_t keep_with_next;
+  uint8_t first_line_caps;
 } XpChapterBlock;
 typedef struct {
   uint8_t text[13], length, codepoints, lines, bold, first_pending;
@@ -1123,6 +1129,7 @@ struct XpNativeProvider {
   void (*bidiRelease)();
   void (*prewarm)(void*, int32_t, const uint8_t*, size_t, uint8_t);
   XpNativeDiagnosticFn diagnostic;
+  int32_t (*companion)(void*, int32_t, uint8_t load);
 };
 // Borrow the existing initialized bidi workspace exclusively for these calls.
 // Visitor pointers are valid only during the callback; callbacks cannot reenter bidi.
@@ -1391,7 +1398,8 @@ typedef struct {
   XpSecRecord block;
   int32_t fonts[3];
   uint16_t count, paragraph_start;
-  uint8_t has_fonts, has_ruby, has_focus;
+  uint8_t has_fonts, has_ruby, has_focus, has_display;
+  uint16_t text_bytes;
   XpPageSpan packed, font_data;  // Multi-byte packed values may be unaligned.
   // Little-endian u32 arena offsets to [u32 length, bytes, NUL] ruby records.
   // Empty when has_ruby is false; otherwise one offset per word.

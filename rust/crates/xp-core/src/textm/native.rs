@@ -58,6 +58,7 @@ pub struct Provider {
     pub bidi_release: unsafe extern "C" fn(),
     pub prewarm: unsafe extern "C" fn(*mut c_void, i32, *const u8, usize, u8),
     pub diagnostic: Option<Diagnostic>,
+    pub companion: Option<unsafe extern "C" fn(*mut c_void, i32, u8) -> i32>,
 }
 impl Provider {
     pub fn report(&self, event: DiagnosticEvent, value: u32) {
@@ -202,26 +203,80 @@ impl Engine {
             return 0;
         }
         with_font_visual(&self.provider, id, style, text, direction, |visual| {
-            let direct = self.with_flash(id, style, |face| {
-                super::advance_stream(
-                    face,
-                    Codepoints(visual),
-                    style,
-                    tracking,
-                    mode,
-                    bidi::is_transparent_mark,
-                )
-            });
-            direct.unwrap_or_else(|| {
-                super::advance_stream(
-                    &mut self.face(id),
-                    Codepoints(visual),
-                    style,
-                    tracking,
-                    mode,
-                    bidi::is_transparent_mark,
-                )
-            })
+            self.visual_advance(id, visual, style, tracking, mode)
+        })
+    }
+
+    pub fn matching_display(
+        &self,
+        font: i32,
+        text: &[u8],
+        style: u8,
+        tracking: i8,
+        measured: i32,
+        keep: impl FnOnce(&[u8]),
+    ) {
+        let id = self.resolve(font, text, style);
+        if !self.exists(id) {
+            return;
+        }
+        with_font_visual(&self.provider, id, style, text, -1, |visual| {
+            if visual != text
+                && !visual.is_empty()
+                && self.visual_advance(id, visual, style, tracking, MeasureMode::Layout) == measured
+            {
+                keep(visual);
+            }
+        });
+    }
+
+    pub fn companion(&self, id: i32, style: u8, load: bool) -> Option<i32> {
+        if style & (super::SMALL_CAPS | super::SUP | super::SUB) != super::SMALL_CAPS {
+            return None;
+        }
+        let variant =
+            unsafe { (self.provider.companion?)(self.provider.context, id, u8::from(load)) };
+        (variant != 0 && variant != id && self.exists(variant)).then_some(variant)
+    }
+
+    fn visual_advance(
+        &self,
+        id: i32,
+        visual: &[u8],
+        style: u8,
+        tracking: i8,
+        mode: MeasureMode,
+    ) -> i32 {
+        if let Some(small) = self.companion(id, style, false) {
+            return super::advance_pair(
+                &mut self.face(id),
+                Some(&mut self.face(small)),
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            );
+        }
+        let direct = self.with_flash(id, style, |face| {
+            super::advance_stream(
+                face,
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            )
+        });
+        direct.unwrap_or_else(|| {
+            super::advance_stream(
+                &mut self.face(id),
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            )
         })
     }
     fn with_flash<T>(
@@ -723,6 +778,7 @@ mod tests {
             bidi_release: release,
             prewarm,
             diagnostic: None,
+            companion: None,
         }
     }
 
@@ -782,6 +838,50 @@ mod tests {
         // A covered letter outside the current page cache still takes the miss path.
         assert_eq!(face.glyph(65, 0).unwrap().advance, 65);
         assert!(face.glyph_pointer(65).is_null());
+    }
+
+    #[test]
+    fn companion_advances_match_mixed_case_placements() {
+        unsafe extern "C" fn metric(_: *mut c_void, id: i32, _: u32, _: u8, out: *mut Glyph) -> u8 {
+            (*out).advance = if id == 2 { 80 } else { 160 };
+            1
+        }
+        unsafe extern "C" fn companion(_: *mut c_void, _: i32, _: u8) -> i32 {
+            2
+        }
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        unsafe extern "C" fn miss(_: *mut c_void, _: u32) -> *const crate::font::raw::Glyph {
+            ptr::null()
+        }
+        data.glyph_miss_handler = Some(miss);
+        let mut p = provider(&mut data);
+        p.companion = Some(companion);
+        p.glyph = metric;
+        let engine = unsafe { Engine::new(p) };
+        let style = super::super::SMALL_CAPS;
+        assert_eq!(engine.companion(0, style | super::super::SUP, false), None);
+        let mut index = 0;
+        super::super::draw::walk_pair(
+            &mut engine.face(0),
+            Some(&mut engine.face(2)),
+            Codepoints(b"AaA"),
+            style,
+            0,
+            false,
+            &mut |_| {},
+            &mut |place, small| {
+                assert_eq!(place.x, [0, 10, 15][index]);
+                assert_eq!(place.codepoint, u32::from(b'A'));
+                assert_eq!(small, index == 1);
+                assert_eq!(place.scale_den, 1);
+                index += 1;
+            },
+        );
+        assert_eq!(index, 3);
+        assert_eq!(
+            engine.visual_advance(0, b"AaA", style, 0, MeasureMode::Layout),
+            25
+        );
     }
 
     #[test]

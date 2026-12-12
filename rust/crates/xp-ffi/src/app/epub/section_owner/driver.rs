@@ -103,6 +103,36 @@ impl BuildOwner {
             self.abort();
             return false;
         }
+        #[cfg(feature = "vector-fonts")]
+        if services.policy == 1 {
+            if let Some(css) =
+                unsafe { services.css().as_ref() }.filter(|css| css.store.faces.count != 0)
+            {
+                if let Some(mut probe) = xp_layout::chapter::publisher::Probe::new() {
+                    loop {
+                        let count = services.input.read() as usize;
+                        if count > 1024 || (count == 0 && services.input.available() != 0) {
+                            break;
+                        }
+                        let bytes =
+                            unsafe { core::slice::from_raw_parts(services.input.bytes(), count) };
+                        let last = services.input.available() == 0;
+                        if !probe.feed(&css.store, bytes, last) {
+                            break;
+                        }
+                        if last {
+                            services.body.set(probe.family());
+                            break;
+                        }
+                    }
+                    services.input.close();
+                    if !services.input.open(services.leaves, &services.paths.parse) {
+                        self.abort();
+                        return false;
+                    }
+                }
+            }
+        }
         if services.input.total() >= 10 * 1024 {
             if let Some(popup) = services.popup {
                 popup.show();

@@ -43,7 +43,7 @@ def expected(count, raw_size=None):
     fields = [b'A\xff\0Z', b'Author', b'ko', b'OPS/cover.png', b'OPS/ch0000.xhtml']
     lut = 29 + sum(map(len, fields))
     data_start = lut + 4 * (count + len(toc_offsets))
-    header = struct.pack('<BIHH', 10, lut, count, len(toc_offsets)) + b''.join(map(string, fields))
+    header = struct.pack('<BIHH', 11, lut, count, len(toc_offsets)) + b''.join(map(string, fields))
     lookup = b''.join(struct.pack('<I', data_start + offset) for offset in offsets)
     lookup += b''.join(struct.pack('<I', data_start + len(spine) + offset) for offset in toc_offsets)
     return {'book.bin': header + lookup + spine + toc, 'spine.bin.tmp': bytes(temporary), 'toc.bin.tmp': bytes(toc)}

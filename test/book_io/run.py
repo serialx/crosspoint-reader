@@ -3,6 +3,7 @@
 import argparse
 import base64
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -124,9 +125,17 @@ def main():
             captured = json.load(file)
         assert expected.keys().isdisjoint(captured), 'duplicate captured case'
         expected.update(captured)
-    assert set(expected) == {key for key, _, _ in cases}, 'case inventory differs'
+    # V11 adds checked TOC reads, including separately injected faults on those reads.
+    with gzip.open(Path(__file__).with_name('book-v11.json.gz'), 'rt') as file:
+        changes = json.load(file)
+    assert expected.keys() | changes.keys() == {key for key, _, _ in cases}, 'case inventory differs'
     for key, value, fault in cases:
         actual = run(binary, value, fault, options.get(key))
+        if key in changes:
+            payload = json.dumps(actual, sort_keys=True, separators=(',', ':')).encode()
+            if hashlib.sha256(payload).hexdigest() != changes[key]:
+                raise SystemExit(f'v11 book trace or cache mismatch: {key}')
+            continue
         if check_data_seek_rejection(actual, expected[key], value, fault):
             continue
         if actual != expected[key]:

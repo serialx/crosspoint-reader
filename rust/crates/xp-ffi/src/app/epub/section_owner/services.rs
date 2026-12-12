@@ -62,6 +62,8 @@ pub(super) struct Paths {
 }
 
 pub(super) struct Init {
+    #[cfg(feature = "vector-fonts")]
+    pub policy: u8,
     pub book: NonNull<c_void>,
     pub resources: &'static abi::Resources,
     pub leaves: &'static XpEpubLeaves,
@@ -78,6 +80,10 @@ pub(super) struct Init {
 }
 
 pub(super) struct BuildServices {
+    #[cfg(feature = "vector-fonts")]
+    pub policy: u8,
+    #[cfg(feature = "vector-fonts")]
+    pub body: Cell<u32>,
     pub input: Input,
     pub paths: Paths,
     pub resources: &'static abi::Resources,
@@ -123,6 +129,11 @@ impl BuildServices {
         let init = init.take().expect("pending build resources");
         let out = raw.as_ptr();
         unsafe {
+            #[cfg(feature = "vector-fonts")]
+            {
+                ptr::addr_of_mut!((*out).policy).write(init.policy);
+                ptr::addr_of_mut!((*out).body).write(Cell::new(0));
+            }
             ptr::addr_of_mut!((*out).input).write(Input::new(init.resources));
             ptr::addr_of_mut!((*out).paths).write(init.paths);
             ptr::addr_of_mut!((*out).resources).write(init.resources);
@@ -236,6 +247,21 @@ unsafe impl ReaderServices for BuildServices {
     }
     fn entity_buffer(&self, minimum: u32) -> Option<NonNull<[u8]>> {
         self.input.replace_buffer(minimum)
+    }
+    #[cfg(feature = "vector-fonts")]
+    fn publisher_font(&self, family: u32, scale: f32) -> i32 {
+        if self.policy == 0 || (self.policy == 1 && family == self.body.get()) {
+            return 0;
+        }
+        let owner = self.resources.font_owner;
+        unsafe {
+            crate::font_vector::publisher::resolve(
+                owner.get().cast(),
+                family,
+                self.leaves.settings(owner, false).font_size,
+                scale,
+            )
+        }
     }
     fn font_variant(&self, font: i32, scale: f32) -> i32 {
         #[cfg(feature = "sd-font-catalog")]

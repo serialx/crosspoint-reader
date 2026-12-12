@@ -271,6 +271,13 @@ pub(super) unsafe fn ensure(owner: *const Owner, id: i32) -> bool {
     identify(owner, id).is_some_and(|(index, size)| load(owner, index, size) != 0)
 }
 
+#[cfg(not(feature = "app-test"))]
+pub(super) unsafe fn companion_id(owner: *const Owner, id: i32) -> Option<i32> {
+    let (index, points) = identify(owner, id)?;
+    let book = (*state(owner)).book.cast::<Book>().as_ref()?;
+    let size = ((f32::from(points) * 0.8 + 0.5) as u8).clamp(6, 72);
+    Some(font_id(book.families.values().get(index)?.hash, size))
+}
 pub(super) unsafe fn variant(owner: *const Owner, id: i32, scale: f32) -> Option<i32> {
     let (index, points) = identify(owner, id)?;
     let size = ((f32::from(points) * scale + 0.5) as u8).clamp(6, 72);

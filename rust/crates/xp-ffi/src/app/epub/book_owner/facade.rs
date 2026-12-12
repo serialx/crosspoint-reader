@@ -20,6 +20,12 @@ impl ReaderBook {
         unsafe {
             super::observer::observe(raw.as_ptr(), 1)
         };
+        #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+        if !unsafe { &*book }.publisher_paths.is_empty() {
+            unsafe {
+                crate::font_vector::publisher::close((*book).resources.font_owner.get().cast())
+            };
+        }
         unsafe { drop(Box::from_raw(book)) };
     }
 }

@@ -74,7 +74,7 @@ pub unsafe extern "C" fn xp_epub_test_css(
             leaves,
             Action::Stream,
             true,
-            Some(&mut source),
+            Some((&mut source, b"")),
         );
         if result != 0 {
             return u64::from(result) + 10;

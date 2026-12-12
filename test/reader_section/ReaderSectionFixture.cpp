@@ -149,7 +149,7 @@ void prepare(const ReaderSectionInput& input) {
   }
   const auto table = 9 + metadata.size();
   Bytes book;
-  number(book, 10, 1);
+  number(book, 11, 1);
   number(book, table);
   number(book, spine.size(), 2);
   number(book, input.toc.size(), 2);

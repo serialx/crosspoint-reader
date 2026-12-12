@@ -17,7 +17,7 @@ add_executable(BookOracle BookOracle.cpp
  ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
  ${REPO_ROOT}/lib/hal/HalMemory.cpp
  ${REPO_ROOT}/lib/expat/ExpatErrors.cpp)
-target_include_directories(BookOracle PRIVATE epub-stubs
+target_include_directories(BookOracle PRIVATE epub-stubs ${REPO_ROOT}/lib/GfxRenderer
  ${REPO_ROOT}/lib/Epub ${REPO_ROOT}/lib/ZipFile
  ${REPO_ROOT}/lib/FsHelpers ${REPO_ROOT}/lib/Utf8
  ${REPO_ROOT}/lib/Memory ${REPO_ROOT}/lib/Serialization
@@ -44,6 +44,7 @@ add_executable(BookKeyOracle BookKeyOracle.cpp ${REPO_ROOT}/lib/Epub/BookKey.cpp
 target_include_directories(BookKeyOracle PRIVATE stubs ${REPO_ROOT}/lib/Epub ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs)
 target_link_libraries(BookKeyOracle PRIVATE xp_ffi_host)
+add_test(NAME BookKeyMoved COMMAND BookKeyOracle --moved)
 add_test(NAME BookKeyOracle COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/key_oracle.py $<TARGET_FILE:BookKeyOracle>)
 

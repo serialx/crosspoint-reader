@@ -32,5 +32,5 @@ with tempfile.TemporaryDirectory(prefix='reader-harden-forced-break-') as direct
         target = row if mode == 'M2-oom' else row + 4 + length + 4
         subprocess.run([str(binary), str(book), str(cache), mode, str(target), str(len(html))], check=True)
         if mode == 'control':
-            assert (cache / 'sections/0.bin').stat().st_size == 2132
-print('PASS: exact CP0 healthy 3-page/2132-byte section; short row read and row allocation failure publish no section')
+            assert (cache / 'sections/0.bin').stat().st_size == 2133
+print('PASS: exact CP0 healthy 3-page/2133-byte section; short row read and row allocation failure publish no section')

@@ -15,6 +15,42 @@ pub struct Link {
     pub width: i16,
     pub top_lift: i16,
 }
+// Optional, line-scoped visual forms. Missing forms are resolved at draw time.
+#[derive(Default)]
+pub struct DisplayWords {
+    offsets: Vec<u16>,
+    bytes: Vec<u8>,
+}
+impl DisplayWords {
+    fn keep(&mut self, count: usize, i: usize, visual: &[u8]) {
+        if visual.len() >= 65534 - self.bytes.len() || visual.contains(&0) {
+            return;
+        }
+        if self.offsets.is_empty() {
+            if self.offsets.try_reserve_exact(count).is_err() {
+                return;
+            }
+            self.offsets.resize(count, u16::MAX);
+        }
+        if self.bytes.try_reserve(visual.len() + 1).is_err() {
+            return;
+        }
+        self.offsets[i] = self.bytes.len() as u16;
+        self.bytes.extend_from_slice(visual);
+        self.bytes.push(0);
+    }
+}
+impl crate::page::builder::Rubies for DisplayWords {
+    fn len(&self) -> usize {
+        self.offsets.len()
+    }
+    fn get(&self, i: usize) -> &[u8] {
+        let Some(tail) = self.bytes.get(usize::from(self.offsets[i])..) else {
+            return &[];
+        };
+        &tail[..tail.iter().position(|b| *b == 0).unwrap_or(tail.len())]
+    }
+}
 #[repr(C)]
 pub struct Output {
     pub text: Span,
@@ -33,8 +69,10 @@ pub struct Output {
     pub visible_offset: u32,
     pub font_slots: *const u8,
     pub fonts: *const i32,
+    pub display: *const DisplayWords,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Options {
     pub font: i32,
     pub width: u16,
@@ -339,10 +377,31 @@ unsafe fn extract(
     let mut font_slots = [0u8; 128];
     let mut fonts = [0i32; 3];
     let mut mixed = false;
+    let mut display = DisplayWords::default();
+    let complex = crate::text::contains_indic(text);
     for i in 0..count {
         let logical = start + if reordered { usize::from(order[i]) } else { i };
         let token = (*p).tokens.get(logical)?;
         styles.add(i).write(token.style);
+        if complex {
+            if let Some(engine) = m.engine.as_ref() {
+                let tail = &text[usize::from(offsets[logical - start])..];
+                let word = &tail[..tail.iter().position(|b| *b == 0)?];
+                if crate::text::contains_indic(word) {
+                    let font = (*p).font(logical, o.font);
+                    let style = (*p).style(logical);
+                    let width = i32::from(*widths.0.data.add(logical));
+                    engine.matching_display(
+                        font,
+                        word,
+                        style,
+                        (*p).block.character_spacing,
+                        width,
+                        |visual| display.keep(count, i, visual),
+                    );
+                }
+            }
+        }
         if has_focus {
             boundaries.add(i).write(token.focus);
             let word_offset = usize::from(offsets[logical - start]);
@@ -387,7 +446,7 @@ unsafe fn extract(
                     slot = index as u8 + 1;
                 }
             }
-            font_slots[i] = slot | (token.slot & 128);
+            font_slots[i] = slot | ((*p).style(logical) & 128);
             mixed |= font_slots[i] != 0;
         }
         if token.link == 0 || usize::from(token.link) > (*p).links.len() {
@@ -490,6 +549,11 @@ unsafe fn extract(
             ptr::null()
         },
         fonts: fonts.as_ptr(),
+        display: if display.bytes.is_empty() {
+            ptr::null()
+        } else {
+            &display
+        },
     };
     if (o.emit)(o.context, &output) == 0 {
         return None;
@@ -512,6 +576,22 @@ pub unsafe fn layout(p: *mut Paragraph, m: &Metrics, o: &Options) {
     layout_inner(p, m, o);
 }
 unsafe fn layout_inner(p: *mut Paragraph, m: &Metrics, o: &Options) {
+    // Break the styled line separately. Drop its widths before measuring the remaining words.
+    if (*p).first_line_caps() && o.max_lines > 1 {
+        layout_pass(p, m, &Options { max_lines: 1, ..*o });
+        if (*p).paragraph_emitted && !(*p).dropped {
+            let max_lines = if o.max_lines == u32::MAX {
+                u32::MAX
+            } else {
+                o.max_lines - 1
+            };
+            layout_pass(p, m, &Options { max_lines, ..*o });
+        }
+    } else {
+        layout_pass(p, m, o);
+    }
+}
+unsafe fn layout_pass(p: *mut Paragraph, m: &Metrics, o: &Options) {
     let stopped = || !o.stop.is_null() && *o.stop != 0;
     if (*p).tokens.is_empty() || o.max_lines == 0 || stopped() {
         return;
@@ -628,7 +708,7 @@ unsafe fn layout_inner(p: *mut Paragraph, m: &Metrics, o: &Options) {
     }
 }
 unsafe fn prepare(p: &Paragraph, m: &Metrics, font: i32) -> Option<()> {
-    let mut fonts = [font, 0, 0, 0];
+    let mut fonts = [font, 0, 0, 0, 0, 0, 0, 0];
     let mut count = 1;
     for slot in 1..usize::from(p.slots) {
         let font = p.fonts[slot];
@@ -641,11 +721,23 @@ unsafe fn prepare(p: &Paragraph, m: &Metrics, font: i32) -> Option<()> {
         return Some(());
     }
     let mut styles = 0;
-    let mut small = false;
+    let mut small = p.first_line_caps();
     for i in 0..p.tokens.len() {
         let t = p.tokens.get(i)?;
         styles |= 1 << (t.style & 3);
         small |= t.slot & 128 != 0;
+    }
+    if small {
+        if let Some(engine) = m.engine.as_ref() {
+            for i in 0..count {
+                if let Some(id) = engine.companion(fonts[i], 128, true) {
+                    if !fonts[..count].contains(&id) {
+                        fonts[count] = id;
+                        count += 1;
+                    }
+                }
+            }
+        }
     }
     if styles == 0 {
         styles = 1;

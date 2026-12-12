@@ -37,4 +37,5 @@ struct BlockStyle {
   bool pageBreakAfter = false;
   // Headings: keep the block's last lines on the page with whatever follows. Layout-time only.
   bool keepWithNext = false;
+  bool firstLineSmallCaps = false;
 };

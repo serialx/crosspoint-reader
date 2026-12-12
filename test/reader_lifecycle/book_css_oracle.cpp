@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
   assert(leaves.file_close(nullptr) == 0);
   assert(run(0) == (uint64_t(1) << 32 | 1));
   const auto previous = readBytes(final);
-  assert(previous.size() > 4 && previous[0] == 19 && previous[1] == 0);
+  assert(previous.size() > 4 && previous[0] == 22 && previous[1] == 0);
   assert(run(2) == 1 && run(1) == uint64_t(1) << 32);
   put(backup, "previous backup");
   const auto previousBackup = readBytes(backup);
@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
                                                "ERR:CSS:Failed to write temporary CSS cache"}));
   assert(run(0, false) == (uint64_t(1) << 32 | 1));
   const auto partial = readBytes(final);
-  assert(partial[0] == 19 && partial[1] == 1 && !std::filesystem::exists(backup));
+  assert(partial[0] == 22 && partial[1] == 1 && !std::filesystem::exists(backup));
   assert(run(2) == 2 && run(1) == uint64_t(1) << 32);
   std::filesystem::rename(final, backup);
   assert(run(4) == 1 && readBytes(final) == partial);
@@ -209,6 +209,6 @@ int main(int argc, char** argv) {
   }
   put(source, "/* no rules */");
   assert(run(0) == 1);
-  assert(readBytes(final) == (std::vector<uint8_t>{19, 0, 0, 0}));
+  assert(readBytes(final) == (std::vector<uint8_t>{22, 0, 0, 0}));
   assert(born == closeCalls);
 }

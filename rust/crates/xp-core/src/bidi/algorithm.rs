@@ -381,6 +381,12 @@ pub(super) fn reorder(line: &mut [Character], auto: bool, mut paragraph: u8, s: 
             }
         }
     }
+    // Mirror against logical levels before reversing runs.
+    for i in 0..count {
+        if levels[i] & 1 != 0 {
+            line[i].wc = mirror(line[i].wc);
+        }
+    }
     let max = levels
         .iter()
         .copied()
@@ -404,12 +410,6 @@ pub(super) fn reorder(line: &mut [Character], auto: bool, mut paragraph: u8, s: 
                 i += 1;
             }
             line[start..i].reverse();
-        }
-    }
-    // The C implementation deliberately keeps levels in their original slots.
-    for i in 0..count {
-        if levels[i] & 1 != 0 {
-            line[i].wc = mirror(line[i].wc);
         }
     }
 }

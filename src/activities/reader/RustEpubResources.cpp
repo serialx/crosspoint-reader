@@ -1457,7 +1457,8 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
                     .hyphenation = spec.hyphenationEnabled,
                     .embedded_style = spec.embeddedStyle,
                     .images = SETTINGS.imageRendering,
-                    .focus_reading = spec.focusReadingEnabled};
+                    .focus_reading = spec.focusReadingEnabled,
+                    .publisher_fonts = static_cast<uint8_t>(spec.publisherFonts)};
 #else
             const auto& settings = SETTINGS;
             *out = {.font = 0,
@@ -1472,7 +1473,11 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
                     .hyphenation = static_cast<uint8_t>(settings.hyphenationEnabled != 0),
                     .embedded_style = static_cast<uint8_t>(settings.embeddedStyle != 0),
                     .images = settings.imageRendering,
-                    .focus_reading = static_cast<uint8_t>(settings.focusReadingEnabled != 0)};
+                    .focus_reading = static_cast<uint8_t>(settings.focusReadingEnabled != 0),
+                    .publisher_fonts = 0};
+#if CROSSPOINT_VECTOR_FONTS
+            if (settings.embeddedStyle && settings.publisherFonts <= 2) out->publisher_fonts = settings.publisherFonts;
+#endif
 #endif
           },
       .settings_orientation = [](uint8_t value) { SETTINGS.orientation = value; },

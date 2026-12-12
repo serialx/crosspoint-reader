@@ -22,17 +22,8 @@ def fingerprint(result):
     for name, data in result['files'].items():
         raw = base64.b64decode(data)
         if name.startswith('cache/sections/') and raw:
-            # Compare the payload against the original v68 capture, including interrupted writes.
-            offset = 0
-            if raw[0] == 0 and re.search(
-                    r'seek cache/sections/0\.bin\.part 0 0 FAIL\nio \d+ write cache/sections/0\.bin\.part 44 1\n',
-                    result['trace']):
-                # A failed rewind can leave the commit stamp just after the 44-byte header.
-                offset = 44
-            if raw[offset] in (68, 214):
-                raise ValueError(f'Legacy section stamp still written to {name}')
-            stamp = {73: 68, 209: 214}.get(raw[offset], raw[offset])
-            raw = raw[:offset] + bytes([stamp]) + raw[offset + 1:]
+            if raw[0] not in (0, 80, 202):
+                raise ValueError(f"Unexpected section stamp in {name}")
         files[name] = digest(raw)
     return {'status': result['status'], 'trace': digest(result['trace'].encode()), 'files': files}
 
@@ -59,6 +50,10 @@ def main():
         cases += [(f'{mode}-fault-{i}', mode, i) for i in range(1, count + 1)]
     with gzip.open(args.golden, 'rt') as file:
         expected = json.load(file)
+    with gzip.open(Path(__file__).with_name("v80-changes.json.gz"), "rt") as file:
+        changes = json.load(file)
+    assert changes.keys() <= expected.keys()
+    expected.update(changes)
     assert set(expected) == {key for key, _, _ in cases}, 'case inventory differs'
     capture = args.capture or binary.parent / 'section-io-physical.jsonl.gz'
     capture.parent.mkdir(parents=True, exist_ok=True)

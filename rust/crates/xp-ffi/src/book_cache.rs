@@ -15,6 +15,8 @@ pub struct Services {
 enum Op {
     ResetWriter = 0,
     Open = 1,
+    Size = 2,
+    Position = 4,
     Close = 3,
     ResetWindow = 8,
     ReserveWindow = 9,
@@ -117,19 +119,32 @@ impl Services {
         // Native POD destinations are initialized and little endian on supported targets.
         unsafe { (self.read)(self.ctx, file, (self.field)(self.ctx, field, width), width) == width }
     }
-    fn string(&self, field: Field) {
+    fn length(&self, end: u32) -> Option<u32> {
         let mut bytes = [0; 4];
-        self.read(0, &mut bytes);
-        let len = u32::from_le_bytes(bytes) as usize;
-        unsafe {
-            (self.read)(self.ctx, 0, (self.field)(self.ctx, field as u32, len), len);
+        if !self.read(0, &mut bytes) {
+            return None;
         }
+        let length = u32::from_le_bytes(bytes);
+        (length <= end.checked_sub(self.get(Op::Position))?).then_some(length)
     }
-    fn spine(&self) {
+    fn string(&self, field: Field, end: u32) -> bool {
+        let Some(length) = self.length(end) else {
+            return false;
+        };
+        let len = length as usize;
+        unsafe { (self.read)(self.ctx, 0, (self.field)(self.ctx, field as u32, len), len) == len }
+    }
+    fn skip_string(&self, end: u32) -> bool {
+        let Some(length) = self.length(end) else {
+            return false;
+        };
+        self.call(Op::Seek, self.get(Op::Position) + length) != 0
+    }
+    fn spine(&self, end: u32) -> bool {
         self.call(Op::SpineRecord, 1);
-        self.string(Field::Href);
-        self.pod(0, Field::Cumulative as u32, 4);
-        self.pod(0, Field::TocIndex as u32, 2);
+        self.string(Field::Href, end)
+            && self.pod(0, Field::Cumulative as u32, 4)
+            && self.pod(0, Field::TocIndex as u32, 2)
     }
 }
 fn fill(s: &Services, first: u32) -> bool {
@@ -161,6 +176,70 @@ fn fill(s: &Services, first: u32) -> bool {
     s.call(FillFile, 0);
     ok
 }
+fn load_records(s: &Services) -> bool {
+    use Op::*;
+    if !s.pod(0, Field::Lut as u32, 4)
+        || !s.pod(0, Field::SpineCount as u32, 2)
+        || !s.pod(0, Field::TocCount as u32, 2)
+    {
+        return false;
+    }
+    let size = s.get(Size);
+    let lut = s.scalar(Field::Lut);
+    let spine = s.scalar(Field::SpineCount);
+    let toc = s.scalar(Field::TocCount);
+    let Some(records) = lut.checked_add((spine + toc) * 4) else {
+        return false;
+    };
+    if records > size {
+        return false;
+    }
+    for field in [
+        Field::Title,
+        Field::Author,
+        Field::Language,
+        Field::Cover,
+        Field::Text,
+    ] {
+        if !s.string(field, lut) {
+            return false;
+        }
+    }
+    if s.get(Position) != lut || s.call(Seek, records) == 0 {
+        return false;
+    }
+    s.get(ResetWindow);
+    s.set(Field::BookSize, 0);
+    s.set(Field::WindowFirst, u32::MAX);
+    s.call(ReserveWindow, spine.div_ceil(METADATA_WINDOW));
+    for i in 0..spine {
+        if i % METADATA_WINDOW == 0 {
+            s.call(AddWindowStart, s.scalar(Field::BookSize));
+        }
+        if !s.skip_string(size) || !s.pod(0, Field::BookSize as u32, 4) || !s.read(0, &mut [0; 2]) {
+            return false;
+        }
+    }
+    if toc == 0 {
+        return s.get(Position) == size;
+    }
+    // Check the tail without decoding every TOC title on a warm open.
+    let first = s.get(Position);
+    let mut last = [0; 4];
+    if s.call(Seek, records - 4) == 0 || !s.read(0, &mut last) {
+        return false;
+    }
+    let offset = u32::from_le_bytes(last);
+    offset >= first
+        && offset < size
+        && s.call(Seek, offset) != 0
+        && s.skip_string(size)
+        && s.skip_string(size)
+        && s.skip_string(size)
+        && s.read(0, &mut [0; 3])
+        && s.get(Position) == size
+}
+
 /// # Safety
 /// Services exclusively own the metadata object until this call returns.
 #[no_mangle]
@@ -169,6 +248,7 @@ pub unsafe extern "C" fn xp_book_metadata_load(services: *const Services) -> u8 
     let Some(s) = services.as_ref().copied().filter(|s| s.operation.is_some()) else {
         return 0;
     };
+    s.set(Field::Loaded, 0);
     s.get(ResetWriter);
     if s.get(Open) == 0 {
         return 0;
@@ -181,39 +261,9 @@ pub unsafe extern "C" fn xp_book_metadata_load(services: *const Services) -> u8 
         s.get(Close);
         return 0;
     }
-    s.pod(0, Field::Lut as u32, 4);
-    s.pod(0, Field::SpineCount as u32, 2);
-    s.pod(0, Field::TocCount as u32, 2);
-    for field in [
-        Field::Title,
-        Field::Author,
-        Field::Language,
-        Field::Cover,
-        Field::Text,
-    ] {
-        s.string(field);
-    }
-    s.get(ResetWindow);
-    s.set(Field::BookSize, 0);
-    s.set(Field::WindowFirst, u32::MAX);
-    s.call(
-        ReserveWindow,
-        s.scalar(Field::SpineCount).div_ceil(METADATA_WINDOW),
-    );
-    s.call(
-        Seek,
-        s.scalar(Field::Lut)
-            .wrapping_add((s.scalar(Field::SpineCount) + s.scalar(Field::TocCount)) * 4),
-    );
-    let mut i = 0;
-    while i < s.scalar(Field::SpineCount) {
-        if i % METADATA_WINDOW == 0 {
-            s.call(AddWindowStart, s.scalar(Field::BookSize));
-        }
-        s.spine();
-        s.set(Field::BookSize, s.scalar(Field::Cumulative));
-        s.call(SpineRecord, 0);
-        i += 1;
+    if !load_records(&s) {
+        s.get(Close);
+        return 0;
     }
     s.set(Field::Loaded, 1);
     s.log(1, 0);
@@ -312,23 +362,24 @@ pub unsafe extern "C" fn xp_book_metadata_entry(
         return 0;
     }
     let base = if toc { s.scalar(Field::SpineCount) } else { 0 };
-    s.call(
-        Op::Seek,
-        s.scalar(Field::Lut).wrapping_add((base + index as u32) * 4),
-    );
     let mut position = [0; 4];
-    s.read(0, &mut position);
-    s.call(Op::Seek, u32::from_le_bytes(position));
-    if toc {
-        for field in [Field::TocTitle, Field::TocHref, Field::TocAnchor] {
-            s.string(field);
-        }
-        s.pod(0, Field::Level as u32, 1);
-        s.pod(0, Field::SpineIndex as u32, 2);
-    } else {
-        s.spine();
+    let size = s.get(Op::Size);
+    if s.call(Op::Seek, s.scalar(Field::Lut) + (base + index as u32) * 4) == 0
+        || !s.read(0, &mut position)
+        || u32::from_le_bytes(position) >= size
+        || s.call(Op::Seek, u32::from_le_bytes(position)) == 0
+    {
+        return 0;
     }
-    1
+    if !toc {
+        return s.spine(size) as u8;
+    }
+    for field in [Field::TocTitle, Field::TocHref, Field::TocAnchor] {
+        if !s.string(field, size) {
+            return 0;
+        }
+    }
+    (s.pod(0, Field::Level as u32, 1) && s.pod(0, Field::SpineIndex as u32, 2)) as u8
 }
 /// # Safety
 /// Services and temporary path storage remain exclusively borrowed until return.

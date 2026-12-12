@@ -490,6 +490,12 @@ impl<'a> Surface<'a> {
             }
         }
     }
+    /// Overlay planes already have the background in their monochrome base.
+    pub fn css_background(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if self.target.plane == 0 || self.target.absolute != 0 {
+            self.shade(x, y, width, height);
+        }
+    }
     /// Light-gray CSS background, using the renderer's logical 2x2 pattern.
     pub fn shade(&mut self, x: i32, y: i32, width: i32, height: i32) {
         self.patterned_fill::<false>(x, y, width, height);

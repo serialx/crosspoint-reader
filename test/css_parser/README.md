@@ -1,6 +1,6 @@
 # CSS byte oracle
 
-`goldens/` was captured from the C++ parser at `206b4259`, before its Rust port.
+`goldens/` uses inputs from 206b4259 and outputs from the upstream C++ parser at 5937ec3a.
 The 58 cases contain the external CSS files from all checked-in EPUBs that have
 CSS, literal stylesheets from `CssParserTest.cpp`, and generated edge inputs.
 `prepare_oracle.py` recreates the inputs when run from that original revision.
@@ -11,16 +11,16 @@ Each case contains:
 - `00.css`, `01.css`, etc.: stylesheets loaded in filename order.
 - `result.txt`: numeric ParseResult and rule count after each file, then the
   first-letter-rule flag.
-- `cache.bin.gz`: exact v19 bytes from `saveToCache`, marked partial when needed.
+- `cache.bin.gz`: exact v22 bytes from `saveToCache`, marked partial when needed.
 - `queries.tsv`: tab-separated tag, classes, id, and ancestor chain. Ancestors
   are outermost first, separated by `|`; their three fields use `~`.
-- `resolved.bin.gz`: 88-byte style records for each query, ordinary then first-letter.
-- `inline.txt` and `inline.bin.gz`: declaration inputs and their 88-byte results.
+- `resolved.bin.gz`: 93-byte style records for each query, ordinary then first-letter.
+- `inline.txt` and `inline.bin.gz`: declaration inputs and their 93-byte results.
 
 `OracleWire.h` freezes the original wire encoder, including all defined flags.
 It does not serialize structure padding. Both the Rust tests and the C++ golden
 test compare exact bytes and resolve styles again after loading the cache.
-The wire record is **88 bytes**, including its final four defined-flag bytes.
+The wire record is **93 bytes**, including its transform byte, four defined-flag bytes and four family hash bytes.
 
 The binary records use deterministic gzip compression (level 9, timestamp 0).
 CMake and the Rust host test run `unpack_goldens.py` with Python 3, writing plain

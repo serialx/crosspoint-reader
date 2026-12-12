@@ -74,7 +74,7 @@ full firmware I/O or establish device timing, stack or allocation behavior.
 ## Rust writer boundary
 
 `xp-core::epub::facade` owns document feed splitting, metadata-only short counts,
-the manifest index and CSS paths. `xp-core::epub::cache` owns the v10 encodings,
+the manifest index and CSS paths. `xp-core::epub::cache` owns the v11 encodings,
 spine/TOC lookup, NFC title emission, LUTs and cumulative sizes. `PackageParser`
 owns the manifest `HalFile`; `BookMetadataCache` owns the other files and native
 strings, deque and SIZE_WINDOW storage. Both facades live in `PackagePlatform.cpp`.
@@ -175,14 +175,11 @@ without reviewing the differences.
 
 ## Cache read and size boundaries
 
-`PackageInitializedReads` compares every truncation of a hand-built v10 cache,
-including embedded NUL and invalid UTF-8 metadata, empty fields, partial PODs and
-reloads into existing destination fields. Its expected output was captured from
-`382c12ae` with `-ftrivial-auto-var-init=zero`, before the reader moved to Rust.
-The retained `xp-ffi::book_cache` facade initializes only previously undefined
-scratch bytes; partial reads into existing fields retain their unread bytes.
-That facade adds no error returns or retries. The shipping reader's cache owner
-instead rejects incomplete loads; `reader_harden` covers that behaviour. The fixture does not claim parity for uninitialized C++ memory.
+`PackageInitializedReads` and `reader_book_cache` reject every truncation of a
+hand-built v11 cache and check that a failed reload invalidates the old view.
+The complete row still matches the capture from `382c12ae`, including embedded
+NUL and invalid UTF-8 metadata and empty fields. The archive retains the old
+partial-read results for reference. `reader_harden` exercises the shipping owner.
 
 `PackageSizeBoundaries` covers empty spines, the 399/400-item batch threshold,
 2,048/2,049-item batches, duplicate and normalized hrefs, missing ZIP members,

@@ -369,6 +369,7 @@ BlockStyle chapterBlock(const Wire& value) {
   result.pageBreakBefore = value.break_before;
   result.pageBreakAfter = value.break_after;
   result.keepWithNext = value.keep_with_next;
+  result.firstLineSmallCaps = value.first_line_caps;
   result.alignment = static_cast<CssTextAlign>(value.alignment);
   return result;
 }

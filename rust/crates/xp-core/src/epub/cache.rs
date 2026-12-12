@@ -663,20 +663,21 @@ impl Cache {
             diagnostics.emit(Diagnostic::MissingTocHref, 0, 0, href, &[]);
         }
         let mut normalized = Vec::new();
-        let title = if crate::utf8::may_compose(title) {
-            let mut count = Some(0usize);
-            crate::utf8::compose(
-                title,
-                &mut |b| count = count.and_then(|n| n.checked_add(b.len())),
-                &mut |_| true,
-            );
+        let title = if title.windows(2).any(|pair| pair == b"\xc2\xad")
+            || crate::utf8::may_compose(title)
+        {
             normalized
-                .try_reserve_exact(count.ok_or(1u32)?)
+                .try_reserve_exact(title.len())
                 .map_err(|_| 1u32)?;
-            crate::utf8::compose(title, &mut |b| normalized.extend_from_slice(b), &mut |_| {
-                true
-            });
-            normalized.as_slice()
+            let mut rest = title;
+            while let Some(pos) = rest.windows(2).position(|pair| pair == b"\xc2\xad") {
+                normalized.extend_from_slice(&rest[..pos]);
+                rest = &rest[pos + 2..];
+            }
+            normalized.extend_from_slice(rest);
+            // Remove discretionary breaks before composing adjacent marks.
+            let len = crate::utf8::compose_in_place(&mut normalized);
+            &normalized[..len]
         } else {
             title
         };

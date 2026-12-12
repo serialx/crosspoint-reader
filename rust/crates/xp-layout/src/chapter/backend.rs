@@ -21,6 +21,10 @@ pub unsafe trait ReaderServices {
     fn entity_lookup(&self, spelling: &[u8]) -> Option<&[u8]>;
     fn entity_buffer(&self, minimum: u32) -> Option<NonNull<[u8]>>;
     fn font_variant(&self, font: i32, scale: f32) -> i32;
+    #[cfg(feature = "publisher-fonts")]
+    fn publisher_font(&self, _family: u32, _scale: f32) -> i32 {
+        0
+    }
     fn line_height(&self, font: i32, compression: f32) -> i32;
     fn codepoint(&self, font: i32, codepoint: u32, style: u8) -> Option<(i32, i32)>;
     fn font_ready(&self, font: i32, fallback: i32) -> i32;

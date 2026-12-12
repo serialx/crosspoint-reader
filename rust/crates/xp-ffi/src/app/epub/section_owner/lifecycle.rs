@@ -19,7 +19,7 @@ use core::{ffi::c_void, ptr::NonNull};
 use xp_core::section::{PARTIAL_VERSION, VERSION};
 use xp_layout::chapter::assembly;
 
-pub(super) fn header(spec: &XpEpubRenderSpec, pages: u16) -> [u32; 20] {
+pub(super) fn header(spec: &XpEpubRenderSpec, pages: u16) -> [u32; 21] {
     [
         0,
         spec.font as u32,
@@ -35,6 +35,7 @@ pub(super) fn header(spec: &XpEpubRenderSpec, pages: u16) -> [u32; 20] {
         u32::from(spec.focus_reading != 0),
         spec.character_spacing as u8 as u32,
         spec.word_spacing_percent.into(),
+        spec.publisher_fonts.into(),
         pages.into(),
         0,
         0,
@@ -391,6 +392,8 @@ impl ReaderSection {
             return false;
         }
         let init = Init {
+            #[cfg(feature = "vector-fonts")]
+            policy: spec.publisher_fonts,
             book,
             resources,
             leaves,
@@ -745,7 +748,7 @@ impl ReaderSection {
 #[no_mangle]
 pub unsafe extern "C" fn xp_epub_test_section_spec(
     spec: &XpEpubRenderSpec,
-    fields: *mut [u32; 20],
+    fields: *mut [u32; 21],
     flags: *mut [u8; 6],
 ) {
     let resolved = options(spec);

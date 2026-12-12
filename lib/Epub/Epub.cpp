@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <BitmapHelpers.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
@@ -274,15 +275,19 @@ bool Epub::findContentOpfFile(std::string* result, ZipFile* zip) const {
   const auto services = documentServices(context);
   return xp_book_document(&services, context.kind, false);
 }
-bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& metadata, bool writeSpine, bool metadataOnly,
-                           ZipFile* zip) {
+bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& metadata, bool writeSpine, bool metadataOnly, ZipFile* zip,
+                           bool* missingCover) {
   DocumentContext context{*this, XP_PKG_OPF_PASS};
   context.metadata = &metadata;
   context.zip = zip;
   context.writeSpine = writeSpine;
   context.metadataOnly = metadataOnly;
   const auto services = documentServices(context);
-  return xp_book_document(&services, context.kind, metadataOnly);
+  if (!xp_book_document(&services, context.kind, metadataOnly)) return false;
+  if (missingCover) {
+    *missingCover = metadata.coverItemHref.empty() && context.parser && context.parser->value(XP_PKG_GUIDE).empty();
+  }
+  return true;
 }
 bool Epub::parseTocNcxFile() const {
   DocumentContext context{const_cast<Epub&>(*this), XP_PKG_NCX_PASS};
@@ -375,7 +380,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus status) 
           case XP_BOOK_CSS_FILE_OPEN_READ:
             return Storage.openFileForRead("EBP", ctx.temp->path, ctx.temp->file);
           case XP_BOOK_CSS_FILE_PARSE:
-            return static_cast<size_t>(epub.cssParser->loadFromStream(ctx.temp->file));
+            return static_cast<size_t>(epub.cssParser->loadFromStream(ctx.temp->file, paths[index]));
           case XP_BOOK_CSS_FILE_DROP_TEMP:
             ctx.temp.reset();
             return 1;
@@ -858,8 +863,9 @@ const std::string& Epub::getLanguage() const {
 
 std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
   if (!requireOwned()) return {};
-  const auto coverFileName =
-      std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") + (cropped ? "_crop" : "");
+  std::string coverFileName = originalThresholds ? "cover_original" : "cover_legacy_v2";
+  if (originalThresholds) coverFileName += panelGrayLevelsTag();
+  if (cropped) coverFileName += "_crop";
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
@@ -975,8 +981,18 @@ bool Epub::generateBmp(CoverContext& context) const {
             return ctx.metadata && ctx.zip;
           case XP_BOOK_COVER_SOURCE_ZIP_OPEN:
             return ctx.zip->open();
-          case XP_BOOK_COVER_PARSE_SOURCE:
-            return const_cast<Epub&>(epub).parseContentOpf(*ctx.metadata, false, false, ctx.zip.get());
+          case XP_BOOK_COVER_PARSE_SOURCE: {
+            bool missing = false;
+            if (!const_cast<Epub&>(epub).parseContentOpf(*ctx.metadata, false, false, ctx.zip.get(), &missing)) {
+              return false;
+            }
+            if (!missing) return true;
+            epub.setupCacheDir();
+            HalFile marker;
+            if (!Storage.openFileForWrite("EBP", ctx.target(), marker))
+              LOG_ERR("EBP", "Could not cache missing thumbnail");
+            return false;
+          }
           case XP_BOOK_COVER_RELEASE_SOURCE_ZIP:
             ctx.zip.reset();
             break;

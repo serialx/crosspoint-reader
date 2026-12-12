@@ -446,7 +446,35 @@ fn ext(name: &[u8], suffix: &[u8]) -> bool {
 fn hidden(name: &[u8]) -> bool {
     name.first() == Some(&b'.') || crate::system_items::hidden_name(name)
 }
+fn root_name(path: &[u8]) -> &[u8] {
+    path.strip_suffix(&[0])
+        .unwrap_or(path)
+        .split(|&b| b == b'/')
+        .find(|part| !part.is_empty() && *part != b".")
+        .unwrap_or_default()
+}
+
+fn resource_root(path: &[u8]) -> bool {
+    let name = root_name(path);
+    [
+        b"fonts".as_slice(),
+        b"dictionaries",
+        b"plugins",
+        b"sleep",
+        b"sleep-overlay",
+    ]
+    .iter()
+    .any(|root| name.eq_ignore_ascii_case(root))
+}
+
 pub fn book(path: &[u8]) -> bool {
+    let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
+    if resource_root(path)
+        || name.eq_ignore_ascii_case(b"my clippings.txt")
+        || name.eq_ignore_ascii_case(b"crash_report.txt")
+    {
+        return false;
+    }
     !path.split(|&c| c == b'/').any(|p| p != b"." && hidden(p))
         && [b".epub".as_slice(), b".txt", b".md", b".xtc", b".xtch"]
             .iter()
@@ -474,6 +502,11 @@ impl<'a> Index<'a> {
         };
         if !v.file.valid() {
             v.failed = true;
+            return v;
+        }
+        // Rebuild a short file. An I/O error on a complete index must preserve it.
+        if v.file.value(9) < 64 {
+            v.file.close();
             return v;
         }
         if v.file.read(pod_mut(&mut v.head)) != 64 {
@@ -920,23 +953,30 @@ impl Walk<'_, '_> {
         self.books += 1;
         Some(())
     }
-    fn walk(&mut self, path: &[u8], depth: u8, out: &mut Writer<'_, '_>, folders: &File<'_>) {
+    fn walk(
+        &mut self,
+        dir: File<'_>,
+        path: &[u8],
+        depth: u8,
+        out: &mut Writer<'_, '_>,
+        folders: &File<'_>,
+    ) {
         if self.failed || depth > 5 || self.books >= 4096 {
             return;
         }
         let base = self.active;
-        self.walk_dir(path, depth, out, folders, base);
+        self.walk_dir(dir, path, depth, out, folders, base);
         self.active = base;
     }
     fn walk_dir(
         &mut self,
+        dir: File<'_>,
         path: &[u8],
         depth: u8,
         out: &mut Writer<'_, '_>,
         folders: &File<'_>,
         base: usize,
     ) {
-        let mut dir = File::open(self.s, path, 2);
         if !dir.valid() || dir.value(11) == 0 {
             return;
         }
@@ -957,7 +997,9 @@ impl Walk<'_, '_> {
             let is_dir = e.value(11) != 0;
             let size = if is_dir { 0 } else { e.value(9) as u32 };
             let mtime = if is_dir { 0 } else { e.value(10) as u32 };
-            e.close();
+            if !is_dir {
+                e.close();
+            }
             let len = self.name.iter().position(|&b| b == 0).unwrap_or(512);
             if len == 0 || hidden(&self.name[..len]) {
                 continue;
@@ -967,21 +1009,23 @@ impl Walk<'_, '_> {
                 break;
             };
             if is_dir {
-                let position = dir.value(8);
-                dir.close();
+                if depth >= 5 {
+                    continue;
+                }
                 let Some(child) = self.stats.allocation(path_join(path, &name)) else {
                     self.failed = true;
                     return;
                 };
-                self.walk(&child, depth + 1, out, folders);
-                if self.failed || self.books >= 4096 {
-                    return;
+                if resource_root(&child) {
+                    continue;
                 }
-                dir = File::open(self.s, path, 2);
-                if !dir.valid() || dir.value(11) == 0 || !dir.seek(position) {
-                    dir.close();
-                    self.s.log(15, position as u32, 0, 0, 0, path);
-                    self.failed = true;
+                // SdFat trims leading spaces and trailing spaces or dots during lookup.
+                if name.first() == Some(&b' ') || matches!(name.last(), Some(b' ' | b'.')) {
+                    e.close();
+                    e = File::open(self.s, &child, 2);
+                }
+                self.walk(e, &child, depth + 1, out, folders);
+                if self.failed || self.books >= 4096 {
                     return;
                 }
                 continue;
@@ -1568,7 +1612,14 @@ pub fn build(
     let walk_start = s.now();
     let flushed = {
         let mut writer = Writer::new(&stage);
-        walk.walk(root, 0, &mut writer, &folders);
+        let root = if root != b"\0" && root_name(root).is_empty() {
+            b"/\0"
+        } else {
+            root
+        };
+        if !resource_root(root) {
+            walk.walk(File::open(s, root, 2), root, 0, &mut writer, &folders);
+        }
         writer.flush()
     };
     let stage_closed = stage.close();

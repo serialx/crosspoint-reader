@@ -356,6 +356,19 @@ mod tests {
     }
 
     #[test]
+    fn stored_member_read_error_releases_buffer_before_writing() {
+        unsafe extern "C" fn failed(_: *mut c_void, _: *mut u8, _: usize) -> i32 {
+            -1
+        }
+        let mut p = Probe::new(usize::MAX);
+        let mut io = p.services();
+        io.read = failed;
+        assert!(!unsafe { stream(&io, 0, 8, 8, 64, false) });
+        assert_eq!(p.live, 0);
+        assert_eq!(&p.events[..p.event_count], &[Event::ReadMore as u32]);
+    }
+
+    #[test]
     fn every_extraction_buffer_failure_releases_prior_owners() {
         for method in [0, 8] {
             let allocations = if method == 0 { 1 } else { 2 };

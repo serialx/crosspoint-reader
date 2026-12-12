@@ -284,10 +284,10 @@ pub(crate) fn entity(input: &[u8]) -> Option<&'static CStr> {
 }
 
 /// # Safety
-/// Fields contains twelve initialized values in legacy signature order.
+/// Fields contains thirteen initialized values in signature order.
 #[no_mangle]
 pub unsafe extern "C" fn xp_book_layout_signature(
-    fields: *const [u32; 12],
+    fields: *const [u32; 13],
     compression: f32,
 ) -> u32 {
     let Some(fields) = fields.as_ref() else {

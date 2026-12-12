@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare exact TXT bytes and callback order with the pre-port capture."""
+"""Compare TXT bytes and callback order with upstream 5937ec3a after 22ac5b74."""
 import argparse
 import gzip
 from pathlib import Path

@@ -248,6 +248,12 @@ def main():
                     if pixels:
                         raise ValueError('Unknown font pixel schedule')
                     target.update(records)
+            # 522b4f0d attaches closing quotes. 92e8714a leaves overlay backgrounds alone.
+            for key, pages in paths.v80_reference()['pages'].items():
+                for index, fields in pages.items():
+                    expected['cases'][key]['pages'][index].update(fields)
+            for key, counts in paths.v80_reference()['counts'].items():
+                expected['cases'][key]['counts'] = counts
         if args.case:
             expected['cases'] = {args.case: expected['cases'][args.case]}
         try:

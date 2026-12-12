@@ -13,7 +13,11 @@
 
 class GfxRenderer;
 class Paragraph {
+#ifdef BOARD_HAS_PSRAM
+  alignas(void*) uint8_t state[64 * sizeof(void*) + 4 * sizeof(uint32_t)];
+#else
   alignas(void*) uint8_t state[64 * sizeof(void*)];
+#endif
 
  public:
   XpParagraph* handle() { return reinterpret_cast<XpParagraph*>(state); }

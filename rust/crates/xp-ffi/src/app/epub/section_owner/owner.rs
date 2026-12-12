@@ -132,7 +132,7 @@ impl ReaderSection {
         unsafe { drop(Box::from_raw(raw.as_ptr())) };
     }
 
-    pub(in crate::app::epub) unsafe fn load(raw: NonNull<Self>, expected: &[u32; 20]) -> bool {
+    pub(in crate::app::epub) unsafe fn load(raw: NonNull<Self>, expected: &[u32; 21]) -> bool {
         let owner = raw.as_ptr();
         let mut state = unsafe { (*owner).readable };
         let result = {

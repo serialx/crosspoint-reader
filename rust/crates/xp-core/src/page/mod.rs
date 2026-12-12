@@ -123,10 +123,19 @@ fn scan(bytes: &[u8], mut index: Option<&mut [u8]>, detail: &mut Diagnostic) -> 
                     r.record(Kind::Position)?;
                     let h = r.record(Kind::TextHeader)?.values;
                     let n = h[0] as u16;
-                    let focus = h[1] != 0;
-                    let len = section::arena_size(n, focus, h[2] as u16);
+                    let focus = h[1] & 1 != 0;
+                    let display = if h[1] & 2 != 0 {
+                        let len = r.record(Kind::U16)?.values[0] as u16;
+                        if len == 0 {
+                            return Err(Error::Invalid);
+                        }
+                        len
+                    } else {
+                        0
+                    };
+                    let len = section::line_size(n, focus, h[2] as u16, display);
                     let packed = r.take_detailed(len, D::ArenaRead, len as u32)?;
-                    if !section::validate_arena_detailed(n, focus, h[2] as u16, packed, r.detail) {
+                    if !section::validate_line(n, focus, h[2] as u16, display, packed, r.detail) {
                         return Err(Error::Invalid);
                     }
                     let ruby_start = r.pos;
@@ -319,7 +328,6 @@ fn normalize(destination: &mut [u8], info: Info) -> Result<Info> {
         let start = wire + u32_at(destination, entry)? as usize;
         match destination[start] {
             1 => {
-                destination[start + 7] = u8::from(destination[start + 7] != 0);
                 let style = wire + u32_at(destination, entry + 8)? as usize;
                 for off in [1, 20, 21, 22] {
                     destination[style + off] = u8::from(destination[style + off] != 0);
@@ -590,7 +598,12 @@ impl<'a> Element<'a> {
         Ok(Line {
             element: *self,
             count: h[0] as u16,
-            focus: h[1] != 0,
+            focus: h[1] & 1 != 0,
+            display_bytes: if h[1] & 2 != 0 {
+                u16_at(self.data, 12)?
+            } else {
+                0
+            },
             text_bytes: h[2] as u16,
             paragraph_start: h[3] as u16,
         })
@@ -602,6 +615,7 @@ pub struct Line<'a> {
     pub count: u16,
     pub focus: bool,
     pub text_bytes: u16,
+    pub display_bytes: u16,
     pub paragraph_start: u16,
 }
 #[derive(Clone, Copy, Debug)]
@@ -632,8 +646,8 @@ impl<'a> Line<'a> {
     pub fn packed_data(&self) -> Result<&'a [u8]> {
         range(
             self.element.data,
-            12,
-            section::arena_size(self.count, self.focus, self.text_bytes),
+            if self.display_bytes == 0 { 12 } else { 14 },
+            section::line_size(self.count, self.focus, self.text_bytes, self.display_bytes),
         )
     }
     pub fn font_data(&self) -> Result<&'a [u8]> {
@@ -704,16 +718,17 @@ impl<'a> Line<'a> {
         }
         let n = usize::from(self.count);
         let i = usize::from(word);
-        let data = self.element.data.get(12..).ok_or(Error::Invalid)?;
+        let data = self.packed_data()?;
         let offset = usize::from(u16_at(data, n * 8 + i * 2)?);
         let end = if i + 1 < n {
             usize::from(u16_at(data, n * 8 + (i + 1) * 2)?)
         } else {
             usize::from(self.text_bytes)
         };
-        let styles = n * (12 + if self.focus { 2 } else { 0 });
+        let extra = if self.display_bytes == 0 { 0 } else { 2 };
+        let styles = n * (12 + extra + if self.focus { 2 } else { 0 });
         let raw_style = range(data, styles + i, 1)?[0];
-        let text_at = n * (13 + if self.focus { 3 } else { 0 });
+        let text_at = n * (13 + extra + if self.focus { 3 } else { 0 });
         let text_len = end.checked_sub(offset + 1).ok_or(Error::Invalid)?;
         let mut font = self.block_font(section_font)?;
         let mut small_caps = false;

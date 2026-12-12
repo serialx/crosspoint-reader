@@ -91,6 +91,9 @@ pub unsafe fn stream(
     let mut first = true;
     let mut line_start = true;
     let mut spaces = 0usize;
+    let mut sequence = [0u8; 4];
+    let (mut used, mut need) = (0, 0);
+    const REPLACEMENT: &[u8] = "\u{fffd}".as_bytes();
     loop {
         let count = read(context, input.as_mut_ptr(), input.len());
         if count < 0 || count as usize > input.len() {
@@ -107,6 +110,27 @@ pub unsafe fn stream(
         };
         first = false;
         for &byte in &bytes[skip..] {
+            if used != 0 {
+                if byte & 0xc0 == 0x80 {
+                    sequence[used] = byte;
+                    used += 1;
+                    if used == need {
+                        let bytes = &sequence[..used];
+                        if core::str::from_utf8(bytes).is_ok()
+                            && bytes != b"\xef\xbf\xbe"
+                            && bytes != b"\xef\xbf\xbf"
+                        {
+                            out.text(bytes);
+                        } else {
+                            out.text(REPLACEMENT);
+                        }
+                        used = 0;
+                    }
+                    continue;
+                }
+                out.text(REPLACEMENT);
+                used = 0;
+            }
             match byte {
                 b'\r' => continue,
                 b'\n' => {
@@ -137,10 +161,25 @@ pub unsafe fn stream(
                 out.text(entity);
             } else if byte < 0x20 && byte != b'\t' {
                 out.byte(b' ');
-            } else {
+            } else if byte.is_ascii() {
                 out.byte(byte);
+            } else if (0xc2..=0xf4).contains(&byte) {
+                sequence[0] = byte;
+                used = 1;
+                need = if byte < 0xe0 {
+                    2
+                } else if byte < 0xf0 {
+                    3
+                } else {
+                    4
+                };
+            } else {
+                out.text(REPLACEMENT);
             }
         }
+    }
+    if used != 0 {
+        out.text(REPLACEMENT);
     }
     out.text(b"\n</body>\n</html>\n");
     out.flush();

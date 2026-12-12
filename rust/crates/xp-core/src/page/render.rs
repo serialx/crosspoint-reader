@@ -27,6 +27,12 @@ pub trait Canvas {
     fn advance(&self, text: Text<'_>, mode: MeasureMode) -> i32;
     fn top(&self, font: i32, cp: u32, style: u8) -> Option<i32>;
     fn text(&mut self, text: &Text<'_>);
+    fn displayed(&mut self, text: &Text<'_>, visual: &[u8]) {
+        self.text(&Text {
+            bytes: visual,
+            ..*text
+        });
+    }
     fn end_line(&mut self);
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, shade: bool);
     fn scaled(&mut self, font: i32, text: &[u8], style: u8, scale: i32, x: i32, y: i32);
@@ -215,7 +221,12 @@ fn render_line(element: Element<'_>) -> Result<Line<'_>> {
     Ok(Line {
         element,
         count: read16(h, 0),
-        focus: h[2] != 0,
+        focus: h[2] & 1 != 0,
+        display_bytes: if h[2] & 2 != 0 {
+            read16(element.data.get(12..14).ok_or(super::Error::Invalid)?, 0)
+        } else {
+            0
+        },
         text_bytes: read16(&h[3..], 0),
         paragraph_start: read16(&h[5..], 0),
     })
@@ -225,6 +236,8 @@ fn render_line(element: Element<'_>) -> Result<Line<'_>> {
 struct RenderLine<'a> {
     line: Line<'a>,
     offsets: &'a [u8],
+    display_offsets: &'a [u8],
+    display: &'a [u8],
     positions: &'a [u8],
     styles: &'a [u8],
     boundaries: &'a [u8],
@@ -238,6 +251,7 @@ struct RenderLine<'a> {
 }
 #[derive(Clone, Copy)]
 struct RenderWord<'a> {
+    display: Option<&'a [u8]>,
     text: &'a [u8],
     x: i16,
     style: u8,
@@ -253,8 +267,10 @@ impl<'a> RenderLine<'a> {
         let style = line.style_data()?;
         let raw_font = i32::from_le_bytes(style[24..28].try_into().unwrap());
         let fonts = line.fonts()?;
-        let styles_at = n * (12 + if line.focus { 2 } else { 0 });
-        let text_at = n * (13 + if line.focus { 3 } else { 0 });
+        let display_at = n * (12 + if line.focus { 2 } else { 0 });
+        let styles_at = display_at + if line.display_bytes == 0 { 0 } else { 2 * n };
+        let text_at = styles_at + n * if line.focus { 2 } else { 1 };
+        let end = text_at + usize::from(line.text_bytes);
         Ok(Self {
             line,
             offsets: &packed[n * 8..n * 10],
@@ -270,7 +286,9 @@ impl<'a> RenderLine<'a> {
             } else {
                 &[]
             },
-            text: &packed[text_at..],
+            text: &packed[text_at..end],
+            display_offsets: &packed[display_at..styles_at],
+            display: &packed[end..],
             slots: if fonts.is_some() {
                 &line.font_data()?[12..]
             } else {
@@ -294,6 +312,20 @@ impl<'a> RenderLine<'a> {
             .text
             .get(start..end.saturating_sub(1))
             .ok_or(super::Error::Invalid)?;
+        let display_offset = if self.display_offsets.is_empty() {
+            u16::MAX
+        } else {
+            read16(self.display_offsets, i)
+        };
+        let display = if display_offset == u16::MAX {
+            None
+        } else {
+            let tail = self
+                .display
+                .get(usize::from(display_offset)..)
+                .ok_or(super::Error::Invalid)?;
+            Some(&tail[..super::c_len(tail)])
+        };
         let slot = self.slots.get(i).copied().unwrap_or(0);
         let font = match self.fonts {
             Some(fonts) if slot & 127 != 0 => *fonts
@@ -302,11 +334,16 @@ impl<'a> RenderLine<'a> {
             _ => self.font,
         };
         Ok(RenderWord {
+            display,
             text,
             x: read16(self.positions, i) as i16,
             style: (self.styles[i] & 127) | (slot & 128),
             font,
-            focus_boundary: self.boundaries.get(i).copied().unwrap_or(0),
+            focus_boundary: if display_offset == u16::MAX {
+                self.boundaries.get(i).copied().unwrap_or(0)
+            } else {
+                0
+            },
             focus_suffix: if self.line.focus {
                 read16(self.suffixes, i)
             } else {
@@ -364,7 +401,9 @@ pub fn line(line: Line<'_>, c: &mut impl Canvas, section: i32, x: i32, y: i32) -
             tracking,
             direction,
         };
-        if word.focus_boundary != 0 {
+        if let Some(display) = word.display {
+            c.displayed(&t, display);
+        } else if word.focus_boundary != 0 {
             let n = usize::from(word.focus_boundary)
                 .min(word.text.len())
                 .min(39);

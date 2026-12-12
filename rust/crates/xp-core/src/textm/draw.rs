@@ -34,12 +34,36 @@ pub fn walk(
 
 pub fn walk_glyphs(
     face: &mut impl FontFace,
-    mut text: impl Iterator<Item = u32> + Clone,
+    text: impl Iterator<Item = u32> + Clone,
     style: u8,
     tracking: i8,
     rotated: bool,
     emit: &mut impl FnMut(Placement),
 ) {
+    walk_pair(
+        face,
+        None,
+        text,
+        style,
+        tracking,
+        rotated,
+        &mut |_| {},
+        &mut |p, _| emit(p),
+    )
+}
+
+pub fn walk_pair<F: FontFace>(
+    primary: &mut F,
+    mut companion: Option<&mut F>,
+    mut text: impl Iterator<Item = u32> + Clone,
+    style: u8,
+    tracking: i8,
+    rotated: bool,
+    select: &mut impl FnMut(bool),
+    emit: &mut impl FnMut(Placement, bool),
+) {
+    let mut previous_small = false;
+    let mut selected = false;
     let mut pending = super::Pending::default();
     let mut cursor = 0i32;
     let mut base = Glyph::default();
@@ -53,6 +77,11 @@ pub fn walk_glyphs(
             continue;
         }
         if cp >= 0x300 && (combining(cp) || bidi::is_transparent_mark(cp)) {
+            if selected {
+                select(false);
+                selected = false;
+            }
+            let face = &mut *primary;
             // A missing mark must not paint the replacement glyph over its base.
             if !face.has_codepoint(cp, style) {
                 continue;
@@ -73,14 +102,17 @@ pub fn walk_glyphs(
                 0
             };
             let along = cursor + i32::from(base.left) + shift - i32::from(mark.left);
-            emit(Placement {
-                codepoint: cp,
-                glyph: face.glyph_pointer(cp),
-                x: if rotated { -raise } else { along },
-                y: if rotated { -along } else { -raise },
-                scale_num: 1,
-                scale_den: 1,
-            });
+            emit(
+                Placement {
+                    codepoint: cp,
+                    glyph: face.glyph_pointer(cp),
+                    x: if rotated { -raise } else { along },
+                    y: if rotated { -along } else { -raise },
+                    scale_num: 1,
+                    scale_den: 1,
+                },
+                false,
+            );
             continue;
         }
         let upper = if !rotated && style & SMALL_CAPS != 0 {
@@ -88,13 +120,27 @@ pub fn walk_glyphs(
         } else {
             cp
         };
+        let alternate = upper != cp && companion.is_some();
+        if alternate != selected {
+            select(alternate);
+            selected = alternate;
+        }
+        let face = if alternate {
+            companion.as_deref_mut().unwrap()
+        } else {
+            &mut *primary
+        };
         let mapped = if !rotated && style & SMALL_CAPS != 0 {
             upper
         } else {
             apply_ligatures(face, cp, &mut text, style)
         };
         if previous != 0 {
-            let kern = super::pair_kern(face, previous, mapped, style);
+            let kern = if previous_small == alternate {
+                super::pair_kern(face, previous, mapped, style)
+            } else {
+                0
+            };
             cursor += to_pixel(advance + kern)
                 + if rotated {
                     0
@@ -110,7 +156,7 @@ pub fn walk_glyphs(
         .unwrap_or_default();
         let (num, den) = if !rotated && style & (SUP | SUB) != 0 {
             (1, 2)
-        } else if upper != cp {
+        } else if upper != cp && !alternate {
             (3, 4)
         } else {
             (1, 1)
@@ -120,24 +166,28 @@ pub fn walk_glyphs(
         advance = if rotated {
             own
         } else {
-            scaled(own, style, upper != cp)
+            scaled(own, style, upper != cp && !alternate)
         };
-        emit(Placement {
-            codepoint: mapped,
-            glyph: face.glyph_pointer(mapped),
-            x: if rotated {
-                position.dy
-            } else {
-                cursor + position.dx / i32::from(den)
+        emit(
+            Placement {
+                codepoint: mapped,
+                glyph: face.glyph_pointer(mapped),
+                x: if rotated {
+                    position.dy
+                } else {
+                    cursor + position.dx / i32::from(den)
+                },
+                y: if rotated {
+                    -cursor - position.dx
+                } else {
+                    position.dy / i32::from(den)
+                },
+                scale_num: num,
+                scale_den: den,
             },
-            y: if rotated {
-                -cursor - position.dx
-            } else {
-                position.dy / i32::from(den)
-            },
-            scale_num: num,
-            scale_den: den,
-        });
+            alternate,
+        );
+        previous_small = alternate;
         previous = mapped;
     }
 }

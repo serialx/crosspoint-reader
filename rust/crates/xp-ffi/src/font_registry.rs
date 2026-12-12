@@ -405,6 +405,27 @@ pub(crate) unsafe fn report(owner: *const Owner, event: u32, value: u32) {
     }
     xp_native_font_diagnostic((*owner).native, event, value);
 }
+#[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+unsafe extern "C" fn companion(ctx: *mut c_void, id: i32, load: u8) -> i32 {
+    include_ids::lookup(ctx.cast(), id, load != 0)
+}
+
+#[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+mod include_ids {
+    use super::*;
+    include!(concat!(env!("OUT_DIR"), "/builtin_font_ids.rs"));
+    pub(super) unsafe fn lookup(owner: *const Owner, id: i32, load: bool) -> i32 {
+        let builtin = xp_core::sdfont::control::builtin_variant(&BUILTIN_FONT_IDS, id, 0.8);
+        if builtin != 0 {
+            return builtin;
+        }
+        if load {
+            return crate::font_sd::catalog::xp_sd_font_variant(owner, id, 0.8);
+        }
+        crate::font_sd::catalog::companion_id(owner, id)
+    }
+}
+
 /// # Safety
 /// Owner, font slots and native context obey the serialized synchronous provider contract.
 #[no_mangle]
@@ -421,6 +442,10 @@ pub unsafe extern "C" fn xp_font_registry_provider(owner: *const c_void) -> Prov
         bidi_release: xp_native_bidi_release,
         prewarm,
         diagnostic: Some(diagnostic),
+        #[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+        companion: Some(companion),
+        #[cfg(any(not(feature = "sd-font-catalog"), feature = "app-test"))]
+        companion: None,
     }
 }
 

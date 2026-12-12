@@ -67,7 +67,7 @@ pub(super) fn scores(cps: Codepoints<'_>, language: i32) -> [u8; MAX_CHARS] {
         {
             return scores;
         }
-        let cp = predicates::lower(cp, cyr);
+        let cp = predicates::lower(cp);
         let Some(ch) = char::from_u32(cp) else {
             return scores;
         };

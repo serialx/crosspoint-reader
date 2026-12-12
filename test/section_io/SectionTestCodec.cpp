@@ -11,7 +11,7 @@ XpSecRecord record(const XpSecKind kind, std::initializer_list<uint32_t> values)
   result.kind = kind;
   size_t index = 0;
   for (const uint32_t value : values) {
-    if (index == 20) break;
+    if (index == 21) break;
     result.values[index++] = value;
   }
   return result;
@@ -107,6 +107,7 @@ XpSecRecord header(const ReaderRenderSpec& spec, const uint16_t pageCount) {
                                 spec.focusReadingEnabled,
                                 static_cast<uint8_t>(spec.characterSpacing),
                                 spec.wordSpacingPercent,
+                                static_cast<uint8_t>(spec.publisherFonts),
                                 pageCount,
                                 0,
                                 0,

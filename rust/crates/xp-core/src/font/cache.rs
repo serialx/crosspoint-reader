@@ -97,7 +97,7 @@ unsafe fn aligned_offset(font: &FontData, group: u16, index: u32) -> u32 {
     };
     for i in start..index {
         if font.glyph_to_group.is_null() || *font.glyph_to_group.add(i as usize) == group {
-            offset += aligned_size(&*font.glyph.add(i as usize));
+            offset += aligned_size(&font.glyph_at(i as usize));
         }
     }
     offset
@@ -179,7 +179,7 @@ unsafe fn map_group_offsets(font: &FontData, slot: &mut Slot, groups: &[u16]) {
         if let Some(e) = find_entry(slot, i) {
             (*slot.entries.add(e)).aligned = *offset;
         }
-        *offset += aligned_size(&*font.glyph.add(i as usize));
+        *offset += aligned_size(&font.glyph_at(i as usize));
     }
 }
 unsafe fn find_entry(slot: &Slot, index: u32) -> Option<usize> {
@@ -361,7 +361,7 @@ impl Cache {
         let mut groups = [0u16; 128];
         let (mut group_count, mut bytes, mut group_warned) = (0usize, 0u32, false);
         for &index in needed.get_unchecked(..count) {
-            bytes += u32::from((*font.glyph.add(index as usize)).data_length);
+            bytes += u32::from(font.glyph_at(index as usize).data_length);
             let group = group_index(font, index);
             if !groups.get_unchecked(..group_count).contains(&group) {
                 if group_count < 128 {
@@ -417,7 +417,7 @@ impl Cache {
                     if let Some(e) = find_entry(slot, i) {
                         (*slot.entries.add(e)).aligned = offset;
                     }
-                    offset += aligned_size(&*font.glyph.add(i as usize));
+                    offset += aligned_size(&font.glyph_at(i as usize));
                 }
             }
         }
@@ -441,7 +441,7 @@ impl Cache {
                 if e.offset != u32::MAX || group_index(font, e.index) != group {
                     continue;
                 }
-                let glyph = &*font.glyph.add(e.index as usize);
+                let glyph = &font.glyph_at(e.index as usize);
                 compact(
                     temp.add(e.aligned as usize),
                     slot.buffer.add(written as usize),

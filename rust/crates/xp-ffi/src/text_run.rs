@@ -6,7 +6,7 @@ use crate::{
 };
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 use xp_core::{
-    font::raw::{FontData, Glyph},
+    font::raw::FontData,
     glyph::{Bitmap, BitmapSource, Draw},
     textm::native::{DiagnosticEvent, Engine},
 };
@@ -102,8 +102,9 @@ impl<'a> Run<'a> {
         if !data.is_null() {
             let glyph = crate::font::xp_font_lookup(data, u32::from(b'0'));
             if !glyph.is_null() {
-                return y + (*data).ascender - i32::from((*glyph).top)
-                    + (i32::from((*glyph).height) - height) / 2;
+                let glyph = (*data).decode(glyph);
+                return y + (*data).ascender - i32::from(glyph.top)
+                    + (i32::from(glyph.height) - height) / 2;
             }
         }
         y + 6
@@ -266,7 +267,7 @@ unsafe extern "C" fn prepare(
 unsafe extern "C" fn miss(
     raw: *mut c_void,
     cp: u32,
-    glyph: *const Glyph,
+    glyph: *const core::ffi::c_void,
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> Bitmap {

@@ -176,8 +176,8 @@ void ListBandPresentation::paintLeaf(const Leaf& leaf, const XpGlyphTarget* targ
 namespace {
 const EpdFontData* plainFlashFace(const GfxRenderer& renderer, const char* message, EpdFontFamily::Style style) {
   const auto* face = renderer.getFontMap().data(UI_12_FONT_ID, style);
-  if (!face || !esp_ptr_in_drom(face->glyph) || !esp_ptr_in_drom(face->bitmap) || face->groups ||
-      face->glyphMissHandler || face->vectorBitmapHandler)
+  if (!face || !esp_ptr_in_drom(face) || !esp_ptr_in_drom(face->glyphTable()) || !esp_ptr_in_drom(face->bitmap) ||
+      face->groups || face->glyphMissHandler || face->vectorBitmapHandler)
     return nullptr;
   for (const char* p = message; *p; ++p)
     if (static_cast<unsigned char>(*p) >= 128) return nullptr;
@@ -190,7 +190,7 @@ struct FlashMessage {
     uint16_t glyph;
     int16_t x, y;
   };
-  const EpdGlyph* glyphs;
+  const EpdFontData* face;
   const uint8_t* bitmap;
   XpUiCommand box[2]{};
   uint16_t count = 0;
@@ -204,7 +204,8 @@ struct FlashMessage {
     xp_ui_render(&scene, &band, &none, nullptr);
     for (unsigned i = 0; i < count; ++i) {
       const auto pos = placements()[i];
-      const auto& g = glyphs[pos.glyph];
+      EpdGlyph decoded;
+      const auto& g = face->glyphAt(pos.glyph, decoded);
       const int left = pos.x + g.left;
       const int top = pos.y - g.top;
       if (!g.width || !g.height || !xp_glyph_intersects_strip(&band, left, top, left + g.width - 1, top + g.height - 1))
@@ -1101,7 +1102,7 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
   if (!storage) return false;
   auto* patch = new (storage.get()) Patch{mask.first, 0, 0, 0, 0, Patch::Kind::FlashMessage, Ink::Both};
   auto& result = *new (patch->data()) FlashMessage{};
-  result.glyphs = face->glyph;
+  result.face = face;
   result.bitmap = face->bitmap;
   result.twoBit = face->is2Bit;
   result.ink = metrics.popupTextInverted;
@@ -1137,15 +1138,16 @@ bool ListBandPresentation::captureFlashMessage(Mask& mask, const char* message, 
       [](void* ctx, const XpGlyphPlacement* p) {
         auto& l = *static_cast<Layout*>(ctx);
         const auto address = reinterpret_cast<uintptr_t>(p->glyph);
-        const auto base = reinterpret_cast<uintptr_t>(l.face->glyph);
+        const auto base = reinterpret_cast<uintptr_t>(l.face->glyphTable());
+        const auto stride = l.face->glyphStride();
         const int x = l.x + p->x, y = l.y + p->y;
-        if (!p->glyph || address < base || (address - base) % sizeof(EpdGlyph) ||
-            (address - base) / sizeof(EpdGlyph) > UINT16_MAX || p->scaleNum != p->scaleDen || x < INT16_MIN ||
-            x > INT16_MAX || y < INT16_MIN || y > INT16_MAX || l.result.count >= l.capacity) {
+        if (!p->glyph || address < base || (address - base) % stride || (address - base) / stride > UINT16_MAX ||
+            p->scaleNum != p->scaleDen || x < INT16_MIN || x > INT16_MAX || y < INT16_MIN || y > INT16_MAX ||
+            l.result.count >= l.capacity) {
           l.valid = false;
           return;
         }
-        l.result.placements()[l.result.count++] = {static_cast<uint16_t>((address - base) / sizeof(EpdGlyph)),
+        l.result.placements()[l.result.count++] = {static_cast<uint16_t>((address - base) / stride),
                                                    static_cast<int16_t>(x), static_cast<int16_t>(y)};
       });
   if (!layout.valid) return false;

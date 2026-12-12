@@ -24,6 +24,7 @@ if(STRIP_IMAGES)
 else()
   set(PAGE_IMAGE_SOURCE ImageDecoderStub.cpp)
 endif()
+include(../cmake/golden_fonts.cmake)
 add_executable(PageGolden PageGolden.cpp ${INSTRUMENTED}/GfxRenderer.cpp
   ${REPO_ROOT}/lib/expat/ExpatErrors.cpp
 
@@ -50,6 +51,7 @@ add_executable(PageGolden PageGolden.cpp ${INSTRUMENTED}/GfxRenderer.cpp
   ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
   ${FONT_SDK}/src/FtFont.cpp ${FONT_SDK}/src/FontAlloc.c ${FONT_SDK}/src/Gsub.cpp ${FONT_SDK}/src/Gpos.cpp
   ${FT_SOURCES})
+use_golden_fonts(PageGolden PageGolden.cpp)
 target_include_directories(PageGolden PRIVATE ${INSTRUMENTED} stubs .
   ${REPO_ROOT}/test/text_golden/stubs ${REPO_ROOT}/test/fs_helpers/stubs ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
   ${REPO_ROOT}/lib ${REPO_ROOT}/lib/FsHelpers ${REPO_ROOT}/lib/Epub

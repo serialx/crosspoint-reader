@@ -1,10 +1,10 @@
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
-#include <builtinFonts/all.h>
 #include <fontIds.h>
 #include <xp_ui.h>
 
 #include "BandComparison.h"
+#include "OwnerFonts.h"
 #include "OwnerReference.h"
 #include "ScreenHeap.h"
 #include "SplashFaults.h"
@@ -34,7 +34,8 @@ int main() {
   HalDisplay display;
   GfxRenderer renderer(display);
   renderer.begin();
-  static EpdFont regular(&ubuntu_10_regular), bold(&ubuntu_10_bold);
+  const auto faces = ownerFonts();
+  static EpdFont regular(faces.small), bold(faces.smallBold);
   for (int id : {UI_10_FONT_ID, SMALL_FONT_ID}) renderer.insertFont(id, EpdFontFamily(&regular, &bold));
   FontDecompressor decompressor;
   assert(decompressor.init());

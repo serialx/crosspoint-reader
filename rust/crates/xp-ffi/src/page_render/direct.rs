@@ -217,7 +217,7 @@ unsafe fn resolved_scan_style(owner: *const Owner, font: i32, style: u8) -> Opti
 unsafe extern "C" fn miss(
     context: *mut c_void,
     cp: u32,
-    resolved: *const xp_core::font::raw::Glyph,
+    resolved: *const core::ffi::c_void,
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> xp_core::glyph::Bitmap {

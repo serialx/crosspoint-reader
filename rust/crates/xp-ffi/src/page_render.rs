@@ -232,7 +232,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                                         plan.unbounded(target.height);
                                     }
                                 } else {
-                                    let g = *placement.glyph;
+                                    let g = (*(*self.paint).source.font).decode(placement.glyph);
                                     let n = i32::from(placement.scale_num);
                                     let d = i32::from(placement.scale_den).max(1);
                                     let left = t.x + placement.x + i32::from(g.left) * n / d;

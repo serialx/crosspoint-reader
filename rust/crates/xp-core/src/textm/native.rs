@@ -498,7 +498,7 @@ pub struct DrawingFace<'a> {
     provider: &'a Provider,
     id: i32,
     glyph_cp: u32,
-    glyph_ptr: *const crate::font::raw::Glyph,
+    glyph_ptr: *const core::ffi::c_void,
 }
 impl<'a> DrawingFace<'a> {
     /// # Safety
@@ -523,7 +523,7 @@ impl<'a> DrawingFace<'a> {
     }
 }
 impl FontFace for DrawingFace<'_> {
-    fn glyph_pointer(&self, cp: u32) -> *const crate::font::raw::Glyph {
+    fn glyph_pointer(&self, cp: u32) -> *const core::ffi::c_void {
         if cp == self.glyph_cp {
             self.glyph_ptr
         } else {

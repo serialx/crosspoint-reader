@@ -1,11 +1,11 @@
 #include <BidiUtils.h>
+#include <BuiltinFontsShared.generated.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
 #include <SdCardFont.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
-#include <builtinFonts/all.h>
 #include <fontIds.h>
 
 #include <fstream>

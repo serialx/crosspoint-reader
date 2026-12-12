@@ -165,7 +165,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
   {
     JsonDocument state;
     if (PersistableStoreBase::readDocFromFile(STATE_PATH, state) && account == (state["account"] | "")) {
-      offset = state["offset"] | static_cast<size_t>(0);
+      offset = state["offset"].is<size_t>() ? state["offset"].as<size_t>() : 0;
     }
   }
   // A log that shrank was replaced; start over. The server ignores sessions it already holds.
@@ -206,9 +206,9 @@ bool readingSessionLog::upload(SyncRequest& sync) {
       JsonDocument entry;
       if (!SyncRequest::parse(entry, line, strlen(line))) continue;
       const char* document = entry["doc"] | "";
-      const int64_t start = entry["start"] | static_cast<int64_t>(0);
-      const uint32_t seconds = entry["secs"] | static_cast<uint32_t>(0);
-      const bool chipLine = (entry["clk"] | 0) == 1;
+      const int64_t start = entry["start"].is<int64_t>() ? entry["start"].as<int64_t>() : 0;
+      const uint32_t seconds = entry["secs"].is<uint32_t>() ? entry["secs"].as<uint32_t>() : 0;
+      const bool chipLine = (entry["clk"].is<int>() ? entry["clk"].as<int>() : 0) == 1;
       if (chipLine && !chipReadable && now > 0 && start + seconds > now + MAX_FUTURE_SECONDS) {
         // Ahead of the trusted clock only because the chip that stamped it can't be read now:
         // wait for the chip instead of dropping the session. Later sessions wait behind it.
@@ -235,7 +235,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
                          "\"seconds\":%lu,\"utc_offset_minutes\":%d}",
                          count ? "," : "", sessionId, document, static_cast<long long>(start),
                          static_cast<long long>(start + seconds), static_cast<unsigned long>(seconds),
-                         std::clamp(entry["tz"] | 0, -720, 840));
+                         std::clamp(entry["tz"].is<int>() ? entry["tz"].as<int>() : 0, -720, 840));
       starts[count++] = start;
     }
 

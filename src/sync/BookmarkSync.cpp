@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
+#include <numeric>
 #include <vector>
 
 #include "SyncRequest.h"
@@ -112,7 +114,7 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
     return;
   }
   // A server that predates labels sends no name; local names are then left alone.
-  const char* name = item["name"] | static_cast<const char*>(nullptr);
+  const char* name = item["name"].as<const char*>();
   if (name && strlen(name) > BookmarkEntry::MAX_NAME_LENGTH) name = nullptr;
   const bool hasOffset = item["vo"].is<uint32_t>();
 
@@ -141,8 +143,10 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
       BookmarkUtil::syncId(xpath) != id) {
     return;
   }
-  size_t listBytes = 0;
-  for (const BookmarkEntry& bookmark : bookmarks) listBytes += storedBytes(bookmark);
+  const auto listBytes = std::accumulate(bookmarks.begin(), bookmarks.end(), size_t{0},
+                                        [](size_t total, const BookmarkEntry& bookmark) {
+                                          return total + storedBytes(bookmark);
+                                        });
   if (bookmarks.size() >= MAX_BOOKMARKS || listBytes + strlen(xpath) + 400 > MAX_LIST_BYTES) {
     LOG_ERR("BKS", "Bookmark limit reached; remote bookmark skipped");
     return;
@@ -151,9 +155,9 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
   entry.xpath = xpath;
   entry.percentage = std::clamp(item["percentage"].as<float>(), 0.0f, 1.0f);
   entry.summary = BookmarkUtil::sanitizeBookmarkSummary(item["summary"] | "");
-  entry.computedSpineIndex = item["si"] | static_cast<uint16_t>(0);
-  entry.computedChapterPageCount = item["pc"] | static_cast<uint16_t>(0);
-  entry.computedChapterProgress = item["pp"] | static_cast<uint16_t>(0);
+  entry.computedSpineIndex = item["si"].is<uint16_t>() ? item["si"].as<uint16_t>() : 0;
+  entry.computedChapterPageCount = item["pc"].is<uint16_t>() ? item["pc"].as<uint16_t>() : 0;
+  entry.computedChapterProgress = item["pp"].is<uint16_t>() ? item["pp"].as<uint16_t>() : 0;
   if (name) entry.name = name;
   if (hasOffset) {
     entry.visibleTextOffset = item["vo"];
@@ -200,7 +204,8 @@ bool bookmarkSync::run(SyncRequest& sync, const std::string& bookPath, const std
 
   std::vector<uint64_t> ids;
   ids.reserve(bookmarks.size());
-  for (const BookmarkEntry& bookmark : bookmarks) ids.push_back(BookmarkUtil::syncId(bookmark.xpath));
+  std::transform(bookmarks.begin(), bookmarks.end(), std::back_inserter(ids),
+                 [](const BookmarkEntry& bookmark) { return BookmarkUtil::syncId(bookmark.xpath); });
 
   // Every sync rescans the book's list from the start; lists are short.
   uint64_t cursor = 0;

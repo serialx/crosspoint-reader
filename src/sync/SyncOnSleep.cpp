@@ -23,7 +23,7 @@ std::optional<SleepBook> sleepBook;
 
 KOReaderProgress syncEngine::localProgress(const std::string& documentHash, const std::string& bookPath, Epub* epub,
                                            const CrossPointPosition& position, const SavedProgressPosition& saved) {
-  KOReaderProgress progress;
+  KOReaderProgress progress{};
   progress.document = documentHash;
   progress.progress = saved.xpath;
   progress.percentage = saved.percentage;

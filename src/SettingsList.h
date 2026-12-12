@@ -203,12 +203,8 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
   s.category = StrId::STR_CAT_READER;
 
   s.valueGetter = [folderNames]() -> uint8_t {
-    for (size_t i = 0; i < folderNames.size(); i++) {
-      if (folderNames[i] == SETTINGS.dictionaryName) {
-        return static_cast<uint8_t>(i + 1);
-      }
-    }
-    return 0;  // "None", also when the stored folder no longer exists
+    const auto found = std::find(folderNames.begin(), folderNames.end(), SETTINGS.dictionaryName);
+    return found == folderNames.end() ? 0 : static_cast<uint8_t>(found - folderNames.begin() + 1);
   };
 
   s.valueSetter = [folderNames](uint8_t v) {

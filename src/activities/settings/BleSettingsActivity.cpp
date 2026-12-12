@@ -48,7 +48,11 @@ void BleSettingsActivity::loop() {
   // A remote being paired that links becomes the chosen one: save it.
   if (SETTINGS.ble.enabled && bleturner::service()) SETTINGS.saveToFile();
   if (state.action != 0) stepLearning();
-  if (signature() == state.shown_signature) return;  // an e-ink repaint only when something changed
+  if (signature() == state.shown_signature) return;
+  // A scan finds one remote at a time. Limit automatic refreshes while keeping input responsive.
+  const uint32_t now = millis();
+  if (now - lastStatusRepaintMs < 5000) return;
+  lastStatusRepaintMs = now;
   refresh();
   requestUpdate();
 }

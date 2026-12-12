@@ -105,6 +105,7 @@ pub fn load(
     services: &'static abi::Resources,
     settings: abi::HomeSettings,
     limit: usize,
+    lyra: bool,
 ) -> Option<Loaded> {
     let mut collection = Collection {
         identities: Vec::new(),
@@ -127,21 +128,8 @@ pub fn load(
     let continuing = !collection.identities.is_empty();
     if settings.grid != 0 {
         collection.fill_library(settings.library_metadata != 0);
-        for (identity, cover) in collection.identities.iter().zip(&mut collection.covers) {
-            if !cover.is_empty() {
-                continue;
-            }
-            let Some(kind) = book_kind(identity.path.bytes()) else {
-                continue;
-            };
-            if let Some(book) = Book::open(services, kind, &identity.path) {
-                if let Some(base) = book.thumbnail(0) {
-                    *cover = base;
-                }
-            }
-        }
     }
-    let progress = if settings.grid != 0 && continuing {
+    let progress = if (settings.grid != 0 || lyra) && continuing {
         unsafe { (services.book_progress)(collection.identities[0].path.wire()) }
     } else {
         -1
@@ -181,47 +169,47 @@ fn exists(services: &abi::Resources, path: &Text) -> bool {
     unsafe { (services.path_exists)(path.wire()) != 0 }
 }
 
-fn grid_cover(
+pub(super) fn grid_cover(
     services: &'static abi::Resources,
     identity: &Identity,
     cover: &mut Text,
     height: i32,
     popup: &mut Option<Rect>,
-) {
+) -> bool {
     if !cover.is_empty()
         && thumbnail(services, cover, height).is_some_and(|path| exists(services, &path))
     {
-        return;
+        return true;
     }
-    if let Some(kind) = book_kind(identity.path.bytes()) {
-        let Some(mut book) = Book::open(services, kind, &identity.path) else {
-            return;
-        };
-        let Some(base) = book.thumbnail(0) else {
-            return;
-        };
-        *cover = base;
-        if book
-            .thumbnail(height)
-            .is_some_and(|path| exists(services, &path))
-        {
-            return;
-        }
-        if popup.is_none() {
-            let rect = unsafe { services.popup_draw(services.translate(STR_LOADING_POPUP)) };
-            unsafe { services.popup_progress(rect, 0) };
-            *popup = Some(rect);
-        }
-        let success = if kind == abi::BOOK_REFLOWABLE {
-            book.generate(height, true) == ThumbnailResult::Saved
-        } else {
-            book.load(false, false) && book.generate(height, false) == ThumbnailResult::Saved
-        };
-        if success {
-            return;
-        }
+    let Some(kind) = book_kind(identity.path.bytes()) else {
+        return false;
+    };
+    let Some(mut book) = Book::open(services, kind, &identity.path) else {
+        return true;
+    };
+    let Some(base) = book.thumbnail(0) else {
+        return true;
+    };
+    *cover = base;
+    if cover.is_empty() {
+        return false;
     }
-    cover.clear();
+    if book
+        .thumbnail(height)
+        .is_some_and(|path| exists(services, &path))
+    {
+        return true;
+    }
+    if popup.is_none() {
+        let rect = unsafe { services.popup_draw(services.translate(STR_LOADING_POPUP)) };
+        unsafe { services.popup_progress(rect, 0) };
+        *popup = Some(rect);
+    }
+    if kind == abi::BOOK_REFLOWABLE {
+        book.generate(height, true) == ThumbnailResult::Saved
+    } else {
+        book.load(false, false) && book.generate(height, false) == ThumbnailResult::Saved
+    }
 }
 
 pub fn load_cover(
@@ -229,20 +217,12 @@ pub fn load_cover(
     identity: &Identity,
     cover: &mut Text,
     height: i32,
-    grid: bool,
     index: usize,
     count: usize,
     popup: &mut Option<Rect>,
     before_generate: impl FnOnce(),
     invalidate: impl FnOnce(),
 ) -> bool {
-    if grid {
-        grid_cover(services, identity, cover, height, popup);
-        if let Some(rect) = *popup {
-            unsafe { services.popup_progress(rect, ((index + 1) * 100 / count) as i32) };
-        }
-        return true;
-    }
     if cover.is_empty() {
         return true;
     }
@@ -267,8 +247,19 @@ pub fn load_cover(
     });
     unsafe { services.popup_progress(rect, (10 + index * (90 / count)) as i32) };
     before_generate();
-    let mut result = book.generate(height, false);
-    if result != ThumbnailResult::Saved {
+    // A deleted cache leaves the book itself as the only source of cover metadata.
+    let mut result = book.generate(height, !loaded);
+    if result == ThumbnailResult::OutOfMemory {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            crate::font_runtime::release(services.font_owner.get().cast(), 1);
+        }
+        result = book.generate(height, !loaded);
+        if result == ThumbnailResult::OutOfMemory {
+            return false;
+        }
+    }
+    if result == ThumbnailResult::Failed {
         let recent = abi::Book {
             path: identity.path.wire(),
             title: identity.title.wire(),
@@ -276,18 +267,6 @@ pub fn load_cover(
             cover: abi::Text::from_terminated(b"\0"),
         };
         unsafe { (services.recent_update)(&recent) };
-    }
-    if result == ThumbnailResult::OutOfMemory {
-        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-        unsafe {
-            crate::font_runtime::release(services.font_owner.get().cast(), 1);
-        }
-        result = book.generate(height, false);
-        if result == ThumbnailResult::OutOfMemory {
-            return false;
-        }
-    }
-    if result == ThumbnailResult::Failed {
         cover.clear();
     }
     invalidate();

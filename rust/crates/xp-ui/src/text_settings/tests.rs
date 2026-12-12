@@ -260,3 +260,14 @@ fn touch_and_swipe_use_published_actions() {
     assert_eq!(state.tab, 3);
     assert_eq!(state.tabs[3].selected, 0);
 }
+
+#[test]
+fn publisher_picker_only_on_vector_boards() {
+    let mut state = State::new(3, 0, 0, 1, 1, 0);
+    assert_eq!(state.count(), 4);
+    assert_eq!(state.edit(4, Values::default()).kind, 0);
+    state.publisher_enabled = 1;
+    assert_eq!(state.count(), 5);
+    assert_eq!(state.edit(4, Values::default()).kind, PUBLISHER);
+    assert_eq!(state.edit(3, Values::default()).kind, SAVE);
+}

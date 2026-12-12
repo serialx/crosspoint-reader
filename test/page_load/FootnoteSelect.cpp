@@ -79,16 +79,21 @@ int main() {
   Activity& activity = selector;
   activity.onEnter();
   activity.render({});
-  require(renderer.highlightNumber == "1" && renderer.highlightX == 23 && renderer.highlightY == 35,
-          "initial highlight and href matching");
+  const auto matchesLink = [&](int x) {
+    return renderer.highlightNumber.empty() && renderer.shade.x == x && renderer.shade.y == 37 &&
+           renderer.shade.w == 8 && renderer.shade.h == 10 && renderer.outline.x == x - 2 && renderer.outline.y == 35 &&
+           renderer.outline.w == 12 && renderer.outline.h == 14 && renderer.highlightX == x - 2 &&
+           renderer.highlightY == 35;
+  };
+  require(matchesLink(25), "initial highlight and href matching");
   input.pressed = MappedInputManager::Button::ScreenDown;
   activity.loop();
   activity.render({});
-  require(renderer.highlightNumber == "2" && renderer.highlightX == 43, "next highlight");
+  require(matchesLink(45), "next highlight");
   input.pressed = MappedInputManager::Button::ScreenUp;
   activity.loop();
   activity.render({});
-  require(renderer.highlightNumber == "1", "previous highlight");
+  require(matchesLink(25), "previous highlight");
   input.pressed = MappedInputManager::Button::ScreenRight;
   activity.loop();
   input.pressed = MappedInputManager::Button::None;

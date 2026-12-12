@@ -164,6 +164,7 @@ class LibraryListActivity final : public RustActivityAdapter {
   // On the unfiltered Recent shelf the RecentBooksStore entries sit on top, in
   // read order; the modification-time list follows with those books skipped.
   // Entries below pinnedCount() are store rows; the rest go through rowFor().
+  const RecentBook* storeBook(int entry, const XpUiLibraryState* model = nullptr) const;
   int pinnedCount(const XpUiLibraryState* model = nullptr) const;
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.

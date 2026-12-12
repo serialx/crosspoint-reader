@@ -662,7 +662,7 @@ std::string PluginCatalogActivity::downloadDir() const {
   return manifest.destDir;
 }
 
-PluginCatalogActivity::PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const bool,
+PluginCatalogActivity::PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              const bool rootMode)
     : CatalogActivity("PluginCatalog", renderer, mappedInput, XP_UI_CATALOG_PLUGINS), rootMode(rootMode) {}
 

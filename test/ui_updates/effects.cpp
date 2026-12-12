@@ -400,6 +400,7 @@ struct {
   int registry() { return 0; }
   void refreshRegistry() { record("font.registry"); }
   void releaseForStorage(GfxRenderer&) { record("font.suspend"); }
+  void applyUiFont(GfxRenderer&, const char*) {}
 } sdFontSystem;
 struct {
   const char* sdFontFamilyName = "";

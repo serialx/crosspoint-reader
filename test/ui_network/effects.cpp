@@ -53,6 +53,7 @@ size_t strlcpy(char* dst, const char* src, size_t size) {
   return n;
 }
 struct MappedInputManager {
+  void setPowerSuppressed(bool) {}
   enum class Button { Back, Confirm, NavNext, NavPrevious, Left, Right, Up, Down, Power };
   enum class SwipeDir { None, Up, Down, Left, Right };
   uint32_t pressed = 0, released = 0, held = 0;
@@ -71,13 +72,15 @@ struct MappedInputManager {
 } input;
 static std::recursive_mutex panelMutex;
 struct RenderLock {
+  bool trace = true;
+  RenderLock() : trace(false) { panelMutex.lock(); }
   template <class T>
   explicit RenderLock(T&) {
     panelMutex.lock();
     record("lock");
   }
   ~RenderLock() {
-    record("unlock");
+    if (trace) record("unlock");
     panelMutex.unlock();
   }
 };
@@ -88,13 +91,18 @@ struct GfxRenderer {
   FontCacheManager* getFontCacheManager() { return &cache; }
 } renderer;
 struct {
+  void releaseForStorage(GfxRenderer&) { record("font-storage-release"); }
+  void refreshIfDirty() {}
+  void applyUiFont(GfxRenderer&, const char*) {}
+} sdFontSystem;
+struct {
   int getFreeHeap() { return 123456; }
 } ESP;
 struct Route {
   bool routed = false;
   explicit operator bool() const { return false; }
 };
-enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT, USB_DRIVE };
+enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT, USB_DRIVE, OPDS_BROWSER };
 struct NetworkModeResult {
   NetworkMode mode;
 };
@@ -175,7 +183,7 @@ struct UsbDriveActivity : Activity {
 };
 using wl_status_t = int;
 constexpr int WL_CONNECTED = 3, WL_CONNECT_FAILED = 4, WL_NO_SSID_AVAIL = 1, WIFI_SCAN_RUNNING = -1,
-              WIFI_SCAN_FAILED = -2, WIFI_STA = 1, WIFI_AP = 2, WIFI_MODE_NULL = 0, WIFI_AUTH_OPEN = 0,
+              WIFI_SCAN_FAILED = -2, WIFI_STA = 1, WIFI_AP = 2, WIFI_MODE_NULL = 0, WIFI_OFF = 0, WIFI_AUTH_OPEN = 0,
               WIFI_ALL_CHANNEL_SCAN = 1, WIFI_CONNECT_AP_BY_SIGNAL = 1;
 struct IPAddress {
   std::string toString() const { return "10.10.10.7"; }
@@ -275,6 +283,7 @@ struct {
   }
 } halClock;
 struct {
+  const char* uiFontFamilyName = "";
   bool clockHasBeenSynced = false;
   void saveToFile() { record("settings-save"); }
 } SETTINGS;
@@ -414,6 +423,10 @@ struct NetworkModeSelectionActivity : Activity {
   NetworkModeSelectionActivity(GfxRenderer&, MappedInputManager&) {}
 };
 struct {
+  void goToBrowser() {
+    assert(WiFi.modeValue == WIFI_OFF);
+    record("opds-activity");
+  }
   void goToUsbDrive() { record("usb-activity"); }
 } activityManager;
 struct CalibreConnectActivity : Activity {

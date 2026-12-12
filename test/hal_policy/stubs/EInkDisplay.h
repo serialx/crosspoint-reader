@@ -10,6 +10,7 @@ struct GrayscaleCapabilities {
 };
 }  // namespace freeink
 struct EInkDisplay {
+  const char* getControllerName() const { return "test"; }
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   enum GrayPlane { GRAY_PLANE_LSB, GRAY_PLANE_MSB };
   static constexpr uint16_t DISPLAY_WIDTH = 792, DISPLAY_HEIGHT = 528;

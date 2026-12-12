@@ -33,7 +33,7 @@ def main():
               definition(settings, "void SettingsActivity::applyUiSettingChange("))
         callback = definition(settings, "[this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx)")
         write("confirm.inc", "optionPopup.onSelectCallback = " + callback + ";")
-        write("buttons.inc", definition(source("src/components/OptionPopup.h"), "bool handleButtons("))
+        write("buttons.inc", definition(source("src/components/OptionPopup.h"), "bool handleButtons(") + definition(source("src/components/OptionPopup.h"), "void confirmSelection("))
         write("lock.inc", definition(manager, "runtime.render_lock = []() -> void*") + ";")
         write("frame.inc", definition(manager, "void ActivityManager::renderTaskLoop("))
         if "void UITheme::changeTheme(" in theme:

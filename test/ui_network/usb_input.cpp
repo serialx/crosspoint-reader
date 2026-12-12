@@ -78,6 +78,7 @@ int main() {
         activity.loop();
         activity.run(XP_UI_NETWORK_EXIT);
         assert(activity.finished == 1 && Storage.begin == 0 && Storage.end == 0 && restarts == 0);
+        assert(!input.powerSuppressed);
         continue;
       }
       activity.buildOkay = renderer.acceptScene = true;

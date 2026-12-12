@@ -176,8 +176,45 @@ fn target(bytes: &mut [u8], orientation: u8, y: i32, rows: i32) -> GlyphTarget {
     }
 }
 #[test]
+fn footnote_shade_keeps_existing_ink() {
+    for orientation in 0..4 {
+        let mut bytes = [255; 96];
+        let command = Command {
+            kind: Kind::InkShade as u8,
+            rect: Rect {
+                x: 1,
+                y: 3,
+                w: 8,
+                h: 4,
+            },
+            ..Command::default()
+        };
+        draw::geometry(
+            &mut Strip::new(target(&mut bytes, orientation, 0, 24), &mut bytes).unwrap(),
+            &command,
+        );
+        assert_eq!(bytes.iter().map(|b| b.count_zeros()).sum::<u32>(), 8);
+        bytes.fill(0);
+        draw::geometry(
+            &mut Strip::new(target(&mut bytes, orientation, 0, 24), &mut bytes).unwrap(),
+            &command,
+        );
+        assert_eq!(bytes, [0; 96]);
+    }
+}
+#[test]
 fn geometry_full_frame_matches_every_strip_orientation() {
     let commands = [
+        Command {
+            kind: Kind::InkShade as u8,
+            rect: Rect {
+                x: -2,
+                y: 5,
+                w: 20,
+                h: 25,
+            },
+            ..Command::default()
+        },
         Command {
             rect: Rect {
                 x: -2,

@@ -24,12 +24,35 @@
 #endif
 
 namespace {
-enum class SettingAction : uint8_t {};
+enum class SettingAction : uint8_t {
+  ControlsPower,
+  ControlsFront,
+  ControlsSide,
+  ControlsTouch,
+  RemapFrontButtons,
+  UiFont,
+  RefreshLibrary
+};
+enum SettingsSection {
+  Display = XP_UI_SETTINGS_SECTION_DISPLAY,
+  Reader = XP_UI_SETTINGS_SECTION_READER,
+  Controls = XP_UI_SETTINGS_SECTION_CONTROLS,
+  Library = XP_UI_SETTINGS_SECTION_LIBRARY
+};
+enum class ControlsGroup { Root, Power, Front, Side, Touch };
+struct BoardConfig {
+  static bool hasTouch() { return false; }
+};
+struct CrossPointSettings {
+  uint8_t longPressButtonBehavior;
+};
 enum class SettingType { ENUM, ACTION };
 struct SettingInfo {
   StrId nameId;
   const char* value;
   SettingType type = SettingType::ENUM;
+  const char* key = nullptr;
+  uint8_t CrossPointSettings::* valuePtr = nullptr;
   static SettingInfo Action(StrId id, SettingAction) { return {id, ""}; }
 };
 struct SettingsUiRow {
@@ -54,6 +77,7 @@ struct {
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
 int sectionFor(const SettingInfo&) { return XP_UI_SETTINGS_SECTION_DISPLAY; }
 bool showOnDevice(const SettingInfo&) { return true; }
+bool belongsToControlsGroup(const SettingInfo&, ControlsGroup) { return true; }
 uint8_t capabilities() { return 0; }
 
 // Only the label mapping is a platform leaf. The row and footer come from the section owner.
@@ -93,7 +117,8 @@ struct SettingsUiActivity : RustActivityAdapter {
 };
 struct SettingsActivity : SettingsUiActivity {
   std::atomic<bool> entryReady{true};
-  int section = XP_UI_SETTINGS_SECTION_DISPLAY;
+  ControlsGroup controlsGroup = ControlsGroup::Root;
+  SettingsSection section = SettingsSection::Display;
   int renderer = 0;
   MappedInputManager mappedInput;
   int selectedIndex() const { return 0; }
@@ -141,6 +166,7 @@ struct SettingsActivity : SettingsUiActivity {
     }
   }
 };
+#define FREEINK_UC8253_RESIDENT_ONLY 1
 #include "settings_rebuild_methods.inc"
 
 #ifndef FBF_TEST_HISTORICAL_ROWS

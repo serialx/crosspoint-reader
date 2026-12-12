@@ -87,10 +87,9 @@ struct ReaderActivity : Stub<XP_APP_READER> {
   }
 };
 struct PluginCatalogActivity : Activity {
-  PluginCatalogActivity(GfxRenderer&, MappedInputManager&, bool opds, bool show) {
+  PluginCatalogActivity(GfxRenderer&, MappedInputManager&, bool rootMode) {
     created = XP_APP_PLUGINS;
-    flag = opds;
-    assert(show);
+    flag = rootMode;
   }
 };
 struct CrossPointWebServerActivity : Activity {
@@ -393,7 +392,7 @@ void factoryCase(int argc, char** argv) {
   if (menu == 3) {
     assert(created == (settings.plugins ? XP_APP_PLUGINS : servers == 1 ? XP_APP_OPDS : XP_APP_OPDS_PICKER));
     if (settings.plugins)
-      assert(flag == (servers != 0));
+      assert(flag == 1);
     else if (servers == 1)
       assert(flag == 42);
   }

@@ -12,6 +12,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Xtc.h>
 
 #include <cassert>
@@ -171,6 +172,13 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
       .book_thumb_path = [](void* object, int32_t height, XpAppTextSink sink, void* context) -> uint8_t {
         return std::visit(
             [&](auto& book) {
+#ifdef BOARD_HAS_PSRAM
+              if constexpr (std::is_same_v<std::remove_reference_t<decltype(book)>, Epub>) {
+                if (height == 0 && Txt::isTxtOrMd(book.getPath()) &&
+                    Txt::findCompanionCoverImage(book.getPath()).empty())
+                  return sink(context, text(""));
+              }
+#endif
               const auto path = height > 0 ? book.getThumbBmpPath(height) : book.getThumbBmpPath();
               return sink(context, text(path));
             },
@@ -201,7 +209,9 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
       },
       .book_generate_thumb_from_source = [](void* object, int32_t height) -> uint8_t {
         auto* book = std::get_if<Epub>(static_cast<BookReader*>(object));
-        return book && book->generateThumbBmpFromSource(height);
+        bool outOfMemory = false;
+        if (book && book->generateThumbBmpFromSource(height, &outOfMemory)) return XP_APP_THUMB_SAVED;
+        return outOfMemory ? XP_APP_THUMB_NO_MEMORY : XP_APP_THUMB_FAILED;
       },
       .book_close = [](void* object) { delete static_cast<BookReader*>(object); },
       .path_exists = [](XpAppText path) -> uint8_t { return Storage.exists(cstr(path)); },
@@ -263,6 +273,7 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
             theme->columns = m.homeRecentBooksCount;
             theme->touch = BoardConfig::hasTouch();
             theme->body_bold = m.listTitleBold;
+            theme->inverted = display.isInverted();
           },
 #ifdef XP_APP_TEST
       .translate = [](uint16_t id) -> XpAppText { return text(I18N.get(static_cast<StrId>(id))); },

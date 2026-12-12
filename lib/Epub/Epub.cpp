@@ -1192,9 +1192,9 @@ bool Epub::generateThumbBmp(int height, bool* outOfMemory) const {
   return generateBmp(context);
 }
 
-bool Epub::generateThumbBmpFromSource(int height) {
+bool Epub::generateThumbBmpFromSource(int height, bool* outOfMemory) {
   if (!requireOwned()) return false;
-  CoverContext context{*this, BookCoverMode::SourceThumbnail, height, false, false};
+  CoverContext context{*this, BookCoverMode::SourceThumbnail, height, false, false, outOfMemory};
   return generateBmp(context);
 }
 

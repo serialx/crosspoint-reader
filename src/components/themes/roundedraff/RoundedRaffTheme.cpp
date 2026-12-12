@@ -31,10 +31,6 @@ constexpr int kGuideFontId = SMALL_FONT_ID;  // Closest available to requested 6
 
 void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                                   const bool backButton) const {
-  // Home has no title band in this theme.
-  if (title == nullptr) {
-    return;
-  }
   BaseTheme::drawHeader(renderer, rect, title, subtitle, backButton);
 }
 
@@ -58,7 +54,7 @@ void RoundedRaffTheme::drawTextField(const GfxRenderer& renderer, Rect rect, con
 
 void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                        const char* btn4) const {
-  if (gpio.hasTouch()) {
+  if (buttonHintsHidden()) {
     return;
   }
 

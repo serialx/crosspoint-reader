@@ -511,6 +511,25 @@ fn geometry_impl<const RECORD: bool>(target: &mut Strip<'_>, command: &Command) 
                 }
             }
         }
+        Some(Kind::InkShade) => {
+            // Apply the light-gray dots only. Keep the original text under the selection.
+            let r = command.rect;
+            let x = i32::from(r.x);
+            let y = i32::from(r.y);
+            let band = target.visible();
+            let top = y.max(band.top_left.y);
+            let left = x.max(band.top_left.x);
+            let bottom = (y + i32::from(r.h)).min(band.top_left.y + band.size.height as i32);
+            let right = (x + i32::from(r.w)).min(band.top_left.x + band.size.width as i32);
+            let rows = (((top + 1) & !1)..bottom).step_by(2);
+            let columns = (((left + 1) & !1)..right).step_by(2);
+            let pixels = rows.flat_map(|py| {
+                columns
+                    .clone()
+                    .map(move |px| Pixel(Point::new(px, py), BinaryColor::Off))
+            });
+            let _ = target.draw_iter(pixels);
+        }
         Some(Kind::Fill) => rounded::<RECORD>(
             target,
             command.rect,

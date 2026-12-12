@@ -58,11 +58,11 @@ bool OptionPopup::wrapRows(DetachedRows& page, int selection, bool repeat) const
   dialog->selection = selection;
   dialog->orientation = renderer.getOrientation();
   dialog->page.swap(page);
+  if (!dialog->prepare(this)) return false;
   if (repeat) {
     dialog->saved = SavedOptionDialog::capture(*this);
     if (!dialog->saved) return false;
   }
-  if (!dialog->prepare(this)) return false;
   static constexpr DetachedRows::Operations once{
       [](void* p, int y, int n) { return static_cast<DialogRows*>(p)->frame->preparedBand(y, n); },
       [](void* p) { delete static_cast<DialogRows*>(p); },
@@ -128,11 +128,13 @@ void OptionPopup::paintFrozen(GfxRenderer& renderer, int selection) const {
 std::unique_ptr<SavedOptionDialog> SavedOptionDialog::capture(const OptionPopup& popup) {
   auto copy = makeUniqueNoThrow<SavedOptionDialog>();
   if (!copy) return {};
-  copy->count = std::min<size_t>(popup.optionCount(), OptionPopup::MAX_OPTIONS);
+  copy->count = popup.optionCount();
+  copy->firstOption = popup.firstOption;
+  const size_t rows = std::min<size_t>(copy->count - copy->firstOption, OptionPopup::MAX_OPTIONS);
   copy->texts[0] = popup.caption();
   copy->texts[1] = popup.subject();
   copy->texts[2] = popup.body();
-  for (unsigned i = 0; i < copy->count; ++i) copy->texts[3 + i] = popup.optionLabel(i);
+  for (unsigned i = 0; i < rows; ++i) copy->texts[3 + i] = popup.optionLabel(copy->firstOption + i);
   size_t bytes = 0;
   for (const auto* s : copy->texts)
     if (s) bytes += strlen(s) + 1;
@@ -171,7 +173,7 @@ bool OptionPopup::processListRender(GfxRenderer& renderer, const MappedInputMana
             if (index == 1) return popup.body();
             return popup.optionLabel(index - 2);
           },
-          this, 2 + std::min<size_t>(optionCount(), MAX_OPTIONS));
+          this, 2 + optionCount());
     }
     const Rect bounds{};
     struct Update {

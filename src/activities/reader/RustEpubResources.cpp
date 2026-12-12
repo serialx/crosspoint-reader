@@ -463,7 +463,7 @@ void readMargins(const GfxRenderer& renderer, int32_t* out) {
   for (size_t i = 0; i < std::size(margins); ++i) out[i] = margins[i];
 #ifndef XP_APP_TEST
   if (BoardConfig::ACTIVE.statusBarOffsetY && SETTINGS.statusBarSpec().textLaneVisible(true)) {
-    out[2] -= readerStatusOffset(margins[2]);
+    out[2] -= UITheme::getStatusBarOffsetY(renderer);
   }
 #endif
 }
@@ -1301,11 +1301,12 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
             *out = {};
             out->width = target->getScreenWidth();
             out->height = target->getScreenHeight();
+#ifdef XP_APP_TEST
             out->status_height = UITheme::getInstance().getStatusBarHeight();
-            out->progress_height = UITheme::getInstance().getProgressBarHeight();
-#ifndef XP_APP_TEST
-            if (BoardConfig::isEegoA4()) out->status_height -= out->progress_height;
+#else
+            out->status_height = UITheme::getReaderStatusBarHeight();
 #endif
+            out->progress_height = UITheme::getInstance().getProgressBarHeight();
             out->status_margin = UITheme::getInstance().getMetrics().statusBarVerticalMargin;
             out->ui_font_12 = UI_12_FONT_ID;
             out->title_mode = SETTINGS.statusBarSpec().titleMode;

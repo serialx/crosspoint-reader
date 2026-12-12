@@ -646,10 +646,14 @@ fn footnote_keys_and_highlight_match_frozen_cpp() {
                     },
                     0,
                     0,
-                    1,
-                    1,
                 )
                 .unwrap();
+                if size > 0 && r.w > 0 && r.h > 0 {
+                    let scene = arena.finish(crate::scene::Refresh::None, 1).unwrap();
+                    assert_eq!(scene.commands.len(), 2);
+                    assert_eq!(scene.commands[0].kind, crate::scene::Kind::InkShade as u8);
+                    assert_eq!(scene.commands[1].kind, crate::scene::Kind::Stroke as u8);
+                }
                 writeln!(
                     actual,
                     "highlight {x} {y} {size}: {} {} {} {} {} {}",

@@ -35,6 +35,7 @@ class HalDisplay {
 
   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const;
 
+  const char* controllerName() const { return einkDisplay.getControllerName(); }
   const char* panelName() const { return einkDisplay.getPanelName(); }
   void setReaderRefresh(bool reading) { einkDisplay.setReaderRefresh(reading); }
   void setOverlayFullTone(bool fullTone) { einkDisplay.setOverlayFullTone(fullTone); }

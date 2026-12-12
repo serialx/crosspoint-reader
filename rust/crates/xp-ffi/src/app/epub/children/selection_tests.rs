@@ -351,6 +351,12 @@ unsafe extern "C" fn paint_scene(
     for command in
         unsafe { core::slice::from_raw_parts(scene.commands, usize::from(scene.command_count)) }
     {
+        if command.kind == Kind::InkShade as u8 {
+            call("shade");
+        }
+        if command.kind == Kind::Stroke as u8 {
+            call("outline");
+        }
         if command.kind == Kind::Clear as u8 {
             call("clear");
         }
@@ -594,7 +600,7 @@ fn footnote_page() -> Page {
 }
 
 #[test]
-fn footnote_render_borrows_number_and_uses_differential_snapshot() {
+fn footnote_render_preserves_ink_and_uses_differential_snapshot() {
     use super::selection_owned::Footnote;
     let owner = Footnote::try_new(runtime(), footnote_page(), [4, 8]).unwrap();
     static RESOURCES: OnceLock<app_abi::Resources> = OnceLock::new();
@@ -614,7 +620,15 @@ fn footnote_render_borrows_number_and_uses_differential_snapshot() {
     CALLS.with(|v| {
         assert_eq!(
             *v.borrow(),
-            ["clear", "page", "snapshot-read", "text", "hints", "refresh"]
+            [
+                "clear",
+                "page",
+                "snapshot-read",
+                "shade",
+                "outline",
+                "hints",
+                "refresh"
+            ]
         )
     });
     let update = owner.input(xp_ui::model::Input {
@@ -630,7 +644,8 @@ fn footnote_render_borrows_number_and_uses_differential_snapshot() {
             [
                 "snapshot-write",
                 "snapshot-read",
-                "text",
+                "shade",
+                "outline",
                 "hints",
                 "refresh"
             ]
@@ -678,7 +693,12 @@ fn footnote_snapshot_oom_keeps_full_page_fallback() {
     for _ in 0..2 {
         CALLS.with(|v| v.borrow_mut().clear());
         unsafe { owner.render(resources, &leaves, screen(), 1) }.unwrap();
-        CALLS.with(|v| assert_eq!(*v.borrow(), ["clear", "page", "text", "hints", "refresh"]));
+        CALLS.with(|v| {
+            assert_eq!(
+                *v.borrow(),
+                ["clear", "page", "shade", "outline", "hints", "refresh"]
+            )
+        });
         owner.input(xp_ui::model::Input {
             pressed: xp_ui::model::SCREEN_RIGHT,
             ..Default::default()

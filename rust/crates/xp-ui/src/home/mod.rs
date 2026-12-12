@@ -87,9 +87,11 @@ impl HomeState {
         }
         (keys, count)
     }
-    pub fn painted(&mut self, thumb_changed: bool) -> AfterPaint {
-        if thumb_changed {
-            self.covers_loaded = false;
+    pub fn painted(&mut self) -> AfterPaint {
+        if self.grid {
+            self.first_render = true;
+            self.loaded();
+            return AfterPaint::Idle;
         }
         if !self.first_render {
             self.first_render = true;
@@ -320,12 +322,7 @@ impl HomeState {
                 }
             }
             if selected >= 0 {
-                if input.touch_flags & model::TOUCH_PRESSED != 0 {
-                    if self.selected != selected {
-                        self.selected = selected;
-                        out.invalidate += 1;
-                    }
-                } else {
+                if input.touch_flags & model::TOUCH_PRESSED == 0 {
                     self.selected = selected;
                     out.haptic = true;
                     out.action = self.activate();

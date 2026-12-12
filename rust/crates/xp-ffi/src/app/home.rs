@@ -29,6 +29,14 @@ mod bands;
 #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
 mod masks;
 
+// Only the render task accesses this across Home visits.
+#[derive(Default)]
+pub(super) struct RenderCache {
+    pub(super) widths: view::Widths,
+    #[cfg(feature = "vector-fonts")]
+    failed_grid_covers: Vec<Text>,
+}
+
 pub struct Home {
     identities: UnsafeCell<Vec<Identity>>,
     model: ModelCell<Model>,
@@ -54,7 +62,6 @@ struct PaintState {
     grid_paths: [Text; 7],
     grid_cache: Option<CoverCache>,
     grid_height: i32,
-    progress: i32,
     texts: PreparedTexts,
     layout: view::Layout,
     snapshot: HomeState,
@@ -63,6 +70,7 @@ struct PaintState {
     restore_rect: Rect,
     cover_rendered: bool,
     buffer_stored: bool,
+    inverted: bool,
 }
 
 #[cfg(test)]
@@ -74,8 +82,7 @@ impl Default for PaintState {
             grid_paths: core::array::from_fn(|_| Text::default()),
             grid_cache: None,
             grid_height: 0,
-            progress: -1,
-            texts: PreparedTexts::new(-1, false),
+            texts: PreparedTexts::new(-1),
             layout: view::Layout::default(),
             snapshot: HomeState::default(),
             buffer: None,
@@ -83,6 +90,42 @@ impl Default for PaintState {
             restore_rect: Rect::default(),
             cover_rendered: false,
             buffer_stored: false,
+            inverted: false,
+        }
+    }
+}
+
+impl RenderCache {
+    fn grid_cover(
+        &mut self,
+        services: &'static abi::Resources,
+        identity: &Identity,
+        cover: &mut Text,
+        height: i32,
+        popup: &mut Option<Rect>,
+    ) {
+        #[cfg(feature = "vector-fonts")]
+        if self
+            .failed_grid_covers
+            .iter()
+            .any(|path| path.bytes() == identity.path.bytes())
+        {
+            cover.clear();
+            return;
+        }
+        if home_books::grid_cover(services, identity, cover, height, popup) {
+            return;
+        }
+        cover.clear();
+        // Cover Grid is available only on PSRAM boards. Forget failures at reboot.
+        #[cfg(feature = "vector-fonts")]
+        {
+            let mut path = Text::default();
+            if self.failed_grid_covers.try_reserve(1).is_ok()
+                && path.assign(identity.path.bytes()).is_ok()
+            {
+                self.failed_grid_covers.push(path);
+            }
         }
     }
 }
@@ -150,7 +193,7 @@ impl Home {
         } else {
             usize::from(theme.columns).min(7)
         };
-        let loaded = home_books::load(self.services, settings, limit);
+        let loaded = home_books::load(self.services, settings, limit, theme.theme == 1);
         let mut state = HomeState::new(
             0,
             settings.grid != 0,
@@ -165,11 +208,10 @@ impl Home {
             state.continuing = loaded.continuing;
             unsafe { *self.identities.get() = loaded.identities };
             frame.paint.covers = loaded.covers;
-            frame.paint.progress = loaded.progress;
+            frame.paint.texts = PreparedTexts::new(loaded.progress);
         } else {
             unsafe { (self.runtime.diagnostic)(2, 0, 0) };
         }
-        frame.paint.texts = PreparedTexts::new(frame.paint.progress, settings.grid != 0);
         if settings.grid != 0 && state.books != 0 {
             frame.paint.grid_cache = Some(CoverCache::new(self.services, theme.screen));
         }
@@ -224,7 +266,7 @@ impl Home {
 
     /// The render task holds the lifetime lock. None defers an early notification;
     /// Some records a render attempt, matching the native painted-visit counter.
-    pub unsafe fn render(&self, widths: &mut view::Widths) -> Option<bool> {
+    pub unsafe fn render(&self, cache: &mut RenderCache) -> Option<bool> {
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         if self.model.with(Model::take_cover_retry) {
             self.release_masks();
@@ -237,7 +279,7 @@ impl Home {
         let identities = unsafe { &*self.identities.get() };
         let frame = unsafe { &mut *self.render.get() };
         frame.paint.snapshot = snapshot;
-        let Some(after) = self.paint_frame(frame, identities, widths) else {
+        let Some(after) = self.paint_frame(frame, identities, cache) else {
             return Some(false);
         };
         if after == xp_ui::home::AfterPaint::LoadCovers {
@@ -259,6 +301,13 @@ impl Home {
         let theme = self.theme();
         frame.paint.texts.body_bold = theme.body_bold != 0;
         let prepared = if !snapshot.grid {
+            // A saved tile contains pixels for the previous panel polarity.
+            if frame.paint.inverted != (theme.inverted != 0) {
+                frame.paint.inverted = theme.inverted != 0;
+                frame.paint.buffer = None;
+                frame.paint.buffer_stored = false;
+                frame.paint.cover_rendered = false;
+            }
             frame.paint.layout = standard_layout(theme);
             let display = unsafe { (self.runtime.display_geometry)() };
             let redraw =
@@ -300,7 +349,7 @@ impl Home {
                 services: self.services,
             };
             let geometry = if snapshot.grid {
-                let layout = grid_layout(theme, frame.paint.progress, self.services);
+                let layout = grid_layout(theme, texts.prepared.reading_progress, self.services);
                 (|| {
                     arena.push(Command {
                         kind: Kind::Clear as u8,
@@ -363,22 +412,37 @@ impl Home {
         &self,
         frame: &mut Frame,
         identities: &[Identity],
-        widths: &mut view::Widths,
+        cache: &mut RenderCache,
     ) -> Option<xp_ui::home::AfterPaint> {
         let mut geometry = Geometry::Unpublished;
         let (command_count, _redraw_cover) =
-            self.prepare_scene(frame, identities, widths, &mut geometry)?;
+            self.prepare_scene(frame, identities, &mut cache.widths, &mut geometry)?;
         let snapshot = frame.paint.snapshot;
-        let mut changed = false;
         if let Geometry::Grid(geometry) = geometry {
             let display = unsafe { (self.runtime.display_geometry)() };
-            if let Some(cache) = &mut frame.paint.grid_cache {
-                cache.prepare(display.orientation);
+            let height = i32::from(geometry.thumb_height).max(1);
+            let changed = frame.paint.grid_height != height;
+            if let Some(tiles) = &mut frame.paint.grid_cache {
+                tiles.prepare(display.orientation);
+                if changed {
+                    tiles.invalidate();
+                }
             }
-            changed = geometry.thumb_height > 0
-                && frame.paint.grid_height != i32::from(geometry.thumb_height);
-            if changed {
-                frame.paint.grid_height = geometry.thumb_height.into();
+            // The scene holds indices. Resolve their paths before painting any tiles.
+            if changed || !snapshot.covers_loaded {
+                frame.paint.grid_height = height;
+                let mut popup = None;
+                for (index, (identity, cover)) in
+                    identities.iter().zip(&mut frame.paint.covers).enumerate()
+                {
+                    cache.grid_cover(self.services, identity, cover, height, &mut popup);
+                    if let Some(rect) = popup {
+                        unsafe {
+                            self.services
+                                .popup_progress(rect, ((index + 1) * 100 / identities.len()) as i32)
+                        };
+                    }
+                }
                 frame.paint.refresh_paths(self.services);
             }
         }
@@ -446,13 +510,7 @@ impl Home {
             frame.paint.buffer_stored = false;
             frame.paint.cover_rendered = false;
         }
-        if changed {
-            // Paths already match this geometry; invalidate the first paint's snapshots.
-            if let Some(cache) = &mut frame.paint.grid_cache {
-                cache.invalidate();
-            }
-        }
-        let after = self.model.with(|model| model.painted(changed));
+        let after = self.model.with(|model| model.painted());
         if after == xp_ui::home::AfterPaint::Repaint {
             (self.request_update)();
         }
@@ -468,16 +526,9 @@ impl Home {
         };
         // A progress popup can synchronously replay the committed Home scene.
         // Release all borrows of that scene before invoking a book service.
-        let (grid, height, count) = {
+        let (height, count) = {
             let paint = unsafe { &(*self.render.get()).paint };
-            let height = if !paint.snapshot.grid {
-                view::thumbnail_height(paint.layout)
-            } else if paint.grid_height > 0 {
-                paint.grid_height
-            } else {
-                400
-            };
-            (paint.snapshot.grid, height, paint.covers.len())
+            (view::thumbnail_height(paint.layout), paint.covers.len())
         };
         let mut popup = None;
         for (index, identity) in identities.iter().take(count).enumerate() {
@@ -488,7 +539,6 @@ impl Home {
                 identity,
                 &mut cover,
                 height,
-                grid,
                 index,
                 identities.len(),
                 &mut popup,
@@ -515,10 +565,6 @@ impl Home {
             }
         }
         self.model.with(Model::loaded);
-        if grid {
-            unsafe { &mut (*self.render.get()).paint }.refresh_paths(self.services);
-            (self.request_update)();
-        }
     }
 }
 
@@ -537,8 +583,7 @@ impl PaintState {
         }
         addr_of_mut!((*out).grid_cache).write(None);
         addr_of_mut!((*out).grid_height).write(0);
-        addr_of_mut!((*out).progress).write(-1);
-        addr_of_mut!((*out).texts).write(PreparedTexts::new(-1, false));
+        addr_of_mut!((*out).texts).write(PreparedTexts::new(-1));
         addr_of_mut!((*out).layout).write(view::Layout::default());
         addr_of_mut!((*out).snapshot).write(HomeState::default());
         addr_of_mut!((*out).buffer).write(None);
@@ -546,6 +591,7 @@ impl PaintState {
         addr_of_mut!((*out).restore_rect).write(Rect::default());
         addr_of_mut!((*out).cover_rendered).write(false);
         addr_of_mut!((*out).buffer_stored).write(false);
+        addr_of_mut!((*out).inverted).write(false);
     }
 }
 
@@ -1034,7 +1080,7 @@ mod tests {
         let empty = abi::Text::from_bytes(b"");
         for path in [b"/one".as_slice(), b"/two", b"/three"] {
             if let Some(home) = unsafe { ENTERING.load(Ordering::Relaxed).as_ref() } {
-                assert_eq!(unsafe { home.render(&mut view::Widths::default()) }, None);
+                assert_eq!(unsafe { home.render(&mut RenderCache::default()) }, None);
             }
             let book = abi::Book {
                 path: abi::Text::from_bytes(path),
@@ -1167,7 +1213,7 @@ mod tests {
                 assert!(paint.grid_paths.iter().all(Text::is_empty));
                 assert!(paint.grid_cache.is_none());
                 assert_eq!(paint.grid_height, 0);
-                assert_eq!(paint.progress, -1);
+                assert_eq!(paint.texts.reading_progress, -1);
                 assert!(paint.buffer.is_none());
                 assert_eq!(paint.cover_rect, Rect::default());
                 assert_eq!(paint.restore_rect, Rect::default());
@@ -1205,7 +1251,7 @@ mod tests {
                 ENTERING.store((&*home as *const Home).cast_mut(), Ordering::Relaxed);
                 home.enter();
                 ENTERING.store(core::ptr::null_mut(), Ordering::Relaxed);
-                let mut widths = view::Widths::default();
+                let mut widths = RenderCache::default();
                 let mut updates = 0;
                 let mut effects = 0;
                 let dispatch = |input, updates: &mut u32, effects: &mut u32| {
@@ -1300,7 +1346,7 @@ mod tests {
             .with(|model| model.complete_entry(HomeState::new(0, true, false, false, false)));
         GRID_PAINT.store(true, Ordering::Relaxed);
         assert_eq!(
-            unsafe { home.render(&mut view::Widths::default()) },
+            unsafe { home.render(&mut RenderCache::default()) },
             Some(true)
         );
         GRID_PAINT.store(false, Ordering::Relaxed);
@@ -1346,7 +1392,11 @@ mod backup_lifetime_tests {
         }
     }
     unsafe extern "C" fn load(_: *mut c_void, _: u8, _: u8) -> u8 {
-        u8::from(MODE.load(Relaxed) != 2)
+        u8::from(!matches!(MODE.load(Relaxed), 2 | 5))
+    }
+    unsafe extern "C" fn source(book: *mut c_void, height: i32) -> u8 {
+        assert_eq!(MODE.load(Relaxed), 5);
+        unsafe { generate(book, height) }
     }
     unsafe extern "C" fn generate(_: *mut c_void, _: i32) -> u8 {
         assert!(RELEASED.load(Relaxed));
@@ -1385,6 +1435,7 @@ mod backup_lifetime_tests {
         services.book_open = open;
         services.book_load = load;
         services.book_generate_thumb = generate;
+        services.book_generate_thumb_from_source = source;
         services.book_close = close;
         services.translate = translate;
         services.popup_draw = popup;
@@ -1399,7 +1450,7 @@ mod backup_lifetime_tests {
         runtime.model_unlock = noop;
         let runtime_owner = StableOwner::from(Box::new(runtime));
         let runtime = unsafe { runtime_owner.pointer().as_ref() };
-        for mode in 0..5 {
+        for mode in 0..6 {
             MODE.store(mode, Relaxed);
             RELEASED.store(false, Relaxed);
             GENERATED.store(false, Relaxed);

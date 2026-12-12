@@ -27,7 +27,7 @@ static_assert(offsetof(XpUiTextState, size) == 172);
 static_assert(offsetof(XpUiTextState, tab) == 176);
 static_assert(offsetof(XpUiTextState, started_on_tabs) == 177);
 static_assert(offsetof(XpUiTextState, language) == 178);
-static_assert(offsetof(XpUiTextState, reserved) == 179);
+static_assert(offsetof(XpUiTextState, publisher_enabled) == 179);
 static_assert(sizeof(XpUiTextLayout) == 92 && alignof(XpUiTextLayout) == 4);
 static_assert(offsetof(XpUiTextLayout, theme) == 0);
 static_assert(offsetof(XpUiTextLayout, bezel) == 72);
@@ -80,6 +80,10 @@ constexpr uint8_t CrossPointSettings::* FIELDS[] = {
     &CrossPointSettings::screenMargin,          &CrossPointSettings::focusReadingEnabled,
     &CrossPointSettings::hyphenationEnabled,    &CrossPointSettings::embeddedStyle,
     &CrossPointSettings::textAntiAliasing};
+#if CROSSPOINT_VECTOR_FONTS
+constexpr StrId publisherLabels[] = {StrId::STR_STATE_OFF, StrId::STR_PUBLISHER_FONTS_ACCENTS,
+                                     StrId::STR_PUBLISHER_FONTS_ALL};
+#endif
 uint16_t rowCount(const XpUiTextState& state) {
   switch (static_cast<TextSettingsActivity::Tab>(state.tab)) {
     case TextSettingsActivity::Tab::Family:
@@ -89,7 +93,7 @@ uint16_t rowCount(const XpUiTextState& state) {
     case TextSettingsActivity::Tab::Layout:
       return 7;
     case TextSettingsActivity::Tab::Style:
-      return 4;
+      return 4 + state.publisher_enabled;
     case TextSettingsActivity::Tab::Count:
       return 0;
   }
@@ -144,6 +148,9 @@ void TextSettingsActivity::onEnter() {
   const int size = rebuildSizeList();
   xp_ui_text_init(&state, state.tab, family, size, fonts_.size(), sizes_.size(),
                   static_cast<uint8_t>(I18N.getLanguage()));
+#if CROSSPOINT_VECTOR_FONTS
+  state.publisher_enabled = 1;
+#endif
   if (!commands.reserve(32)) {
     finish();
     return;
@@ -294,6 +301,7 @@ bool TextSettingsActivity::applyFamily(int index) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
   } else {
+    if (!registry_ || !registry_->findFamily(font.name)) return false;
     strncpy(SETTINGS.sdFontFamilyName, font.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
     SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
   }
@@ -335,6 +343,16 @@ void TextSettingsActivity::activateRow(int row) {
     case XP_UI_TEXT_SAVE:
       SETTINGS.*FIELDS[edit.field] = edit.value;
       break;
+#if CROSSPOINT_VECTOR_FONTS
+    case XP_UI_TEXT_PUBLISHER:
+      optionPopup_.show(StrId::STR_PUBLISHER_FONTS, publisherLabels, std::size(publisherLabels),
+                        SETTINGS.publisherFonts, [](int selected) {
+                          SETTINGS.publisherFonts = selected;
+                          SETTINGS.saveToFile();
+                        });
+      requestUpdate();
+      return;
+#endif
     case XP_UI_TEXT_OPTIONS: {
       const uint8_t language = static_cast<uint8_t>(I18N.getLanguage());
       char scratch[8][16]{};
@@ -407,6 +425,13 @@ const char* TextSettingsActivity::text(uint32_t handle) const {
       return index < 7 ? (value ? rowText[index] : xp_ui_text_label(rendering.language, 1, index, 0, nullptr, 0))
                        : nullptr;
     case Tab::Style:
+#if CROSSPOINT_VECTOR_FONTS
+      if (index == 4) {
+        const auto choice = publisher;
+        return value ? I18N.get(publisherLabels[choice < std::size(publisherLabels) ? choice : 0])
+                     : tr(STR_PUBLISHER_FONTS);
+      }
+#endif
       return index < 4 ? xp_ui_text_label(rendering.language, 2, index, 0, nullptr, 0) : nullptr;
     case Tab::Count:
       return nullptr;
@@ -437,6 +462,12 @@ XpUiReaderRows TextSettingsActivity::rows() {
                   row->value = h + 2;
                 break;
               case Tab::Style:
+#if CROSSPOINT_VECTOR_FONTS
+                if (index == 4) {
+                  row->value = h + 2;
+                  break;
+                }
+#endif
                 row->toggle = 1;
                 row->checked = self.values.fields[XP_UI_TEXT_FOCUS + index] != 0;
                 break;
@@ -481,6 +512,9 @@ bool TextSettingsActivity::buildRustScene(XpUiScene& scene) {
     renderingScroll = rendering.tabs[rendering.tab].pending_scroll;
   }
   values = sampleValues();
+#if CROSSPOINT_VECTOR_FONTS
+  publisher = SETTINGS.publisherFonts;
+#endif
   for (uint8_t i = 0; i < 7; ++i) {
     char scratch[16];
     const char* value = xp_ui_text_label(rendering.language, 3, i, values.fields[i], scratch, sizeof(scratch));

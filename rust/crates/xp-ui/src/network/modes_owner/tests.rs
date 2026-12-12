@@ -229,7 +229,7 @@ fn constructor_failure_and_single_allocation() {
 }
 #[test]
 fn confirm_cancel_and_native_haptic_counts() {
-    for count in [3, 4] {
+    for count in [3, 4, 5] {
         let (o, r) = owner(count);
         o.input(input(model::CONFIRM));
         assert_eq!(completions(&r), vec![Event::Complete(false, 0)]);
@@ -357,7 +357,7 @@ fn stable_target_survives_owner_moves_and_drops_once() {
 #[test]
 fn all_mode_geometry_fits_native_inline_capacity() {
     let mut maximum = 0;
-    for count in [3, 4] {
+    for count in [3, 4, 5] {
         for touch in [0, 1] {
             for (w, h) in [(528, 792), (792, 528), (480, 800), (800, 480)] {
                 for selected in 0..count {

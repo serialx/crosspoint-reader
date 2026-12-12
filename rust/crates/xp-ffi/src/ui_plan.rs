@@ -296,7 +296,7 @@ impl Plan {
                 ink.left -= 1;
                 ink.right += 1;
             }
-            Kind::Fill | Kind::Stroke => {}
+            Kind::Fill | Kind::Stroke | Kind::InkShade => {}
             _ => return None,
         }
         let Some(ink) = clipped(ink, clip) else {
@@ -1459,9 +1459,11 @@ impl xp_ui::draw::Sink for RecordScene<'_> {
                 return;
             }
             let ok = match Kind::from_byte(cmd.kind) {
-                Some(Kind::Fill | Kind::Line | Kind::Triangle | Kind::Stroke) => (*self.plan)
-                    .shape(cmd, as_clip(clip), self.orientation)
-                    .is_some(),
+                Some(Kind::Fill | Kind::Line | Kind::Triangle | Kind::Stroke | Kind::InkShade) => {
+                    (*self.plan)
+                        .shape(cmd, as_clip(clip), self.orientation)
+                        .is_some()
+                }
                 Some(Kind::Clear) => (*self.plan).clear(0xff).is_some(),
                 _ => self.callbacks.resource.is_some_and(|f| {
                     f(

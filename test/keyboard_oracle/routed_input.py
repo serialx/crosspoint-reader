@@ -67,7 +67,7 @@ current = current.replace(a,'''  static XpUiKeyboardMetrics metrics() {
 a = function(current,'  static XpUiKeyboardLayouts layouts()')
 callbacks = function((root/'src/activities/util/KeyboardEntryActivity.cpp').read_text(), 'XpUiKeyboardLayouts KeyboardEntryActivity::layouts(')
 current = current.replace(a,'  static XpUiKeyboardLayouts layouts();')
-current += callbacks
+current += 'namespace BoardConfig { inline bool hasHorizontalKeys() { return true; } }\n' + callbacks
 current += '''
 void RustActivityAdapter::loop() {
  auto& self=*static_cast<KeyboardEntryActivity*>(this);

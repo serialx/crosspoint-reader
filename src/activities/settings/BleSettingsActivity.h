@@ -29,6 +29,7 @@ class BleSettingsActivity final : public SettingsUiActivity {
 
   XpUiSettingsBle state{};
   uint32_t radioVisit = 0;
+  uint32_t lastStatusRepaintMs = 0;
   void onBackButton() override;
   void showView(uint8_t target);
   uint32_t signature() const;

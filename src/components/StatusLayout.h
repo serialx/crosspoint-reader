@@ -9,12 +9,6 @@
 #include "UITheme.h"
 #include "fontIds.h"
 
-// Keep the text lane inside the rotated bottom inset.
-inline int readerStatusOffset(int bottom) {
-  const int drop = BoardConfig::ACTIVE.statusBarOffsetY;
-  return drop ? std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop)) : 0;
-}
-
 // Layout and font selection precede the committed hardware sample for both status-bar users.
 [[gnu::always_inline]] inline void captureStatusLayout(const GfxRenderer& renderer, XpEpubStatusFacts* out,
                                                        const uint8_t* bookmark) {
@@ -29,14 +23,13 @@ inline int readerStatusOffset(int bottom) {
   out->margin_left = margins[3];
   out->screen_width = renderer.getScreenWidth();
   out->screen_height = renderer.getScreenHeight();
-  out->status_height = UITheme::getInstance().getStatusBarHeight();
+  out->status_height = UITheme::getReaderStatusBarHeight();
   out->progress_height = UITheme::getInstance().getProgressBarHeight();
   out->status_margin = metrics.statusBarVerticalMargin;
   out->horizontal_margin = metrics.statusBarHorizontalMargin;
   out->corner = BoardConfig::ACTIVE.bottomCornerRadius ? BoardConfig::ACTIVE.bottomCornerRadius
                                                        : BoardConfig::ACTIVE.cornerRadius;
-  out->offset_y = readerStatusOffset(margins[2]);
-  if (BoardConfig::isEegoA4()) out->status_height -= out->progress_height;
+  out->offset_y = UITheme::getStatusBarOffsetY(renderer);
   out->battery_width = metrics.batteryWidth;
   out->battery_height = metrics.batteryHeight;
   out->font = SMALL_FONT_ID;

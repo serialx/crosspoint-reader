@@ -69,6 +69,10 @@ void FontDownloadActivity::onEnter() {
 
 void FontDownloadActivity::onExit() {
   UpdateUiActivity::onExit();
+  if (fontsSuspended_) {
+    sdFontSystem.refreshRegistry();
+    sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  }
 
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
@@ -131,6 +135,10 @@ void FontDownloadActivity::clearManifest() {
 void FontDownloadActivity::refreshFontRegistry() {
   RenderLock lock(*this);
   sdFontSystem.refreshRegistry();
+  if (fontsSuspended_) {
+    sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+    fontsSuspended_ = false;
+  }
 }
 
 bool FontDownloadActivity::fetchAndParseManifest() {

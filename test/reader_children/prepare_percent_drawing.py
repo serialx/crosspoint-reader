@@ -47,7 +47,8 @@ definitions = [
     + sample + "}",
 ]
 base = read("src/components/themes/BaseTheme.cpp")
-for signature in ("void BaseTheme::drawHintLabel(", "int BaseTheme::headerStatusInset(",
+definitions.append("constexpr int HEADER_STATUS_TOP = 10, HEADER_STATUS_HEIGHT = 20, HEADER_STATUS_EDGE_INSET = 22;")
+for signature in ("bool BaseTheme::buttonHintsHidden(", "int headerBandTopShift(", "void BaseTheme::drawHintLabel(", "int BaseTheme::headerStatusInset(",
                   "void BaseTheme::applyHeaderStatus(", "freeink::ui::Rect BaseTheme::headerBand(",
                   "static inline freeink::ui::Rect configureHeader("):
     definitions.append(definition(base, signature).replace("BaseTheme::", ""))

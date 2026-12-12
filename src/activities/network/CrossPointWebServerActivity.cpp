@@ -11,8 +11,10 @@
 
 #include <cassert>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "NetworkUiBinding.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "activities/network/CalibreConnectActivity.h"
@@ -56,7 +58,13 @@ void CrossPointWebServerActivity::onEnter() {
 }
 void CrossPointWebServerActivity::onExit() {
   Activity::onExit();
+  const bool restoreFonts = webServer != nullptr;
+  webServer.reset();
   run(XP_UI_NETWORK_EXIT);
+  if (restoreFonts) {
+    sdFontSystem.refreshIfDirty();
+    sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   forgetListPresentation();
 #endif
@@ -102,6 +110,7 @@ uint32_t CrossPointWebServerActivity::service(void* context, uint32_t operation,
     case XP_UI_WEB_ENTER_RESOURCES:
       LOG_DBG("WEBACT", "Free heap at onEnter: %d bytes", ESP.getFreeHeap());
       if (auto* fcm = self.renderer.getFontCacheManager()) {
+        RenderLock lock;
         fcm->releaseSdFontCaches();
         LOG_DBG("WEBACT", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
       }
@@ -144,6 +153,8 @@ uint32_t CrossPointWebServerActivity::service(void* context, uint32_t operation,
         modeName = "Connect to Calibre";
       else if (value == static_cast<uint8_t>(NetworkMode::CREATE_HOTSPOT))
         modeName = "Create Hotspot";
+      else if (value == static_cast<uint8_t>(NetworkMode::OPDS_BROWSER))
+        modeName = "OPDS Browser";
 #if FREEINK_CAP_USB_MSC
       else if (value == static_cast<uint8_t>(NetworkMode::USB_DRIVE))
         modeName = "USB Drive";
@@ -226,10 +237,9 @@ uint32_t CrossPointWebServerActivity::service(void* context, uint32_t operation,
       return 0;
     case XP_UI_WEB_SERVER_BEGIN:
       LOG_DBG("WEBACT", "Starting web server...");
-      if (auto* fcm = self.renderer.getFontCacheManager()) {
-        LOG_DBG("WEBACT", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
-        fcm->releaseSdFontCaches();
-        LOG_DBG("WEBACT", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
+      {
+        RenderLock lock;
+        sdFontSystem.releaseForStorage(self.renderer);
       }
       self.webServer.reset(new CrossPointWebServer());
       self.webServer->setUploadCancelCheck([&self] {
@@ -247,9 +257,13 @@ uint32_t CrossPointWebServerActivity::service(void* context, uint32_t operation,
       return 0;
     case XP_UI_WEB_SERVER_RUNNING:
       return self.webServer && self.webServer->isRunning();
-    case XP_UI_WEB_SERVER_DELETE:
+    case XP_UI_WEB_SERVER_DELETE: {
       self.webServer.reset();
+      RenderLock lock;
+      sdFontSystem.refreshIfDirty();
+      sdFontSystem.applyUiFont(self.renderer, SETTINGS.uiFontFamilyName);
       return 0;
+    }
     case XP_UI_WEB_SERVER_READY_LOG:
       LOG_DBG("WEBACT", "Web server started successfully");
       return 0;
@@ -310,6 +324,14 @@ uint32_t CrossPointWebServerActivity::service(void* context, uint32_t operation,
     }
     case XP_UI_WEB_LOG_WEAK:
       LOG_DBG("WEBACT", "Warning: Weak WiFi signal: %d dBm", static_cast<int32_t>(value));
+      return 0;
+    case XP_UI_WEB_OPDS_ACTIVITY:
+      // A cancelled Join can leave Wi-Fi on, which would restart Home during exit.
+      if (WiFi.getMode() != WIFI_MODE_NULL) {
+        WiFi.disconnect(false);
+        WiFi.mode(WIFI_OFF);
+      }
+      activityManager.goToBrowser();
       return 0;
     case XP_UI_WEB_USB_ACTIVITY:
 #if FREEINK_CAP_USB_MSC

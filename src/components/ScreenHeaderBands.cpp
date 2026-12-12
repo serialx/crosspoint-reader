@@ -21,7 +21,7 @@ const HeaderSample& ListBandPresentation::headerSample() {
     auto& sample = sampledHeader.emplace();
     sample.percentage = powerManager.getBatteryPercentage();
     sample.charging = gpio.isUsbConnected();
-    if (UITheme::getInstance().getMetrics().headerShowsClock && SETTINGS.clockShowInHeader && halClock.isAvailable()) {
+    if (SETTINGS.clockShowInHeader && halClock.isAvailable()) {
       halClock.formatTime(sample.clock, sizeof(sample.clock), SETTINGS.clockFormat == 1);
     }
   }

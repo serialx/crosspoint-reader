@@ -39,16 +39,10 @@ enum Overlay {
     #[default]
     Empty,
     Recorded(alloc::boxed::Box<crate::ui_plan::Plan>),
-    Masks([Vec<MaskByte>; 7]),
 }
 
 impl Overlay {
-    unsafe fn prepare(
-        leaves: &XpEpubLeaves,
-        mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
-        scratch: &Buffer,
-        resources: &'static abi::Resources,
-    ) -> Option<Self> {
+    unsafe fn prepare(paint: impl FnOnce() -> Result<(), xp_ui::scene::Error>) -> Self {
         use crate::ui_plan::{xp_ui_plan_create, xp_ui_plan_ready};
         extern "C" {
             fn xp_native_dictionary_record_begin(storage: *mut usize, plan: *mut c_void);
@@ -58,35 +52,29 @@ impl Overlay {
         // Reserve the native page metadata and the C++ recording scope before building the decoration.
         let budget = 24576 - gray::PLAN_BYTES - 8 - 4 * size_of::<usize>();
         let plan = xp_ui_plan_create(geometry.width as u16, geometry.height as u16, budget);
-        if !plan.is_null() {
-            let mut owner = alloc::boxed::Box::from_raw(plan);
-            let mut storage = core::mem::MaybeUninit::<[usize; 4]>::uninit();
-            xp_native_dictionary_record_begin(
-                storage.as_mut_ptr().cast(),
-                ptr::from_mut(&mut *owner).cast(),
-            );
-            let ok = paint().is_ok();
-            xp_native_dictionary_record_end(storage.as_mut_ptr().cast());
-            if ok && xp_ui_plan_ready(&owner) {
-                return Some(Self::Recorded(owner));
-            }
+        // Keep the page usable even if the decoration cannot be recorded.
+        if plan.is_null() {
+            return Self::Empty;
         }
-        let mut masks = Default::default();
-        freeze_overlay(leaves, &mut masks, paint, scratch, resources)?;
-        Some(Self::Masks(masks))
+        let mut owner = alloc::boxed::Box::from_raw(plan);
+        let mut storage = core::mem::MaybeUninit::<[usize; 4]>::uninit();
+        xp_native_dictionary_record_begin(
+            storage.as_mut_ptr().cast(),
+            ptr::from_mut(&mut *owner).cast(),
+        );
+        let result = paint();
+        xp_native_dictionary_record_end(storage.as_mut_ptr().cast());
+        if result.is_ok() && xp_ui_plan_ready(&owner) {
+            Self::Recorded(owner)
+        } else {
+            Self::Empty
+        }
     }
 
     unsafe fn replay(&self, target: &xp_core::glyph::GlyphTarget) -> bool {
         match self {
             Self::Empty => true,
             Self::Recorded(plan) => crate::ui_plan::xp_ui_plan_replay(plan, target),
-            Self::Masks(masks) => {
-                Frame::overlay(
-                    slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize),
-                    &masks[target.origin_y as usize / ROWS],
-                );
-                true
-            }
         }
     }
 }
@@ -247,13 +235,6 @@ impl Frame<'_> {
         true
     }
 
-    fn overlay(bytes: &mut [u8], mask: &[MaskByte]) {
-        for m in mask {
-            let b = &mut bytes[m.offset as usize];
-            *b = (*b & m.white) | (!*b & m.black);
-        }
-    }
-
     unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if !self.raster_body(buf, first, rows) {
@@ -294,19 +275,9 @@ impl Frame<'_> {
         }
         0
     }
-
-    unsafe fn freeze_overlay(
-        &mut self,
-        paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
-        scratch: &Buffer,
-        resources: &'static abi::Resources,
-    ) -> Option<()> {
-        self.popup = Overlay::prepare(self.leaves, paint, scratch, resources)?;
-        Some(())
-    }
 }
 
-unsafe fn freeze_overlay(
+unsafe fn capture_highlight(
     leaves: &XpEpubLeaves,
     masks: &mut [Vec<MaskByte>; 7],
     mut paint: impl FnMut() -> Result<(), xp_ui::scene::Error>,
@@ -416,12 +387,7 @@ pub(super) unsafe fn present(
         )
         .ok()?;
         let commands = arena.finish(Refresh::Fast, 1).ok()?.commands;
-        if frame
-            .freeze_overlay(|| drawing.paint(commands), &scratch, resources)
-            .is_none()
-        {
-            return refused(leaves, b"Band refusal: lookup popup");
-        }
+        frame.popup = Overlay::prepare(|| drawing.paint(commands));
     }
     let owner = resources.font_owner.get().cast();
     let Some(lease) = FontReadLease::acquire(owner) else {
@@ -477,7 +443,7 @@ pub(super) unsafe fn footnote(
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let mut bounds = xp_ui::scene::Rect::default();
     let mut highlight_ink = Default::default();
-    freeze_overlay(
+    capture_highlight(
         leaves,
         &mut highlight_ink,
         || {
@@ -492,15 +458,11 @@ pub(super) unsafe fn footnote(
     let first_byte = left / 8;
     let end_byte = right.div_ceil(8);
     let would_store = (bottom - top) * (end_byte - first_byte) <= 4096;
-    frame.freeze_overlay(
-        || {
-            highlight()?;
-            hints();
-            Ok(())
-        },
-        &scratch,
-        resources,
-    )?;
+    frame.popup = Overlay::prepare(|| {
+        highlight()?;
+        hints();
+        Ok(())
+    });
     let lease = FontReadLease::acquire(resources.font_owner.get().cast())?;
     frame.prepare_page(resources, page, font, x, y)?;
     pixels.finish()?;

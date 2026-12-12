@@ -8,10 +8,12 @@
 
 #include <climits>
 #include <memory>
+#include <optional>
 #include <span>
+
+#include "components/themes/BaseTheme.h"
 #ifndef XP_HOME_BAND_TEST
 #include "MappedInputManager.h"
-#include "components/themes/BaseTheme.h"
 #endif
 
 // A resource raster covers one native leaf (glyph run, widget or icon).
@@ -19,11 +21,6 @@
 namespace freeink {
 struct Icon;
 }
-namespace freeink::ui {
-struct HeaderProps;
-struct Rect;
-}  // namespace freeink::ui
-struct HeaderSample;
 struct StatusPreviewSample;
 class SavedOptionDialog;
 class ListBandPresentation {
@@ -48,7 +45,7 @@ class ListBandPresentation {
   bool freezeResources(Freeze freeze, void* owner, bool* missingSdPixels = nullptr);
   // Bands the clip cannot reach are skipped, so a paint must stay inside its clip. An empty clip is unbounded.
   bool stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, bool prepareText = false,
-             Release release = nullptr, bool retained = false);
+             Release release = nullptr);
   // Narrows a scene clip for a leaf whose paint never leaves its command rectangle.
   static XpUiRect inside(XpUiRect clip, XpUiRect rect);
 #ifndef XP_HOME_BAND_TEST
@@ -119,7 +116,7 @@ class ListBandPresentation {
   class StatusLayer {
    public:
     virtual ~StatusLayer() = default;
-    virtual void commit(HeaderSample*) = 0;
+    virtual void commit() = 0;
     virtual void paint(const XpGlyphTarget&) const = 0;
 
    private:
@@ -133,14 +130,13 @@ class ListBandPresentation {
 #endif
   bool screenHeader(const XpUiCommand&, XpUiRect, const char* title, const char* trailing, bool back,
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
-  bool captureHeader(freeink::ui::HeaderProps& props, freeink::ui::Rect bounds, Paint paint, void* owner,
-                     const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
+  const HeaderSample& headerSample();
+  bool captureHeader(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   bool borrow(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
   bool paintRows(uint8_t* dest, int first, int rows);
   bool install(bool replacePendingBaseline = false);
-  bool chooseHeaderVariant(unsigned index, int left, int right);
   unsigned bands() const { return calls; }
 
  private:
@@ -166,10 +162,7 @@ class ListBandPresentation {
   uint16_t count = 0, completedRows = 0;  // Scene count and native panel height are uint16_t.
   unsigned cursor = 0, calls = 0;
   std::unique_ptr<StatusLayer> statusLayers;
-  Leaf* variant = nullptr;
-  bool captureLiveHeader(freeink::ui::HeaderProps&, freeink::ui::Rect, Paint, void*, const XpUiCommand&, XpUiRect,
-                         bool retained);
-  bool headerVariant(int left, int right);
+  std::optional<HeaderSample> sampledHeader;
   Leaf& leafAt(unsigned index);
   static void applyMask(const Mask& leaf, const XpGlyphTarget* target);
   uint32_t fontGeneration = 0;

@@ -50,7 +50,7 @@ release = release.replace("makeUniqueNoThrow<SimpleBands>(renderer,", "makeUniqu
 release = release.replace("getHeaderRect(renderer,", "getHeaderRect(*fixtureRenderer,")
 output.with_name("release_simple.inc").write_text(release)
 screen_header = (components / "ScreenHeaderBands.cpp").read_text()
-output.with_name("screen_header.inc").write_text(screen_header[screen_header.index("namespace {"):screen_header.rindex("#endif")])
+output.with_name("screen_header.inc").write_text(screen_header[screen_header.index("const HeaderSample& ListBandPresentation::headerSample("):screen_header.rindex("#endif")])
 owner = owner.replace("makeUniqueNoThrow<RustScreenPresentation>(renderer,", "makeUniqueNoThrow<RustScreenPresentation>(*fixtureRenderer,")
 for sig in ("void* xp_native_simple_screen", "void xp_native_simple_chrome", "void xp_native_simple_release",
             "uint8_t xp_native_simple_next_band"):

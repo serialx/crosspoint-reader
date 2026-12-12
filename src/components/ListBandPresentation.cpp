@@ -90,19 +90,12 @@ struct ListBandPresentation::Mask {
 };
 
 struct ListBandPresentation::Leaf : Mask {
-  std::unique_ptr<Leaf> alternative;
-  Leaf* selected = nullptr;
-  int16_t leftReserve = 0, rightReserve = 0;
   Paint paint = nullptr;
   std::unique_ptr<PreparedUiLabel> label;
   std::unique_ptr<PreparedScreenText> widget;
   Release release = nullptr;
   void* owner = nullptr;
   ~Leaf() {
-    while (alternative) {
-      auto next = std::move(alternative->alternative);
-      alternative = std::move(next);
-    }
     if (release) release(owner);
   }
 };
@@ -139,7 +132,7 @@ void ListBandPresentation::resource(void* ctx, const XpGlyphTarget* target, cons
     return;
   }
   const unsigned index = self.cursor++;
-  self.paintLeaf(self.leaves[index].selected ? *self.leaves[index].selected : self.leaves[index], target, cmd, clip);
+  self.paintLeaf(self.leaves[index], target, cmd, clip);
   for (auto* layer = self.statusLayers.get(); layer; layer = layer->next.get())
     if (layer->index == index) layer->paint(*target);
 }
@@ -377,33 +370,11 @@ ListBandPresentation::Leaf& ListBandPresentation::leafAt(unsigned index) {
 #ifndef XP_HOME_BAND_TEST
   if (index >= count) return popupMasks[index - count];
 #endif
-  return leaves[index].selected ? *leaves[index].selected : leaves[index];
+  return leaves[index];
 }
 
-bool ListBandPresentation::headerVariant(int left, int right) {
-  auto* link = &leaves[cursor].alternative;
-  while (*link) link = &(*link)->alternative;
-  *link = makeUniqueNoThrow<Leaf>();
-  variant = link->get();
-  if (!variant) return false;
-  variant->leftReserve = left;
-  variant->rightReserve = right;
-  if (!leaves[cursor].selected) leaves[cursor].selected = variant;
-  return true;
-}
-
-bool ListBandPresentation::chooseHeaderVariant(unsigned index, int left, int right) {
-  auto& root = leaves[index];
-  for (auto* item = root.alternative.get(); item; item = item->alternative.get()) {
-    if (item->leftReserve == left && item->rightReserve == right) {
-      root.selected = item;
-      return true;
-    }
-  }
-  return false;
-}
 bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip,
-                                 bool prepareText, Release release, bool retained) {
+                                 bool prepareText, Release release) {
 #ifndef XP_HOME_BAND_TEST
   if (recordingList()) {
     const auto previous = renderer.getClipRect();
@@ -414,7 +385,7 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     return xp_ui_plan_ready(listPlan.get());
   }
 #endif
-  auto& leaf = variant ? *variant : leafAt(cursor);
+  auto& leaf = leafAt(cursor);
   if (release) {
     leaf.owner = owner;
     leaf.release = release;
@@ -433,7 +404,7 @@ bool ListBandPresentation::stamp(Ink ink, Paint paint, void* owner, const XpUiCo
     paint(owner, &preparation, &command, clip);
     renderer.endStripTarget();
     if (!text->finishPass()) return false;
-    if (!ownedCommands && (release || retained) && text->prepareFlashPaint()) {
+    if (!ownedCommands && release && text->prepareFlashPaint()) {
       leaf.owner = owner;
       leaf.paint = paint;
       leaf.widget = std::move(text);
@@ -877,6 +848,7 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
 #endif
 
 bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* missingSdPixels) {
+  sampledHeader.reset();
   if (missingSdPixels) *missingSdPixels = false;
 #ifndef XP_HOME_BAND_TEST
   checkedPopups = UINT_MAX;
@@ -1578,13 +1550,10 @@ bool ListBandPresentation::install(bool replacePendingBaseline) {
     installed = false;
     return false;
   }
-  HeaderSample* header = nullptr;
-#ifndef XP_HOME_BAND_TEST
-  if (recording) header = &recording->status;
-#endif
-  for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit(header);
+  for (auto* layer = statusLayers.get(); layer; layer = layer->next.get()) layer->commit();
 #ifndef XP_HOME_BAND_TEST
   if (recording) {
+    if (sampledHeader) recording->status = *sampledHeader;
     recording->planned = listPlan != nullptr;
     recording->operationDigest = operationSignature(recording->pixelDigest);
   }

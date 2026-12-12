@@ -37,8 +37,14 @@ extern "C" bool xp_app_home_record_art(void*, const XpHomeSleepArt*, const char*
 
 namespace {
 using Receipt = ListBandPresentation::Receipt;
+// UC8279d also keeps the pixel digest for a replay that falls back to leaves.
+struct HomeReceipt {
+  Receipt receipt;
+  uint32_t signature;
+};
 struct HomeReplay {
   const Receipt& receipt;
+  uint32_t signature;
   PresentationSource::Use use;
   void* context;
   DetachedRows* serial;
@@ -133,9 +139,9 @@ bool homeSleepLeaf(void* owner, const XpUiCommand& cmd, SleepListLeaf& leaf) {
 bool replayHome(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool repeat) {
   auto* source = renderer.presentationSource();
   if (!source || source->owner != owner || source->replay != replayHome) return false;
-  auto& receipt = *reinterpret_cast<const Receipt*>(source);
-  HomeReplay replay{receipt, use, context, serial, repeat};
-  return xp_app_home_band_replay(owner, receipt.commands, &replay, serial != nullptr) != 0;
+  const auto& home = *reinterpret_cast<const HomeReceipt*>(source);
+  HomeReplay replay{home.receipt, home.signature, use, context, serial, repeat};
+  return xp_app_home_band_replay(owner, home.receipt.commands, &replay, serial != nullptr) != 0;
 }
 }  // namespace
 
@@ -148,21 +154,26 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame || (replay.serial && !replay.receipt.planned && !frame->ownScene())) return false;
   frame->replay(replay.receipt);
-  if (!frame->prepare(*resources, freezeHome, true) || !frame->reproducesOriginal()) return false;
+  if (!frame->prepare(*resources, freezeHome, true)) return false;
+  const bool samePlan = replay.signature && replay.signature == frame->homePlanSignature();
+  if (!samePlan && !frame->reproducesOriginal()) return false;
   return ListBandPresentation::deliver(std::move(frame), replay.use, replay.context, replay.serial);
 }
 
 namespace {
 class HomeNavigation final : public NavigationList {
  public:
-  HomeNavigation(const Receipt& receipt, const void* widths)
-      : NavigationList(::renderer, receipt), navigation(xp_app_home_navigation_take(receipt.source.owner, widths)) {}
+  HomeNavigation(const HomeReceipt& home, const void* widths)
+      : NavigationList(::renderer, home.receipt),
+        navigation(xp_app_home_navigation_take(home.receipt.source.owner, widths)),
+        signature(home.signature) {}
   ~HomeNavigation() override { xp_app_home_navigation_drop(navigation); }
 
  private:
   void* navigation;
+  const uint32_t signature;
   bool rebuild(DetachedRows& rows) override {
-    HomeReplay replay{receipt, nullptr, nullptr, &rows, false};
+    HomeReplay replay{receipt, signature, nullptr, nullptr, &rows, false};
     return navigation && xp_app_home_navigation_replay(navigation, &replay);
   }
 };
@@ -172,7 +183,7 @@ extern "C" void xp_native_home_band_handoff(const void* owner, const void* width
   const auto* source = renderer.presentationSource();
   if (source && source->owner == owner && source->replay == replayHome)
     NavigationList::handoff(renderer,
-                            new (std::nothrow) HomeNavigation(*reinterpret_cast<const Receipt*>(source), widths));
+                            new (std::nothrow) HomeNavigation(*reinterpret_cast<const HomeReceipt*>(source), widths));
 }
 
 extern "C" void xp_native_home_restore_cover_underlay(const void* owner) {
@@ -196,6 +207,11 @@ extern "C" void xp_native_home_band_forget(const void* owner) {
 
 extern "C" void xp_app_column_damage(void* history, uint8_t screen, const XpUiPlan* plan, uint32_t seed,
                                      const uint32_t pixels[99], XpDisplayHomeWindow* window);
+
+uint32_t ListBandPresentation::homePlanSignature() const {
+  if (!listPlan || (original && statusLayers) || !BoardConfig::usesUc8279dBandPath()) return 0;
+  return xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
+}
 
 void ListBandPresentation::setWindow(WindowScreen screen, void* history, const XpUiPlan* plan, const uint32_t* pixels) {
   const uint32_t seed = 2166136261u ^ static_cast<uint32_t>(wireInverted != invert);
@@ -241,12 +257,14 @@ extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiP
                                              XpUiCommand* unusedCommand, void* history) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
+  HomeReceipt* home = nullptr;
   if (unusedCommand) {
-    static_assert(sizeof(Receipt) <= 2 * sizeof(XpUiCommand) && alignof(Receipt) <= alignof(XpUiCommand));
-    auto* receipt = ::new (unusedCommand) Receipt{{owner, replayHome}, {}, 0, scene->command_count};
-    frame->record(*receipt);
+    static_assert(sizeof(HomeReceipt) <= 2 * sizeof(XpUiCommand) && alignof(HomeReceipt) <= alignof(XpUiCommand));
+    home = ::new (unusedCommand) HomeReceipt{{{owner, replayHome}, {}, 0, scene->command_count}, 0};
+    frame->record(home->receipt);
   }
   if (!frame->prepare(*resources, freezeHome, true) || !frame->install()) return nullptr;
+  if (home) home->signature = frame->homePlanSignature();
   frame->homeWindow(history);
   return frame.release();
 }

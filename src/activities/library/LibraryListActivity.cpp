@@ -1509,6 +1509,11 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
         &header, c, clip);
   }
   if (h == XP_UI_LIBRARY_FOOTER) return presentation.footer(c, clip, self.footerLabels());
+  if (c.kind == XP_UI_BITMAP && presentation.recordingList()) {
+    // Keep the icon as one bitmap instead of recording a fill for every ink pixel.
+    SleepListLeaf leaf;
+    return describeSleepLeaf(ctx, c, leaf) && freezeListLeaf(self.renderer, presentation, c, clip, leaf);
+  }
   if (c.kind == XP_UI_BITMAP || h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN ||
       (h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4)) {
     auto source = self.rustResources();

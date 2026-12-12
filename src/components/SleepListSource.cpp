@@ -129,7 +129,7 @@ struct SleepList {
                           },
                           nullptr};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-    if (!frame || (!receipt.planned && !frame->ownScene())) return false;
+    if (!frame) return false;
     if (underlay) {
       if (!underlay.prepare()) return false;
       frame->useDetachedUnderlay(underlay);
@@ -197,7 +197,6 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
         const fui::BitmapRef& bitmap;
       } icon{renderer, leaf.icon};
       return frame.stamp(
-          c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
           [](void* raw, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
             auto& data = *static_cast<Icon*>(raw);
             auto& renderer = data.renderer;
@@ -206,9 +205,9 @@ bool freezeListLeaf(GfxRenderer& renderer, ListBandPresentation& frame, const Xp
             fui::GfxRendererTarget target(renderer);
             const auto r = c->rect;
             RecordingUiTarget recording(target, renderer);
-            fui::DrawTarget& sink = renderer.recordingPlan() ? static_cast<fui::DrawTarget&>(recording) : target;
-            sink.bitmap({r.x, r.y, r.w, r.h}, data.bitmap, fui::BitmapMode::Contain,
-                        fui::Paint::solid(c->paint == 1 ? fui::Color::White : fui::Color::Black), fui::Rotation::None);
+            recording.bitmap({r.x, r.y, r.w, r.h}, data.bitmap, fui::BitmapMode::Contain,
+                             fui::Paint::solid(c->paint == 1 ? fui::Color::White : fui::Color::Black),
+                             fui::Rotation::None);
             renderer.setClipRect(prev[0], prev[1], prev[2], prev[3]);
           },
           &icon, c, ListBandPresentation::inside(clip, c.rect));

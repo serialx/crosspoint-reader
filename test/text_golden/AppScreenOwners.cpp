@@ -12,6 +12,7 @@
 
 #include "OwnerFixture.h"
 #include "OwnerFonts.h"
+#include "components/RecordingUiTarget.h"
 #include "components/icons/listIcons.h"
 #include "components/themes/BaseTheme.h"
 #include "physical_defaults.h"
@@ -58,8 +59,9 @@ void bitmap(const XpUiCommand& command, XpUiRect clip, const freeink::Icon& icon
   gfx->setClipRect(clip.x, clip.y, clip.w, clip.h);
   fui::GfxRendererTarget target(*gfx);
   const auto r = command.rect;
-  target.bitmap({r.x, r.y, r.w, r.h}, fui::bitmapFromIcon(icon), fui::BitmapMode::Contain,
-                fui::Paint::solid(command.paint == 1 ? fui::Color::White : fui::Color::Black));
+  RecordingUiTarget recording(target, *gfx);
+  recording.bitmap({r.x, r.y, r.w, r.h}, fui::bitmapFromIcon(icon), fui::BitmapMode::Contain,
+                   fui::Paint::solid(command.paint == 1 ? fui::Color::White : fui::Color::Black), fui::Rotation::None);
   gfx->setClipRect(old[0], old[1], old[2], old[3]);
 }
 const char* localized(StrId id) { return xp_i18n_get(0, uint16_t(id)); }

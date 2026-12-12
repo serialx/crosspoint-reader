@@ -32,12 +32,11 @@ bool stampWifi(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCom
     widget.resource.labels[2] = lines[1];
   }
   return frame.stamp(
-      ListBandPresentation::Ink::Both,
       [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
         auto& w = *static_cast<Widget*>(p);
         networkui::paint(w.renderer, mappedInputManager, *c, clip, w.resource);
       },
-      &widget, c, clip, true);
+      &widget, c, clip);
 }
 bool describe(void* raw, const XpUiCommand& c, SleepListLeaf& leaf) {
   auto& labels = *static_cast<Labels*>(raw);
@@ -132,7 +131,7 @@ bool WifiPresentation::replay(void* owner, PresentationSource::Use use, void* co
   Labels labels{owner, shown.text};
   if (repeat && rows) return captureNetworkSleepList(renderer, scene, shown.receipt, &labels, describe, *rows);
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || (rows && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(shown.receipt);
   const XpUiPaint bindings{&labels, nullptr, nullptr, [](void*, uint32_t, uint32_t gen) -> uint8_t { return gen == 1; },
                            nullptr};

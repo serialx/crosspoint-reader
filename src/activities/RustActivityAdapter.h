@@ -69,15 +69,14 @@ class RustActivityAdapter : public Activity {
  protected:
   void forgetListPresentation();
   static bool replayRecordedList(void*, PresentationSource::Use, void*, DetachedRows*, bool);
-  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze, bool recordOperations = true);
+  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze);
   void renderBandList(ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt = nullptr,
                       PresentationSource::Replay replay = nullptr,
                       const std::unique_ptr<XpUiCommand[]>* commands = nullptr, const uint16_t* capacity = nullptr,
-                      DescribeSleepLeaf describe = nullptr, bool recordOperations = true);
+                      DescribeSleepLeaf describe = nullptr);
   using WindowScreen = ListBandPresentation::WindowScreen;
   bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
-                   PresentationSource::Replay replay, bool recordOperations = true,
-                   WindowScreen screen = WindowScreen::None);
+                   PresentationSource::Replay replay, WindowScreen screen = WindowScreen::None);
   bool replayList(const XpUiBuffer& buffer, const ListBandPresentation::Receipt& receipt,
                   ListBandPresentation::Freeze freeze, PresentationSource::Use use, void* context,
                   DetachedRows* serial);

@@ -68,7 +68,8 @@ impl Arena {
     // All offsets originate in put with the same type. No page can move or be freed during replay.
     unsafe fn get<T: Copy>(&self, offset: u16) -> T {
         let at = usize::from(offset);
-        self.pages[at / PAGE]
+        self.pages
+            .get_unchecked(at / PAGE)
             .as_ref()
             .unwrap_unchecked()
             .0
@@ -130,7 +131,6 @@ const TEXT: u8 = 16;
 struct Descriptor {
     bitmap: Bitmap,
     previous: u16,
-    owned: bool,
 }
 #[derive(Clone, Copy)]
 struct Run {
@@ -155,7 +155,8 @@ pub struct Plan {
     positions: Tail,
     image_owner: u16,
     layer_owner: u16,
-    descriptor: u16,
+    borrowed_glyphs: u16,
+    copied_glyphs: u16,
     owned_overhead: usize,
     arena: Arena,
     records: Tail,
@@ -167,6 +168,9 @@ pub struct Plan {
     budget: usize,
     failed: bool,
 }
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<Plan>() == 148);
 
 fn clipped(r: Clip, viewport: Rect) -> Option<Rect> {
     let x = r.left.max(i32::from(viewport.x));
@@ -346,16 +350,14 @@ impl Drop for Plan {
                 image = r.previous;
             }
         }
-        let mut id = self.descriptor;
+        let mut id = self.copied_glyphs;
         while id != END {
             unsafe {
                 let d = self.arena.get::<Descriptor>(id);
-                if d.owned {
-                    dealloc(
-                        d.bitmap.bits.cast_mut(),
-                        Layout::array::<u8>(extent(d.bitmap)).unwrap(),
-                    )
-                }
+                dealloc(
+                    d.bitmap.bits.cast_mut(),
+                    Layout::array::<u8>(extent(d.bitmap)).unwrap(),
+                );
                 id = d.previous;
             }
         }
@@ -364,32 +366,41 @@ impl Drop for Plan {
 impl Plan {
     unsafe fn descriptor(&mut self, mut bitmap: Bitmap, borrow: bool) -> Option<u16> {
         let n = extent(bitmap);
-        let mut id = self.descriptor;
-        while id != END {
-            let d = self.arena.get::<Descriptor>(id);
-            let same_format = Bitmap {
-                bits: bitmap.bits,
-                ..d.bitmap
-            } == bitmap;
-            if same_format
-                && ((borrow && !d.owned && d.bitmap.bits == bitmap.bits)
-                    || (!borrow
-                        && d.owned
-                        && slice::from_raw_parts(d.bitmap.bits, n)
-                            == slice::from_raw_parts(bitmap.bits, n)))
-            {
-                return Some(id);
+        // A preview can mix copied page glyphs and flash labels. Search only compatible storage.
+        let previous = if borrow {
+            self.borrowed_glyphs
+        } else {
+            self.copied_glyphs
+        };
+        let mut id = previous;
+        if borrow {
+            // Flash glyphs can be matched by address before reading their metrics.
+            while id != END {
+                let d = self.arena.get::<Descriptor>(id);
+                if d.bitmap.bits == bitmap.bits && d.bitmap == bitmap {
+                    return Some(id);
+                }
+                id = d.previous;
             }
-            id = d.previous;
+        } else {
+            while id != END {
+                let d = self.arena.get::<Descriptor>(id);
+                if (Bitmap {
+                    bits: bitmap.bits,
+                    ..d.bitmap
+                }) == bitmap
+                    && slice::from_raw_parts(d.bitmap.bits, n)
+                        == slice::from_raw_parts(bitmap.bits, n)
+                {
+                    return Some(id);
+                }
+                id = d.previous;
+            }
         }
 
         let id = self.arena.put(
             &mut self.records,
-            Descriptor {
-                bitmap,
-                previous: self.descriptor,
-                owned: false,
-            },
+            Descriptor { bitmap, previous },
             self.budget,
         )?;
         if !borrow {
@@ -402,16 +413,11 @@ impl Plan {
             }
             ptr::copy_nonoverlapping(bitmap.bits, copy, n);
             bitmap.bits = copy;
-            self.arena.change(
-                id,
-                Descriptor {
-                    bitmap,
-                    previous: self.descriptor,
-                    owned: true,
-                },
-            );
+            self.arena.change(id, Descriptor { bitmap, previous });
+            self.copied_glyphs = id;
+        } else {
+            self.borrowed_glyphs = id;
         }
-        self.descriptor = id;
         Some(id)
     }
     pub(crate) unsafe fn glyph(
@@ -575,6 +581,11 @@ impl Plan {
     unsafe fn draw_run(&self, h: Header, t: &GlyphTarget, bytes: &mut [u8]) {
         let run = self.arena.get::<Run>(h.payload);
         let mut surface = Surface::from_validated(t, bytes);
+        let rotated = h.paint() & 2 != 0;
+        let black = h.paint() & 1 != 0;
+        // In portrait each band is a vertical slice of the text run.
+        let portrait = t.orientation == 0 && !rotated && t.strip != 0;
+        let right = t.height - t.origin_y;
         for i in 0..run.count {
             let pos = self
                 .arena
@@ -589,9 +600,9 @@ impl Plan {
                 i32::from(d.width),
                 i32::from(d.height),
             );
-            let rotated = h.paint() & 2 != 0;
-            let black = h.paint() & 1 != 0;
-            let intersects = if rotated {
+            let intersects = if portrait {
+                x < right && x + w > right - t.rows
+            } else if rotated {
                 t.intersects_strip(x, y - w + 1, x + height - 1, y)
             } else {
                 t.intersects_strip(x, y, x + w - 1, y + height - 1)
@@ -660,7 +671,8 @@ pub unsafe extern "C" fn xp_ui_plan_create(width: u16, height: u16, budget: usiz
         ptr::addr_of_mut!((*p).last_clip).write(END);
         ptr::addr_of_mut!((*p).first).write(END);
         ptr::addr_of_mut!((*p).positions).write(Tail::default());
-        ptr::addr_of_mut!((*p).descriptor).write(END);
+        ptr::addr_of_mut!((*p).copied_glyphs).write(END);
+        ptr::addr_of_mut!((*p).borrowed_glyphs).write(END);
         ptr::addr_of_mut!((*p).image_owner).write(END);
         ptr::addr_of_mut!((*p).layer_owner).write(END);
         ptr::addr_of_mut!((*p).owned_overhead).write(0);
@@ -715,6 +727,7 @@ pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> b
         return false;
     }
     let bytes = slice::from_raw_parts_mut(band.buffer, band.buffer_len as usize);
+    let mut t = ptr::read(band);
     let mut cursor = plan.first;
     while cursor != END {
         let h = plan.arena.get::<Header>(cursor);
@@ -737,7 +750,6 @@ pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> b
             bytes[..(band.rows * band.stride) as usize].fill(h.payload as u8);
             continue;
         }
-        let mut t = ptr::read(band);
         t.orientation = h.orientation();
         t.clip = as_clip(plan.arena.get::<StoredClip>(h.clip).rect);
         if h.kind == LAYER {
@@ -767,7 +779,7 @@ pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> b
             corners: shape.corners,
             ..Command::default()
         };
-        let Some(mut strip) = Strip::new(t, bytes) else {
+        let Some(mut strip) = Strip::new(ptr::read(&t), bytes) else {
             return false;
         };
         xp_ui::draw::replay_geometry(&mut strip, &cmd);
@@ -1430,6 +1442,7 @@ pub struct Recorder {
 struct RecordScene<'a> {
     plan: *mut Plan,
     callbacks: &'a Recorder,
+    complete: u16,
     orientation: u8,
 }
 impl xp_ui::draw::Sink for RecordScene<'_> {
@@ -1463,6 +1476,8 @@ impl xp_ui::draw::Sink for RecordScene<'_> {
             };
             if !ok {
                 (*self.plan).refuse();
+            } else if !(*self.plan).failed {
+                self.complete = (*self.plan).last;
             }
         }
     }
@@ -1474,6 +1489,7 @@ pub unsafe extern "C" fn xp_ui_plan_scene(
     orientation: u8,
     clip: Clip,
     callbacks: &Recorder,
+    truncated: Option<&mut bool>,
 ) -> bool {
     let Some(owner) = plan.as_ref() else {
         return false;
@@ -1486,10 +1502,25 @@ pub unsafe extern "C" fn xp_ui_plan_scene(
     let mut sink = RecordScene {
         plan,
         callbacks,
+        complete: END,
         orientation,
     };
     if xp_ui::ffi::record(view, viewport, &mut sink).is_err() {
         (*plan).refuse();
+        return false;
+    }
+    if let Some(truncated) = truncated {
+        let p = &mut *plan;
+        // Only a standalone list can display a prefix. Drop the entire unfinished
+        // command, including any open group, and keep ownership until plan drop.
+        if p.failed && sink.complete != END && p.arena.get::<Header>(p.first).kind == CLEAR {
+            let mut last = p.arena.get::<Header>(sink.complete);
+            last.next = END;
+            p.arena.change(sink.complete, last);
+            p.last = sink.complete;
+            p.failed = false;
+            *truncated = true;
+        }
     }
     !(*plan).failed
 }

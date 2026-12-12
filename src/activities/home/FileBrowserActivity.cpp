@@ -639,7 +639,7 @@ void FileBrowserActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
-    renderBandList(freezeResource, &frame.receipt, withPresentationRows, nullptr, nullptr, nullptr, true);
+    renderBandList(freezeResource, &frame.receipt, withPresentationRows);
     return;
   }
 #endif
@@ -1057,11 +1057,10 @@ bool FileBrowserActivity::freezeResource(void* ctx, ListBandPresentation& frame,
   auto& self = *static_cast<FileBrowserActivity*>(ctx);
   // Combining marks can fit thousands of glyphs on the path line. Estimate 3 bytes per position
   // and 26 per run of 32, leaving 11 KiB for descriptors, rows, chrome and slab slack.
-  if (frame.recordingList() && c.resource == XP_UI_FILE_HEADER_FOLDER && !self.frame.next.path_truncated &&
-      self.basepath.size() > 3 * 1024) {
+  if (c.resource == XP_UI_FILE_HEADER_FOLDER && !self.frame.next.path_truncated && self.basepath.size() > 3 * 1024) {
     const auto glyphs = std::count_if(self.basepath.begin(), self.basepath.end(),
                                       [](unsigned char byte) { return (byte & 0xc0) != 0x80; });
-    if (3 * glyphs + 26 * ((glyphs + 31) / 32) > 13 * 1024) return false;
+    if (3 * glyphs + 26 * ((glyphs + 31) / 32) > 13 * 1024) return true;  // Omit only the oversized path.
   }
   SleepListLeaf leaf;
   return describeLeaf(ctx, c, leaf) && freezeListLeaf(self.renderer, frame, c, clip, leaf);

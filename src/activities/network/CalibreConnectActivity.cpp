@@ -307,13 +307,12 @@ bool CalibreConnectActivity::describe(void* context, const XpUiCommand& c, Sleep
           const SleepListLeaf& leaf;
         } data{renderer, leaf};
         return frame.stamp(
-            ListBandPresentation::Ink::Both,
             [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
               const auto& data = *static_cast<Subheader*>(p);
               const auto& r = c->rect;
               GUI.drawSubHeader(data.renderer, Rect{r.x, r.y, r.w, r.h}, data.leaf.labels[0], data.leaf.labels[1]);
             },
-            &data, c, clip, true);
+            &data, c, clip);
       };
       break;
     case XP_UI_CALIBRE_PROGRESS:
@@ -326,14 +325,13 @@ bool CalibreConnectActivity::describe(void* context, const XpUiCommand& c, Sleep
           const SleepListLeaf& leaf;
         } data{renderer, leaf};
         return frame.stamp(
-            ListBandPresentation::Ink::Black,
             [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
               const auto& data = *static_cast<Progress*>(p);
               const auto& r = c->rect;
               BaseTheme::paintProgressBar(data.renderer, Rect{r.x, r.y, r.w, r.h}, data.leaf.progress.received,
                                           data.leaf.progress.total);
             },
-            &data, c, clip, true);
+            &data, c, clip);
       };
       break;
     case XP_UI_CALIBRE_RECEIVING_TEXT:
@@ -370,7 +368,7 @@ bool CalibreConnectActivity::replay(void* raw, PresentationSource::Use use, void
   Labels labels{self, shown};
   if (repeat && rows) return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
-  if (!frame || (rows && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(shown.receipt);
   auto bindings = self.rustResources();
   bindings.context = &labels;

@@ -64,7 +64,6 @@ void SettingsUiActivity::renderStatusPreview() {
   } draw{*this, {{{this, replayPreview}, {}, 0, scene.command_count}, {}}};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (frame) {
-    frame->useListPlan();
     frame->record(draw.result.receipt);
   }
   const auto capture = [](void* raw, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
@@ -123,7 +122,6 @@ bool SettingsUiActivity::describeSleepRow(void* owner, const XpUiCommand& comman
           const SleepListLeaf& leaf;
         } caption{renderer, leaf};
         return frame.stamp(
-            ListBandPresentation::Ink::Both,
             [](void* raw, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect) {
               auto& data = *static_cast<Caption*>(raw);
               const auto r = cmd->rect;
@@ -133,7 +131,7 @@ bool SettingsUiActivity::describeSleepRow(void* owner, const XpUiCommand& comman
               else
                 GUI.drawHelpText(data.renderer, bounds, data.leaf.labels[0]);
             },
-            &caption, c, clip, true);
+            &caption, c, clip);
       };
       return true;
   }
@@ -437,12 +435,10 @@ void SettingsUiActivity::render(RenderLock&& lock) {
         case 0x80000005u:
         case 0x80000006u:
         case 0x80000007u:
-          return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, owner, command, clip,
-                             true);
+          return frame.stamp(self.rustResources().resource, owner, command, clip);
         default:
           if (command.kind == XP_UI_BITMAP) {
-            return frame.stamp(command.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
-                               self.rustResources().resource, owner, command, clip);
+            return frame.stamp(self.rustResources().resource, owner, command, clip);
           }
           return frame.text(command, clip, self.text(command.resource));
       }

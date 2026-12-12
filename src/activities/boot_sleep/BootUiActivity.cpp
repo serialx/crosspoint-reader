@@ -200,11 +200,10 @@ namespace {
                                                          SleepStandby* standby) {
   {
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene, invert);
-    if (frame) frame->useListPlan(false);
     auto freeze = [](void* context, ListBandPresentation& target, const XpUiCommand& command, XpUiRect clip) {
       auto& self = *static_cast<BootUiActivity*>(context);
       if (command.resource == XP_UI_BOOT_LOGO) {
-        return target.borrow(self.rustResources().resource, context, command, clip);
+        return target.stamp(self.rustResources().resource, context, command, clip);
       }
       return target.text(command, clip, self.resourceText(command.resource));
     };
@@ -227,13 +226,9 @@ namespace {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
     auto& self = *static_cast<BootUiActivity*>(ctx);
-    auto ink = ListBandPresentation::Ink::Both;
-    if (c.kind == XP_UI_TEXT_HANDLE) {
-      ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
-    }
-    return target.stamp(ink, self.rustResources().resource, ctx, c, clip, true);
+    return target.stamp(self.rustResources().resource, ctx, c, clip);
   };
-  if (!frame || (replay && !frame->ownScene()) || !frame->prepare(rustResources(), capture, true)) return false;
+  if (!frame || !frame->prepare(rustResources(), capture, true)) return false;
   if (replay) return ListBandPresentation::deliver(std::move(frame), replay->use, replay->context, replay->detached);
   if (!frame->install()) {
     LOG_DBG("BMP", "Band refusal: source-install (image error)");
@@ -288,7 +283,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
                        [](void* context, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
                          auto& self = *static_cast<BootUiActivity*>(context);
                          if (command.resource == XP_UI_BOOT_LOGO) {
-                           return frame.borrow(self.rustResources().resource, context, command, clip);
+                           return frame.stamp(self.rustResources().resource, context, command, clip);
                          }
                          return frame.text(command, clip, self.resourceText(command.resource));
                        }))
@@ -301,8 +296,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
       const auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
         auto& self = *static_cast<BootUiActivity*>(p);
         if (c.resource == XP_UI_BOOT_HEADER) return frame.screenHeader(c, clip, tr(STR_CRASH_TITLE), nullptr, false);
-        if (c.resource == XP_UI_BOOT_HINTS)
-          return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+        if (c.resource == XP_UI_BOOT_HINTS) return frame.stamp(self.rustResources().resource, p, c, clip);
         return frame.text(c, clip, self.resourceText(c.resource));
       };
       auto& request = *data.crash;

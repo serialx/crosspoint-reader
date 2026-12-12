@@ -2,7 +2,7 @@
 
 #include <FreeInkUIGfxRenderer.h>
 
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 // SDK metrics and text layout remain authoritative. Preserve bitmap inputs before
 // GfxRendererTarget expands their scaling, polarity and element rotation into pixels.
 class RecordingUiTarget final : public freeink::ui::DrawTarget {

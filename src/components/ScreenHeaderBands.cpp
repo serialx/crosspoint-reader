@@ -16,7 +16,7 @@ const HeaderSample& ListBandPresentation::headerSample() {
 #ifndef XP_HOME_BAND_TEST
   if (const auto* saved = savedHeader()) return *saved;
 #endif
-  // Font admission and plan fallback can repeat the capture within one update.
+  // Font admission can repeat the capture within one update.
   if (!sampledHeader) {
     auto& sample = sampledHeader.emplace();
     sample.percentage = powerManager.getBatteryPercentage();
@@ -34,23 +34,9 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   struct Chrome {
     GfxRenderer& renderer;
     PreparedHeader header{};
-    std::unique_ptr<char[]> labels;
   };
   auto chrome = makeUniqueNoThrow<Chrome>(renderer);
   if (!chrome) return false;
-  // Some native owners discard their formatted labels before the panel refresh.
-  const size_t titleBytes = title ? strlen(title) + 1 : 0;
-  const size_t trailingBytes = trailing ? strlen(trailing) + 1 : 0;
-  if (titleBytes + trailingBytes
-#ifndef XP_HOME_BAND_TEST
-      && !recordingList()
-#endif
-  ) {
-    chrome->labels = makeUniqueNoThrow<char[]>(titleBytes + trailingBytes);
-    if (!chrome->labels) return false;
-    if (title) title = static_cast<char*>(memcpy(chrome->labels.get(), title, titleBytes));
-    if (trailing) trailing = static_cast<char*>(memcpy(chrome->labels.get() + titleBytes, trailing, trailingBytes));
-  }
   chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back,
                          frozen ? frozen : &headerSample());
   if (actionIcon) chrome->header.setTrailingIcon(fui::bitmapFromIcon(*actionIcon));
@@ -65,6 +51,6 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
 
 bool ListBandPresentation::captureHeader(Paint paint, void* owner, const XpUiCommand& c, XpUiRect clip,
                                          Release release) {
-  return stamp(Ink::Both, paint, owner, c, clip, true, release);
+  return stamp(paint, owner, c, clip, release);
 }
 #endif

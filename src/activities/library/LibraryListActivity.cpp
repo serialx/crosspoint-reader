@@ -9,6 +9,7 @@
 
 #include "components/NavigationList.h"
 #include "components/PopupPresentation.h"
+#include "components/RecordingUiTarget.h"
 #include "components/SleepListSource.h"
 #endif
 #include <HalStorage.h>
@@ -1411,7 +1412,6 @@ bool librarySleepMark(GfxRenderer& renderer, ListBandPresentation& frame, const 
   } mark{renderer, leaf};
   const bool help = leaf.labels[0];
   return frame.stamp(
-      c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black,
       [](void* raw, const XpGlyphTarget*, const XpUiCommand* cmd, XpUiRect clip) {
         const auto& mark = *static_cast<Mark*>(raw);
         const auto r = cmd->rect;
@@ -1430,7 +1430,7 @@ bool librarySleepMark(GfxRenderer& renderer, ListBandPresentation& frame, const 
           target.triangle({mid, r.y}, {r.x, bottom}, {right, bottom}, ink);
         mark.renderer.setClipRect(saved[0], saved[1], saved[2], saved[3]);
       },
-      &mark, c, clip, help);
+      &mark, c, clip);
 }
 }  // namespace
 
@@ -1488,34 +1488,28 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
   auto& self = *static_cast<LibraryListActivity*>(ctx);
   const auto h = c.resource;
   if (h == XP_UI_LIBRARY_HEADER) {
-    const auto fonts = uiScaleSpec();
-    PreparedGfxTarget target(self.renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
     struct Header {
       LibraryListActivity& owner;
       fui::Rect band;
-      PreparedGfxTarget& target;
-      bool first;
-    } header{self, self.prepareHeader(c, &presentation.headerSample()), target, !presentation.savedHeader()};
+      bool publish;
+    } header{self, self.prepareHeader(c, &presentation.headerSample()), !presentation.savedHeader()};
     return presentation.captureHeader(
         [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
           auto& header = *static_cast<Header*>(p);
-          header.owner.drawHeader(header.band, header.target.targetForPass(), header.first);
-          header.first = false;
+          RecordingUiTarget target(header.owner.textTarget, header.owner.renderer);
+          header.owner.drawHeader(header.band, target, header.publish);
         },
         &header, c, clip);
   }
   if (h == XP_UI_LIBRARY_FOOTER) return presentation.footer(c, clip, self.footerLabels());
-  if (c.kind == XP_UI_BITMAP && presentation.recordingList()) {
+  if (c.kind == XP_UI_BITMAP) {
     // Keep the icon as one bitmap instead of recording a fill for every ink pixel.
     SleepListLeaf leaf;
     return describeSleepLeaf(ctx, c, leaf) && freezeListLeaf(self.renderer, presentation, c, clip, leaf);
   }
-  if (c.kind == XP_UI_BITMAP || h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN ||
-      (h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4)) {
+  if (h == XP_UI_LIBRARY_UP || h == XP_UI_LIBRARY_DOWN || (h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4)) {
     auto source = self.rustResources();
-    const auto ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
-    return presentation.stamp(ink, source.resource, ctx, c, clip,
-                              h > XP_UI_LIBRARY_HELP && h <= XP_UI_LIBRARY_HELP + 4);
+    return presentation.stamp(source.resource, ctx, c, clip);
   }
   return presentation.text(c, clip, self.text(h));
 }

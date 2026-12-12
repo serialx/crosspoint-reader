@@ -820,7 +820,6 @@ struct ToolbarPresentation {
         auto copy = c;
         copy.resource = XP_UI_READER_TOOL_CONTENTS + icon.iconId;
         return frame.stamp(
-            ListBandPresentation::Ink::Both,
             [](void* p, const XpGlyphTarget*, const XpUiCommand* icon, XpUiRect clip) {
               drawReaderToolbarIcon(*static_cast<GfxRenderer*>(p), icon->resource, icon->rect, clip);
             },

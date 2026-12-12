@@ -3,19 +3,38 @@ use super::*;
 
 pub(crate) struct Signature(u32);
 impl Signature {
+    #[inline(always)]
+    fn byte(&mut self, byte: u8) {
+        self.0 = (self.0 ^ u32::from(byte)).wrapping_mul(16777619);
+    }
     pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
-            self.0 = (self.0 ^ u32::from(byte)).wrapping_mul(16777619);
+            self.byte(byte);
         }
     }
+    #[inline(always)]
+    fn coordinate(&mut self, value: i16) {
+        let [lo, hi] = value.to_le_bytes();
+        self.byte(lo);
+        self.byte(hi);
+    }
     pub(crate) fn rect(&mut self, r: Rect) {
-        for v in [r.x, r.y, r.w, r.h] {
-            self.bytes(&v.to_le_bytes());
-        }
+        self.coordinate(r.x);
+        self.coordinate(r.y);
+        self.coordinate(r.w);
+        self.coordinate(r.h);
     }
     pub(crate) unsafe fn coverage(&mut self, bits: *const u8, count: usize) {
         let whole = count / 8;
-        self.bytes(slice::from_raw_parts(bits, whole));
+        // Artwork occupies most of a Home signature. Fold four bytes per loop.
+        let (words, tail) = slice::from_raw_parts(bits, whole).as_chunks::<4>();
+        for word in words {
+            self.byte(word[0]);
+            self.byte(word[1]);
+            self.byte(word[2]);
+            self.byte(word[3]);
+        }
+        self.bytes(tail);
         let rem = count % 8;
         if rem != 0 {
             self.bytes(&[bits.add(whole).read() & (0xff << (8 - rem))]);
@@ -64,8 +83,8 @@ unsafe fn glyph(
         .bitmap;
     hash.bytes(&[TEXT, style]);
     hash.rect(clip);
-    hash.bytes(&(run.left + i16::from(pos.dx)).to_le_bytes());
-    hash.bytes(&(run.top + i16::from(pos.dy)).to_le_bytes());
+    hash.coordinate(run.left + i16::from(pos.dx));
+    hash.coordinate(run.top + i16::from(pos.dy));
     hash.bytes(&[
         bitmap.width,
         bitmap.height,

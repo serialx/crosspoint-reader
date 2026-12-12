@@ -520,7 +520,8 @@ fn scene_scopes_bindings_and_rejection() {
                         right: 31,
                         bottom: 19
                     },
-                    &callbacks
+                    &callbacks,
+                    None,
                 ),
                 !stale
             );
@@ -730,4 +731,79 @@ fn list_window_ignores_footer_run_splits_but_tracks_changed_header_ink() {
     };
     assert_eq!(changed(0x80), [25]);
     assert_eq!(changed(0x40), [2, 25]);
+}
+
+#[test]
+fn only_standalone_lists_can_keep_a_prefix_at_capacity() {
+    use core::ptr;
+    use xp_ui::ffi::SceneView;
+
+    let mut commands = [Command {
+        kind: Kind::Fill as u8,
+        rect: Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 1,
+        },
+        ..Command::default()
+    }; 100];
+    commands[0] = Command {
+        kind: Kind::Clear as u8,
+        ..Command::default()
+    };
+    let callbacks = Recorder {
+        context: ptr::null_mut(),
+        valid: None,
+        resource: None,
+    };
+    for clear in [true, false] {
+        if !clear {
+            commands[0] = commands[1];
+        }
+        let scene = SceneView {
+            commands: commands.as_ptr(),
+            command_count: commands.len() as u16,
+            text: ptr::null(),
+            text_len: 0,
+            interactions: ptr::null(),
+            interaction_count: 0,
+            generation: 17,
+            refresh: 0,
+            reserved: 0,
+        };
+        for allow in [false, true] {
+            unsafe {
+                let plan = xp_ui_plan_create(31, 19, 2048);
+                let mut truncated = false;
+                let ready = xp_ui_plan_scene(
+                    plan,
+                    &scene,
+                    3,
+                    Clip {
+                        left: 0,
+                        top: 0,
+                        right: 31,
+                        bottom: 19,
+                    },
+                    &callbacks,
+                    allow.then_some(&mut truncated),
+                );
+                assert_eq!(ready, allow && clear);
+                assert_eq!(truncated, ready);
+                let mut bytes = [0x55; 95];
+                assert_eq!(
+                    xp_ui_plan_replay(&*plan, &target(&mut bytes, 0, 19, 3)),
+                    ready
+                );
+                if ready {
+                    assert_eq!(bytes[0], 0);
+                    assert!(bytes[1..].iter().all(|&v| v == 0xff));
+                } else {
+                    assert_eq!(bytes, [0x55; 95]);
+                }
+                xp_ui_plan_drop(plan);
+            }
+        }
+    }
 }

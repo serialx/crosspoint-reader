@@ -91,6 +91,7 @@ unsafe fn record(
         target.glyphs.orientation,
         target.glyphs.clip,
         &recorder,
+        None,
     )
     .then_some(())
     .ok_or(Error::Invalid)

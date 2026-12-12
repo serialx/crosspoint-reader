@@ -99,7 +99,7 @@ bool drawPageError(GfxRenderer& renderer, const char* text
     auto capture = [](void* p, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
       return frame.text(command, clip, static_cast<Context*>(p)->text);
     };
-    if (!frame || (detached && !frame->ownScene()) || !frame->prepare(paint, capture, true)) return false;
+    if (!frame || !frame->prepare(paint, capture, true)) return false;
     if (use || detached) return ListBandPresentation::deliver(std::move(frame), use, owner, detached);
     if (!frame->install()) return false;
     renderer.displayBuffer();

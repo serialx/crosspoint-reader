@@ -13,8 +13,7 @@
 namespace {
 class StatusPreview final : public ListBandPresentation::StatusLayer {
  public:
-  explicit StatusPreview(StatusPreviewSample* out = nullptr, XpUiPlan* plan = nullptr) : capture(out), plan(plan) {}
-  ~StatusPreview() { xp_ui_status_preview_drop(status); }
+  StatusPreview(StatusPreviewSample* out, XpUiPlan* plan) : capture(out), plan(plan) {}
   bool prepare(GfxRenderer& renderer, int hints) {
     captureStatusLayout(renderer, &facts, nullptr);
     facts.screen_height -= hints;
@@ -32,31 +31,25 @@ class StatusPreview final : public ListBandPresentation::StatusLayer {
       title = tr(STR_EXAMPLE_CHAPTER);
     XpPageTarget target{};
     renderer.pageTarget(target);
-    if (plan) {
-      XpEpubStatus value{};
-      value.title = {reinterpret_cast<const uint8_t*>(title), strlen(title)};
-      value.book_progress = 75;
-      value.page = 8;
-      value.pages = 32;
-      auto layout = facts;
-      layout.bar_mode = 2;
-      if (facts.bar_mode != 2) {
-        XpUiCommand bar{};
-        bar.rect = {static_cast<int16_t>(facts.margin_left),
-                    static_cast<int16_t>(facts.screen_height - facts.margin_bottom - facts.bar_height),
-                    static_cast<int16_t>((facts.screen_width - facts.margin_left - facts.margin_right) *
-                                         (facts.bar_mode == 0 ? 75 : 25) / 100),
-                    static_cast<int16_t>(facts.bar_height)};
-        if (!xp_ui_plan_shape(plan, &bar, target.glyphs.clip, target.glyphs.orientation)) return false;
-      }
-      recorded = xp_ui_plan_status_with_workspace(plan, &layout, &value, &target, sizeof(*this) + (restore ? 0 : 8));
-      if (!recorded) return false;
-      if (restore) xp_ui_plan_status_commit(recorded, &facts, layoutPercent);
-      return true;
+    XpEpubStatus value{};
+    value.title = {reinterpret_cast<const uint8_t*>(title), strlen(title)};
+    value.book_progress = 75;
+    value.page = 8;
+    value.pages = 32;
+    auto layout = facts;
+    layout.bar_mode = 2;
+    if (facts.bar_mode != 2) {
+      XpUiCommand bar{};
+      bar.rect = {static_cast<int16_t>(facts.margin_left),
+                  static_cast<int16_t>(facts.screen_height - facts.margin_bottom - facts.bar_height),
+                  static_cast<int16_t>((facts.screen_width - facts.margin_left - facts.margin_right) *
+                                       (facts.bar_mode == 0 ? 75 : 25) / 100),
+                  static_cast<int16_t>(facts.bar_height)};
+      if (!xp_ui_plan_shape(plan, &bar, target.glyphs.clip, target.glyphs.orientation)) return false;
     }
-    status = xp_ui_status_preview(&facts, {reinterpret_cast<const uint8_t*>(title), strlen(title)}, &target);
-    if (!status) return false;
-    xp_ui_status_preview_commit(status, &facts, layoutPercent);
+    recorded = xp_ui_plan_status_with_workspace(plan, &layout, &value, &target, sizeof(*this) + (restore ? 0 : 8));
+    if (!recorded) return false;
+    if (restore) xp_ui_plan_status_commit(recorded, &facts, layoutPercent);
     return true;
   }
   void commit() override {
@@ -64,27 +57,21 @@ class StatusPreview final : public ListBandPresentation::StatusLayer {
     if (facts.show_battery) {
       facts.battery_percent = powerManager.getBatteryPercentage();
       facts.charging = gpio.isUsbConnected();
-      if (facts.show_battery_percent)
-        layoutPercent = recorded ? facts.battery_percent : powerManager.getBatteryPercentage();
+      if (facts.show_battery_percent) layoutPercent = facts.battery_percent;
     }
     facts.clock_valid = facts.clock_mode && halClock.isAvailable() &&
                         halClock.formatTime(reinterpret_cast<char*>(facts.clock), sizeof(facts.clock), facts.clock_12h);
-    if (recorded)
-      xp_ui_plan_status_commit(recorded, &facts, layoutPercent);
-    else
-      xp_ui_status_preview_commit(status, &facts, layoutPercent);
+    xp_ui_plan_status_commit(recorded, &facts, layoutPercent);
     if (capture) {
       capture->facts = facts;
       capture->layoutPercent = layoutPercent;
     }
   }
-  void paint(const XpGlyphTarget& t) const override { xp_ui_status_preview_paint(status, &t); }
 
  private:
   StatusPreviewSample* capture;
   XpUiPlan* plan;
   XpPlanStatus* recorded = nullptr;
-  XpStatusPreview* status = nullptr;
   XpEpubStatusFacts facts{};
 };
 XpUiCommand captionCommand(const XpUiCommand& c, int x, int y) {
@@ -119,21 +106,8 @@ bool ListBandPresentation::statusPreview(const XpUiCommand& c, XpUiRect clip, in
 bool freezeStatusPreview(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                          const SleepListLeaf& leaf) {
   const auto& sample = *reinterpret_cast<const StatusPreviewSample*>(leaf.labels[0]);
-  struct Preview {
-    GfxRenderer& renderer;
-    StatusPreview status;
-  } preview{renderer, StatusPreview{nullptr, frame.recordingList()}};
-  const auto caption = captionCommand(c, sample.captionX, sample.captionY);
-  if (frame.recordingList())
-    return frame.text(caption, clip, tr(STR_PREVIEW)) && preview.status.restore(renderer, sample);
-  if (!preview.status.restore(renderer, sample)) return false;
-  return frame.stamp(
-      ListBandPresentation::Ink::Both,
-      [](void* raw, const XpGlyphTarget* target, const XpUiCommand* cmd, XpUiRect clip) {
-        auto& preview = *static_cast<Preview*>(raw);
-        preview.renderer.drawUiText(*cmd, clip, tr(STR_PREVIEW));
-        preview.status.paint(*target);
-      },
-      &preview, caption, clip, true);
+  StatusPreview preview(nullptr, frame.recordingList());
+  return frame.text(captionCommand(c, sample.captionX, sample.captionY), clip, tr(STR_PREVIEW)) &&
+         preview.restore(renderer, sample);
 }
 #endif

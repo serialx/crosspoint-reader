@@ -1283,3 +1283,5 @@ owned xp_native_restore_navigation xp_app_column_damage app # Resolve the damage
 owned xp_native_simple_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
 owned xp_native_toolbar_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
 owned xp_native_wifi_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.
+
+owned xp_keyboard_draw_key xp_ui_plan_image ui_plan # Preserve the keyboard icon mask during recording.

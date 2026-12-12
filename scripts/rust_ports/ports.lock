@@ -2348,6 +2348,7 @@ xp_keyboard_draw_key xp_native_draw_pixels
 xp_keyboard_draw_key xp_native_resolve
 xp_keyboard_draw_key xp_native_width
 xp_keyboard_draw_key xp_sd_font_prewarm
+xp_keyboard_draw_key xp_ui_plan_image
 xp_keyboard_draw_key xp_ui_plan_shape
 xp_keyboard_draw_key xp_ui_plan_text
 xp_keyboard_draw_key xp_ui_plan_triangle

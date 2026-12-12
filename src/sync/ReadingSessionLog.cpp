@@ -1,13 +1,11 @@
 #include "ReadingSessionLog.h"
 
-#include <ArduinoJson.h>
 #include <HalClock.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
-#include <KOReaderSyncClient.h>
+#include <KOReaderDocumentId.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <PersistableStore.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
 #include <esp_mac.h>
@@ -81,11 +79,9 @@ void formatSessionId(char* out, const size_t size, const int64_t start, const ui
            mac[4], mac[5]);
 }
 
-bool saveOffset(const std::string& account, const size_t offset) {
-  JsonDocument state;
-  state["account"] = account;
-  state["offset"] = offset;
-  return PersistableStoreBase::writeDocToFile(STATE_PATH, state);
+bool saveOffset(SyncRequest& sync, const std::string& account, size_t offset) {
+  const size_t used = xp_session_cursor(sync.body(), SyncRequest::BUFFER_SIZE, syncText(account), offset);
+  return used && Storage.writeFileAtomic(STATE_PATH, reinterpret_cast<const uint8_t*>(sync.body()), used);
 }
 
 // The clock chip's UTC epoch while it holds a plausible date.
@@ -110,25 +106,20 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
                                const int64_t startTime, const bool startFromChip, const uint32_t seconds,
                                const uint16_t startProgressBp, const uint16_t endProgressBp) {
   if (!isDocumentId(document.c_str())) return false;
-  JsonDocument doc;
-  doc["doc"] = document;
-  doc["start"] = startTime;
-  doc["secs"] = seconds;
-  doc["tz"] = utcOffsetMinutes(static_cast<time_t>(startTime));
-  doc["from"] = startProgressBp;
-  doc["to"] = endProgressBp;
-  doc["title"] = title.substr(0, utf8SafeTruncateBuffer(title.data(), std::min<int>(title.size(), MAX_TITLE_BYTES)));
-  doc["path"] = bookPath;
-  if (startFromChip) doc["clk"] = 1;
+  SessionLine entry{startTime, seconds, utcOffsetMinutes(static_cast<time_t>(startTime)), {}, startFromChip};
+  memcpy(entry.document, document.data(), 32);
+  const auto label =
+      syncText(title.data(), utf8SafeTruncateBuffer(title.data(), std::min<int>(title.size(), MAX_TITLE_BYTES)));
   // One spare byte in front for a newline that ends an unfinished line already in the log.
   const auto buffer = makeUniqueNoThrow<char[]>(MAX_LINE + 2);
   if (!buffer) return false;
   char* line = buffer.get() + 1;
-  size_t length = SyncRequest::serialize(doc, line, MAX_LINE);
+  size_t length =
+      xp_session_encode(line, MAX_LINE - 1, &entry, syncText(bookPath), label, startProgressBp, endProgressBp);
   if (length == 0) {
     // upload() skips lines longer than its buffer, so a very long path is left out.
-    doc.remove("path");
-    length = SyncRequest::serialize(doc, line, MAX_LINE);
+
+    length = xp_session_encode(line, MAX_LINE - 1, &entry, {}, label, startProgressBp, endProgressBp);
   }
   if (length == 0) return false;
   line[length++] = '\n';
@@ -142,7 +133,7 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
   const size_t sizeBefore = file.size();
   // A power cut can leave an unfinished line, which would swallow this record.
   char last = '\n';
-  if (sizeBefore > 0 && file.seek(sizeBefore - 1)) file.read(&last, 1);
+  if (sizeBefore && (!file.seek(sizeBefore - 1) || file.read(&last, 1) != 1)) return false;
   if (last != '\n') {
     *--line = '\n';
     ++length;
@@ -162,11 +153,11 @@ bool readingSessionLog::upload(SyncRequest& sync) {
 
   const std::string account = SyncRequest::account();
   size_t offset = 0;
-  {
-    JsonDocument state;
-    if (PersistableStoreBase::readDocFromFile(STATE_PATH, state) && account == (state["account"] | "")) {
-      offset = state["offset"].is<size_t>() ? state["offset"].as<size_t>() : 0;
-    }
+  if (Storage.exists(STATE_PATH)) {
+    std::string state;
+    if (!Storage.readFileToString("RSL", STATE_PATH, SyncRequest::BUFFER_SIZE, state) ||
+        !xp_session_offset(syncText(state), syncText(account), &offset))
+      return false;
   }
   // A log that shrank was replaced; start over. The server ignores sessions it already holds.
   if (offset > file.size()) offset = 0;
@@ -181,7 +172,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/stats/sessions";
   bool ok = true;
   size_t consumed = offset;  // end of the last complete line read
-  JsonDocument doc;
+
   // On the heap: the loop task's stack is small and TLS runs below this frame.
   const auto lineBuffer = makeUniqueNoThrow<char[]>(MAX_LINE + 1);
   if (!lineBuffer) return false;
@@ -191,8 +182,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
   for (size_t batch = 0; ok && batch < MAX_BATCHES; ++batch) {
     // Written straight into the request buffer: every value is a number or checked hex, so nothing needs escaping.
     char* const body = sync.body();
-    size_t length =
-        snprintf(body, SyncRequest::BUFFER_SIZE, "{\"device_id\":\"%s\",\"items\":[", KOReaderSyncClient::DEVICE_ID);
+    size_t length = snprintf(body, SyncRequest::BUFFER_SIZE, "{\"device_id\":\"%s\",\"items\":[", "crosspoint-reader");
     int64_t starts[BATCH_SIZE];
     size_t count = 0;
     bool chipBatch = false;
@@ -203,12 +193,12 @@ bool readingSessionLog::upload(SyncRequest& sync) {
         endOfLog = true;
         break;
       }
-      JsonDocument entry;
-      if (!SyncRequest::parse(entry, line, strlen(line))) continue;
-      const char* document = entry["doc"] | "";
-      const int64_t start = entry["start"].is<int64_t>() ? entry["start"].as<int64_t>() : 0;
-      const uint32_t seconds = entry["secs"].is<uint32_t>() ? entry["secs"].as<uint32_t>() : 0;
-      const bool chipLine = (entry["clk"].is<int>() ? entry["clk"].as<int>() : 0) == 1;
+      SessionLine entry{};
+      if (!xp_session_read(syncText(line, strlen(line)), &entry)) continue;
+      const char* document = entry.document;
+      const int64_t start = entry.start;
+      const uint32_t seconds = entry.seconds;
+      const bool chipLine = entry.chip;
       if (chipLine && !chipReadable && now > 0 && start + seconds > now + MAX_FUTURE_SECONDS) {
         // Ahead of the trusted clock only because the chip that stamped it can't be read now:
         // wait for the chip instead of dropping the session. Later sessions wait behind it.
@@ -235,7 +225,7 @@ bool readingSessionLog::upload(SyncRequest& sync) {
                          "\"seconds\":%lu,\"utc_offset_minutes\":%d}",
                          count ? "," : "", sessionId, document, static_cast<long long>(start),
                          static_cast<long long>(start + seconds), static_cast<unsigned long>(seconds),
-                         std::clamp(entry["tz"].is<int>() ? entry["tz"].as<int>() : 0, -720, 840));
+                         std::clamp<int>(entry.zone, -720, 840));
       starts[count++] = start;
     }
 
@@ -253,18 +243,10 @@ bool readingSessionLog::upload(SyncRequest& sync) {
       length += deviceTime > 0 ? snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "],\"device_time\":%lld}",
                                           static_cast<long long>(deviceTime))
                                : snprintf(body + length, SyncRequest::BUFFER_SIZE - length, "]}");
-      if (!sync.sendBody(url, length, doc)) {
-        ok = false;
-        break;
-      }
-      // The server lists what it stored; an older server answers 200 without storing anything.
-      const JsonArrayConst accepted = doc["accepted_session_ids"].as<JsonArrayConst>();
+      const auto response = sync.transfer(url, length);
       for (size_t i = 0; i < count && ok; ++i) {
         formatSessionId(sessionId, sizeof(sessionId), starts[i], mac);
-        ok = false;
-        for (JsonVariantConst id : accepted) {
-          if (strcmp(id | "", sessionId) == 0) ok = true;
-        }
+        ok = xp_session_ack(response, syncText(sessionId, strlen(sessionId)));
       }
       if (!ok) {
         LOG_ERR("RSL", "Server did not acknowledge reading sessions");
@@ -273,10 +255,22 @@ bool readingSessionLog::upload(SyncRequest& sync) {
     }
     if (consumed != offset) {
       offset = consumed;
-      ok = saveOffset(account, offset);
+      ok = saveOffset(sync, account, offset);
     }
     if (endOfLog) break;
   }
   file.close();
   return ok;
+}
+
+extern "C" int64_t xp_reader_clock(bool* chip) { return readingSessionLog::clockNow(chip); }
+
+extern "C" void xp_reader_history(XpAppText path, XpAppText title, int64_t start, bool chip, uint32_t seconds,
+                                  uint16_t from, uint16_t to) {
+  const std::string book(reinterpret_cast<const char*>(path.data), path.len);
+  const auto document = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY
+                            ? KOReaderDocumentId::calculate(book)
+                            : KOReaderDocumentId::calculateFromFilename(book);
+  const std::string label(reinterpret_cast<const char*>(title.data), std::min<size_t>(title.len, MAX_TITLE_BYTES));
+  readingSessionLog::append(document, book, label, start, chip, seconds, from, to);
 }

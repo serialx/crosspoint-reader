@@ -852,6 +852,10 @@ EPUB.child_sync xp_plugin_sidecar_document
 EPUB.child_sync xp_plugin_substitute
 EPUB.child_sync xp_sd_font_prewarm
 EPUB.child_sync xp_sensitive_path
+EPUB.child_sync xp_session_ack
+EPUB.child_sync xp_session_cursor
+EPUB.child_sync xp_session_offset
+EPUB.child_sync xp_session_read
 EPUB.child_sync xp_store_buffer_flush
 EPUB.child_sync xp_store_buffer_read
 EPUB.child_sync xp_store_buffer_seek
@@ -861,6 +865,7 @@ EPUB.child_sync xp_sync_compare
 EPUB.child_sync xp_sync_error_string
 EPUB.child_sync xp_sync_filename
 EPUB.child_sync xp_sync_map
+EPUB.child_sync xp_sync_offered
 EPUB.child_sync xp_sync_request
 EPUB.child_sync xp_sync_reverse_feed
 EPUB.child_sync xp_sync_rich
@@ -1580,6 +1585,7 @@ Legacy.create xp_sd_fonts_begin
 Legacy.create xp_sd_fonts_ensure
 Legacy.create xp_sd_release_for_storage
 Legacy.create xp_sensitive_path
+Legacy.create xp_session_encode
 Legacy.create xp_setting_field
 Legacy.create xp_setting_line_compression
 Legacy.create xp_setting_refresh
@@ -1609,6 +1615,7 @@ Legacy.create xp_store_xor
 Legacy.create xp_sync_base_url
 Legacy.create xp_sync_behavior
 Legacy.create xp_sync_error_string
+Legacy.create xp_sync_filename
 Legacy.create xp_sync_request
 Legacy.create xp_sync_samples
 Legacy.create xp_sync_server_type
@@ -1792,6 +1799,7 @@ Legacy.create xp_utf8_compose
 Legacy.create xp_utf8_compose_in_place
 Legacy.create xp_utf8_encode
 Legacy.create xp_utf8_may_compose
+Legacy.create xp_utf8_safe_truncate
 Legacy.create xp_viewer_packed_rows
 Legacy.create xp_web_config
 Legacy.create xp_web_crypto
@@ -2903,6 +2911,12 @@ xp_native_wifi_handoff xp_wifi_rebuild_origin
 xp_native_wifi_handoff xp_wifi_release_origin
 xp_native_wifi_handoff xp_wifi_release_restored
 xp_native_wifi_handoff xp_wifi_take_origin
+xp_reader_clock xp_hal_clock_read
+xp_reader_clock xp_hal_time_now
+xp_reader_history xp_session_encode
+xp_reader_history xp_sync_filename
+xp_reader_history xp_sync_samples
+xp_reader_history xp_utf8_safe_truncate
 xp_settings_shell_paint xp_book_bidi_should_shape
 xp_settings_shell_paint xp_font_glyph_miss
 xp_settings_shell_paint xp_font_lookup

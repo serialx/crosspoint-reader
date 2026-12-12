@@ -125,6 +125,40 @@ impl EpubSession {
             return;
         }
         let (session, worthy) = self.base_session_snapshot();
+        #[cfg(not(feature = "app-test"))]
+        if worthy {
+            unsafe extern "C" {
+                fn xp_reader_history(
+                    path: app_abi::Text,
+                    title: app_abi::Text,
+                    start: i64,
+                    chip: bool,
+                    seconds: u32,
+                    from: u16,
+                    to: u16,
+                );
+            }
+            let append = |title| unsafe {
+                xp_reader_history(
+                    self.path().wire(),
+                    title,
+                    session.start_epoch,
+                    session.start_chip,
+                    session.duration,
+                    session.start_progress,
+                    session.end_progress,
+                )
+            };
+            if self
+                .loop_book()
+                .and_then(|book| {
+                    super::book::with_book_text(book, super::session_book::title, append)
+                })
+                .is_none()
+            {
+                append(app_abi::Text::from_bytes(b""));
+            }
+        }
         if !worthy || unsafe { self.leaves.has_session_subscriber() } == 0 {
             self.reset_session();
             return;

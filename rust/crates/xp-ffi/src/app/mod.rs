@@ -42,6 +42,7 @@ pub(crate) mod resources;
 mod result;
 mod runtime_ports;
 mod scene;
+mod session_log;
 mod settings;
 pub(crate) mod stable_owner;
 #[cfg(any(feature = "display-uc8253", feature = "app-test"))]

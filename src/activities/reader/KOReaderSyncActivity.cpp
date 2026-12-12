@@ -21,10 +21,10 @@
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "clippings/ClippingSync.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
+#include "sync/SyncEngine.h"
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 
@@ -227,6 +227,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       alternateHash = calculateDocumentHashForMethod(epubPath, alternateMatchMethod(KOREADER_STORE.getMatchMethod()));
       return !alternateHash.empty() && alternateHash != documentHash;
     case XP_KO_FETCH_PRIMARY: {
+      if (!KOREADER_STORE.getSyncClippings()) syncEngine::syncExtensions(epubPath, documentHash);
       const auto result = KOReaderSyncClient::getProgress(documentHash, remoteProgress);
       LOG_DBG("KOSync", "Primary remote (%s): result=%d http=%d doc=%s local=%.6f remote=%.6f xpath=%s",
               matchMethodName(KOREADER_STORE.getMatchMethod()), result, KOReaderSyncClient::lastHttpCode,
@@ -294,7 +295,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       RenderLock lock;
       GfxRenderer::FrameBufferLoan loan(renderer);
 #endif
-      return clippingSync::run(epubPath, documentHash);
+      return syncEngine::syncExtensions(epubPath, documentHash);
     }
     case XP_KO_UPLOAD_BUILD: {
       scratch = {};

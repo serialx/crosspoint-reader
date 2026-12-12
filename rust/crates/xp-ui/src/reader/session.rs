@@ -11,6 +11,8 @@ pub struct SessionAccounting {
     pub end_progress: u16,
     pub has_anchor: bool,
     pub pending_forward: bool,
+    pub anchor_chip: bool,
+    pub start_chip: bool,
 }
 
 impl SessionAccounting {
@@ -25,6 +27,7 @@ impl SessionAccounting {
             if elapsed >= 2 {
                 if self.duration == 0 {
                     self.start_epoch = self.anchor_epoch;
+                    self.start_chip = self.anchor_chip;
                     self.start_progress = self.anchor_progress;
                     self.end_progress = self.anchor_progress;
                 }

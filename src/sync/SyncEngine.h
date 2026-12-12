@@ -20,6 +20,8 @@ namespace syncEngine {
 // The document id for the configured match method; empty when the book cannot be read.
 std::string documentId(const std::string& bookPath);
 
+bool syncExtensions(const std::string& bookPath, const std::string& documentHash);
+
 // What the server holds at the start of a sync.
 struct Pull {
   std::string documentHash;      // empty: the document id could not be calculated

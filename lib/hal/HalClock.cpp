@@ -18,11 +18,13 @@ void HalClock::setTimezone(const char* posixTz) {
   state.last_poll_ms = 0;  // re-derive local time under the new rule immediately
 }
 
-bool HalClock::localTime(struct tm& out, bool cachedOnly) const {
-  XpHalClockServices services{&_sdkRtc,
+bool HalClock::cachedUtc(time_t& out, bool cachedOnly) const {
+  XpHalClockServices services{const_cast<HalClock*>(this),
                               [](void* ctx, XpHalCalendar* date) {
                                 Rtc::DateTime dt;
-                                if (!static_cast<Rtc*>(ctx)->now(dt)) return false;
+                                auto& clock = *static_cast<HalClock*>(ctx);
+                                if (!clock._sdkRtc.now(dt)) return false;
+                                clock.lastReadMs = millis();
                                 *date = {dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second};
                                 return true;
                               },
@@ -30,7 +32,21 @@ bool HalClock::localTime(struct tm& out, bool cachedOnly) const {
   if (cachedOnly) services.read = nullptr;
   int64_t utc;
   if (!xp_hal_clock_read(&state, &services, &utc)) return false;
-  const time_t value = static_cast<time_t>(utc);
+  out = static_cast<time_t>(utc);
+  return true;
+}
+
+bool HalClock::utcNow(time_t& out) const {
+  if (!cachedUtc(out, false)) return false;
+  const uint32_t age = millis() - lastReadMs;
+  if (age >= 30000) return false;
+  out += age / 1000;
+  return true;
+}
+
+bool HalClock::localTime(struct tm& out, bool cachedOnly) const {
+  time_t value;
+  if (!cachedUtc(value, cachedOnly)) return false;
   localtime_r(&value, &out);
   return true;
 }
@@ -64,6 +80,7 @@ bool HalClock::syncFromNTP() {
         const time_t now = time(nullptr);
         struct tm local;
         gmtime_r(&now, &local);
+        c.clock->lastReadMs = millis();
         c.date = {static_cast<uint16_t>(local.tm_year + 1900), static_cast<uint8_t>(local.tm_mon + 1),
                   static_cast<uint8_t>(local.tm_mday),         static_cast<uint8_t>(local.tm_hour),
                   static_cast<uint8_t>(local.tm_min),          static_cast<uint8_t>(local.tm_sec),

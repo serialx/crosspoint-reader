@@ -2,9 +2,9 @@
 
 #include <FontCacheManager.h>
 #include <HalStorage.h>
+#include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <cstdio>
 #include <optional>
@@ -15,6 +15,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
+#include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
 static_assert(static_cast<int>(EndOfBookOptions::Action::Redraw) == XP_UI_READER_VALUE_END_REDRAW);
@@ -102,8 +103,16 @@ uint8_t ReaderActivity::runBase(uint8_t operation, uint8_t a, uint8_t b) {
         case XP_UI_READER_BASE_QUERY_SESSION_WORTHY:
           return (nonRenderResources().session = o.snapshotReaderSession(),
                   nonRenderResources().session.isEmitWorthy());
-        case XP_UI_READER_BASE_QUERY_SUBSCRIBER_SESSION:
+        case XP_UI_READER_BASE_QUERY_SUBSCRIBER_SESSION: {
+          const auto& session = nonRenderResources().session;
+          const auto document = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY
+                                    ? KOReaderDocumentId::calculate(o.bookPath)
+                                    : KOReaderDocumentId::calculateFromFilename(o.bookPath);
+          readingSessionLog::append(document, o.bookPath, o.getBookTitle(), session.startTime(),
+                                    session.startFromChip(), session.durationSeconds(), session.startProgressBp(),
+                                    session.endProgressBp());
           return pluginevents::anySubscriber(pluginevents::Event::ReaderSession);
+        }
         case XP_UI_READER_BASE_QUERY_HELD:
           return o.mappedInput.getHeldTime();
         case XP_UI_READER_BASE_QUERY_LONG_BUTTON:
@@ -416,7 +425,10 @@ void ReaderActivity::resetReaderSession() {
 
 void ReaderActivity::completeReaderSession() {
   assert(renderFrame);
-  xp_ui_reader_session_render(&renderFrame->session, millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  bool chip = false;
+  const auto epoch = readingSessionLog::clockNow(&chip);
+  xp_ui_reader_session_render(&renderFrame->session, millis(), epoch, getProgressBasisPoints());
+  renderFrame->session.anchor_chip = chip;
 }
 
 void ReaderActivity::queueForcedRefresh() {

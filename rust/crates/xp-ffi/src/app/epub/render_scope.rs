@@ -183,16 +183,24 @@ impl EpubSession {
             return;
         }
         let now = unsafe { (self.runtime.now_ms)() };
-        let epoch = unsafe { super::persistence::now(self.leaves) };
+        #[cfg(feature = "app-test")]
+        let (epoch, chip) = (unsafe { super::persistence::now(self.leaves) }, false);
+        #[cfg(not(feature = "app-test"))]
+        let (epoch, chip) = {
+            unsafe extern "C" {
+                fn xp_reader_clock(chip: *mut bool) -> i64;
+            }
+            let mut chip = false;
+            (unsafe { xp_reader_clock(&mut chip) }, chip)
+        };
         let progress = self.progress_basis_points();
         if progress < 0 {
             return;
         }
         unsafe {
-            (*self.frame(access).as_ptr())
-                .base
-                .session
-                .render(now, epoch, progress)
+            let session = &mut (*self.frame(access).as_ptr()).base.session;
+            session.render(now, epoch, progress);
+            session.anchor_chip = chip;
         };
     }
 }

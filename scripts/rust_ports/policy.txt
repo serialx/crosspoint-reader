@@ -1182,3 +1182,18 @@ import xp_native_shape_scope # 472021cb scopes the last SD shaping face to incre
 owned Legacy.create xp_sd_release_for_storage font_registry # 5c4e609c disconnects reader and UI file owners before font download or deletion under RenderLock.
 
 owned xp_keyboard_draw_key xp_ui_plan_image ui_plan # Preserve the keyboard icon mask during recording.
+import xp_reader_clock # Session timestamps borrow one bool out-parameter and the existing HAL clocks synchronously.
+import xp_reader_history # The history append borrows path and title only until return. No callbacks or retained pointers.
+physical xp_reader_clock xp_hal_clock_read xp_hal_time_now # The same RTC and trusted time sources used by the native readers.
+owned EPUB.child_sync xp_session_ack sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_cursor sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_offset sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_read sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_sync_offered sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned Legacy.create xp_session_encode sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned Legacy.create xp_sync_filename sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned Legacy.create xp_utf8_safe_truncate sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_session_encode sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_sync_filename sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_sync_samples sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_utf8_safe_truncate sync # Native reader history uses the Rust session codec and document ID helpers synchronously.

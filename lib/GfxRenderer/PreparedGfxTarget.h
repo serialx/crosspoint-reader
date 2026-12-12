@@ -2,6 +2,8 @@
 
 #include <FreeInkUIGfxRenderer.h>
 
+#include <iterator>
+
 #include "PreparedScreenText.h"
 
 // SDK widgets use the text positions and metric results saved during preparation.
@@ -19,7 +21,7 @@ class PreparedGfxTarget : public freeink::ui::DrawTarget {
  public:
   PreparedGfxTarget(const GfxRenderer& renderer, int small, int body, int title, int label)
       : renderer(renderer), target(renderer), fonts{small, body, title, label} {
-    for (FontId slot = 0; slot < Target::FONT_SLOTS; ++slot) target.setFont(slot, fonts[slot]);
+    for (FontId slot = 0; slot < std::size(fonts); ++slot) target.setFont(slot, fonts[slot]);
   }
 
   freeink::ui::DrawTarget& targetForPass() {
@@ -68,7 +70,7 @@ class PreparedGfxTarget : public freeink::ui::DrawTarget {
   void text(Rect rect, const char* value, TextStyle style) override {
     XpUiCommand command{};
     command.rect = {rect.x, rect.y, rect.width, rect.height};
-    command.font = fonts[style.font < Target::FONT_SLOTS ? style.font : Target::FONT_BODY];
+    command.font = fonts[style.font < std::size(fonts) ? style.font : Target::FONT_BODY];
     command.style = style.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
     command.align = static_cast<uint8_t>(style.align);
     command.max_lines = std::max<uint8_t>(1, style.maxLines);

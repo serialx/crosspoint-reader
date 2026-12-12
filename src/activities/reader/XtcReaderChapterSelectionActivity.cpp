@@ -127,9 +127,7 @@ void XtcReaderChapterSelectionActivity::render(RenderLock&& lock) {
 bool XtcReaderChapterSelectionActivity::freeze(void* ctx, ListBandPresentation& frame, const XpUiCommand& command,
                                                XpUiRect clip) {
   auto& owner = *static_cast<XtcReaderChapterSelectionActivity*>(ctx);
-  const auto ink = command.kind != XP_UI_HINT_TEXT && command.paint == 1 ? ListBandPresentation::Ink::White
-                                                                         : ListBandPresentation::Ink::Black;
-  return frame.stamp(ink, owner.rustResources().resource, ctx, command, clip, true);
+  return frame.stamp(owner.rustResources().resource, ctx, command, clip);
 }
 
 bool XtcReaderChapterSelectionActivity::replay(void* ctx, PresentationSource::Use use, void* data,
@@ -157,7 +155,6 @@ bool XtcReaderChapterSelectionActivity::replay(void* ctx, PresentationSource::Us
             const char* label;
           } hint{renderer, leaf.labels[0]};
           return frame.stamp(
-              ListBandPresentation::Ink::Black,
               [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
                 const auto& hint = *static_cast<Hint*>(p);
                 const auto old = hint.renderer.getClipRect();
@@ -166,7 +163,7 @@ bool XtcReaderChapterSelectionActivity::replay(void* ctx, PresentationSource::Us
                                          c->rect.h);
                 hint.renderer.setClipRect(old[0], old[1], old[2], old[3]);
               },
-              &hint, c, clip, true);
+              &hint, c, clip);
         };
       }
       return leaf.labels[0] != nullptr;

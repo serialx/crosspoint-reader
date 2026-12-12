@@ -27,7 +27,7 @@ unsafe extern "C" fn xp_app_home_sleep_operand(
     art: *mut Art,
 ) -> u8 {
     let bindings = unsafe { &*ctx.cast::<Bindings>() };
-    let frame = unsafe { &*bindings.source.cast::<PaintContext>() };
+    let frame = unsafe { &mut *bindings.source.cast::<PaintContext>() };
     let (kind, value) = match Resource::decode(unsafe { (*cmd).resource }) {
         Some(Resource::Cover(i)) => {
             let Some(base) = frame.state.covers.get(usize::from(i)) else {
@@ -51,7 +51,27 @@ unsafe extern "C" fn xp_app_home_sleep_operand(
         Some(Resource::MaskCorners) => (Kind::Mask, 0),
         Some(Resource::Placeholder) => (Kind::Placeholder, 0),
         Some(Resource::Ribbon) => (Kind::Ribbon, 0),
-        _ => return unsafe { xp_app_home_band_resource(ctx, cmd, leaf) },
+        Some(Resource::Text(id)) => {
+            let Some(text) = frame.text(id) else { return 0 };
+            (*leaf).text = text.data.cast();
+            return 1;
+        }
+        Some(Resource::Header) => {
+            (*leaf).text = if frame.state.layout.continue_in_menu != 0 {
+                frame
+                    .identities
+                    .first()
+                    .map_or(ptr::null(), |b| b.title.wire().data.cast())
+            } else {
+                ptr::null()
+            };
+            return 2;
+        }
+        Some(Resource::Footer) => {
+            (*leaf).labels = frame.footer_labels().map(|t| t.data.cast());
+            return 4;
+        }
+        _ => return 0,
     };
     unsafe {
         art.write(Art {
@@ -77,43 +97,6 @@ unsafe extern "C" fn paint_art(
         Kind::Mask => unsafe { (services.rounded_mask)(rect, 18, 2) },
         Kind::Placeholder => unsafe { (services.placeholder_draw)(rect) },
         _ => {}
-    }
-}
-
-type Stamp = unsafe extern "C" fn(*mut c_void, *mut c_void, Draw) -> bool;
-
-#[no_mangle]
-unsafe extern "C" fn xp_app_home_sleep_stamp(
-    saved: *const Art,
-    base: *const c_char,
-    screen: Rect,
-    c: *const Command,
-    ctx: *mut c_void,
-    stamp: Stamp,
-) -> bool {
-    let art = unsafe { &*saved };
-    let services = unsafe { &*art.services };
-    match art.kind {
-        Kind::Cover => {
-            if base.is_null() {
-                return false;
-            }
-            let Ok(base) = Text::copy(unsafe { CStr::from_ptr(base) }.to_bytes()) else {
-                return false;
-            };
-            let Some(path) = home_books::thumbnail(services, &base, art.value) else {
-                return false;
-            };
-            let Some(mut bitmap) = Bitmap::open(services, &path) else {
-                return false;
-            };
-            let Some(mut cover) = Thumbnail::load(&mut bitmap, unsafe { (*c).rect }, screen) else {
-                return false;
-            };
-            unsafe { stamp(ctx, ptr::from_mut(&mut cover).cast(), paint_cover) }
-        }
-        Kind::Ribbon => unsafe { stamp(ctx, ptr::null_mut(), ribbon) },
-        _ => unsafe { stamp(ctx, saved.cast_mut().cast(), paint_art) },
     }
 }
 
@@ -184,18 +167,11 @@ unsafe extern "C" fn xp_app_home_record_art(
                 return false;
             }
             if let (Some(bindings), Some(Resource::Cover(index))) = (
-                ctx.cast::<Bindings>()
-                    .as_mut()
-                    .filter(|b| !b.live_scene.is_null()),
+                ctx.cast::<Bindings>().as_mut().filter(|b| b.live),
                 Resource::decode(c.resource),
             ) {
                 let state = &mut (*bindings.source.cast::<PaintContext>()).state;
                 let masks = &mut state.masks;
-                let scene = &*bindings.live_scene;
-                masks.reserve(
-                    core::slice::from_raw_parts(scene.commands, scene.command_count.into()),
-                    super::super::masks::Order::Native,
-                );
                 let index = usize::from(index);
                 if let Some((native, bits)) = masks.get(index, c.rect, clip) {
                     let out = crate::ui_plan::xp_ui_plan_stage_mask(plan, native, 3, false);

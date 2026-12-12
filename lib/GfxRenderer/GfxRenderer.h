@@ -56,7 +56,7 @@ class GfxRenderer {
 #endif
 
  public:
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
   class RecordScope;
 #endif
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
@@ -143,7 +143,7 @@ class GfxRenderer {
   // planes render band-by-band straight to the controller without destroying
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
   union {
     mutable uint8_t* _stripBuf = nullptr;
     mutable const RecordScope* recorder_;
@@ -483,7 +483,7 @@ class GfxRenderer {
 #endif
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
   bool recordingPlan() const { return _stripRows == UINT16_MAX; }
   bool recordUiImage(const XpPlanImage& image) const;
   // A recording and a transfer strip are mutually exclusive render targets.

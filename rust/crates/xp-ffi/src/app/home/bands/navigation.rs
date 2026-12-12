@@ -4,6 +4,7 @@ use super::*;
 use crate::app::{
     abi,
     resources::{Recent, Text},
+    stable_owner,
 };
 use alloc::boxed::Box;
 use xp_ui::home::{activity::Geometry, HomeState};
@@ -102,13 +103,8 @@ impl Navigation {
         }
         frame.paint.snapshot = self.state;
         let mut widths = self.widths;
-        let (count, redraw) = home.prepare_scene(
-            frame,
-            identities,
-            &mut widths,
-            &mut Geometry::Unpublished,
-            &mut false,
-        )?;
+        let (count, redraw) =
+            home.prepare_scene(frame, identities, &mut widths, &mut Geometry::Unpublished)?;
         if !redraw {
             return None;
         }

@@ -20,9 +20,8 @@ Frame::Popup message(const ReaderActionLabels& labels, unsigned index) {
 }  // namespace
 
 bool ReaderActionPresentation::prepare(Frame& frame, const ReaderActionLabels& labels) {
-  const auto first = message(labels, 0);
   for (unsigned i = 0; i < 2 && labels.messages[i]; ++i) {
-    if (!frame.capturePopup(message(labels, i), i, nullptr, &first)) return false;
+    if (!frame.capturePopup(message(labels, i), i)) return false;
     ++frame.popupCount;
   }
   return true;
@@ -74,9 +73,8 @@ struct ReaderActionPresentation::Active {
       next.progress[index] = static_cast<uint8_t>(request.progress);
     }
     if (!prepareFrame()) return false;
-    const auto first = message(next, 0);
     const auto label = message(next, index);
-    if (!frame->capturePopup(label, index, nullptr, &first)) return false;
+    if (!frame->capturePopup(label, index)) return false;
     frame->popupCount = index + 1;
     if (!frame->paintRows(frame->scratch.get(), residentpanel::first(), residentpanel::firstRows()) ||
         !frame->install())

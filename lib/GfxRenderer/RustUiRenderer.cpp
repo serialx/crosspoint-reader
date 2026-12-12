@@ -52,7 +52,7 @@ XpUiPaint GfxRenderer::uiPaint() const {
           nullptr, nullptr};
 }
 
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 bool GfxRenderer::RecordScope::scene(const XpUiScene& source) const {
   const XpUiRecorder paint{
       const_cast<RecordScope*>(this),
@@ -72,12 +72,13 @@ bool GfxRenderer::RecordScope::scene(const XpUiScene& source) const {
                bindings->resource(bindings->context, plan, command, clip, text, length);
       }};
   return xp_ui_plan_scene(&plan, &source, renderer.orientation,
-                          {renderer.clipLeft_, renderer.clipTop_, renderer.clipRight_, renderer.clipBottom_}, &paint);
+                          {renderer.clipLeft_, renderer.clipTop_, renderer.clipRight_, renderer.clipBottom_}, &paint,
+                          nullptr);
 }
 #endif
 
 bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpUiPaint* resources) const {
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
   if (recordingPlan()) return recorder_->scene(scene);
 #endif
   const auto paint = uiPaint();
@@ -86,7 +87,7 @@ bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpUiPaint* resources
 }
 
 bool GfxRenderer::drawUiScene(const XpUiScene& scene, const XpGlyphTarget& target, const XpUiPaint* resources) const {
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
   if (recordingPlan()) {
     xp_ui_plan_refuse(&recorder_->plan);
     return false;

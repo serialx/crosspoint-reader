@@ -217,7 +217,6 @@ bool CatalogUiActivity::describe(void* p, const XpUiCommand& c, SleepListLeaf& l
             const SleepListLeaf& leaf;
           } footer{renderer, l};
           return frame.stamp(
-              ListBandPresentation::Ink::Both,
               [](void* raw, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
                 auto& f = *static_cast<Footer*>(raw);
                 const auto& s = f.leaf.labels;
@@ -225,7 +224,7 @@ bool CatalogUiActivity::describe(void* p, const XpUiCommand& c, SleepListLeaf& l
                 const char* label = tr(STR_ERROR_GENERAL_FAILURE);
                 BaseTheme::paintPopup(f.renderer, label, BaseTheme::popupBounds(f.renderer, label));
               },
-              &footer, c, clip, true);
+              &footer, c, clip);
         };
       }
       return true;
@@ -361,7 +360,7 @@ bool CatalogUiActivity::replay(void* owner, PresentationSource::Use use, void* c
     if (repeat && rows)
       return captureSleepList(self.renderer, scene.commands, scene.command_count, receipt, owner, describe, *rows);
     frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
-    if (!frame || (rows && !frame->ownScene())) return false;
+    if (!frame) return false;
     frame->replay(receipt);
     const XpUiPaint paint{owner, nullptr, nullptr, [](void*, uint32_t, uint32_t gen) -> uint8_t { return gen == 1; },
                           nullptr};
@@ -423,7 +422,6 @@ void CatalogUiActivity::render(RenderLock&&) {
           case 0x80000002:
             if (self.paintState.kind == XP_UI_CATALOG_EDITOR && self.paintState.save_error) {
               return frame.stamp(
-                  ListBandPresentation::Ink::Both,
                   [](void* owner, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
                     auto& form = *static_cast<CatalogUiActivity*>(owner);
                     form.CatalogUiActivity::drawFooter();
@@ -431,14 +429,14 @@ void CatalogUiActivity::render(RenderLock&&) {
                     const auto box = BaseTheme::popupBounds(form.renderer, message);
                     BaseTheme::paintPopup(form.renderer, message, box);
                   },
-                  p, c, clip, true);
+                  p, c, clip);
             }
-            return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+            return frame.stamp(self.rustResources().resource, p, c, clip);
           case 0x80000010:
           case 0x80000011:
           case 0x80000012:
           case 0x80000013:
-            return frame.stamp(ListBandPresentation::Ink::Black, self.rustResources().resource, p, c, clip);
+            return frame.stamp(self.rustResources().resource, p, c, clip);
           case 0x80000017: {
             const auto* url = self.catalogText(0x80000014);
             return url && QrUtils::freeze(frame, self.renderer, url, c, clip);

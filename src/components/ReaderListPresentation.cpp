@@ -93,11 +93,10 @@ bool describe(void* raw, const XpUiCommand& c, SleepListLeaf& leaf) {
     leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                      const SleepListLeaf& help) {
       return frame.stamp(
-          ListBandPresentation::Ink::Both,
           [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
             GUI.drawHelpText(renderer, Rect(c->rect.x, c->rect.y, c->rect.w, c->rect.h), static_cast<const char*>(p));
           },
-          const_cast<char*>(help.labels[0]), c, clip, true);
+          const_cast<char*>(help.labels[0]), c, clip);
     };
     return leaf.labels[0] != nullptr;
   }
@@ -116,7 +115,7 @@ bool deliver(const Delivery& request, const XpUiScene& scene, Bindings& bindings
       captureSleepList(renderer, scene.commands, scene.command_count, receipt, &bindings, describe, *request.detached))
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || (request.detached && !receipt.planned && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(receipt);
   const XpUiPaint paint{&bindings, nullptr, nullptr, [](void*, uint32_t, uint32_t g) -> uint8_t { return g == 1; },
                         nullptr};
@@ -205,14 +204,9 @@ bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, cons
       return frame.screenHeader(headerCommand(c, args.kind), clip, args.text(source.context, c.resource), nullptr, true,
                                 nullptr, args.frozen);
     }
-    if (frame.recordingList()) {
-      Bindings bindings{*static_cast<const ReaderRecord*>(args.storage), &args, source.context};
-      SleepListLeaf leaf;
-      return describe(&bindings, c, leaf) && freezeListLeaf(renderer, frame, c, clip, leaf);
-    }
-    if (c.kind == XP_UI_TEXT_HANDLE) return frame.text(c, clip, args.text(source.context, c.resource));
-    return source.resource &&
-           frame.stamp(ListBandPresentation::Ink::Both, source.resource, source.context, c, clip, true);
+    Bindings bindings{*static_cast<const ReaderRecord*>(args.storage), &args, source.context};
+    SleepListLeaf leaf;
+    return describe(&bindings, c, leaf) && freezeListLeaf(renderer, frame, c, clip, leaf);
   };
   if (!frame.collect(paint, true) || !frame.freezeResources(freeze, &current) || !frame.install() ||
       !frame.listWindow(ListBandPresentation::WindowScreen::ReaderMenu))

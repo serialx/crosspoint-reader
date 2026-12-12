@@ -237,12 +237,7 @@ impl Home {
         let identities = unsafe { &*self.identities.get() };
         let frame = unsafe { &mut *self.render.get() };
         frame.paint.snapshot = snapshot;
-        let mut retry = false;
-        let mut after = self.paint_frame(frame, identities, widths, &mut retry);
-        if retry {
-            after = self.paint_frame(frame, identities, widths, &mut retry);
-        }
-        let Some(after) = after else {
+        let Some(after) = self.paint_frame(frame, identities, widths) else {
             return Some(false);
         };
         if after == xp_ui::home::AfterPaint::LoadCovers {
@@ -259,7 +254,6 @@ impl Home {
         identities: &[Identity],
         widths: &mut view::Widths,
         prepared_geometry: &mut Geometry,
-        buffered_retry: &mut bool,
     ) -> Option<(u16, bool)> {
         let snapshot = frame.paint.snapshot;
         let theme = self.theme();
@@ -267,21 +261,16 @@ impl Home {
         let prepared = if !snapshot.grid {
             frame.paint.layout = standard_layout(theme);
             let display = unsafe { (self.runtime.display_geometry)() };
-            let redraw = cfg!(all(feature = "display-uc8253", target_os = "none"))
-                && display.uc8253 != 0
-                && !*buffered_retry;
-            let Some(covers) = frame
+            let redraw =
+                cfg!(all(feature = "display-uc8253", target_os = "none")) && display.uc8253 != 0;
+            frame
                 .paint
                 .prepare_covers(self.services, widths, display, redraw)
-            else {
-                frame.paint.cover_rect = frame.paint.restore_rect;
-                *buffered_retry = true;
-                return None;
-            };
-            covers
         } else {
             view::Prepared::default()
         };
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let mut prepared = prepared;
         let (keys, count) = snapshot.menu_keys(frame.paint.layout.continue_in_menu != 0);
         frame.paint.texts.keys = keys;
         frame.paint.texts.count = count;
@@ -293,12 +282,7 @@ impl Home {
                     .try_reserve_exact(capacity - frame.commands.len())
                     .is_err()
                 {
-                    if prepared.redraw_cover {
-                        frame.paint.cover_rect = frame.paint.restore_rect;
-                        *buffered_retry = true;
-                    } else {
-                        self.reject();
-                    }
+                    self.reject();
                     return None;
                 }
                 frame.commands.resize(capacity, Command::default());
@@ -343,7 +327,19 @@ impl Home {
             };
             match geometry {
                 Ok(geometry) => match arena.finish(Refresh::None, 1) {
-                    Ok(scene) => break (geometry, scene.commands.len()),
+                    Ok(scene) => {
+                        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                        if prepared.redraw_cover
+                            && frame
+                                .paint
+                                .masks
+                                .reserve(scene.commands, &mut prepared.covers)
+                        {
+                            // The same view places the normal no-cover placeholder. Only the scene is rebuilt.
+                            continue;
+                        }
+                        break (geometry, scene.commands.len());
+                    }
                     Err(_) => {
                         self.reject();
                         return None;
@@ -368,11 +364,10 @@ impl Home {
         frame: &mut Frame,
         identities: &[Identity],
         widths: &mut view::Widths,
-        buffered_retry: &mut bool,
     ) -> Option<xp_ui::home::AfterPaint> {
         let mut geometry = Geometry::Unpublished;
         let (command_count, _redraw_cover) =
-            self.prepare_scene(frame, identities, widths, &mut geometry, buffered_retry)?;
+            self.prepare_scene(frame, identities, widths, &mut geometry)?;
         let snapshot = frame.paint.snapshot;
         let mut changed = false;
         if let Geometry::Grid(geometry) = geometry {
@@ -417,20 +412,13 @@ impl Home {
                 .commands
                 .get_mut(usize::from(command_count)..usize::from(command_count) + 2)
                 .map_or(core::ptr::null_mut(), |v| v.as_mut_ptr());
-            let mut result =
-                unsafe { bands::prepare(&scene, &resources, self, unused, &mut frame.history) };
-            if result.is_none() && context.state.masks.release_for_retry() {
-                result =
-                    unsafe { bands::prepare(&scene, &resources, self, unused, &mut frame.history) };
-            }
-            if result.is_none() && snapshot.books != 0 {
-                // Rebuild the stock Snapshot/Restore scene, including Classic's optional cover decoration.
-                context.state.masks = masks::Masks::default();
-                context.state.cover_rect = context.state.restore_rect;
-                *buffered_retry = true;
+            let Some(band) =
+                (unsafe { bands::prepare(&scene, &resources, self, unused, &mut frame.history) })
+            else {
+                self.reject();
                 return None;
-            }
-            result
+            };
+            Some(band)
         } else {
             None
         };
@@ -581,7 +569,7 @@ impl PaintState {
         widths: &mut view::Widths,
         display: abi::DisplayGeometry,
         redraw_cover: bool,
-    ) -> Option<view::Prepared> {
+    ) -> view::Prepared {
         self.restore_rect = self.cover_rect;
         let restore_bytes = if redraw_cover {
             0
@@ -625,9 +613,7 @@ impl PaintState {
                 }
                 prepared.covers[index].status = 1;
                 let Some(path) = home_books::thumbnail(services, cover, height) else {
-                    if redraw_cover {
-                        return None;
-                    }
+                    prepared.covers[index].status = 0;
                     continue;
                 };
                 #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
@@ -639,9 +625,6 @@ impl PaintState {
                 }
                 if let Some(bitmap) = Bitmap::open(services, &path) {
                     let info = bitmap.info();
-                    if redraw_cover && info.valid == 0 {
-                        return None;
-                    }
                     prepared.covers[index] = view::Cover {
                         width: info.width,
                         height: info.height,
@@ -651,8 +634,8 @@ impl PaintState {
                     if redraw_cover && info.valid != 0 {
                         self.masks.identify(index, path, prepared.covers[index]);
                     }
-                } else if redraw_cover && unsafe { (services.path_exists)(path.wire()) } != 0 {
-                    return None;
+                } else if redraw_cover {
+                    prepared.covers[index].status = 0;
                 }
             }
         }
@@ -670,7 +653,7 @@ impl PaintState {
                 prepared.can_snapshot = u8::from(self.buffer.is_some());
             }
         }
-        Some(prepared)
+        prepared
     }
 }
 
@@ -1465,7 +1448,7 @@ mod backup_lifetime_tests {
                     rect,
                     ..Command::default()
                 }],
-                masks::Order::Native,
+                &mut [info; 3],
             );
             masks.save(0, rect, rect, rect, &[1; 8]);
             home.load_covers(&identities);

@@ -55,11 +55,10 @@ bool BootSplashPresentation::prepareRows(GfxRenderer& renderer, DetachedRows& ro
   XpUiScene scene{};
   if (!splash.prepare(scene)) return false;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-  if (!frame || !frame->ownScene()) return false;
+  if (!frame) return false;
   const auto freeze = [](void* raw, ListBandPresentation& target, const XpUiCommand& command, XpUiRect clip) {
     auto& splash = *static_cast<BootSplashPresentation*>(raw);
-    if (command.resource == XP_UI_BOOT_LOGO)
-      return target.stamp(ListBandPresentation::Ink::Both, splash.resources().resource, raw, command, clip);
+    if (command.resource == XP_UI_BOOT_LOGO) return target.stamp(splash.resources().resource, raw, command, clip);
     return target.text(command, clip, splash.labels[command.resource - XP_UI_BOOT_VERSION]);
   };
   return frame->prepare(splash.resources(), freeze, true) &&

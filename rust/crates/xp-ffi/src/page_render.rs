@@ -31,6 +31,22 @@ use xp_core::{
 #[cfg(feature = "display-uc8253")]
 pub(crate) mod gray;
 
+#[cfg(feature = "display-uc8253")]
+pub(crate) enum Recording<'a> {
+    Gray(&'a mut gray::GrayPlan),
+    Preview(&'a mut crate::ui_plan::Plan),
+}
+
+#[cfg(feature = "display-uc8253")]
+impl Recording<'_> {
+    fn refuse(&mut self) {
+        match self {
+            Self::Gray(plan) => plan.reject_item(),
+            Self::Preview(plan) => plan.refuse(),
+        }
+    }
+}
+
 trait Resources {
     fn context(&self) -> *mut c_void;
     unsafe fn ensure(&self, font: i32) -> bool;
@@ -60,7 +76,7 @@ struct Renderer<'a, R: Resources> {
     scan_style: u8,
     observer: Option<Observer>,
     #[cfg(feature = "display-uc8253")]
-    gray: Option<&'a mut gray::GrayPlan>,
+    recording: Option<Recording<'a>>,
     #[cfg(feature = "display-uc8253")]
     page: page::Page<'a>,
     #[cfg(feature = "reader-strips")]
@@ -142,7 +158,7 @@ impl<R: Resources> Renderer<'_, R> {
         unsafe {
             if font != t.font && self.engine.is_sd(font) {
                 #[cfg(feature = "display-uc8253")]
-                if let Some(plan) = self.gray.as_mut() {
+                if let Some(Recording::Gray(plan)) = self.recording.as_mut() {
                     plan.reject_item();
                     return;
                 }
@@ -151,8 +167,8 @@ impl<R: Resources> Renderer<'_, R> {
             }
             if !self.select(font, t.style) {
                 #[cfg(feature = "display-uc8253")]
-                if let Some(plan) = self.gray.as_mut() {
-                    plan.reject_item();
+                if let Some(recording) = self.recording.as_mut() {
+                    recording.refuse();
                 }
                 return;
             }
@@ -160,7 +176,7 @@ impl<R: Resources> Renderer<'_, R> {
             (*self.paint).y = t.y + baseline;
             let mut face = DrawingFace::new(self.slot, self.provider, font);
             #[cfg(feature = "display-uc8253")]
-            if let Some(plan) = self.gray.as_mut() {
+            if let Some(Recording::Gray(plan)) = self.recording.as_mut() {
                 #[cfg(feature = "band-only")]
                 face.use_resident_fallback(self.engine);
                 textm::draw::walk_glyphs(
@@ -225,6 +241,27 @@ impl<R: Resources> Renderer<'_, R> {
                     } else {
                         Kind::Normal
                     };
+                    #[cfg(feature = "display-uc8253")]
+                    if let Some(Recording::Preview(plan)) = self.recording.as_mut() {
+                        // A cache miss can return scratch pixels. Copy them before the next lookup.
+                        crate::textm::resolve_glyph(
+                            self.paint,
+                            self.services.context(),
+                            self.services.miss(),
+                            placement,
+                            kind,
+                            256,
+                            |draw, bits| {
+                                if plan
+                                    .glyph(draw, bits, false, &(*self.paint).target)
+                                    .is_none()
+                                {
+                                    plan.refuse();
+                                }
+                            },
+                        );
+                        return;
+                    }
                     paint_glyph(
                         self.paint,
                         self.services.context(),
@@ -252,8 +289,8 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     }
     fn font(&mut self, requested: i32, section: i32) -> i32 {
         #[cfg(feature = "display-uc8253")]
-        if self.gray.is_some() && requested != section && !self.engine.exists(requested) {
-            self.gray.as_mut().unwrap().reject_item();
+        if self.recording.is_some() && requested != section && !self.engine.exists(requested) {
+            self.recording.as_mut().unwrap().refuse();
             return section;
         }
         if requested == section
@@ -270,7 +307,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     }
     fn advance(&self, t: Text<'_>, mode: MeasureMode) -> i32 {
         #[cfg(feature = "display-uc8253")]
-        if let Some(plan) = self.gray.as_ref() {
+        if let Some(Recording::Gray(plan)) = self.recording.as_ref() {
             if !plan.valid()
                 || (plan.buffered() && textm::native::needs_bidi_workspace(t.bytes, t.direction))
             {
@@ -291,7 +328,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
             return;
         }
         #[cfg(feature = "display-uc8253")]
-        if let Some(plan) = self.gray.as_mut() {
+        if let Some(Recording::Gray(plan)) = self.recording.as_mut() {
             // Frozen plans resolve visual order once, before the first strip.
             if !plan.valid()
                 || (plan.buffered() && textm::native::needs_bidi_workspace(t.bytes, t.direction))
@@ -323,8 +360,33 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, shade: bool) {
         #[cfg(feature = "display-uc8253")]
-        if let Some(plan) = self.gray.as_mut() {
-            plan.rect(unsafe { &(*self.paint).target }, x, y, w, h, shade);
+        if let Some(recording) = self.recording.as_mut() {
+            let target = unsafe { &(*self.paint).target };
+            match recording {
+                Recording::Gray(plan) => plan.rect(target, x, y, w, h, shade),
+                Recording::Preview(plan) => {
+                    use xp_ui::scene::{Command, Kind, Rect};
+                    let (Ok(x), Ok(y), Ok(w), Ok(h)) =
+                        (x.try_into(), y.try_into(), w.try_into(), h.try_into())
+                    else {
+                        return plan.refuse();
+                    };
+                    let command = Command {
+                        kind: Kind::Fill as u8,
+                        paint: if shade { 2 } else { 0 },
+                        rect: Rect { x, y, w, h },
+                        ..Command::default()
+                    };
+                    unsafe {
+                        crate::ui_plan::xp_ui_plan_shape(
+                            plan,
+                            &command,
+                            target.clip,
+                            target.orientation,
+                        );
+                    }
+                }
+            }
             return;
         }
         #[cfg(feature = "reader-strips")]
@@ -382,6 +444,10 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
     }
     fn scaled(&mut self, font: i32, text: &[u8], style: u8, scale: i32, mut x: i32, y: i32) {
+        #[cfg(feature = "display-uc8253")]
+        if let Some(Recording::Preview(plan)) = self.recording.as_mut() {
+            return plan.refuse();
+        }
         #[cfg(feature = "reader-strips")]
         self.record_command(page_plan::Command::scaled(font, text, style, scale, x, y));
         #[cfg(feature = "strip-spike")]
@@ -408,7 +474,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                 (*self.paint).x = x;
                 (*self.paint).y = y;
                 #[cfg(feature = "display-uc8253")]
-                if let Some(plan) = self.gray.as_mut() {
+                if let Some(Recording::Gray(plan)) = self.recording.as_mut() {
                     let mut face = DrawingFace::new(self.slot, self.provider, font);
                     #[cfg(feature = "band-only")]
                     face.use_resident_fallback(self.engine);
@@ -434,8 +500,13 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     }
     fn image(&mut self, i: u16, x: i32, y: i32, placeholder: bool) {
         #[cfg(feature = "display-uc8253")]
-        if let Some(plan) = self.gray.as_mut() {
-            plan.image(self.page, i, unsafe { &(*self.paint).target }, x, y);
+        if let Some(recording) = self.recording.as_mut() {
+            match recording {
+                Recording::Gray(plan) => {
+                    plan.image(self.page, i, unsafe { &(*self.paint).target }, x, y)
+                }
+                Recording::Preview(plan) => plan.refuse(),
+            }
             return;
         }
         #[cfg(feature = "reader-strips")]
@@ -464,7 +535,7 @@ unsafe fn render<R: Resources>(
     y: i32,
     mode: u8,
     observer: Option<Observer>,
-    #[cfg(feature = "display-uc8253")] gray: Option<&mut gray::GrayPlan>,
+    #[cfg(feature = "display-uc8253")] recording: Option<Recording<'_>>,
     #[cfg(feature = "strip-spike")] strip: Option<strip_state::State<'_>>,
 ) -> u32 {
     let Ok(page) = page::Page::open(slice::from_raw_parts(arena, len)) else {
@@ -492,7 +563,7 @@ unsafe fn render<R: Resources>(
         scan_style: 0,
         observer,
         #[cfg(feature = "display-uc8253")]
-        gray,
+        recording,
         #[cfg(feature = "display-uc8253")]
         page,
         #[cfg(feature = "reader-strips")]

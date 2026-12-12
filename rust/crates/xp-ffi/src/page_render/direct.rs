@@ -333,11 +333,11 @@ pub unsafe extern "C" fn xp_page_paint(
 }
 
 #[cfg(feature = "display-uc8253")]
-pub(super) unsafe fn record_gray(
+pub(crate) unsafe fn record(
     arena: &[u8],
     target: &Target,
     provider: &Provider,
-    plan: &mut gray::GrayPlan,
+    plan: Recording<'_>,
     font: i32,
     x: i32,
     y: i32,

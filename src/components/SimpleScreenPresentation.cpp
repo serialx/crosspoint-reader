@@ -334,7 +334,7 @@ struct SimpleBands {
     if (owner.qr && c.resource == 1004) return QrUtils::freeze(frame, renderer, owner.qr, owner.qrLength, c, clip);
     const auto& r = owner.resources;
     // The owner resolves the original labels, key definitions, and mapped footer clip during capture.
-    return r.resource && frame.stamp(ListBandPresentation::Ink::Both, r.resource, r.context, c, clip, true);
+    return r.resource && frame.stamp(r.resource, r.context, c, clip);
   }
 };
 
@@ -390,7 +390,7 @@ struct MessagePresentation {
     if (repeat && detached) return captureSleepList(renderer, commands, 2, message.receipt, p, describe, *detached);
     XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_NONE, 0};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
-    if (!frame || (detached && !frame->ownScene())) return false;
+    if (!frame) return false;
     frame->replay(message.receipt);
     XpUiPaint paint{p, nullptr, nullptr,
                     [](void*, uint32_t id, uint32_t gen) -> uint8_t { return id == 1 && gen == 1; }, nullptr};
@@ -462,7 +462,6 @@ struct DialogPresentation {
     leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                      const SleepListLeaf& leaf) {
       return frame.stamp(
-          ListBandPresentation::Ink::Both,
           [](void* raw, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
             const auto& leaf = *static_cast<const SleepListLeaf*>(raw);
             XpAppText labels[4]{};
@@ -472,7 +471,7 @@ struct DialogPresentation {
             }
             drawReaderUtilityFooter(renderer, mappedInputManager, clip, labels);
           },
-          const_cast<SleepListLeaf*>(&leaf), c, clip, true);
+          const_cast<SleepListLeaf*>(&leaf), c, clip);
     };
     return true;
   }
@@ -547,13 +546,12 @@ struct QrPresentation {
         leaf.custom = [](GfxRenderer&, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                          const SleepListLeaf& footer) {
           return frame.stamp(
-              ListBandPresentation::Ink::Both,
               [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
                 const auto* back = static_cast<const char*>(p);
                 const XpAppText labels[] = {{reinterpret_cast<const uint8_t*>(back), strlen(back)}, {}, {}, {}};
                 drawReaderUtilityFooter(renderer, mappedInputManager, clip, labels);
               },
-              const_cast<char*>(footer.labels[0]), c, clip, true);
+              const_cast<char*>(footer.labels[0]), c, clip);
         };
         return true;
       case 1004:
@@ -673,8 +671,7 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
   owner->title = title;
   owner->frame.replay(replay.original, false);
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  return (replay.original.planned || owner->frame.ownScene()) &&
-         owner->frame.prepare(bindings, SimpleBands::freeze, true) && owner->frame.reproducesOriginal() &&
+  return owner->frame.prepare(bindings, SimpleBands::freeze, true) && owner->frame.reproducesOriginal() &&
          owner->frame.releaseDetachedRows(replay.pixels);
 }
 
@@ -766,7 +763,6 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
     case XP_SIMPLE_MESSAGE:
       owner->name = "FullScreenMessage";
 #ifndef XP_HOME_BAND_TEST
-      owner->frame.useListPlan(false);
       if (!MessagePresentation::record(*owner, *scene, operands)) return nullptr;
 #endif
       break;

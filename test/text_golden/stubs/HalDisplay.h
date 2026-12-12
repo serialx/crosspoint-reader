@@ -12,6 +12,7 @@ void testDisplayCallback();
 #endif
 #ifdef XP_HOME_BAND_TEST
 #include <xp_display.h>
+inline bool esp_ptr_in_drom(const void*) { return false; }
 #endif
 class HalDisplay {
  public:

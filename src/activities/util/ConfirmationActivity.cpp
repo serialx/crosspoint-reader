@@ -78,7 +78,6 @@ std::unique_ptr<ListBandPresentation> prepareConfirmationFrame(GfxRenderer& rend
     auto& self = *static_cast<Contents*>(p);
     if (c.resource != 1001) return frame.text(c, clip, self.text(c.resource));
     return frame.stamp(
-        ListBandPresentation::Ink::Both,
         [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
           auto& self = *static_cast<Contents*>(p);
           const char* hints[] = {tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN)};
@@ -86,9 +85,9 @@ std::unique_ptr<ListBandPresentation> prepareConfirmationFrame(GfxRenderer& rend
           for (unsigned i = 0; i < 4; ++i) labels[i] = {reinterpret_cast<const uint8_t*>(hints[i]), strlen(hints[i])};
           drawReaderUtilityFooter(self.renderer, self.input, clip, labels);
         },
-        p, c, clip, true);
+        p, c, clip);
   };
-  if (!frame || !frame->ownScene() || !frame->prepare(bindings, freeze, true)) return {};
+  if (!frame || !frame->prepare(bindings, freeze, true)) return {};
   return frame;
 }
 #endif

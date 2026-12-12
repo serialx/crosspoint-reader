@@ -382,13 +382,12 @@ bool webSubheader(GfxRenderer& renderer, ListBandPresentation& frame, const XpUi
     const char* ssid;
   } title{renderer, leaf.labels[0]};
   return frame.stamp(
-      ListBandPresentation::Ink::Both,
       [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
         auto& title = *static_cast<Title*>(p);
         const auto& r = c->rect;
         GUI.drawSubHeader(title.renderer, Rect{r.x, r.y, r.w, r.h}, title.ssid);
       },
-      &title, c, clip, true);
+      &title, c, clip);
 }
 
 const char* joinWebLabel(const SleepListLeaf& leaf, std::unique_ptr<char[]>& joined) {
@@ -406,16 +405,12 @@ bool webLabel(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiComm
   std::unique_ptr<char[]> joined;
   const char* text = joinWebLabel(leaf, joined);
   if (!text) return false;
-  if (leaf.back) {
-    if (!frame.detached()) return QrUtils::freeze(frame, renderer, text, c, clip);
-    return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text), c, clip);
-  }
+  if (leaf.back) return QrUtils::freeze(frame, renderer, text, c, clip);
   struct Text {
     GfxRenderer& renderer;
     const char* text;
   } label{renderer, text};
   return frame.stamp(
-      ListBandPresentation::Ink::Black,
       [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
         auto& label = *static_cast<Text*>(p);
         if (!c->max_lines && c->align == 1)
@@ -424,7 +419,7 @@ bool webLabel(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiComm
         else
           label.renderer.drawUiText(*c, clip, label.text);
       },
-      &label, c, clip, true);
+      &label, c, clip);
 }
 }  // namespace
 
@@ -525,7 +520,7 @@ bool CrossPointWebServerActivity::replay(void* raw, PresentationSource::Use use,
   if (rows && (repeat || rows->forSleep))
     return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
-  if (!frame || (rows && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(shown.receipt);
   auto bindings = self.rustResources();
   bindings.context = &labels;

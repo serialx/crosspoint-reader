@@ -35,11 +35,7 @@ class PopupPresentation final : public OwnedPresentation {
     std::unique_ptr<Frame> frame;
 
     const bool reuseParentStrip;
-    const bool immediate;
-    Snapshot(PopupPresentation& overlay, bool reuse, bool immediate)
-        : overlay(overlay), reuseParentStrip(reuse), immediate(immediate) {
-      overlay.retain();
-    }
+    Snapshot(PopupPresentation& overlay, bool reuse) : overlay(overlay), reuseParentStrip(reuse) { overlay.retain(); }
     ~Snapshot() { overlay.release(); }
 
     static bool prepare(void* raw) {
@@ -66,7 +62,7 @@ class PopupPresentation final : public OwnedPresentation {
                             return true;
                           },
                           &self, nullptr, shared) &&
-                      frame->prepareMessages(overlay.messages.get(), overlay.count, self.immediate, shared);
+                      frame->prepareMessages(overlay.messages.get(), overlay.count);
       overlay.renderer.setOrientation(orientation);
       if (ok) self.frame = std::move(frame);
       return ok;
@@ -82,7 +78,7 @@ class PopupPresentation final : public OwnedPresentation {
     const bool plain = std::all_of(messages.get(), messages.get() + count, [](const Popup& p) {
       return p.kind == Popup::Kind::Message && p.value == INT16_MIN;
     });
-    auto snap = makeUniqueNoThrow<Snapshot>(*this, (forSleep || immediate) && plain, immediate);
+    auto snap = makeUniqueNoThrow<Snapshot>(*this, (forSleep || immediate) && plain);
     if (!snap) return {};
     snap->parentRows.allowChangedSource = allowChanged;
     snap->parentRows.forSleep = forSleep;

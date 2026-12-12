@@ -17,8 +17,7 @@ UpdateUiActivity::~UpdateUiActivity() { vSemaphoreDelete(resourceMutex); }
 bool UpdateUiActivity::freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
   auto& self = *static_cast<UpdateUiActivity*>(p);
   if (c.resource == 0x80000001u) return frame.screenHeader(c, clip, self.screenTitle(), self.headerSubtitle(), true);
-  if (c.resource == 0x80000002u)
-    return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+  if (c.resource == 0x80000002u) return frame.stamp(self.rustResources().resource, p, c, clip);
   if (c.resource == 0x80000003u) return true;
   return frame.text(c, clip, self.text(c.resource));
 }

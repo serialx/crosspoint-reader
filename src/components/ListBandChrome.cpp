@@ -22,14 +22,8 @@ bool ListBandPresentation::footer(const XpUiCommand& command, XpUiRect clip, Map
     auto& f = *static_cast<Footer*>(p);
     f.theme.drawButtonHints(f.renderer, f.labels.btn1, f.labels.btn2, f.labels.btn3, f.labels.btn4);
   };
-  if (recordingList()) {
-    Footer footer{renderer, GUI, labels};
-    return stamp(Ink::Both, paint, &footer, command, clip);
-  }
-  auto footer = makeUniqueNoThrow<Footer>(renderer, GUI, labels);
-  if (!footer) return false;
-  return stamp(Ink::Both, paint, footer.release(), command, clip, true,
-               [](void* p) { delete static_cast<Footer*>(p); });
+  Footer footer{renderer, GUI, labels};
+  return stamp(paint, &footer, command, clip);
 }
 
 extern "C" bool xp_app_home_record_art(void*, const XpHomeSleepArt*, const char*, XpUiRect, const XpUiCommand*,
@@ -37,7 +31,7 @@ extern "C" bool xp_app_home_record_art(void*, const XpHomeSleepArt*, const char*
 
 namespace {
 using Receipt = ListBandPresentation::Receipt;
-// UC8279d also keeps the pixel digest for a replay that falls back to leaves.
+// UC8279d checks the uploaded pixels as well as the Home plan.
 struct HomeReceipt {
   Receipt receipt;
   uint32_t signature;
@@ -65,19 +59,14 @@ bool recordHomeArt(void* ctx, GfxRenderer& gfx, XpUiPlan* plan, const XpHomeSlee
 bool freezeHome(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
   XpAppHomeBandLeaf leaf{};
   XpHomeSleepArt art{};
-  const auto kind = frame.recordingList() ? xp_app_home_sleep_operand(ctx, &c, &leaf, &art)
-                                          : xp_app_home_band_resource(ctx, &c, &leaf);
+  const auto kind = xp_app_home_sleep_operand(ctx, &c, &leaf, &art);
   switch (kind) {
     case XP_APP_HOME_BAND_TEXT:
       return frame.text(c, clip, leaf.text);
     case XP_APP_HOME_BAND_HEADER:
       return frame.screenHeader(c, clip, leaf.text, nullptr, false);
     case XP_APP_HOME_BAND_RESIDENT:
-      if (auto* plan = frame.recordingList()) return recordHomeArt(ctx, renderer, plan, art, leaf.text, c, clip);
-      if (frame.detached())
-        return frame.stamp(ListBandPresentation::Ink::Both, leaf.paint, leaf.owner, c,
-                           leaf.inside ? ListBandPresentation::inside(clip, c.rect) : clip);
-      return frame.borrow(leaf.paint, leaf.owner, c, clip);
+      return recordHomeArt(ctx, renderer, frame.recordingList(), art, leaf.text, c, clip);
     case XP_APP_HOME_BAND_FOOTER:
       return frame.footer(c, clip,
                           mappedInputManager.mapLabels(leaf.labels[0], leaf.labels[1], leaf.labels[2], leaf.labels[3]));
@@ -88,20 +77,7 @@ bool freezeHome(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, Xp
 
 bool freezeHomeArt(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& cmd, XpUiRect clip,
                    const SleepListLeaf& leaf) {
-  struct Capture {
-    ListBandPresentation& frame;
-    const XpUiCommand& cmd;
-    XpUiRect clip;
-  } cap{frame, cmd, clip};
-  const XpUiRect screen{0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
-                        static_cast<int16_t>(renderer.getScreenHeight())};
-  if (auto* plan = frame.recordingList())
-    return recordHomeArt(nullptr, renderer, plan, leaf.home, leaf.labels[0], cmd, clip);
-  return xp_app_home_sleep_stamp(&leaf.home, leaf.labels[0], screen, &cmd, &cap,
-                                 [](void* raw, void* owner, ListBandPresentation::Paint draw) {
-                                   auto& c = *static_cast<Capture*>(raw);
-                                   return c.frame.stamp(ListBandPresentation::Ink::Both, draw, owner, c.cmd, c.clip);
-                                 });
+  return recordHomeArt(nullptr, renderer, frame.recordingList(), leaf.home, leaf.labels[0], cmd, clip);
 }
 
 bool homeSleepLeaf(void* owner, const XpUiCommand& cmd, SleepListLeaf& leaf) {
@@ -152,7 +128,7 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
                        homeSleepLeaf, *replay.serial))
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
-  if (!frame || (replay.serial && !replay.receipt.planned && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(replay.receipt);
   if (!frame->prepare(*resources, freezeHome, true)) return false;
   const bool samePlan = replay.signature && replay.signature == frame->homePlanSignature();
@@ -221,8 +197,10 @@ void ListBandPresentation::setWindow(WindowScreen screen, void* history, const X
 }
 
 bool ListBandPresentation::listWindow(WindowScreen screen, void* history, const XpUiPlan* toolbar) {
-  if (target.orientation != GfxRenderer::Portrait || !usesRecordedPainter()) return true;
-  if (BoardConfig::usesUc8279dBandPath() && (!listPlan || popupMasks || immediateMessages)) return true;
+  if (target.orientation != GfxRenderer::Portrait ||
+      (display.getController() != HalDisplay::Controller::UC8253 && !BoardConfig::usesUc8279dBandPath()))
+    return true;
+  if (BoardConfig::usesUc8279dBandPath() && !listPlan) return true;
   if (recording) recording->listWindows = true;
   if (screen == WindowScreen::PopupUnderlay) {
     setWindow(screen, nullptr, nullptr);
@@ -233,7 +211,7 @@ bool ListBandPresentation::listWindow(WindowScreen screen, void* history, const 
     setWindow(screen, history, toolbar);
     return true;
   }
-  if (immediateMessages || popupMasks || popupCount > 1 || (popupCount && !popupPlans)) return true;
+  if (popupCount > 1 || (popupCount && !popupPlans)) return true;
 
   uint32_t underlay = 0;
   if (raster) {
@@ -241,7 +219,7 @@ bool ListBandPresentation::listWindow(WindowScreen screen, void* history, const 
     if (screen != WindowScreen::Toolbar || !listPlan) return true;
     if (hasActionUnderlay) {
       const auto& actions = *static_cast<const ListBandPresentation*>(rasterOwner);
-      if (actions.immediateMessages || actions.popupMasks || !actions.popupPlans) return true;
+      if (!actions.popupPlans) return true;
       for (unsigned i = 0; i < actions.popupCount; ++i)
         underlay = xp_ui_plan_signature(actions.popupPlans[i].get(), underlay);
     }

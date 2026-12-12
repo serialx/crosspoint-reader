@@ -14,6 +14,7 @@
 #include "KeyboardEntryActivity.h"
 #include "KeyboardLayoutSet.h"
 #include "activities/OwnedLegacyActivity.h"
+#include "components/RecordingUiTarget.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -152,7 +153,12 @@ void KeyboardEntryActivity::paintKey(GfxRenderer& renderer, const XpUiCommand& c
   target.setFont(fui::GfxRendererTarget::FONT_BODY, UI_12_FONT_ID);
   fui::InteractionBuffer<0> noHits;
 #if XP_UI_PREPARED_TEXT || (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  RecordingUiTarget recording(target, renderer);
+  auto* output = PreparedScreenText::keyboardTarget(renderer, recording, SMALL_FONT_ID, UI_12_FONT_ID);
+#else
   auto* output = PreparedScreenText::keyboardTarget(renderer, target, SMALL_FONT_ID, UI_12_FONT_ID);
+#endif
   if (!output) return;
   fui::Frame<0> frame(*output, target.deviceContext(), {}, noHits);
 #else

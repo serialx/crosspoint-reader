@@ -90,7 +90,8 @@ typedef struct {
   bool (*valid)(void*, uint32_t, uint32_t);
   bool (*resource)(void*, XpUiPlan*, const XpUiCommand*, XpUiRect, const uint8_t*, size_t);
 } XpUiRecorder;
-bool xp_ui_plan_scene(XpUiPlan*, const XpUiScene*, uint8_t orientation, XpGlyphClip clip, const XpUiRecorder*);
+bool xp_ui_plan_scene(XpUiPlan*, const XpUiScene*, uint8_t orientation, XpGlyphClip clip, const XpUiRecorder*,
+                      bool* truncated);
 // Named bits cover every MappedInputManager button, including independent axes.
 typedef enum {
   XP_UI_BACK = 1u << 0,

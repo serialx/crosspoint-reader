@@ -100,27 +100,30 @@ struct Fixture {
       r.drawUiText(*c, clip, self.label(c->resource));
       return;
     }
+    // The fixture draws directly through the renderer, so apply the scene clip to partly visible rows.
+    const auto previous = r.getClipRect();
+    r.setClipRect(clip.x, clip.y, clip.w, clip.h);
     // Two inks exercise compositing over the selection and over previously drawn art.
     const auto rect = c->rect;
     r.fillRect(rect.x, rect.y, std::max<int>(1, rect.w), std::max<int>(1, rect.h), false);
     r.drawLine(rect.x, rect.y, rect.x + rect.w - 1, rect.y + rect.h - 1);
+    r.setClipRect(previous[0], previous[1], previous[2], previous[3]);
   }
   static bool freeze(void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
     auto& self = *static_cast<Fixture*>(ctx);
     ++self.freezes;
     if (self.boot && c.resource == XP_UI_BOOT_LOGO) {
-      return frame.borrow(resource, ctx, c, clip);
+      return frame.stamp(resource, ctx, c, clip);
     }
     if (header(c.resource))
       return frame.screenHeader(c, clip, self.title(c.resource), self.trailing, c.resource != 0x80000001u);
     if (footer(c.resource)) {
       return frame.stamp(
-          ListBandPresentation::Ink::Both,
           [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) { static_cast<Fixture*>(p)->hints(false); },
-          ctx, c, clip, true, [](void*) {});
+          ctx, c, clip, [](void*) {});
     }
     if (c.kind == XP_UI_TEXT_HANDLE || c.kind == XP_UI_HINT_TEXT) return frame.text(c, clip, self.label(c.resource));
-    return frame.stamp(ListBandPresentation::Ink::Both, resource, ctx, c, clip);
+    return frame.stamp(resource, ctx, c, clip);
   }
   XpUiPaint bindings() {
     return {this, nullptr, nullptr,
@@ -185,13 +188,23 @@ struct Fixture {
     }
     assert(!display.source);
     if (!faults) return;
-    assert(attempts > 4);
+    assert(attempts >= 2);
     for (size_t denied = 0; denied < attempts; ++denied) {
       const auto polls = gpio.samples;
       screenHeap::beginSource(denied);
       auto owner = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
       if (owner) {
-        assert(!owner->prepare(bindings, freeze) && !owner->install());
+        if (owner->prepare(bindings, freeze)) {
+          // A refused item can leave a replayable prefix, starting with the scene clear.
+          assert(owner->install());
+          auto prefix = previous;
+          assert(owner->paintRows(prefix.data(), 0, display.DISPLAY_HEIGHT));
+          auto again = oracle;
+          assert(owner->paintRows(again.data(), 0, display.DISPLAY_HEIGHT));
+          assert(prefix == again);
+        } else {
+          assert(!owner->install());
+        }
       }
       assert(screenHeap::endSource() > denied && gpio.samples - polls <= 1);
       owner.reset();

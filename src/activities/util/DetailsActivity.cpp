@@ -144,18 +144,6 @@ struct DetailsCover {
                      GfxRenderer::LandscapeCounterClockwise, false);
     return xp_ui_plan_ready(plan);
   }
-
-  static void paint(void* p, const XpGlyphTarget* t, const XpUiCommand*, XpUiRect) {
-    const auto& cover = *static_cast<const DetailsCover*>(p);
-    const int start = std::max<int>(cover.top, t->originY);
-    const int end = std::min<int>(cover.top + cover.rows, t->originY + t->rows);
-    for (int y = start; y < end; ++y) {
-      auto* dst = t->buffer + (y - t->originY) * t->stride + cover.left;
-      const auto* src = cover.pixels.get() + (y - cover.top) * cover.bytesPerRow;
-      // The details scene clears the hero to white directly before this cover.
-      for (int x = 0; x < cover.bytesPerRow; ++x) dst[x] &= src[x];
-    }
-  }
 };
 }  // namespace
 
@@ -223,7 +211,6 @@ bool DetailsActivity::describe(void* raw, const XpUiCommand& c, SleepListLeaf& l
                        const SleepListLeaf& leaf) {
         if (!*leaf.labels[0]) {
           return frame.stamp(
-              ListBandPresentation::Ink::Both,
               [](void* raw, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
                 GUI.drawCoverPlaceholder(*static_cast<GfxRenderer*>(raw),
                                          Rect{c->rect.x, c->rect.y, c->rect.w, c->rect.h});
@@ -232,8 +219,7 @@ bool DetailsActivity::describe(void* raw, const XpUiCommand& c, SleepListLeaf& l
         }
         auto* cover = static_cast<DetailsCover*>(leaf.prepared.owner);
         if (!cover) return false;
-        if (auto* plan = frame.recordingList()) return cover->record(plan);
-        return frame.stamp(ListBandPresentation::Ink::Black, DetailsCover::paint, cover, c, clip);
+        return cover->record(frame.recordingList());
       };
       return true;
     case Html: {
@@ -253,25 +239,8 @@ bool DetailsActivity::describe(void* raw, const XpUiCommand& c, SleepListLeaf& l
                        self.pages[0]->visibleTextOffset};
       leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                        const SleepListLeaf& leaf) {
-        if (frame.recordingList())
-          return frame.nativePage({reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.prepared.size}, c.font,
-                                  c.rect.x, c.rect.y, clip);
-        Page page(Page::Borrowed{}, reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.prepared.size,
-                  leaf.prepared.visibleTextOffset);
-        struct Body {
-          GfxRenderer& renderer;
-          Page& page;
-          bool ok = true;
-        } body{renderer, page};
-        return frame.stamp(
-                   ListBandPresentation::Ink::Both,
-                   [](void* raw, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
-                     auto& body = *static_cast<Body*>(raw);
-                     body.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-                     body.ok &= body.page.render(body.renderer, c->font, c->rect.x, c->rect.y);
-                   },
-                   &body, c, clip) &&
-               body.ok;
+        return frame.nativePage({reinterpret_cast<const uint8_t*>(leaf.labels[0]), leaf.prepared.size}, c.font,
+                                c.rect.x, c.rect.y, clip);
       };
       return true;
     }
@@ -329,7 +298,6 @@ bool DetailsActivity::replay(void* owner, PresentationSource::Use use, void* con
     DetailsActivity& owner;
     std::unique_ptr<DetailsCover> cover;
     int font;
-    bool painted = true;
   } capture{*this, nullptr, 0};
   if (const auto* c = frame->collectedResource(Cover); c && !spec.coverPath.empty()) {
     capture.cover = makeUniqueNoThrow<DetailsCover>();
@@ -349,30 +317,13 @@ bool DetailsActivity::replay(void* owner, PresentationSource::Use use, void* con
       case Header:
         return frame.screenHeader(c, clip, self.spec.header.c_str(), nullptr, true);
       case Cover:
-        if (capture.cover) {
-          if (auto* plan = frame.recordingList()) {
-            const auto& cover = *capture.cover;
-            return cover.record(plan);
-          }
-          return frame.borrow(DetailsCover::paint, capture.cover.release(), c, clip,
-                              [](void* p) { delete static_cast<DetailsCover*>(p); });
-        }
-        return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, &self, c, clip);
+        if (capture.cover) return capture.cover->record(frame.recordingList());
+        return frame.stamp(self.rustResources().resource, &self, c, clip);
       case Html:
         if (self.pages.empty()) return true;
-        if (frame.recordingList())
-          return frame.nativePage(self.pages[0]->sourceBytes(), capture.font, c.rect.x, c.rect.y, clip);
-        return frame.stamp(
-                   ListBandPresentation::Ink::Both,
-                   [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
-                     auto& ctx = *static_cast<Capture*>(p);
-                     ctx.owner.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-                     ctx.painted &= ctx.owner.pages[0]->render(ctx.owner.renderer, ctx.font, c->rect.x, c->rect.y);
-                   },
-                   raw, c, clip) &&
-               capture.painted;
+        return frame.nativePage(self.pages[0]->sourceBytes(), capture.font, c.rect.x, c.rect.y, clip);
       case Footer:
-        return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, &self, c, clip, true);
+        return frame.stamp(self.rustResources().resource, &self, c, clip);
       default:
         return frame.text(c, clip, self.utilityText(c.resource));
     }

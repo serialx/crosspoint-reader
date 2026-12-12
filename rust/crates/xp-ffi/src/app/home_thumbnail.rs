@@ -1,7 +1,9 @@
 //! The BW cover painter writes black for levels 0..2 and leaves level 3 transparent.
 extern crate alloc;
+#[cfg(test)]
 use alloc::vec::Vec;
 use core::ffi::c_void;
+#[cfg(test)]
 use xp_core::glyph::{GlyphTarget, Surface};
 use xp_ui::scene::Rect;
 
@@ -18,6 +20,7 @@ extern "C" {
     ) -> bool;
 }
 
+#[cfg(test)]
 pub(super) struct Thumbnail {
     left: i32,
     top: i32,
@@ -26,6 +29,7 @@ pub(super) struct Thumbnail {
     ink: Vec<u8>,
 }
 
+#[cfg(test)]
 struct Decode<'a> {
     ink: &'a mut [u8],
     top: i32,
@@ -81,7 +85,7 @@ pub(super) fn mask_bytes(
     info: xp_ui::home::view::Cover,
     slot: Rect,
     screen: Rect,
-    orientation: Option<u8>,
+    orientation: u8,
 ) -> usize {
     let Some(c) = Crop::new(
         BitmapInfo {
@@ -98,9 +102,6 @@ pub(super) fn mask_bytes(
     if c.size == 0 {
         return 0;
     }
-    let Some(orientation) = orientation else {
-        return c.size;
-    };
     let h = c.size / c.stride;
     let (x, width, rows) = match orientation {
         0 => (c.top, h, c.width),
@@ -211,13 +212,8 @@ unsafe extern "C" fn decode_cover_row(context: *mut c_void, y: i32, packed: *con
     }
 }
 
+#[cfg(test)]
 impl Thumbnail {
-    pub fn load(bitmap: &mut Bitmap, slot: Rect, screen: Rect) -> Option<Self> {
-        Self::decode(bitmap.info(), slot, screen, |y, ctx, row| unsafe {
-            xp_native_home_thumbnail_rows(bitmap.handle(), y, screen.h.into(), ctx, row)
-        })
-    }
-
     fn decode(
         info: BitmapInfo,
         slot: Rect,
@@ -260,30 +256,6 @@ impl Thumbnail {
         Some(thumb)
     }
 
-    pub(super) fn mask(&self) -> (Rect, &[u8]) {
-        let rect = Rect {
-            x: self.left as i16,
-            y: self.top as i16,
-            w: self.width as i16,
-            h: self.ink.len().checked_div(self.stride).unwrap_or(0) as i16,
-        };
-        (rect, &self.ink)
-    }
-
-    pub(super) fn copy_mask(rect: Rect, bits: &[u8]) -> Option<Self> {
-        let mut ink = Vec::new();
-        ink.try_reserve_exact(bits.len()).ok()?;
-        ink.extend_from_slice(bits);
-        Some(Self {
-            left: rect.x.into(),
-            top: rect.y.into(),
-            width: rect.w as usize,
-            stride: (rect.w as usize).div_ceil(8),
-            ink,
-        })
-    }
-
-    /// The current target is exclusively lent for one synchronous resource draw.
     pub unsafe fn paint(&self, target: &GlyphTarget) {
         if self.stride == 0 || self.ink.is_empty() {
             return;
@@ -310,6 +282,7 @@ impl Thumbnail {
     }
 }
 
+#[cfg(test)]
 unsafe extern "C" fn decode_row(context: *mut c_void, y: i32, packed: *const u8) {
     let decode = unsafe { &mut *context.cast::<Decode>() };
     let Ok(index) = usize::try_from(y - decode.top) else {

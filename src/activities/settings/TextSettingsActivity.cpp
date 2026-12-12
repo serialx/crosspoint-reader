@@ -222,7 +222,7 @@ bool TextSettingsActivity::replayText(void* owner, PresentationSource::Use use, 
     return false;
   const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, self.receipt.commands, 0, 0, XP_UI_NONE, 0};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
-  if (!frame || (rows && !frame->ownScene())) return false;
+  if (!frame) return false;
   frame->replay(self.receipt);
   return self.prepareTextBands(*frame) && frame->reproducesOriginal() &&
          ListBandPresentation::deliver(std::move(frame), use, context, rows);
@@ -233,7 +233,6 @@ bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
   struct Capture {
     TextSettingsActivity& owner;
     std::unique_ptr<textsettings::Preview> preview;
-    bool painted = true;
   } capture{*this, nullptr};
   if (const auto* command = frame.collectedResource(XP_UI_TEXT_PREVIEW)) {
     const auto& r = command->rect;
@@ -265,9 +264,8 @@ bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
             !frame.pageFontPixels(capture.preview->key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT),
                                   capture.preview->key.focus ? 0x03 : 0x01))
           return true;  // Capture the page after the shallow font load.
-        if (capture.preview && frame.recordingList()) {
+        if (capture.preview) {
           const bool caption = frame.stamp(
-              ListBandPresentation::Ink::Black,
               [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
                 auto& capture = *static_cast<Capture*>(p);
                 capture.preview->drawCaption(capture.owner.renderer, capture.owner.caption);
@@ -277,31 +275,12 @@ bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
           return caption && (!preview.page || frame.nativePage(preview.page->sourceBytes(), preview.key.font_id,
                                                                preview.geometry.text.x, preview.geometry.text.y, clip));
         }
-        return capture.preview &&
-               frame.stamp(
-                   ListBandPresentation::Ink::Black,
-                   [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
-                     auto& capture = *static_cast<Capture*>(p);
-                     auto& renderer = capture.owner.renderer;
-                     renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
-                     capture.preview->drawCaption(renderer, capture.owner.caption);
-                     capture.painted &= capture.preview->drawPage(renderer);
-                   },
-                   ctx, c, clip) &&
-               capture.painted;
+        return false;
       default:
         return frame.text(c, clip, self.text(c.resource));
     }
   };
-  bool missingSdPixels;
-  if (!frame.freezeResources(freeze, &capture, &missingSdPixels)) {
-    // A cached layout skips prewarm. The buffered preview must reload missing SD bitmaps before drawing.
-    if (missingSdPixels && capture.preview && capture.preview->page &&
-        renderer.isSdCardFont(capture.preview->key.font_id))
-      previewLayout_.key = {};
-    return false;
-  }
-  return true;
+  return frame.freezeResources(freeze, &capture);
 }
 #endif
 bool TextSettingsActivity::applyFamily(int index) {

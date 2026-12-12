@@ -62,7 +62,13 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                 Err(e) => return e,
             };
             match r.operation {
-                OP_BEGIN => p.begin(bus),
+                OP_BEGIN | OP_REFRESH_VCOM => p.begin(bus),
+                OP_SET_VCOM => {
+                    let Ok(value) = u8::try_from(r.arg) else {
+                        return INVALID;
+                    };
+                    p.set_vcom(bus, value);
+                }
                 OP_SLEEP => p.sleep(bus),
                 OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START | OP_GRAY_BASE => {
                     let Some(d) = d else {

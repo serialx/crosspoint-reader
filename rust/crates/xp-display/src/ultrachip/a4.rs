@@ -14,6 +14,7 @@ const SESSION: u16 = 1 << 8;
 
 pub struct Uc8279cA4 {
     flags: u16,
+    vcom: u8,
     lsb: Plane,
     msb: Plane,
     base: Plane,
@@ -35,6 +36,7 @@ impl Uc8279cA4 {
     pub const fn new() -> Self {
         Self {
             flags: OVERLAY,
+            vcom: 0x32,
             lsb: Plane::new(),
             msb: Plane::new(),
             base: Plane::new(),
@@ -72,16 +74,9 @@ impl Uc8279cA4 {
     fn init(&mut self, bus: &mut impl Bus, gray: bool) {
         bus.cmd_data(0, &[0x3f, 0x4a]);
         bus.cmd_data(3, &[0x20]);
-        bus.cmd_data(
-            1,
-            if gray {
-                &[3, 0, 0x72, 0x72]
-            } else {
-                &[0x43, 0, 0x78, 0x78, 0x17]
-            },
-        );
+        bus.cmd_data(1, &[3, 0, 0x72, 0x72]);
         bus.cmd_data(6, &[0x25, 0x25, 0x3c]);
-        bus.cmd_data(0x82, &[if gray { 0x32 } else { 0x26 }]);
+        bus.cmd_data(0x82, &[self.vcom]);
         bus.cmd_data(0x30, &[0x0f]);
         bus.cmd_data(0x61, &[3, 0, 2, 0x58]);
         bus.cmd_data(0x65, &[0, 0, 0, 0]);
@@ -144,7 +139,14 @@ impl Uc8279cA4 {
         }
         self.power_off(bus);
     }
+    pub fn set_vcom(&mut self, bus: &mut impl Bus, value: u8) {
+        self.vcom = value;
+        bus.cmd_data(0x82, &[value]);
+    }
     pub fn begin(&mut self, bus: &mut impl Bus) {
+        if self.has(SCREEN_ON) {
+            self.power_off(bus);
+        }
         self.set(REDRIVE, false);
         self.set(HISTORY_VALID, false);
         self.set(SESSION, false);

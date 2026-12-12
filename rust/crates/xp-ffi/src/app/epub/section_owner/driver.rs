@@ -53,9 +53,15 @@ impl BuildOwner {
     pub(super) fn begin(&mut self, options: &Options) -> bool {
         if self.chapter.is_none() {
             let service: NonNull<dyn ReaderServices> = self.services;
-            match unsafe { Chapter::create_reader(service, self.services().css(), options) } {
+            match super::retry_allocation(
+                self.services().resources,
+                self.services().leaves,
+                || unsafe { Chapter::create_reader(service, self.services().css(), options) },
+                |r| matches!(r, Err(-2)),
+            ) {
                 Ok(chapter) => self.chapter = Some(chapter),
-                Err(_) => {
+                Err(error) => {
+                    self.services().memory_failure.set(error == -2);
                     log::message(
                         self.services().leaves,
                         1,
@@ -70,10 +76,19 @@ impl BuildOwner {
         let chapter = self.chapter.unwrap();
         unsafe { Chapter::begin(chapter) };
         if unsafe { Chapter::oom(chapter) } {
+            self.services().memory_failure.set(true);
             self.abort();
             return false;
         }
-        if self.services().input.replace_buffer(1024).is_none() {
+        if super::retry_allocation(
+            self.services().resources,
+            self.services().leaves,
+            || self.services().input.replace_buffer(1024),
+            Option::is_none,
+        )
+        .is_none()
+        {
+            self.services().memory_failure.set(true);
             log::message(
                 self.services().leaves,
                 1,
@@ -102,7 +117,8 @@ impl BuildOwner {
             .is_some_and(|chapter| unsafe { Chapter::oom(chapter) })
     }
 
-    fn layout_oom(&self) {
+    fn layout_oom(&mut self) {
+        self.services().memory_failure.set(true);
         log::message(
             self.services().leaves,
             1,

@@ -52,7 +52,12 @@ static void bindOwnedClippings() {
       clippingPopup = false; out->changed = 1;
     }
   };
-  leaves.popup_process_render = [](void*) { assert(f().renderDepth == 1 && clippingPopup); };
+  leaves.popup_process_render = [](void*, const void* source, uint8_t whiteBands) -> uint8_t {
+    assert(!whiteBands);
+    assert(!source);
+    assert(f().renderDepth == 1 && clippingPopup);
+    return 1;
+  };
   resources.popup_draw = [](XpAppText text) -> XpUiRect {
     assert(f().renderDepth == 1 && text.len); ++clippingLoads; return {};
   };

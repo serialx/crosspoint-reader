@@ -18,9 +18,9 @@ enum {
   XP_DISPLAY_STATE_BYTES = 64,
   XP_DISPLAY_STATE_ALIGN = 8,
   // Factory capacities are checked against each Rust state on the target.
-  XP_DISPLAY_UC8253_X3_STATE_BYTES = 16 + sizeof(void*),
+  XP_DISPLAY_UC8253_X3_STATE_BYTES = 20 + 2 * sizeof(void*),
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
-  XP_DISPLAY_UC8279_X3_STATE_BYTES = 16,
+  XP_DISPLAY_UC8279_X3_STATE_BYTES = 24,
   XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),
   XP_DISPLAY_UC8279_X4_STATE_BYTES = XP_DISPLAY_UC8179_STATE_BYTES,
   XP_DISPLAY_UC8279C_A4_STATE_BYTES = 8 + 7 * sizeof(void*),
@@ -31,6 +31,7 @@ enum {
   XP_DISPLAY_FLAG_TURN_OFF = 1,
   XP_DISPLAY_FLAG_FACTORY = 2,
   XP_DISPLAY_FLAG_RESTORE_WINDOW = 4,
+  XP_DISPLAY_FLAG_RESIDENT_SOURCE = 8,  // Paint may run while the panel owns SPI.
   XP_DISPLAY_RESULT_ASYNC = 1,
   XP_DISPLAY_RESULT_ABORTED = 2,
   XP_DISPLAY_RESULT_COMMITTED = 4,
@@ -354,6 +355,22 @@ typedef struct {
   uint16_t width;
   uint32_t (*paint)(void*, uint8_t*, uint16_t y, uint16_t rows);
 } XpDisplaySource;
+// Set source.struct_size to sizeof(XpDisplayPlaneSource) for independent plane replay.
+// Plane 0 is BW, 1 is LSB and 2 is MSB. The destination may be a subrange of source.scratch.
+typedef struct {
+  XpDisplaySource source;
+  uint32_t (*paint_plane)(void*, uint8_t*, uint16_t y, uint16_t rows, uint8_t plane);
+} XpDisplayPlaneSource;
+// Identifies this frozen Home frame and the frame its byte-column damage was compared with.
+// Zero previous or an empty interval requests full planes. End is exclusive.
+typedef struct {
+  uint32_t previous, current;
+  uint16_t first, end;
+} XpDisplayHomeWindow;
+typedef struct {
+  XpDisplaySource source;
+  XpDisplayHomeWindow window;
+} XpDisplayHomeSource;
 uint32_t xp_display_execute_source(void* storage, const XpDisplayBus* bus, const XpDisplayRequest* request,
                                    XpDisplaySource* source, uint32_t* result);
 

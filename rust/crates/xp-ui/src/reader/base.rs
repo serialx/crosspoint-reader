@@ -262,12 +262,15 @@ impl Engine {
                 }
             }
             self.op(Command::ClearScreen);
+            let mut presented = false;
             if self.q(Query::HasEnd) != 0 {
                 self.op(Command::EndLoad);
                 self.set(Field::EndReady, 1);
-                self.op(Command::EndRender);
+                presented = self.op(Command::EndRender) != 0;
             }
-            self.op(Command::Display);
+            if !presented {
+                self.op(Command::Display);
+            }
             self.op(Command::EndRendered);
             self.op(Command::MarkRendered);
             self.op(Command::SessionRender);

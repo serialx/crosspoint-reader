@@ -91,10 +91,8 @@ foreach(profile IN ITEMS c3 s3)
 endforeach()
 add_executable(BleJsonAllocationOracle JsonAllocationOracle.cpp)
 target_link_libraries(BleJsonAllocationOracle PRIVATE bleturner_test_flags bleturner_arduinojson)
-add_test(NAME BleJsonAllocationOracle COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:BleJsonAllocationOracle>
-  -DGOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/oracle-json-allocations.txt
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/CompareOracle.cmake)
+add_test(NAME BleJsonAllocationOracle COMMAND BleJsonAllocationOracle
+  ${CMAKE_CURRENT_SOURCE_DIR}/oracle-json-allocations.txt)
 
 # Count real linked-list advances in an isolated ArduinoJson copy. This catches
 # indexed traversal regressions without timing thresholds or firmware hooks.

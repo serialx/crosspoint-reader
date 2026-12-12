@@ -69,7 +69,7 @@ struct FieldCodec {
             [](void* ctx, const uint8_t* value) -> XpStoreBytes {
               auto& self = *static_cast<FieldCodec*>(ctx);
               self.encoded = obfuscation::obfuscateToBase64(reinterpret_cast<const char*>(value));
-              return {reinterpret_cast<const uint8_t*>(self.encoded.c_str()), self.encoded.length()};
+              return store_bridge::encodedBytes(*value != 0, self.encoded);
             },
             [](void*, uint32_t event, const char* key) {
               if (event == 1) LOG_ERR("CPS", "Misconfigured SettingInfo: stringMaxLen is 0 for key '%s'", key);
@@ -95,27 +95,36 @@ bool transferSetting(CrossPointSettings& settings, const SettingInfo& info, cons
 }
 }  // namespace
 
-void CrossPointSettings::toJson(JsonDocument& doc) const {
+void CrossPointSettings::toJson(const XpStoreJsonOps& doc) const {
   auto& self = const_cast<CrossPointSettings&>(*this);
-  store_bridge::Json json(doc);
-  const auto ops = json.ops();
-  auto visit = [&](const SettingInfo& info) { transferSetting(self, info, ops, true); };
+  const auto& ops = doc;
+  bool familyWritten = false;
+  auto visit = [&](const SettingInfo& info) {
+    if (info.valuePtr == &CrossPointSettings::fontFamily) {
+      familyWritten = true;
+      const auto key = store_bridge::rootKey("fontFamily");
+      ops.put(ops.ctx, &key, XP_JSONWRITE_NUMBER, 1, {});
+    } else {
+      transferSetting(self, info, ops, true);
+    }
+  };
   forEachBaseSetting(visit);
   const auto settings = view(self);
-  xp_settings_tail(&settings, &ops, true);
+  xp_settings_tail(&settings, &ops, true, familyWritten);
   bleturner::writeJson(ble, doc);
 }
-bool CrossPointSettings::fromJson(JsonVariantConst doc) {
-  store_bridge::JsonInput json(doc);
-  const auto ops = json.ops();
+bool CrossPointSettings::fromJson(const XpStoreJsonOps& doc) {
+  const auto& ops = doc;
   bool needsResave = false;
   auto visit = [&](const SettingInfo& info) { needsResave |= transferSetting(*this, info, ops, false); };
   forEachBaseSetting(visit);
   const auto settings = view(*this);
-  needsResave |= xp_settings_tail(&settings, &ops, false);
+  needsResave |= xp_settings_tail(&settings, &ops, false, false);
   // "lineSpacing" saves predate the 1.0 option: Tight/Normal/Wide/Extra Wide (0..3) become 1.1..1.45.
-  if (doc["lineHeight"].isNull() && doc["lineSpacing"].is<uint8_t>()) {
-    const int legacyValue = doc["lineSpacing"].as<uint8_t>();
+  const auto height = store_bridge::rootKey("lineHeight");
+  const auto spacing = store_bridge::rootKey("lineSpacing");
+  if (doc.number(doc.ctx, &height, XP_JSONQUERY_NULL, 0) && doc.number(doc.ctx, &spacing, XP_JSONQUERY_ISU8, 0)) {
+    const auto legacyValue = doc.number(doc.ctx, &spacing, XP_JSONQUERY_U8, 0);
     lineSpacing = legacyValue + 1 < LINE_COMPRESSION_COUNT ? static_cast<uint8_t>(legacyValue + 1) : LINE_SPACING_120;
     needsResave = true;
   }

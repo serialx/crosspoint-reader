@@ -15,21 +15,60 @@ use xp_ui::{
     scene::Error,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Toggles {
     pub(super) night: bool,
     pub(super) bluetooth: bool,
     pub(super) frontlight: bool,
 }
-struct MenuRows<'a> {
-    services: &'a abi::Resources,
-    items: &'a Items,
-    title: &'a Text,
-    progress: &'a Text,
-    state: menu::State,
-    toggles: Toggles,
+pub(super) struct MenuRows<'a> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    pub(super) owner: Option<&'a Menu>,
+    pub(super) services: &'a abi::Resources,
+    pub(super) items: &'a Items,
+    pub(super) title: &'a Text,
+    pub(super) progress: &'a Text,
+    pub(super) state: menu::State,
+    pub(super) toggles: Toggles,
 }
 impl Rows for MenuRows<'_> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn replay_labels(&self) -> drawing::ReplayLabels {
+        unsafe extern "C" fn label(
+            p: *const core::ffi::c_void,
+            s: *const core::ffi::c_void,
+            h: u32,
+            _: u8,
+        ) -> *const u8 {
+            let menu = unsafe { &*p.cast::<Menu>() };
+            let rows = MenuRows {
+                owner: None,
+                services: unsafe { &*s.cast::<abi::Resources>() },
+                items: &menu.items,
+                title: &menu.title,
+                progress: &menu.progress,
+                state: unsafe { (*menu.frame.get()).menu },
+                toggles: Toggles::default(),
+            };
+            drawing::data(rows.text(h))
+        }
+        drawing::ReplayLabels {
+            owner: self
+                .owner
+                .map_or(core::ptr::null(), |p| core::ptr::from_ref(p).cast()),
+            context: core::ptr::from_ref(self.services).cast(),
+            text: Some(label),
+        }
+    }
+
     fn text(&self, handle: u32) -> Option<abi::Text> {
         match handle {
             list::HEADER => Some(self.title.wire()),
@@ -122,13 +161,26 @@ impl Menu {
         services: &'static abi::Resources,
         physical: &Physical,
         toggles: Toggles,
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        parent: &super::super::EpubSession,
     ) -> Result<u16, Error> {
         let (snapshot, menu) = self.model.with(|model| (model.list.state, model.menu));
         let frame = unsafe { &mut *self.frame.get() };
+        frame.list.forget_source();
         frame.menu = menu;
         let sampled =
             unsafe { physical.sample_theme(services, &mut frame.list.theme, ThemeMode::List) };
         let mut rows = MenuRows {
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            owner: Some(self),
             services,
             items: &self.items,
             title: &self.title,
@@ -145,13 +197,23 @@ impl Menu {
                 &mut rows,
                 self.items.actions().len() as u16,
                 19,
+                true,
             )
         });
-        self.model
-            .with(|model| model.list.painted(&frame.list, result.is_ok()));
-        if let Ok(prepared) = result {
-            unsafe { (services.refresh)(prepared.refresh as u8) };
+        self.model.with(|model| {
+            model
+                .list
+                .painted(result.as_ref().ok().map(|paint| paint.frame))
+        });
+        if let Ok(prepared) = &result {
+            unsafe { (services.refresh)(prepared.list.refresh as u8) };
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            super::menu_underlay::completed(parent, self, prepared, menu, toggles);
         }
-        result.map(|prepared| prepared.command_count)
+        result.map(|prepared| prepared.list.command_count)
     }
 }

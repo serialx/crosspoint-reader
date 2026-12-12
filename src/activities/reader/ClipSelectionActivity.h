@@ -37,6 +37,9 @@ class ClipSelectionActivity final : public RustActivityAdapter {
                         Selection selection, int initialX = -1, int initialY = -1);
 
   void onEnter() override;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+  void onExit() override;
+#endif
   void loop() override;
   void render(RenderLock&&) override;
   bool isReaderActivity() const override { return true; }
@@ -50,6 +53,7 @@ class ClipSelectionActivity final : public RustActivityAdapter {
   bool extractWords();
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
+  bool paintSelectionBands(const XpUiScene& scene);
   bool isLookup() const { return mode != Mode::Clip; }
   void confirmSelection(ClippingResult::Action action = ClippingResult::Action::Clip);
   void loopButtons();

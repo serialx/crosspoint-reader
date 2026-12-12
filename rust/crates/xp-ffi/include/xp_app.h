@@ -10,6 +10,47 @@
 extern "C" {
 #endif
 
+// The Home owner retains the scene, labels and each resident resource until release.
+enum {
+  XP_APP_HOME_BAND_REFUSED,
+  XP_APP_HOME_BAND_TEXT,
+  XP_APP_HOME_BAND_HEADER,
+  XP_APP_HOME_BAND_RESIDENT,
+  XP_APP_HOME_BAND_FOOTER
+};
+typedef struct {
+  const char* text;
+  const char* labels[4];
+  void* owner;
+  void (*paint)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
+  uint8_t inside;  // paint never leaves the command rectangle
+} XpAppHomeBandLeaf;
+// Home's static service table and logical artwork operands survive activity exit.
+typedef struct {
+  const void* services;
+  int32_t value;
+  uint8_t kind;
+} XpHomeSleepArt;
+typedef bool (*XpHomeSleepStamp)(void*, void*, void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect));
+uint8_t xp_app_home_sleep_operand(void*, const XpUiCommand*, XpAppHomeBandLeaf*, XpHomeSleepArt*);
+bool xp_app_home_sleep_stamp(const XpHomeSleepArt*, const char* base, XpUiRect screen, const XpUiCommand*, void*,
+                             XpHomeSleepStamp);
+uint8_t xp_app_home_band_resource(void*, const XpUiCommand*, XpAppHomeBandLeaf*);
+void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history);
+uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay, bool detached);
+uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
+void xp_native_home_band_handoff(const void* home, const void* widths);
+void* xp_app_home_navigation_take(const void* home, const void* widths);
+void xp_app_home_navigation_drop(void* navigation);
+uint8_t xp_app_home_navigation_replay(const void* navigation, void* replay);
+void xp_native_home_band_forget(const void* home);
+void xp_native_home_band_release(void*);
+void xp_native_book_index_complete(void);
+void xp_native_finish_navigation_loading(void);
+bool xp_native_restore_navigation(void);
+// message is a terminated translation, or null to update the supplied progress bounds.
+bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white);
+
 // Theme/state snapshot only; no font queries or painting.
 typedef struct {
   // Shared popup geometry only; no dictionary ownership or callbacks.
@@ -278,7 +319,7 @@ typedef struct {
 } XpAppSettings;
 typedef struct {
   int32_t width, height, orientation;
-  uint8_t frame_available;
+  uint8_t frame_available, uc8253;
 } XpAppDisplayGeometry;
 typedef struct {
   uint32_t visit;
@@ -308,6 +349,7 @@ typedef uint8_t XpAppMemoryDomain;
 enum { XP_APP_MEMORY_DEFAULT, XP_APP_MEMORY_PSRAM_ONLY };
 typedef uint8_t XpAppBookKind;
 enum { XP_APP_BOOK_REFLOWABLE, XP_APP_BOOK_XTC };
+enum { XP_APP_THUMB_FAILED, XP_APP_THUMB_SAVED, XP_APP_THUMB_NO_MEMORY };
 
 #ifdef XP_APP_TEST
 typedef XpAppText (*XpAppTranslate)(uint16_t string_id);
@@ -423,7 +465,7 @@ typedef struct {
   uint8_t (*battery_capacity_step)(void);
   void (*fading_fix)(uint8_t enabled);
   void (*memory_diagnostic)(void);
-  void (*console_service)(void);
+  uint8_t (*console_service)(uint8_t pending_screenshot);
   void (*screenshot)(void);
   void (*touch_feedback)(uint8_t long_press);
   uint8_t (*frontlight_present)(void);

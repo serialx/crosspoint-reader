@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,11 +98,12 @@ struct CalibreConnectActivity {
   XpUiCalibreState model{}, renderingState{};
   XpUiCommand commands[14]{};
   std::string connectedIP = "10.2.3.4", connectedSSID = "Long network name", currentUploadName, lastCompleteName;
-  std::optional<std::string> paintingUploadLabel;
+  std::string paintingUploadLabel;
   struct ModelLock {
     explicit ModelLock(CalibreConnectActivity&) {}
   };
   static const char* text(uint32_t);
+  bool buildCalibreScene(XpUiScene&, XpUiCalibreLayout&, uint32_t&);
   bool buildRustScene(XpUiScene&);
   XpUiPaint rustResources();
 };

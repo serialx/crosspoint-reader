@@ -12,16 +12,16 @@ use xp_ui::{
     scene::{Arena, Command, Error, Rect, Refresh},
 };
 
-struct Drawing<'a> {
-    owner: &'a DefinitionSession,
+pub(super) struct Drawing<'a> {
+    pub(super) owner: &'a DefinitionSession,
     services: &'a abi::Resources,
-    leaves: &'a XpEpubLeaves,
-    message: abi::Text,
+    pub(super) leaves: &'a XpEpubLeaves,
+    pub(super) message: abi::Text,
     prewarm: *mut FontScan,
     started: Cell<bool>,
 }
 impl Drawing<'_> {
-    fn paint(&mut self, commands: &[Command]) -> Result<(), Error> {
+    pub(super) fn paint(&mut self, commands: &[Command]) -> Result<(), Error> {
         let paint = Paint {
             context: (self as *mut Self).cast(),
             clear: None,
@@ -58,7 +58,7 @@ impl Drawing<'_> {
     ) {
         let this = unsafe { &*context.cast::<Self>() };
         let command = unsafe { &*command };
-        let state = unsafe { (*this.owner.frame.get()).state };
+        let state = unsafe { &(*this.owner.frame.get()).state };
         match command.resource {
             view::HEADER => unsafe {
                 (this.owner.physical.draw_header)(
@@ -88,33 +88,34 @@ impl Drawing<'_> {
                 }
                 body();
             }
-            view::FOOTER => {
-                let empty = abi::Text::from_bytes(b"");
-                let translate = |id| unsafe { this.services.translate(id) };
-                let labels = [
-                    translate(STR_BACK),
-                    if state.lookup != 0 {
-                        translate(STR_LOOKUP)
-                    } else {
-                        empty
-                    },
-                    if state.page > 0 {
-                        abi::Text::from_bytes(b"<")
-                    } else {
-                        empty
-                    },
-                    if state.page + 1 < state.pages {
-                        abi::Text::from_bytes(b">")
-                    } else {
-                        empty
-                    },
-                ];
-                unsafe { (this.services.footer_draw)(labels.as_ptr()) };
-            }
+            view::FOOTER => footer(this.services, state),
             view::MESSAGE => unsafe { (this.services.text_draw)(command, clip, this.message) },
             _ => {}
         }
     }
+}
+pub(super) fn footer(resources: &abi::Resources, state: &definition::State) {
+    let empty = abi::Text::from_bytes(b"");
+    let translate = |id| unsafe { resources.translate(id) };
+    let labels = [
+        translate(STR_BACK),
+        if state.lookup != 0 {
+            translate(STR_LOOKUP)
+        } else {
+            empty
+        },
+        if state.page > 0 {
+            abi::Text::from_bytes(b"<")
+        } else {
+            empty
+        },
+        if state.page + 1 < state.pages {
+            abi::Text::from_bytes(b">")
+        } else {
+            empty
+        },
+    ];
+    unsafe { (resources.footer_draw)(labels.as_ptr()) };
 }
 impl Metrics for Drawing<'_> {
     fn width(&mut self, font: i32, _: &[u8], style: u8) -> i32 {
@@ -141,7 +142,7 @@ impl DefinitionSession {
     ) -> Result<(), Error> {
         unsafe { self.draw(services, leaves) }
     }
-    fn publish_scene(&self) {
+    pub(super) fn publish_scene(&self) {
         self.model.with(|model| {
             model.ready = true;
             model.gate.publish(true);
@@ -156,7 +157,13 @@ impl DefinitionSession {
         });
     }
 
-    unsafe fn draw(&self, services: &abi::Resources, leaves: &XpEpubLeaves) -> Result<(), Error> {
+    #[inline(always)]
+    unsafe fn drawing<'a>(
+        &'a self,
+        services: &'a abi::Resources,
+        leaves: &'a XpEpubLeaves,
+    ) -> Drawing<'a> {
+        self.forget_source();
         let frame = self.frame.get();
         unsafe {
             (*frame).state = self.model.with(|model| model.state);
@@ -167,14 +174,47 @@ impl DefinitionSession {
         } else {
             abi::Text::from_bytes(b"")
         };
-        let mut drawing = Drawing {
+        Drawing {
             owner: self,
             services,
             leaves,
             message,
             prewarm: unsafe { ptr::addr_of_mut!((*frame).prewarm).cast() },
             started: Cell::new(false),
-        };
+        }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    #[inline(never)]
+    pub(in crate::app) unsafe fn render_bands(
+        &self,
+        services: &abi::Resources,
+        leaves: &XpEpubLeaves,
+    ) -> Option<bool> {
+        use super::super::render_resources::physical::{Physical, Query};
+        if leaves.query(Query::UsesBandPath) == 0 {
+            return None;
+        }
+        let mut drawing = self.drawing(services, leaves);
+        let painted = super::lookup_bands::definition_bands::present(&mut drawing).is_some();
+        if !painted {
+            self.model.with(|model| {
+                model.ready = false;
+                model.gate.reject_until_input();
+                model.discard_pending = true;
+                model.state.last_repeat = 0;
+            });
+        }
+        Some(painted)
+    }
+
+    unsafe fn draw(&self, services: &abi::Resources, leaves: &XpEpubLeaves) -> Result<(), Error> {
+        let frame = self.frame.get();
+        let mut drawing = self.drawing(services, leaves);
+        let message = drawing.message;
         let result = (|| {
             {
                 let mut arena = Arena::new(unsafe { &mut (*frame).commands }, &mut [], &mut [])?;

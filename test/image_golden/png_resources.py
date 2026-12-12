@@ -16,6 +16,13 @@ with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / (name + '.png')
         path.write_bytes(data)
         subprocess.run([sys.argv[1], str(path)], check=True, timeout=10)
+    path = Path(directory) / 'ownership.png'
+    path.write_bytes(png(color=2))
+    decoder = [sys.argv[2], str(path), '4']
+    expected = subprocess.check_output(decoder)
+    assert expected[0] == 1
+    for policy in ('owned', 'fallback', 'scratch'):
+        assert subprocess.check_output([*decoder, policy]) == expected
     # The production facade must release its BuildScratch claim on truncated input.
     for color in (2, 3):
         data = png(color=color)

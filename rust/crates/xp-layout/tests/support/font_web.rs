@@ -34,8 +34,6 @@ struct Services {
     watchdog: unsafe extern "C" fn(*mut c_void),
     yield_task: unsafe extern "C" fn(*mut c_void),
     flags: unsafe extern "C" fn(*mut c_void) -> u32,
-    paths: unsafe extern "C" fn(*mut c_void, bool) -> isize,
-    path: unsafe extern "C" fn(*mut c_void, usize) -> Span,
     diagnostic: unsafe extern "C" fn(*mut c_void, u32, Span, Span),
     memory_error: unsafe extern "C" fn(*mut c_void) -> *const c_char,
 }
@@ -68,8 +66,6 @@ struct InstallRequest {
 #[repr(C)]
 struct Fonts {
     transfers: *const Transfers,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    json_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
     registry: unsafe extern "C" fn(*mut c_void, *mut bool) -> *const Owner,
     install: unsafe extern "C" fn(*mut c_void, u32, *const InstallRequest) -> bool,
     page: Asset,
@@ -223,8 +219,6 @@ unused!(book(ctx: *mut c_void, op: u32, a: *const c_char, b: *const c_char) -> b
 unused!(buffer(ctx: *mut c_void, allocate: bool) -> *mut u8);
 unused!(task(ctx: *mut c_void));
 unused!(flags(ctx: *mut c_void) -> u32);
-unused!(paths(ctx: *mut c_void, dirs: bool) -> isize);
-unused!(path(ctx: *mut c_void, i: usize) -> Span);
 unused!(diagnostic(ctx: *mut c_void, op: u32, a: Span, b: Span));
 unused!(memory(ctx: *mut c_void) -> *const c_char);
 unused!(get(ctx: *mut c_void, field: u32) -> Span);
@@ -235,7 +229,6 @@ unused!(cancel(ctx: *mut c_void) -> bool);
 unused!(transfer_event(ctx: *mut c_void, op: u32, a: Span, b: Span, n: usize, m: usize, t: usize));
 unused!(ws_send(ctx: *mut c_void, client: u8, bytes: Span) -> bool);
 unused!(ws_memory(ctx: *mut c_void, client: u8) -> bool);
-unused!(parse(ctx: *mut c_void, text: Span) -> Span);
 unused!(install(ctx: *mut c_void, op: u32, request: *const InstallRequest) -> bool);
 unused!(asset(ctx: *mut c_void, text: Span, kind: *const c_char));
 
@@ -260,8 +253,6 @@ fn activated_font_list_matches_native_response_and_file_operation_order() {
             watchdog: config_task,
             yield_task: config_task,
             flags,
-            paths,
-            path,
             diagnostic,
             memory_error: memory,
         };
@@ -278,8 +269,6 @@ fn activated_font_list_matches_native_response_and_file_operation_order() {
         };
         let fonts = Fonts {
             transfers: &transfers,
-            parse,
-            json_string: span,
             registry: self::owner,
             install,
             page: Asset {
@@ -338,8 +327,6 @@ struct Setting {
 #[repr(C)]
 struct Config {
     files: *const Services,
-    parse: unsafe extern "C" fn(),
-    json_value: unsafe extern "C" fn(),
     count: unsafe extern "C" fn(
         *mut c_void,
         u32,
@@ -463,15 +450,11 @@ fn activated_config_borrows_then_copies_rust_choices_and_keeps_response_bytes() 
             watchdog: config_task,
             yield_task: config_task,
             flags,
-            paths,
-            path,
             diagnostic,
             memory_error: memory,
         };
         let config = Config {
             files: &services,
-            parse: not_used,
-            json_value: not_used,
             count: config_count,
             setting: config_setting,
             option,
@@ -632,8 +615,6 @@ fn activated_upload_selects_root_and_path_before_native_storage_effect() {
             watchdog: config_task,
             yield_task: config_task,
             flags,
-            paths,
-            path,
             diagnostic,
             memory_error: memory,
         };
@@ -650,8 +631,6 @@ fn activated_upload_selects_root_and_path_before_native_storage_effect() {
         };
         let fonts = Fonts {
             transfers: &transfers,
-            parse,
-            json_string: span,
             registry: self::owner,
             install: upload_install,
             page: Asset {

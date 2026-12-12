@@ -79,8 +79,6 @@ def main():
     common = (HERE / 'book_items_oracle.cpp').read_text().split('extern "C" int64_t xp_epub_test_items')[0]
     common = replace_once(common, 'static void* itemAllocate(size_t length) {',
                           'static void* itemAllocate(size_t length) {\n  if (failDedup(length)) return nullptr;')
-    common = replace_once(common, 'bool readItemContentsToStream(const std::string&, Print&, size_t, bool) const;',
-                          'bool readItemContentsToStream(const std::string&, Print&, size_t, bool = false) const;')
     common = replace_once(common, '  struct ItemContext;', '''  std::string cachePath, contentBasePath;
   std::vector<std::string> cssFiles;
   std::unique_ptr<CssParser> cssParser;

@@ -54,6 +54,15 @@ except (OSError, subprocess.CalledProcessError) as error:
     fail(f"cannot preprocess SDK panel selection: {error}\n{getattr(error, 'stderr', '')}")
 env.Append(CPPDEFINES=["XP_SD_FONT_CATALOG"])
 features = panel_features + ["sd-font-catalog"]
+compare = "display-uc8253" in panel_features and any(
+    d == "XP_FBF_COMPARE" or
+    isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "XP_FBF_COMPARE" and str(d[1]) == "1"
+    for d in defines
+)
+env["XP_SIMPLE_BAND_COMPARE"] = compare
+env["XP_SSD1677_RESIDENT"] = "ssd1677-resident" in panel_features
+if compare:
+    features.append("simple-band-compare")
 if any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
     features.append("vector-fonts")
 command += ["--features", ",".join(features)]
@@ -142,5 +151,13 @@ def rust_libflags(target, source, env, for_signature):
 env["_RUST_LIBFLAGS"] = rust_libflags
 env["_LIBFLAGS"] = "${_RUST_LIBFLAGS}"
 env.Append(CPPPATH=[str(workspace / "crates" / "xp-ffi" / "include")])
+# The SDK factory owns the storage sized by the Rust display ABI.
+def panel_factory(build_env, node):
+    header = workspace / "crates" / "xp-display" / "include" / "xp_display.h"
+    build_env.Depends(node.get_abspath() + ".o", str(header))
+    return node
+
+
+env.AddBuildMiddleware(panel_factory, "*/driver/RustPanelDriver.cpp")
 # Track the real archive so Rust-only edits relink the ELF without a stamp file.
 env.Depends("$BUILD_DIR/${PROGNAME}.elf", str(library_dir / "libxp_ffi.a"))

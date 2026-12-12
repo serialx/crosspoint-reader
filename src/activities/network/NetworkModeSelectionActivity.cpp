@@ -4,6 +4,7 @@
 
 #include "MappedInputManager.h"
 #include "activities/OwnedLegacyActivity.h"
+#include "components/SleepListSource.h"
 #include "components/UiAppHelpers.h"
 namespace fui = freeink::ui;
 namespace {
@@ -118,6 +119,20 @@ void NetworkModeSelectionActivity::paint(const XpUiCommand& command, XpUiRect cl
   } else
     renderer.drawUiText(command, clip, text(command.resource));
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool NetworkModeSelectionActivity::describeSleepRow(const XpUiCommand& command, SleepListLeaf& leaf) const {
+  if (command.kind != XP_UI_BITMAP) {
+    leaf.labels[0] = text(command.resource);
+    return leaf.labels[0] != nullptr;
+  }
+  const unsigned row = (command.resource - 1) / 4;
+  if (row >= MENU_ITEM_COUNT || command.resource % 4 != 0) return false;
+  leaf.kind = SleepListLeaf::Kind::Icon;
+  leaf.icon = listIconFor(menuIcons[row], 32);
+  return true;
+}
+#endif
 
 void NetworkModeSelectionActivity::prepareResult(bool cancelled, uint8_t mode) {
   if (cancelled) {

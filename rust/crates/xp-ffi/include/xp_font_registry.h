@@ -69,6 +69,22 @@ XpNativeProvider xp_font_registry_provider(const void* owner);
 void xp_font_registry_source(const XpLoadedFonts*, const void* font, XpGlyphSource* out);
 // Native-origin cache scopes borrow their explicit Rust owner synchronously.
 // Begin starts scanning; finish prewarms; end finishes if needed and clears frame caches.
+// One serialized simple-screen paint borrows the existing font scan until its final band.
+// Check existing SD pixels without loading glyphs. End returns false for an incomplete source.
+bool xp_font_screen_scan_pixels(const XpLoadedFonts*);
+typedef uint8_t XpScreenPixels;
+enum { XP_FONT_SCREEN_FAILED, XP_FONT_SCREEN_RESIDENT, XP_FONT_SCREEN_RELOADED };
+// Call outside widget paint. A reloaded resource needs a fresh capture.
+XpScreenPixels xp_font_screen_load_pixels(const XpLoadedFonts*, bool loadKerning);
+// Include a primary page font whose visual draw assumes the buffered paragraph already prewarmed it.
+bool xp_font_screen_page_pixels(const XpLoadedFonts*, int32_t font, const char* text, uint8_t styles);
+bool xp_font_screen_pin_resident(const XpLoadedFonts*);
+bool xp_font_screen_begin(const XpLoadedFonts*);
+#ifdef XP_APP_TEST
+bool xp_font_screen_observe(const XpLoadedFonts*, int32_t font, uint8_t style, const char* text);
+#endif
+bool xp_font_screen_seal(const XpLoadedFonts*);
+bool xp_font_screen_end(const XpLoadedFonts*);
 void xp_font_frame_begin(const XpLoadedFonts*);
 void xp_font_frame_finish(const XpLoadedFonts*);
 void xp_font_frame_end(const XpLoadedFonts*);

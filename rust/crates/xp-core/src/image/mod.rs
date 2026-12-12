@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 pub mod cache;
 pub mod frame;
 pub mod probe;
+pub mod span;
 use cache::{ByteSink, PixelCacheWriter};
 use frame::{Target, Writer};
 
@@ -60,12 +61,21 @@ enum Kind {
     Gif,
 }
 
+pub struct PackedRow<'a> {
+    pub levels: &'a mut [u8],
+    pub coverage: Option<&'a mut [u8]>,
+}
+
 /// # Safety
 /// Each target lends exclusive writable memory until the next target call or the
 /// enclosing pipeline call returns. ByteSink operations must preserve that loan.
 pub unsafe trait Sink: ByteSink {
     /// The returned target remains exclusively writable until the next target callback; IO preserves it.
     fn target(&mut self) -> Target;
+    /// A packed destination already contains the background. Visible PNG pixels replace its two-bit samples.
+    fn packed_row(&mut self, _y: i32) -> Option<PackedRow<'_>> {
+        None
+    }
 }
 
 pub struct Row<'a> {
@@ -364,6 +374,7 @@ impl Pipeline {
                 self.failed = true;
                 return;
             }
+            let mut packed = sink.packed_row(out_y);
             let line = self.line.as_slice();
             let preserve_alpha = self.kind == Kind::Png && self.config.alpha != 0;
             let mut sx = self.crop_left;
@@ -373,6 +384,11 @@ impl Pipeline {
                 .width
                 .min(self.config.screen_width - self.config.x)
                 .max(0);
+            if packed.is_none() && !preserve_alpha && writer.inert() {
+                // Cache-only rows: the loop below would store only these cache levels.
+                self.cache_line(y, out_y, width);
+                continue;
+            }
             for x in 0..width {
                 let out_x = self.config.x + x;
                 let visible = if preserve_alpha {
@@ -391,7 +407,19 @@ impl Pipeline {
                     } else {
                         gray / 85
                     };
-                    writer.pixel(out_x, value, preserve_alpha);
+                    if let Some(row) = packed.as_mut() {
+                        if out_x >= 0 {
+                            if let Some(byte) = row.levels.get_mut(out_x as usize / 4) {
+                                let shift = 6 - (out_x as usize % 4) * 2;
+                                *byte = (*byte & !(3 << shift)) | (value << shift);
+                                if let Some(mask) = row.coverage.as_mut() {
+                                    mask[out_x as usize / 8] |= 0x80 >> (out_x as usize % 8);
+                                }
+                            }
+                        }
+                    } else {
+                        writer.pixel(out_x, value, preserve_alpha);
+                    }
                     if self.cache.active {
                         self.cache.pixel(x, y, value);
                     }
@@ -426,6 +454,16 @@ impl Pipeline {
             self.line[..width].copy_from_slice(pixels);
             self.render_line(first, end, sink);
             return true;
+        }
+        // 8-bit RGB and RGBA rows without retained alpha: the generic loop below, over whole pixels.
+        if row.depth == 8 && !retain && matches!(row.pixel_type, 2 | 6) {
+            let channels = if row.pixel_type == 2 { 3 } else { 4 };
+            if let Some(pixels) = row.pixels.get(..width * channels) {
+                let transparent = row.has_alpha.then_some(row.transparent);
+                color_to_gray(&mut self.line[..width], pixels, transparent);
+                self.render_line(first, end, sink);
+                return true;
+            }
         }
         for x in 0..width {
             let sample = |x: usize| -> Option<u8> {
@@ -618,6 +656,11 @@ impl Pipeline {
         }
         let exact = self.fine_x == 65536 && self.fine_y == 65536;
         let bilinear = self.fine_x > 65536 && self.fine_y > 65536;
+        if writer.inert() {
+            if let Some(ok) = self.jpeg_cache(&row, (bx, by), (x0, x1), (y0, y1), exact, bilinear) {
+                return ok;
+            }
+        }
         for y in y0..y1 {
             let oy = self.config.y + y;
             writer.begin_row(oy);
@@ -665,5 +708,475 @@ impl Pipeline {
             }
         }
         true
+    }
+
+    /// The cache levels of one `render_line` row, packed; one copy for every sink type.
+    #[inline(never)]
+    fn cache_line(&mut self, y: i32, out_y: i32, width: i32) {
+        if !self.cache.active {
+            return;
+        }
+        let Some(out) = self.cache.row_mut(y) else {
+            return;
+        };
+        let line = self.line.as_slice();
+        let deltas = dither_deltas(out_y, self.config.x);
+        let (dither, png) = (self.config.dither != 0, self.kind == Kind::Png);
+        let (visible_width, plan_width) = (self.visible_width, self.plan.width);
+        let (mut sx, mut error) = (self.crop_left, 0);
+        cache::pack_row(
+            out,
+            0,
+            width,
+            #[inline(always)]
+            |lane| {
+                let gray = line[sx as usize];
+                error += visible_width;
+                while error >= plan_width {
+                    error -= plan_width;
+                    sx += 1;
+                }
+                if png && !dither {
+                    gray >> 6
+                } else {
+                    quantize(gray, deltas[lane], dither)
+                }
+            },
+        );
+    }
+
+    /// Cache-only JPEG block: the scalar loop's levels a packed row at a time. None leaves
+    /// blocks whose unclamped exact indexes the scalar loop must reject to that loop.
+    fn jpeg_cache(
+        &mut self,
+        row: &Row<'_>,
+        (bx, by): (i32, i32),
+        (x0, x1): (i32, i32),
+        (y0, y1): (i32, i32),
+        exact: bool,
+        bilinear: bool,
+    ) -> Option<bool> {
+        if exact && (y0 < by || y1 - by > row.height || x0 < bx || x1 - bx > row.width) {
+            return None;
+        }
+        if !self.cache.active {
+            return Some(true);
+        }
+        let (stride, last_x, inv_x) = (row.stride, row.width - 1, self.inv_x);
+        let dither = self.config.dither != 0;
+        for y in y0..y1 {
+            let oy = self.config.y + y;
+            let Some(out) = self.cache.row_mut(y) else {
+                continue;
+            };
+            // 1:1 means inv = 65536, so once the guard passed the clamps below change nothing.
+            let sy = y.wrapping_mul(self.inv_y);
+            let ly = ((sy >> 16) - by).clamp(0, row.height - 1);
+            let ly1 = (((sy >> 16) - by) + 1).clamp(0, row.height - 1);
+            let fy = sy & 65535;
+            let top_line = &row.pixels[(ly * stride) as usize..];
+            let bottom_line = &row.pixels[(ly1 * stride) as usize..];
+            let deltas = dither_deltas(oy, self.config.x);
+            let mut sx = x0.wrapping_mul(inv_x);
+            let level = |gray: u8, lane: usize| quantize(gray, deltas[lane], dither);
+            // Upscaling is rare: only the scaling closure is forced inline.
+            if bilinear {
+                cache::pack_row(
+                    out,
+                    x0,
+                    x1,
+                    #[inline(never)]
+                    |lane| {
+                        let left = ((sx >> 16) - bx).clamp(0, last_x) as usize;
+                        let right = (((sx >> 16) - bx) + 1).clamp(0, last_x) as usize;
+                        let fx = sx & 65535;
+                        let top = (top_line[left] as i32 * (65536 - fx)
+                            + top_line[right] as i32 * fx)
+                            >> 16;
+                        let bot = (bottom_line[left] as i32 * (65536 - fx)
+                            + bottom_line[right] as i32 * fx)
+                            >> 16;
+                        sx = sx.wrapping_add(inv_x);
+                        level(((top * (65536 - fy) + bot * fy) >> 16) as u8, lane)
+                    },
+                );
+            } else {
+                cache::pack_row(
+                    out,
+                    x0,
+                    x1,
+                    #[inline(always)]
+                    |lane| {
+                        let gray = top_line[((sx >> 16) - bx).clamp(0, last_x) as usize];
+                        sx = sx.wrapping_add(inv_x);
+                        level(gray, lane)
+                    },
+                );
+            }
+        }
+        Some(true)
+    }
+}
+
+/// 8-bit RGB (`pixels` 3 bytes a pixel) or RGBA rows to gray with the generic PNG loop's
+/// formulas: RGB equal to `transparent` is white, RGBA blends over white.
+#[inline(never)]
+fn color_to_gray(line: &mut [u8], pixels: &[u8], transparent: Option<u32>) {
+    let luma = |p: &[u8]| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
+    if pixels.len() == line.len() * 3 {
+        for (gray, p) in line.iter_mut().zip(pixels.as_chunks::<3>().0) {
+            let color = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+            *gray = if transparent == Some(color) {
+                255
+            } else {
+                luma(p)
+            };
+        }
+    } else {
+        for (gray, p) in line.iter_mut().zip(pixels.as_chunks::<4>().0) {
+            let (value, alpha) = (luma(p) as u32, p[3] as u32);
+            *gray = if alpha == 255 {
+                value as u8
+            } else {
+                ((value * alpha + 255 * (255 - alpha)) / 255) as u8
+            };
+        }
+    }
+}
+
+/// `frame::dither` with a row offset from `dither_deltas`, or the plain JPEG/GIF levels.
+#[inline(always)]
+fn quantize(gray: u8, delta: i32, dither: bool) -> u8 {
+    if dither {
+        ((gray as i32 + delta).clamp(0, 255) >> 6) as u8
+    } else {
+        gray / 85
+    }
+}
+
+/// `frame::dither` offsets for one output row, indexed by cache column & 3.
+#[inline(always)]
+fn dither_deltas(out_y: i32, x: i32) -> [i32; 4] {
+    let row = ((out_y & 3) * 4) as usize;
+    core::array::from_fn(|lane| {
+        (frame::BAYER[row + ((x + lane as i32) & 3) as usize] as i32 - 8) * 5
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    struct Recorder {
+        bytes: Vec<u8>,
+        live: Option<Vec<u8>>,
+    }
+    impl ByteSink for Recorder {
+        fn open(&mut self) -> bool {
+            true
+        }
+        fn write(&mut self, bytes: &[u8]) -> bool {
+            self.bytes.extend_from_slice(bytes);
+            true
+        }
+        fn close(&mut self) -> bool {
+            true
+        }
+        fn abort(&mut self) {
+            self.bytes.clear();
+        }
+    }
+    // SAFETY: the live buffer outlives every writer built from it.
+    unsafe impl Sink for Recorder {
+        fn target(&mut self) -> Target {
+            let (data, len, rows) = match self.live.as_mut() {
+                Some(buffer) => (buffer.as_mut_ptr(), buffer.len(), 8),
+                None => (core::ptr::NonNull::<u8>::dangling().as_ptr(), 0, 0),
+            };
+            Target {
+                data,
+                len,
+                stride: 100,
+                origin: 0,
+                rows,
+                width: 800,
+                height: 480,
+                mode: 0,
+                orientation: 0,
+                absolute: 0,
+            }
+        }
+    }
+
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0
+        }
+    }
+
+    fn config(kind: u8, x: i32, y: i32, max: (i32, i32), exact: u8, dither: u8) -> Config {
+        Config {
+            x,
+            y,
+            max_width: max.0,
+            max_height: max.1,
+            screen_width: 480,
+            screen_height: 800,
+            crop_x: 0.0,
+            crop_y: 0.0,
+            exact,
+            dither,
+            alpha: 0,
+            kind,
+        }
+    }
+
+    // Cache bytes and row results of one decode, through the row kernel or the scalar loop.
+    fn jpeg(
+        config: Config,
+        size: (i32, i32),
+        block: (i32, i32),
+        seed: u32,
+        live: bool,
+    ) -> (Vec<u8>, Vec<bool>) {
+        let mut sink = Recorder {
+            bytes: Vec::new(),
+            live: live.then(|| vec![0xff; 100 * 8]),
+        };
+        let mut pipeline = Pipeline::new(config, size.0, size.1, false, &mut sink).unwrap();
+        let d = pipeline.plan.denominator;
+        let (w, h) = ((size.0 + d - 1) / d, (size.1 + d - 1) / d);
+        let mut results = Vec::new();
+        if !pipeline.start_cache(&mut sink) {
+            return (sink.bytes, results);
+        }
+        let mut rng = Rng(seed);
+        for by in (0..h).step_by(block.1 as usize) {
+            for bx in (0..w).step_by(block.0 as usize) {
+                let stride = block.0;
+                let pixels: Vec<u8> = (0..stride * block.1).map(|_| rng.next() as u8).collect();
+                results.push(pipeline.row(
+                    Row {
+                        x: bx,
+                        y: by,
+                        width: block.0.min(w - bx),
+                        height: block.1.min(h - by),
+                        stride,
+                        pixels: &pixels,
+                        palette: &[],
+                        pixel_type: 0,
+                        depth: 8,
+                        has_alpha: false,
+                        transparent: 0,
+                    },
+                    &mut sink,
+                ));
+            }
+        }
+        results.push(pipeline.finish(&mut sink));
+        (sink.bytes, results)
+    }
+
+    #[test]
+    fn jpeg_cache_rows_match_the_scalar_loop() {
+        let mut cases = 0;
+        for (size, max, exact) in [
+            ((1200, 1600), (512, 682), 1),
+            ((600, 800), (512, 682), 1),
+            ((600, 800), (300, 400), 1),
+            ((97, 61), (400, 300), 1),
+            ((160, 96), (160, 96), 1),
+            ((333, 517), (200, 700), 0),
+            ((64, 64), (480, 800), 0),
+            ((1000, 60), (480, 40), 1),
+        ] {
+            for (x, y) in [(0, 0), (8, 14), (3, 5), (1, 2)] {
+                for dither in [0, 1] {
+                    for block in [(16, 16), (8, 8), (48, 16), (13, 7)] {
+                        let c = config(1, x, y, max, exact, dither);
+                        let seed = 1 + cases;
+                        let fast = jpeg(c, size, block, seed, false);
+                        let scalar = jpeg(c, size, block, seed, true);
+                        assert!(
+                            !fast.0.is_empty(),
+                            "{size:?} {max:?} {x},{y} {dither} {block:?}"
+                        );
+                        assert!(
+                            fast == scalar,
+                            "{size:?} {max:?} {x},{y} {dither} {block:?}"
+                        );
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn bitmap(
+        kind: u8,
+        config: Config,
+        size: (i32, i32),
+        pixel_type: u8,
+        seed: u32,
+        live: bool,
+    ) -> Vec<u8> {
+        let mut sink = Recorder {
+            bytes: Vec::new(),
+            live: live.then(|| vec![0xff; 100 * 8]),
+        };
+        let mut pipeline = Pipeline::new(config, size.0, size.1, false, &mut sink).unwrap();
+        assert!(pipeline.prepare(&mut sink) && pipeline.start_cache(&mut sink));
+        let mut rng = Rng(seed);
+        let channels = if pixel_type == 2 { 3 } else { 1 };
+        let palette: Vec<u8> = (0..256).map(|_| rng.next() as u8).collect();
+        for y in 0..size.1 {
+            if kind == 2 && y % 3 == 1 {
+                continue;
+            }
+            let pixels: Vec<u8> = (0..size.0 * channels).map(|_| rng.next() as u8).collect();
+            assert!(pipeline.row(
+                Row {
+                    x: 0,
+                    y,
+                    width: size.0,
+                    height: 1,
+                    stride: size.0,
+                    pixels: &pixels,
+                    palette: &palette,
+                    pixel_type,
+                    depth: 8,
+                    has_alpha: false,
+                    transparent: 0,
+                },
+                &mut sink,
+            ));
+        }
+        assert!(pipeline.finish(&mut sink));
+        sink.bytes
+    }
+
+    #[test]
+    fn png_and_gif_cache_rows_match_the_scalar_loop() {
+        let mut seed = 7;
+        for (size, max, exact) in [
+            ((600, 800), (512, 682), 1),
+            ((97, 61), (400, 300), 1),
+            ((333, 517), (200, 700), 0),
+            ((40, 900), (480, 800), 0),
+        ] {
+            for (x, y) in [(0, 0), (8, 14), (3, 5)] {
+                for dither in [0, 1] {
+                    for (kind, pixel_type) in [(0, 0), (0, 2), (2, 0)] {
+                        let c = config(kind, x, y, max, exact, dither);
+                        seed += 1;
+                        let fast = bitmap(kind, c, size, pixel_type, seed, false);
+                        let scalar = bitmap(kind, c, size, pixel_type, seed, true);
+                        assert!(!fast.is_empty());
+                        assert!(fast == scalar, "{kind} {size:?} {max:?} {x},{y} {dither}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn color_row(y: i32, w: i32, pixels: &[u8], pixel_type: u8, has_alpha: bool) -> Row<'_> {
+        Row {
+            x: 0,
+            y,
+            width: w,
+            height: 1,
+            stride: w,
+            pixels,
+            palette: &[],
+            pixel_type,
+            depth: 8,
+            has_alpha,
+            transparent: 0x010203,
+        }
+    }
+
+    // RGB and RGBA rows give the .px2 of gray rows made with the generic loop's formulas.
+    #[test]
+    fn color_rows_match_their_gray_conversion() {
+        let mut rng = Rng(5);
+        for (pixel_type, has_alpha) in [(2u8, false), (2, true), (6, false)] {
+            let c = config(0, 8, 14, (512, 682), 1, 1);
+            let (w, h) = (97, 61);
+            let mut color = Recorder {
+                bytes: Vec::new(),
+                live: None,
+            };
+            let mut gray = Recorder {
+                bytes: Vec::new(),
+                live: None,
+            };
+            let mut a = Pipeline::new(c, w, h, false, &mut color).unwrap();
+            let mut b = Pipeline::new(c, w, h, false, &mut gray).unwrap();
+            assert!(a.prepare(&mut color) && a.start_cache(&mut color));
+            assert!(b.prepare(&mut gray) && b.start_cache(&mut gray));
+            let channels = if pixel_type == 2 { 3 } else { 4 };
+            for y in 0..h {
+                let mut pixels: Vec<u8> = (0..w * channels).map(|_| rng.next() as u8).collect();
+                if has_alpha {
+                    pixels[..3].copy_from_slice(&[1, 2, 3]);
+                }
+                let levels: Vec<u8> = pixels
+                    .chunks(channels as usize)
+                    .map(|p| {
+                        let luma =
+                            ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
+                        let alpha = if channels == 4 {
+                            p[3]
+                        } else if has_alpha && p[..3] == [1, 2, 3] {
+                            0
+                        } else {
+                            255
+                        };
+                        if alpha == 255 {
+                            luma
+                        } else {
+                            ((luma as u32 * alpha as u32 + 255 * (255 - alpha as u32)) / 255) as u8
+                        }
+                    })
+                    .collect();
+                assert!(a.row(color_row(y, w, &pixels, pixel_type, has_alpha), &mut color));
+                assert!(b.row(color_row(y, w, &levels, 0, false), &mut gray));
+            }
+            assert!(a.finish(&mut color) && b.finish(&mut gray));
+            assert!(color.bytes == gray.bytes, "{pixel_type} {has_alpha}");
+        }
+    }
+
+    #[test]
+    fn pack_row_matches_pixel_writes() {
+        let mut rng = Rng(99);
+        for _ in 0..2000 {
+            let len = 1 + rng.next() as usize % 9;
+            let x0 = (rng.next() % 48) as i32 - 6;
+            let x1 = x0 + (rng.next() % 48) as i32;
+            let fill = rng.next() as u8;
+            let levels: Vec<u8> = (0..64).map(|_| (rng.next() & 3) as u8).collect();
+            let mut expected = vec![fill; len];
+            for x in x0..x1 {
+                if x >= 0 && (x as usize / 4) < len {
+                    let shift = 6 - (x & 3) * 2;
+                    let byte = &mut expected[x as usize / 4];
+                    *byte = (*byte & !(3 << shift)) | (levels[(x - x0) as usize] << shift);
+                }
+            }
+            let mut actual = vec![fill; len];
+            let mut next = 0;
+            cache::pack_row(&mut actual, x0, x1, |lane| {
+                assert_eq!(lane as i32, (x0 + next as i32) & 3);
+                next += 1;
+                levels[next - 1]
+            });
+            assert_eq!(actual, expected, "{len} {x0} {x1}");
+        }
     }
 }

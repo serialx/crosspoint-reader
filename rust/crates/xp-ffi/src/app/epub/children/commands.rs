@@ -30,7 +30,7 @@ impl Commands {
     }
 
     fn reserve(&mut self, resources: &'static abi::Resources, capacity: u16) -> bool {
-        if capacity == 0 || capacity > 128 {
+        if capacity == 0 || capacity > self.limit {
             return false;
         }
         if self.storage.is_some() && capacity <= self.capacity {
@@ -52,6 +52,12 @@ impl Commands {
     pub(crate) fn grow(&mut self, resources: &'static abi::Resources) -> bool {
         xp_ui::runtime::next_capacity(self.capacity, 0, 16, self.limit)
             .is_some_and(|capacity| self.reserve(resources, capacity))
+    }
+
+    pub(super) fn as_slice(&self) -> &[Command] {
+        self.storage.as_ref().map_or(&[], |storage| unsafe {
+            core::slice::from_raw_parts(storage.as_ptr().cast(), usize::from(self.capacity))
+        })
     }
 
     pub(crate) fn as_mut_slice(&mut self) -> &mut [Command] {

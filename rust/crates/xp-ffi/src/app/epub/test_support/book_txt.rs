@@ -44,7 +44,7 @@ pub unsafe extern "C" fn xp_epub_test_txt_stream(
     unsafe extern "C" fn now() -> u32 {
         0
     }
-    u8::from(unsafe { stream(&path, resources, leaves, now, sink, context) })
+    u8::from(unsafe { stream(&path, resources, leaves, now, sink, context, None) })
 }
 
 #[no_mangle]

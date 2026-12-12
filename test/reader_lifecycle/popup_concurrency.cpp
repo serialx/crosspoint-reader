@@ -175,6 +175,10 @@ static XpEpubLegacyBookServices legacyBook = [] {
 }();
 static const XpEpubLeaves leaves = [] {
   XpEpubLeaves value{};
+  value.render_physical_query = [](uint8_t query) -> uint32_t {
+    assert(query == XP_EPUB_RENDER_ASYNC_REFRESH);
+    return 0;
+  };
 
   value.settings_snapshot = [](uint8_t, XpEpubSettings* out) {
     *out = {};
@@ -208,9 +212,12 @@ static const XpEpubLeaves leaves = [] {
     locked();
     return activeLeaf(p);
   };
-  value.popup_process_render = [](void* p) {
+  value.popup_process_render = [](void* p, const void* source, uint8_t whiteBands) -> uint8_t {
+    assert(!whiteBands);
+    assert(!source);
     locked();
     static_cast<OptionPopup*>(p)->processRender(renderer, physicalInput);
+    return 1;
   };
   value.popup_paint = [](void* p) {
     locked();

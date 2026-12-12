@@ -2,6 +2,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "xp_json.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,7 +21,6 @@ typedef enum {
   XP_PLUGIN_SUB_ADDED
 } XpPluginSubscriptionDiagnostic;
 typedef enum { XP_PLUGIN_DRAIN_REWRITE, XP_PLUGIN_DRAIN_FINISHED } XpPluginDrainDiagnostic;
-typedef enum { XP_PLUGIN_VALUE_EMPTY, XP_PLUGIN_VALUE_STRING, XP_PLUGIN_VALUE_INTEGER } XpPluginValueKind;
 typedef enum {
   XP_PLUGIN_TOKEN_FILE,
   XP_PLUGIN_TOKEN_PATH,
@@ -159,46 +160,26 @@ typedef enum {
   XP_PLUGIN_DELIVERY_TOAST
 } XpPluginDeliveryOp;
 bool xp_plugin_deliver(bool password_grant, bool download, bool show_toast, const XpPluginOps*);
-// Slots are 0..XP_PLUGIN_JSON_SLOTS-1, initially root in slot 0. select/pair
-// overwrite only `to`. select permits from == to and invalidates cached
-// iteration of `to`; pair requires distinct slots. A non-null key selects an
-// object field (even if empty); a null key selects the array index.
-// pair returns false at end; otherwise writes `to` and key in insertion order.
-// text returns null for non-string, non-null empty for an empty string. Returned
-// text/key borrows last until document mutation/destruction; the adapter must
-// not mutate the document. index implements the platform's atoi conversion.
-// resolve replaces slot 0; request/headers preserve root and use slots 1/3;
-// manifest may clobber every slot. Never reuse these slots in nested callbacks.
-typedef struct {
-  void (*select)(void*, uint32_t from, uint32_t to, XpPluginSpan key, size_t index);
-  XpPluginSpan (*text)(void*, uint32_t slot);
-  bool (*integer)(void*, uint32_t slot);
-  bool (*null)(void*, uint32_t slot);
-  bool (*pair)(void*, uint32_t from, uint32_t to, size_t index, XpPluginSpan* key);
-  size_t (*index)(void*, XpPluginSpan);
-} XpPluginJsonVtable;
-typedef struct {
-  void* ctx;
-  const XpPluginJsonVtable* vtable;
-} XpPluginJson;
-// Borrows a parsed sidecar through json. On success, call again with null path
-// and json to destroy it before moving or releasing storage.
+// A successful read lends writable bytes until the matching call with a null path.
 typedef union {
   uint64_t alignment;
   unsigned char bytes[30 * sizeof(void*)];
 } XpPluginMetadataStorage;
-bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char* path, XpPluginJson* json);
+typedef struct {
+  uint8_t* data;
+  size_t len;
+} XpPluginBuffer;
+bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char* path, XpPluginBuffer*);
 typedef struct {
   void* ctx;
   void (*text)(void*, uint32_t field, XpPluginSpan);
   void (*header)(void*, XpPluginSpan key, XpPluginSpan value);
   void (*reserve)(void*, size_t count);
 } XpPluginRequest;
-void xp_plugin_resolve(const XpPluginJson*, XpPluginSpan);
+XpJsonView xp_plugin_resolve(XpJsonView, XpPluginSpan);
 // Request field order is URL, method, body. Headers retain JSON insertion order.
-void xp_plugin_read_request(const XpPluginJson*, XpPluginSpan default_method, const XpPluginRequest*);
-void xp_plugin_read_headers(const XpPluginJson*, const XpPluginRequest*);
-uint32_t xp_plugin_value_kind(const XpPluginJson*);
+bool xp_plugin_read_request(XpJsonView, XpPluginSpan default_method, const XpPluginRequest*);
+bool xp_plugin_read_headers(XpJsonView, const XpPluginRequest*);
 bool xp_plugin_password(XpPluginSpan type, XpPluginSpan url);
 bool xp_plugin_mint_status(int32_t);
 // A scan owns one directory cursor. name is valid until next/root; append must
@@ -226,35 +207,34 @@ typedef struct {
 void xp_plugin_find(const XpPluginFindOps*, bool enabled, bool quarantine);
 // ALLOWED/READ/EXTRACT/OPEN -> bool; SERIALIZE -> byte count; WRITE -> bytes
 // written. SHORT(argument = written count) is diagnostic. Others return nothing.
-// Load orders ALLOWED/READ/EXTRACT; save invokes segment for nonempty path parts
-// (last marks the value), then SERIALIZE/OPEN/WRITE/FLUSH. Short writes close and
-// remove the partial file. The context owns normal close and document cleanup.
+// Save appends the complete document before OPEN/WRITE/FLUSH. Short writes
+// close and remove the partial file. The context owns normal close.
 typedef enum {
   XP_PLUGIN_TOKEN_ALLOWED,
   XP_PLUGIN_TOKEN_READ,
   XP_PLUGIN_TOKEN_EXTRACT,
-  XP_PLUGIN_TOKEN_SERIALIZE,
   XP_PLUGIN_TOKEN_OPEN,
-  XP_PLUGIN_TOKEN_WRITE,
   XP_PLUGIN_TOKEN_FLUSH,
   XP_PLUGIN_TOKEN_CLOSE,
   XP_PLUGIN_TOKEN_REMOVE,
   XP_PLUGIN_TOKEN_SHORT
 } XpPluginTokenOp;
+// Validates book metadata and normalizes unquoted, zero-padded integer IDs in memory.
+bool xp_plugin_saved_document(const uint8_t*, size_t, bool token, XpJsonView*);
+bool xp_plugin_sidecar_document(uint8_t* data, size_t len);
 bool xp_plugin_load_token(bool empty_file, const XpPluginOps*);
-bool xp_plugin_save_token(bool empty_file, XpPluginSpan path, const XpPluginOps*,
-                          void (*segment)(void*, XpPluginSpan, bool last));
+bool xp_plugin_save_token(bool empty_file, XpPluginSpan path, XpPluginSpan value, const XpPluginOps*,
+                          size_t (*write)(void*, XpPluginSpan));
 typedef struct {
   void* ctx;
   void (*text)(void*, uint32_t field, XpPluginSpan value);
-  // field 0 = auth, 1 = handler. Borrow this slot as a new adapter's root;
-  // nested read_request must use independent slots. Copy fields before return.
-  void (*request)(void*, uint32_t field, uint32_t json_slot, const char* method);
+  // Initializes the native request output for auth (0) or the current handler (1).
+  void (*request)(void*, uint32_t field, XpPluginRequest*);
   void (*reserve)(void*, size_t);
   void (*begin_handler)(void*, int32_t event);
   void (*end_handler)(void*);
 } XpPluginManifestOps;
-void xp_plugin_manifest(const XpPluginJson*, const XpPluginManifestOps*);
+bool xp_plugin_manifest(XpJsonView, const XpPluginManifestOps*);
 typedef struct {
   const char* key;
   const char* value;
@@ -266,11 +246,7 @@ typedef struct {
   void* ctx;
   uint32_t (*random)(void*);
   int64_t (*time)(void*);
-  void (*text)(void*, const char* key, const char* value, bool static_key);
-  void (*number)(void*, const char* key, int64_t);
-  void (*object)(void*, const char* key);
-  // The book or fallback path borrows the stored JSON until codec teardown.
-  size_t (*serialize)(void*, const char** book);
+  bool (*bytes)(void*, XpPluginSpan);
   void (*append)(void*, const XpPluginSubscriber*, size_t);
   void (*oversize)(void*, size_t);
 } XpPluginEmitOps;
@@ -309,12 +285,6 @@ void xp_plugin_drain_file(size_t* budget, const XpPluginDrainFileOps*);
 void xp_plugin_drain_all(const XpPluginSubscriber table[XP_PLUGIN_MAX_EVENT_PLUGINS], size_t budget, void*,
                          void (*drain)(void*, const XpPluginSubscriber*, size_t*));
 size_t xp_plugin_pick_handler(bool parsed, int32_t event, size_t count, void*, int32_t (*event_at)(void*, size_t));
-typedef struct {
-  void* ctx;
-  void (*reserve)(void*, size_t);
-  void (*append)(void*, XpPluginSpan key, uint32_t json_slot);
-} XpPluginConfigOps;
-void xp_plugin_config_fields(const XpPluginJson*, const XpPluginConfigOps*);
 #ifdef __cplusplus
 }
 #endif

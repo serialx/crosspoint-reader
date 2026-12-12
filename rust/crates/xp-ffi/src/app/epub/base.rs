@@ -79,8 +79,12 @@ impl EpubSession {
             (self.leaves.fonts_ensure_loaded)()
         };
         self.apply_reader_initial_orientation();
+        self.finish_entry_load();
+    }
+
+    pub(super) fn finish_entry_load(&self) {
         if !self.entry_load_book() {
-            if !self.handle_load_failure() {
+            if !self.waiting_for_index_memory() && !self.handle_load_failure() {
                 self.finish();
             }
             return;
@@ -163,6 +167,20 @@ impl EpubSession {
     }
 
     pub(super) fn exit(&self, access: &ResourceAccess<'_>) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            use crate::page_render::images::resident::history;
+            history::publish(0, history::Fingerprints::Empty);
+            super::render::xp_native_reader_source(
+                self as *const Self as *mut core::ffi::c_void,
+                0,
+            );
+        }
         self.activity_log(false);
         unsafe { self.leaves.font_release(self.resources.font_owner) };
         self.log_memory(false);
@@ -466,12 +484,15 @@ impl EpubSession {
                 }
             }
             self.render_operation(access, Command::Clear(255));
+            let mut presented = false;
             if let Some(end) = self.end_options(access) {
                 unsafe { (self.leaves.end_load)(end.as_ptr(), self.path().wire()) };
                 self.mark_end_ready(access);
-                unsafe { (self.leaves.end_paint)(end.as_ptr()) };
+                presented = unsafe { (self.leaves.end_paint)(end.as_ptr()) } != 0;
             }
-            self.render_operation(access, Command::Display(Refresh::Fast));
+            if !presented {
+                self.render_operation(access, Command::Display(Refresh::Fast));
+            }
             self.end_rendered();
             self.mark_page_rendered(access);
             self.complete_session(access);

@@ -111,8 +111,19 @@ pub struct Services {
     pub execute: Option<unsafe extern "C" fn(*mut c_void, *const Op) -> u32>,
 }
 pub trait Renderer {
+    #[cfg(feature = "ssd1677-resident")]
+    fn has_whole_gray_source(&self) -> bool {
+        false
+    }
     fn query(&self, query: Query) -> u32;
     fn execute(&self, command: Command) -> u32;
+}
+
+pub fn absolute_image_planes(renderer: &dyn Renderer, images: bool) -> bool {
+    images
+        && renderer.query(Query::IsX3) == 0
+        && renderer.query(Query::IsUc8279) != 0
+        && renderer.query(Query::AbsoluteSupported) != 0
 }
 
 pub struct PhysicalRenderer<'a> {
@@ -304,35 +315,48 @@ impl Engine<'_> {
                 self.plane(Buffer::Scratch, true, width, height, absolute, text);
                 self.mark();
                 self.plane(Buffer::Scratch, false, width, height, absolute, text);
-                self.mark();
-                self.mode(Plane::Bw);
-                self.command(Command::GrayDisplay);
-                self.mark();
-                self.command(Command::Cleanup);
-                self.mark();
-                self.mark();
-                self.log(Log::TimingTiled);
+                self.finish_tiled();
             }
         }
     }
-    fn run(mut self, strip_enabled: bool) {
+    // Admission froze both gray planes before starting this text page.
+    #[cfg(feature = "ssd1677-resident")]
+    #[inline(never)]
+    fn whole_gray(&mut self) {
+        let scratch = self.command(Command::BorrowScratch) != 0;
+        self.command(Command::Wait);
+        if !scratch {
+            self.log(Log::ScratchOom);
+            self.command(Command::Cleanup);
+            return;
+        }
+        self.mode(Plane::Lsb);
+        self.command(Command::CopyLsb);
         self.mark();
-        self.command(Command::ImageReset);
-        self.command(Command::PrewarmBegin);
-        self.command(Command::Page);
-        self.command(Command::Status);
-        self.command(Command::PrewarmEnd);
+        self.mode(Plane::Msb);
+        self.command(Command::CopyMsb);
+        self.finish_tiled();
+    }
+    #[inline(always)]
+    fn finish_tiled(&mut self) {
         self.mark();
+        self.mode(Plane::Bw);
+        self.command(Command::GrayDisplay);
+        self.mark();
+        self.command(Command::Cleanup);
+        self.mark();
+        self.mark();
+        self.log(Log::TimingTiled);
+    }
+    #[inline(always)]
+    fn run<const RESIDENT: bool>(mut self, strip_enabled: bool, inverted: bool) {
         let images = self.query(Query::HasImages) != 0;
         let decode = images && self.query(Query::ImagesNeedDecode) != 0;
         let manual = self.query(Query::TakeForced) != 0;
         let clean = manual || (self.query(Query::Counter) as i32) <= 1;
         let text = self.query(Query::TextAa) != 0;
         let any_gray = text || (images && self.query(Query::IsA4) == 0);
-        let absolute = images
-            && self.query(Query::IsX3) == 0
-            && self.query(Query::IsUc8279) != 0
-            && self.query(Query::AbsoluteSupported) != 0;
+        let absolute = absolute_image_planes(self.renderer, images);
         let caps = self.query(if absolute {
             Query::AbsoluteCaps
         } else {
@@ -347,7 +371,7 @@ impl Engine<'_> {
             self.command(Command::Display(Refresh::Fast));
             self.command(Command::Clear(255));
         }
-        let mut active = false;
+        let mut active = RESIDENT;
         if strip_enabled {
             if self.query(Query::StripBoard) != 0 && self.query(Query::Elements) <= 512 {
                 let scratch_bytes = self.query(Query::WidthBytes).wrapping_mul(80);
@@ -368,11 +392,13 @@ impl Engine<'_> {
                 self.command(Command::ReleaseStrips);
             }
         }
-        if !active || images {
-            self.command(Command::Highlights);
-            self.command(Command::Page);
+        if !RESIDENT {
+            if !active || images {
+                self.command(Command::Highlights);
+                self.command(Command::Page);
+            }
+            self.command(Command::Status);
         }
-        self.command(Command::Status);
         self.mark();
         if absolute {
             if self.command(Command::AbsoluteBase(if clean {
@@ -414,8 +440,13 @@ impl Engine<'_> {
         }
         self.mark();
         if tiled {
+            #[cfg(feature = "ssd1677-resident")]
+            if RESIDENT && overlap && self.renderer.has_whole_gray_source() {
+                self.whole_gray();
+                return;
+            }
             self.tiled(active, overlap, combined, absolute, text);
-        } else if any_gray {
+        } else if any_gray && !inverted {
             if self.command(Command::StoreBw) == 0 {
                 self.log(Log::StoreFailed);
                 if absolute {
@@ -447,12 +478,39 @@ impl Engine<'_> {
         }
     }
 }
-pub fn render(renderer: &dyn Renderer, strip_enabled: bool) {
-    Engine {
+pub fn prewarm(renderer: &dyn Renderer, status: impl FnOnce()) {
+    let mut engine = Engine {
         renderer,
         next_mark: 0,
+    };
+    engine.mark();
+    engine.command(Command::ImageReset);
+    engine.command(Command::PrewarmBegin);
+    engine.command(Command::Page);
+    status();
+    engine.command(Command::PrewarmEnd);
+    engine.mark();
+}
+pub fn render(renderer: &dyn Renderer, strip_enabled: bool) {
+    prewarm(renderer, || {
+        renderer.execute(Command::Status);
+    });
+    render_buffered(renderer, strip_enabled);
+}
+#[inline(always)]
+pub fn render_buffered(renderer: &dyn Renderer, strip_enabled: bool) {
+    Engine {
+        renderer,
+        next_mark: 2,
     }
-    .run(strip_enabled);
+    .run::<false>(strip_enabled, false);
+}
+pub fn render_resident(renderer: &dyn Renderer, inverted: bool) {
+    Engine {
+        renderer,
+        next_mark: 2,
+    }
+    .run::<true>(false, inverted);
 }
 const _: () = {
     assert!(Query::Now as u8 == 0);

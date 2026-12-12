@@ -9,6 +9,14 @@ pub(super) enum Format {
     Jpeg,
     Gif,
 }
+// The recovery decoder reads an optional book member and emits the usual packed cache rows in memory.
+#[repr(C)]
+pub(super) struct Readback {
+    pub context: *mut c_void,
+    pub read: Option<unsafe extern "C" fn(*mut c_void, u32, *mut u8, usize) -> usize>,
+    pub write: unsafe extern "C" fn(*mut c_void, u32, *const u8, usize) -> bool,
+    pub size: u32,
+}
 pub(super) fn format(path: &[u8]) -> Option<Format> {
     let extension = &path[path.iter().rposition(|b| *b == b'.')?..];
     if extension.eq_ignore_ascii_case(b".png") {
@@ -48,6 +56,7 @@ extern "C" {
     fn xp_native_page_image_codec_log(log: *const Log, event: u32, a: u32, b: u32, c: u32, d: u32);
 }
 pub(super) struct Decode<'a, 'b> {
+    pub(super) readback: Option<&'a Readback>,
     pub(super) physical: &'a mut Physical<'b>,
     pub(super) cache: Pin<&'a mut File>,
     pub(super) log: Log,
@@ -70,6 +79,7 @@ impl<'a, 'b> Decode<'a, 'b> {
             seek_failed: 0,
         };
         let mut context = Decode {
+            readback: None,
             physical,
             cache,
             log,
@@ -145,6 +155,9 @@ impl Decode<'_, '_> {
         length: usize,
     ) -> usize {
         let this = &mut *raw.cast::<Self>();
+        if let Some(source) = this.readback.filter(|source| source.read.is_some()) {
+            return (source.read.unwrap())(source.context, offset, bytes, length);
+        }
         let file = this.physical.file.as_mut().pointer();
         this.log.seek_failed = u8::from(
             this.physical.scalar(FileOp::Position, 0) != offset as usize
@@ -173,8 +186,12 @@ impl Decode<'_, '_> {
         length: usize,
     ) -> bool {
         let this = &mut *raw.cast::<Self>();
+        if let Some(output) = this.readback {
+            return (output.write)(output.context, operation, bytes, length);
+        }
         match operation {
-            0 => this.cache_op(FileOp::OpenCacheWrite) != 0,
+            // A cacheless buffered replay supplies pixels for a decode that already tried the write.
+            0 => this.physical.write_cache && this.cache_op(FileOp::OpenCacheWrite) != 0,
             1 => {
                 xp_native_page_image_write(this.cache.as_mut().pointer().cast(), bytes, length) != 0
             }
@@ -191,6 +208,22 @@ impl Decode<'_, '_> {
     }
     unsafe extern "C" fn diagnostic(raw: *mut c_void, event: u32, a: u32, b: u32, c: u32, d: u32) {
         let this = &mut *raw.cast::<Self>();
+        if event == image::Diagnostic::RowAllocation as u32
+            || (this.readback.is_some() && event == image::Diagnostic::CacheAllocation as u32)
+            || (this.log.format == Format::Gif
+                && (event == GifEvent::DecoderAlloc as u32
+                    || event == GifEvent::PipelineAlloc as u32))
+            || (this.log.format == Format::Png
+                && [
+                    PngEvent::DecoderAlloc,
+                    PngEvent::PipelineAlloc,
+                    PngEvent::RowBuffer,
+                ]
+                .iter()
+                .any(|code| *code as u32 == event))
+        {
+            this.physical.shortage = true;
+        }
         if this.log.format == Format::Png {
             if event == PngEvent::FrameFormat as u32 {
                 this.log.color = a as i32;
@@ -223,6 +256,15 @@ impl Drop for Decode<'_, '_> {
 }
 #[inline(never)]
 pub(super) fn render(physical: &mut Physical<'_>, format: Format) -> bool {
+    render_into(physical, format, None)
+}
+
+#[inline(never)]
+pub(super) fn render_into(
+    physical: &mut Physical<'_>,
+    format: Format,
+    readback: Option<&Readback>,
+) -> bool {
     let mut cache = core::pin::pin!(File {
         storage: FileStorage {
             words: [MaybeUninit::uninit(); if size_of::<usize>() == 4 { 3 } else { 8 }]
@@ -230,12 +272,19 @@ pub(super) fn render(physical: &mut Physical<'_>, format: Format) -> bool {
         pinned: PhantomPinned,
     });
     let mut context = Decode::new(physical, cache.as_mut(), format);
-    let input = context.log.input;
+    context.readback = readback;
     context.emit(Event::Begin as u32, 0, 0, 0, 0);
     if format == Format::Jpeg {
         let config = context.config();
         return super::jpeg::render(&mut context, config);
     }
+    render_bitmap(&mut context, format)
+}
+
+// Keep the PNG and GIF callback tables off the buffered JPEG stack.
+#[inline(never)]
+fn render_bitmap(context: &mut Decode<'_, '_>, format: Format) -> bool {
+    let input = context.log.input;
     if format == Format::Png {
         context.last_yield = context.physical.scalar(FileOp::Now, 0) as u32;
     }
@@ -244,14 +293,18 @@ pub(super) fn render(physical: &mut Physical<'_>, format: Format) -> bool {
     } else {
         FileOp::OpenGif
     };
-    if unsafe {
-        xp_native_page_image_file(input, op, context.physical.image.path, ptr::null_mut(), 0)
-    } == 0
-    {
-        context.emit(Event::Open as u32, 0, 0, 0, 0);
-        return false;
-    }
-    let size = context.physical.scalar(FileOp::Size, 0);
+    let size = if let Some(source) = context.readback.filter(|source| source.read.is_some()) {
+        source.size as usize
+    } else {
+        if unsafe {
+            xp_native_page_image_file(input, op, context.physical.image.path, ptr::null_mut(), 0)
+        } == 0
+        {
+            context.emit(Event::Open as u32, 0, 0, 0, 0);
+            return false;
+        }
+        context.physical.scalar(FileOp::Size, 0)
+    };
     if format == Format::Png && size > u32::MAX as usize {
         context.emit(Event::Open as u32, 0, 0, 0, 0);
         return false;
@@ -260,7 +313,7 @@ pub(super) fn render(physical: &mut Physical<'_>, format: Format) -> bool {
         context.log.free_heap = context.physical.scalar(FileOp::FreeInternalHeap, 0) as u32;
     }
     let config = context.config();
-    let raw = ptr::from_mut(&mut context).cast();
+    let raw = ptr::from_mut(&mut *context).cast();
     let cache = unsafe { *context.log.cache != 0 };
     unsafe {
         if format == Format::Png {

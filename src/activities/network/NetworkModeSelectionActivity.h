@@ -6,6 +6,7 @@
 
 #include "activities/Activity.h"
 
+struct SleepListLeaf;
 enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT, USB_DRIVE };
 class NetworkModeSelectionActivity final : public Activity {
  public:
@@ -18,6 +19,9 @@ class NetworkModeSelectionActivity final : public Activity {
   void physicalLayout(XpUiSettingsLayout&);
   XpUiSettingsResources resources();
   void paint(const XpUiCommand&, XpUiRect);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool describeSleepRow(const XpUiCommand&, SleepListLeaf&) const;
+#endif
   void prepareResult(bool cancelled, uint8_t mode);
 
  private:

@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <PersistableStore.h>
 
 #include <cstdint>
@@ -21,9 +20,9 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   bool showBootScreen = true;
 
   static const char* getFilePath() { return "/.crosspoint/state.json"; }
-  void toJson(JsonDocument& doc) const;
+  void toJson(const XpStoreJsonOps& doc) const;
   XpStoreState readerView();
-  bool fromJson(JsonVariantConst doc);
+  bool fromJson(const XpStoreJsonOps& doc);
 };
 
 #define APP_STATE CrossPointState::getInstance()

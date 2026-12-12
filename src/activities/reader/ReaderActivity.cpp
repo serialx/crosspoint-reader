@@ -34,7 +34,11 @@ ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedIn
 std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        std::string path, const bool allowFastInitialRefresh) {
   // Rust routes only XTC launches to the native reader factory.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  auto activity = XtcReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+#else
   auto activity = makeUniqueNoThrow<XtcReaderActivity>(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+#endif
 
   if (!activity) {
     LOG_ERR("READER", "OOM: reader activity");
@@ -233,8 +237,7 @@ uint8_t ReaderActivity::runBase(uint8_t operation, uint8_t a, uint8_t b) {
           o.endOfBookOptions->loadOnce(o.bookPath);
           break;
         case XP_UI_READER_BASE_COMMAND_END_RENDER:
-          o.endOfBookOptions->render(o.renderer, o.mappedInput);
-          break;
+          return o.endOfBookOptions->render(o.renderer, o.mappedInput);
         case XP_UI_READER_BASE_COMMAND_END_INPUT:
           nonRenderResources().openPath.emplace();
           return static_cast<uint32_t>(

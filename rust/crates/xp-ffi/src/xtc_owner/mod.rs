@@ -1,6 +1,8 @@
 //! XTC format resources in stable caller storage, over the existing HAL reader.
 pub mod abi;
 mod chapters;
+#[cfg(feature = "display-uc8253")]
+mod resident;
 mod text;
 
 use abi::*;

@@ -60,6 +60,15 @@
       "activity": "Boot"
     },
     {
+      "source": "src/activities/boot_sleep/SleepOverlayPixels.cpp",
+      "status": "shared-implementation",
+      "groups": [
+        "sleep-7",
+        "sleep-8"
+      ],
+      "reason": "Paints transparent sleep artwork over the displayed page or cover."
+    },
+    {
       "source": "src/activities/boot_sleep/SleepActivity.cpp",
       "status": "captured",
       "groups": [
@@ -580,6 +589,15 @@
       "activity": "TimezonePicker"
     },
     {
+      "source": "src/activities/util/ViewerImagePresentation.cpp",
+      "status": "shared-implementation",
+      "groups": [
+        "image",
+        "image-navigation"
+      ],
+      "reason": "Freezes the image rows and button hints used by the standalone viewer."
+    },
+    {
       "source": "src/activities/util/BmpViewerActivity.cpp",
       "status": "captured",
       "groups": [
@@ -773,6 +791,24 @@
         "plugin-readme"
       ],
       "reason": "Native lookup view resources shared by Rust dictionary scenes."
+    },
+    {
+      "source": "src/activities/reader/DefinitionBand.cpp",
+      "status": "shared-implementation",
+      "groups": [
+        "dictionary",
+        "plugin-readme"
+      ],
+      "reason": "Prepares native labels, the status header and definition text for a dictionary band presentation."
+    },
+    {
+      "source": "src/activities/reader/DictionaryPresentation.cpp",
+      "status": "shared-implementation",
+      "groups": [
+        "dictionary",
+        "plugin-readme"
+      ],
+      "reason": "Publishes completed dictionary screens and lends their rows to screenshots, popups and sleep."
     },
     {
       "source": "src/activities/reader/DefinitionPayload.cpp",

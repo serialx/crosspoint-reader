@@ -10,6 +10,13 @@ static_assert(static_cast<uint32_t>(HalGPIO::WakeupReason::PowerButton) == 0 &&
 
 // Global HalDisplay instance
 HalDisplay display;
+#if FREEINK_DEVICE_X4
+extern "C" bool xp_native_uc8179_resident_bands() {
+  return BoardConfig::usesUltraChipX4BandPath() &&
+         BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8179;
+}
+extern "C" bool xp_native_x4_resident_bands() { return BoardConfig::usesX4BandPath(); }
+#endif
 
 #define SD_SPI_MISO 7
 
@@ -18,6 +25,13 @@ HalDisplay::HalDisplay() : einkDisplay(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_R
 HalDisplay::~HalDisplay() {}
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
+
+#if !FREEINK_BAND_ONLY
+bool HalDisplay::usesBandPath() const {
+  return getController() == Controller::UC8253 || BoardConfig::usesDetectedBandPath();
+}
+
+#endif
 
 uint32_t HalDisplay::dispatch(void* ctx, XpHalDisplayOp op, uint32_t refresh, bool off, uint32_t gray) {
   auto& panel = static_cast<HalDisplay*>(ctx)->einkDisplay;
@@ -93,9 +107,11 @@ void HalDisplay::deepSleep() { einkDisplay.deepSleep(); }
 
 uint8_t* HalDisplay::getFrameBuffer() const { return einkDisplay.getFrameBuffer(); }
 
+#if !FREEINK_BAND_ONLY
 uint8_t* HalDisplay::lendFrameBufferStorage(uint32_t* sizeOut) { return einkDisplay.lendBuildStorage(sizeOut); }
 
 void HalDisplay::returnFrameBufferStorage() { einkDisplay.returnBuildStorage(); }
+#endif
 
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
   return xp_hal_display_refresh(this, dispatch, gpio.deviceIsX3(), XP_HAL_DISPLAY_GRAY_MODE, fallback, turnOffScreen,
@@ -143,4 +159,20 @@ uint32_t HalDisplay::getBufferSize() const { return einkDisplay.getBufferSize();
 
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
 bool HalDisplay::setFrameSource(XpDisplaySource* source) { return einkDisplay.setFrameSource(source); }
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool HalDisplay::deferResidentBaseline(DeferredBaseline* source) { return einkDisplay.deferResidentBaseline(source); }
+bool HalDisplay::setResidentTextSource(XpDisplaySource* source, bool replacePendingBaseline) {
+  // Completing a prior refresh can read the framebuffer. Preserve its ordinary buffered paint order.
+  if (source && einkDisplay.isRefreshPending()
+#if FREEINK_UC8253_RESIDENT_ONLY
+      && !usesBandPath()
+#endif
+  )
+    return false;
+  return einkDisplay.setResidentTextSource(source, replacePendingBaseline);
+}
+void HalDisplay::abandonResidentText() { einkDisplay.abandonResidentText(); }
+extern "C" void freeink_x3_abandon_band() { display.abandonResidentText(); }
 #endif

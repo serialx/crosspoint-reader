@@ -387,7 +387,9 @@ impl EpubSession {
 
     pub(super) fn apply_page_move(&self, movement: PageMove, record: bool) -> bool {
         match movement.kind {
-            1 => self.model(|state| state.current.page = movement.value),
+            1 => self.model(|state| {
+                state.current.page = movement.value;
+            }),
             2 => {
                 let access = self.lock_resources();
                 self.model(|state| {
@@ -415,6 +417,10 @@ impl EpubSession {
     }
 
     pub(super) fn page_turn(&self, forward: bool) -> bool {
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if self.model(|state| state.retry_render) {
+            return false;
+        }
         #[cfg(feature = "app-test")]
         if let Some((context, callback)) = self
             .base_hooks

@@ -13,10 +13,12 @@ out = Path(sys.argv[1])
 subprocess.run([sys.executable, str(root / 'test/reader_page_owner/extract_frame.py'), str(out)], check=True)
 renderer = out / 'physical/GfxRenderer.h'
 renderer_text = replace_once(renderer.read_text(),
-    '  uint8_t* getFrameBuffer() { return framePixels; }',
-    '  uint8_t* getFrameBuffer() { return framePixels; }\n'
+    '  uint8_t* getFrameBuffer() const { return framePixels; }',
+    '  uint8_t* getFrameBuffer() const { return framePixels; }\n'
     '  size_t getBufferSize() const { return frameStride * 800; }\n'
     '  uint16_t physicalWidthOverride = 0;\n'
+    '  bool asyncRefresh = false;\n'
+    '  bool supportsAsyncRefresh() const { return asyncRefresh; }\n'
     '  struct FrameFonts { FontCacheManager* cache; const void* raw() const { return cache; } };\n'
     '  FrameFonts getFontMap() const { return {getFontCacheManager()}; }')
 renderer_text = replace_once(renderer_text, 'return frameStride * 8;',
@@ -61,10 +63,7 @@ void fixtureFontEnd(const XpLoadedFonts* owner) {
 fragments = [definition(native, signature) for signature in signatures]
 (out / 'ResourceFrame.cpp').write_text(prefix + '\n'.join(fragments)
     + '\n#undef xp_font_frame_begin\n#undef xp_font_frame_finish\n#undef xp_font_frame_end\n#undef ImageBlock\n}\n' + (here / 'PhysicalFrame.cpp.in').read_text())
-bridge = (here / 'PhysicalFrame.cpp.in').read_text()
-(out / 'ResourceCallbacks.h').write_text('#pragma once\n#include <xp_app.h>\n'
-    '#include <xp_epub_session.h>\n'
-    + definition(bridge, 'struct ResourceCallbacks {') + ';\n')
+(out / 'ResourceCallbacks.h').write_text((here / 'ResourceCallbacks.h').read_text())
 log = definition((here / 'parent_frame.inc').read_text(), '[[gnu::noinline]] void log(uint32_t id) const')
 (out / 'LogParity.cpp').write_text(replace_once((here / 'LogParity.cpp.in').read_text(), '// ACTUAL_LOG', log))
 pixels = (here / 'PixelPhysical.cpp.in').read_text()
@@ -93,3 +92,8 @@ session = replace_once(session, 'void testPageFrame(const XpEpubPageView&, GfxRe
 (out / 'SessionTransfer.cpp').write_text(session)
 (out / 'SessionFrame.cpp').write_text((out / 'ResourceFrame.cpp').read_text() + '\n'
     + (here / 'SessionFrame.cpp.in').read_text())
+
+hal_display = (root / 'lib/hal/HalDisplay.cpp').read_text()
+pending = replace_once((here / 'PendingSource.cpp.in').read_text(), '// PRODUCTION_METHOD',
+                       definition(hal_display, 'bool HalDisplay::setResidentTextSource('))
+(out / 'PendingSource.cpp').write_text(pending)

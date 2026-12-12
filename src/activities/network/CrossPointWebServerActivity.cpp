@@ -6,6 +6,7 @@
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <Memory.h>
 #include <WiFi.h>
 
 #include <cassert>
@@ -56,6 +57,9 @@ void CrossPointWebServerActivity::onEnter() {
 void CrossPointWebServerActivity::onExit() {
   Activity::onExit();
   run(XP_UI_NETWORK_EXIT);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
 }
 void CrossPointWebServerActivity::loop() {
   consumeRejectedInput();
@@ -335,48 +339,282 @@ bool CrossPointWebServerActivity::rustSceneCurrent() const {
          model.is_ap == renderingState.is_ap;
 }
 bool CrossPointWebServerActivity::buildRustScene(XpUiScene& scene) {
+  XpUiWebLayout layout;
+  return buildWebScene(scene, layout);
+}
+bool CrossPointWebServerActivity::buildWebScene(XpUiScene& scene, XpUiWebLayout& layout) {
   {
     ModelLock lock(*this);
     renderingState = model;
   }
   const auto& m = UITheme::getInstance().getMetrics();
-  const XpUiWebLayout layout{
-      {0, 0, static_cast<int16_t>(renderer.getScreenWidth()), static_cast<int16_t>(renderer.getScreenHeight())},
-      UI_10_FONT_ID,
-      SMALL_FONT_ID,
-      static_cast<int16_t>(m.topPadding),
-      static_cast<int16_t>(m.headerHeight),
-      static_cast<int16_t>(m.tabBarHeight),
-      static_cast<int16_t>(m.verticalSpacing),
-      static_cast<int16_t>(m.contentSidePadding),
-      static_cast<int16_t>(renderer.getLineHeight(UI_10_FONT_ID)),
-      static_cast<uint8_t>(renderingState.phase == XP_UI_WEB_RUNNING && !renderingState.is_ap &&
-                           WiFi.status() == WL_CONNECTED),
-      {0, 0, 0}};
-  const XpUiBuffer buffer{commands, nullptr, 16, 0};
+  layout = {{0, 0, static_cast<int16_t>(renderer.getScreenWidth()), static_cast<int16_t>(renderer.getScreenHeight())},
+            UI_10_FONT_ID,
+            SMALL_FONT_ID,
+            static_cast<int16_t>(m.topPadding),
+            static_cast<int16_t>(m.headerHeight),
+            static_cast<int16_t>(m.tabBarHeight),
+            static_cast<int16_t>(m.verticalSpacing),
+            static_cast<int16_t>(m.contentSidePadding),
+            static_cast<int16_t>(renderer.getLineHeight(UI_10_FONT_ID)),
+            static_cast<uint8_t>(renderingState.phase == XP_UI_WEB_RUNNING && !renderingState.is_ap &&
+                                 WiFi.status() == WL_CONNECTED),
+            {0, 0, 0}};
+  const XpUiBuffer buffer{std::data(commands), nullptr, uint16_t(std::size(commands)), 0};
   return xp_ui_network_web_view(&renderingState, &layout, &buffer, &scene) == 1;
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+struct CrossPointWebServerActivity::Labels {
+  GfxRenderer& renderer;
+  MappedInputManager& input;
+  bool hotspot;
+  const char* ssid;
+  const char* ip;
+  std::unique_ptr<uint8_t[]>* qrModules = nullptr;
+};
+
+namespace {
+bool webSubheader(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                  const SleepListLeaf& leaf) {
+  struct Title {
+    GfxRenderer& renderer;
+    const char* ssid;
+  } title{renderer, leaf.labels[0]};
+  return frame.stamp(
+      ListBandPresentation::Ink::Both,
+      [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+        auto& title = *static_cast<Title*>(p);
+        const auto& r = c->rect;
+        GUI.drawSubHeader(title.renderer, Rect{r.x, r.y, r.w, r.h}, title.ssid);
+      },
+      &title, c, clip, true);
+}
+
+const char* joinWebLabel(const SleepListLeaf& leaf, std::unique_ptr<char[]>& joined) {
+  if (!leaf.labels[1]) return leaf.labels[0];
+  const size_t bytes = strlen(leaf.labels[0]) + strlen(leaf.labels[1]) + strlen(leaf.labels[2]) + 1;
+  joined = makeUniqueNoThrow<char[]>(bytes);
+  if (!joined) return nullptr;
+  snprintf(joined.get(), bytes, "%s%s%s", leaf.labels[0], leaf.labels[1], leaf.labels[2]);
+  return joined.get();
+}
+
+// Labels are owned before the activity exits. Joining here also supports translated URL prefixes.
+bool webLabel(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+              const SleepListLeaf& leaf) {
+  std::unique_ptr<char[]> joined;
+  const char* text = joinWebLabel(leaf, joined);
+  if (!text) return false;
+  if (leaf.back) {
+    if (!frame.detached()) return QrUtils::freeze(frame, renderer, text, c, clip);
+    return QrUtils::freezeForReplay(frame, renderer, reinterpret_cast<const uint8_t*>(text), strlen(text), c, clip);
+  }
+  struct Text {
+    GfxRenderer& renderer;
+    const char* text;
+  } label{renderer, text};
+  return frame.stamp(
+      ListBandPresentation::Ink::Black,
+      [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
+        auto& label = *static_cast<Text*>(p);
+        if (!c->max_lines && c->align == 1)
+          label.renderer.drawCenteredText(c->font, c->rect.y, label.text, c->paint != 1,
+                                          static_cast<EpdFontFamily::Style>(c->style));
+        else
+          label.renderer.drawUiText(*c, clip, label.text);
+      },
+      &label, c, clip, true);
+}
+}  // namespace
+
+bool CrossPointWebServerActivity::describe(void* raw, const XpUiCommand& c, SleepListLeaf& leaf) {
+  const auto& labels = *static_cast<const Labels*>(raw);
+  leaf.kind = SleepListLeaf::Kind::Custom;
+  leaf.custom = webLabel;
+  switch (c.resource) {
+    case XP_UI_NETWORK_HEADER:
+      leaf.kind = SleepListLeaf::Kind::Header;
+      leaf.labels[0] = labels.hotspot ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER);
+      leaf.back = true;
+      break;
+    case XP_UI_NETWORK_FOOTER: {
+      leaf.kind = SleepListLeaf::Kind::Footer;
+      const auto hints = labels.input.mapLabels(tr(STR_EXIT), "", "", "");
+      leaf.labels[0] = hints.btn1;
+      leaf.labels[1] = hints.btn2;
+      leaf.labels[2] = hints.btn3;
+      leaf.labels[3] = hints.btn4;
+      break;
+    }
+    case XP_UI_WEB_SUBHEADER:
+      leaf.custom = webSubheader;
+      leaf.labels[0] = labels.ssid;
+      break;
+    case XP_UI_WEB_STARTING_TEXT:
+      leaf.labels[0] = tr(STR_STARTING_HOTSPOT);
+      break;
+    case XP_UI_WEB_CONNECT_HINT:
+      leaf.labels[0] = tr(STR_CONNECT_WIFI_HINT);
+      break;
+    case XP_UI_WEB_SSID_TEXT:
+      leaf.labels[0] = labels.ssid;
+      break;
+    case XP_UI_WEB_OPEN_HINT:
+      leaf.labels[0] = tr(STR_OPEN_URL_HINT);
+      break;
+    case XP_UI_WEB_SCAN_HINT:
+      leaf.labels[0] = tr(STR_SCAN_QR_HINT);
+      break;
+    case XP_UI_WEB_WIFI_QR:
+      leaf.labels[0] = "WIFI:T:nopass;S:";
+      leaf.labels[1] = labels.ssid;
+      leaf.labels[2] = ";;";
+      leaf.back = true;
+      break;
+    case XP_UI_WEB_URL_QR:
+    case XP_UI_WEB_PRIMARY_URL:
+      leaf.labels[0] = "http://";
+      leaf.labels[1] = labels.hotspot ? AP_HOSTNAME : labels.ip;
+      leaf.labels[2] = labels.hotspot ? ".local/" : "/";
+      leaf.back = c.resource == XP_UI_WEB_URL_QR;
+      break;
+    case XP_UI_WEB_ALTERNATE_URL:
+      leaf.labels[0] = tr(STR_OR_HTTP_PREFIX);
+      leaf.labels[1] = labels.hotspot ? labels.ip : AP_HOSTNAME;
+      leaf.labels[2] = labels.hotspot ? "/" : ".local/";
+      break;
+    default:
+      return false;
+  }
+  if (labels.qrModules && (c.resource == XP_UI_WEB_WIFI_QR || c.resource == XP_UI_WEB_URL_QR)) {
+    std::unique_ptr<char[]> joined;
+    const char* text = joinWebLabel(leaf, joined);
+    leaf.kind = SleepListLeaf::Kind::Qr;
+    leaf.qr = {};
+    if (!text || !QrUtils::makeModules(reinterpret_cast<const uint8_t*>(text), strlen(text), *labels.qrModules,
+                                       leaf.qr.size, leaf.qr.modules))
+      return false;
+    leaf.labels[0] = reinterpret_cast<const char*>(labels.qrModules->get());
+    leaf.labels[1] = leaf.labels[2] = nullptr;
+  }
+  return true;
+}
+
+bool CrossPointWebServerActivity::freeze(void* raw, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& labels = *static_cast<Labels*>(raw);
+  SleepListLeaf leaf;
+  return describe(raw, c, leaf) && freezeListLeaf(labels.renderer, frame, c, clip, leaf);
+}
+
+bool CrossPointWebServerActivity::replay(void* raw, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                         bool repeat) {
+  auto& self = *static_cast<CrossPointWebServerActivity*>(raw);
+  auto& shown = self.presented;
+  if (self.renderer.presentationSource() != &shown.receipt.source) return false;
+  auto commands = makeUniqueNoThrow<Commands>();
+  if (!commands) return false;
+  const XpUiBuffer buffer{commands->data(), nullptr, uint16_t(commands->size()), 0};
+  XpUiScene scene{};
+  if (!xp_ui_network_web_view(&shown.state, &shown.layout, &buffer, &scene) ||
+      scene.command_count != shown.receipt.commands)
+    return false;
+  Labels labels{self.renderer, self.mappedInput, bool(shown.state.is_ap), shown.ssid, shown.ip};
+  std::unique_ptr<uint8_t[]> modules;
+  if (rows) labels.qrModules = &modules;
+  if (rows && (repeat || rows->forSleep))
+    return captureNetworkSleepList(self.renderer, scene, shown.receipt, &labels, describe, *rows);
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
+  if (!frame || (rows && !frame->ownScene())) return false;
+  frame->replay(shown.receipt);
+  auto bindings = self.rustResources();
+  bindings.context = &labels;
+  if (!frame->prepare(bindings, freeze, true) || !frame->reproducesOriginal()) return false;
+  return ListBandPresentation::deliver(std::move(frame), use, context, rows);
+}
+#endif
+
 void CrossPointWebServerActivity::render(RenderLock&&) {
   bool painted = false;
   uint8_t refresh = XP_UI_NONE;
+  XpUiScene scene{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  Presented next{};
+  std::unique_ptr<ListBandPresentation> bands;
+#endif
   {
     ResourceLock lock(*this);
     alternateUrl.reset();
     primaryUrl.reset();
     wifiConfig.reset();
-    XpUiScene scene{};
-    if (buildRustScene(scene)) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    const bool hadSource = renderer.presentationSource() == &presented.receipt.source;
+    if (hadSource) {
+      next = presented;
+      forgetListPresentation();
+    }
+    ::new (&commands) Commands;
+    XpUiWebLayout layout;
+    const bool built = buildWebScene(scene, layout);
+#else
+    const bool built = buildRustScene(scene);
+#endif
+    if (built) {
       refresh = scene.refresh;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (refresh != XP_UI_NONE && display.usesBandPath()) {
+        next.receipt = ListBandPresentation::Receipt{};
+        next.receipt.source = {this, replay};
+        next.receipt.commands = scene.command_count;
+        next.layout = layout;
+        next.state = renderingState;
+        if (connectedSSID.copy(next.ssid, sizeof(next.ssid) - 1) == connectedSSID.size() &&
+            connectedIP.copy(next.ip, sizeof(next.ip) - 1) == connectedIP.size()) {
+          next.ssid[connectedSSID.size()] = 0;
+          next.ip[connectedIP.size()] = 0;
+          Labels labels{renderer, mappedInput, bool(next.state.is_ap), next.ssid, next.ip};
+          auto bindings = rustResources();
+          bindings.context = &labels;
+          bands = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+          if (bands) {
+            bands->record(next.receipt);
+            if (!(bands->prepare(bindings, freeze, true) && bands->install())) bands.reset();
+          }
+        }
+      }
+#endif
       scene.refresh = XP_UI_NONE;
-      painted = paintRustScene(scene);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (bands) {
+        publishRustScene(scene);
+        painted = true;
+      } else
+#endif
+        painted = paintRustScene(scene);
     } else {
       rejectRustScene();
     }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (hadSource && refresh == XP_UI_NONE) {
+      ::new (&presented) Presented(next);
+      renderer.publishPresentation(&presented.receipt.source);
+    }
+#endif
     alternateUrl.reset();
     primaryUrl.reset();
     wifiConfig.reset();
   }
   if (painted && refresh == XP_UI_FAST) renderer.displayBuffer();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (bands) {
+    bands->publishRecord();
+    if (renderer.presentationSource() == &next.receipt.source) {
+      ::new (&presented) Presented(next);
+      renderer.publishPresentation(&presented.receipt.source);
+    }
+    LOG_INF("FBF", "Web server bands=%u", bands->bands());
+  }
+#endif
 }
 XpUiPaint CrossPointWebServerActivity::rustResources() {
   return {this, nullptr, nullptr,

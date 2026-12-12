@@ -120,6 +120,8 @@ void SettingsActivity::rebuildSettings() {
   const size_t count = std::count_if(all.begin(), all.end(), [this](const SettingInfo& setting) {
     return sectionFor(setting) == section && showOnDevice(setting);
   });
+  RenderLock paint(RenderLock::Mode::Try);
+  SettingsRowsLock rows(rowsState, SettingsRowsLock::Owner::Input);
   settings.clear();
   settings.reserve(count + EXTRA_ROWS_PER_SECTION);
 
@@ -153,7 +155,9 @@ void SettingsActivity::rebuildSettings() {
       settings.push_back(SettingInfo::Action(actionLabels[action], static_cast<SettingAction>(action)));
     }
   }
-  rebuildRowItems();
+  // A paint can still borrow the old strings after its scene has been built.
+  rowsNeedRebuild = !paint.ownsLock() && entryReady.load(std::memory_order_relaxed);
+  if (!rowsNeedRebuild) rebuildRowItems();
 }
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -161,8 +165,7 @@ SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& ma
     : SettingsUiActivity("Settings", renderer, mappedInput, XP_UI_SETTINGS_SECTION), section(section) {}
 
 void SettingsActivity::onEnter() {
-  SettingsUiActivity::onEnter();
-  if (!hasUiStorage()) return;
+  if (!initializeUi()) return;
 
   quickResume.preserve =
       SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
@@ -170,6 +173,8 @@ void SettingsActivity::onEnter() {
   syncQuickResumeTimeoutForSleepScreen(/*sleepScreenChanged=*/true, /*quickResumeTimeoutChanged=*/false);
 
   rebuildSettings();
+  entryReady.store(true, std::memory_order_release);
+  requestUpdate();
 }
 
 // Rebuilds rowValues_/rowItems_ (label + actionValue) for settings.
@@ -184,6 +189,7 @@ void SettingsActivity::rebuildRowItems() {
     SettingsUiRow item;
     item.label = I18N.get(settings[i].nameId);
     item.actionValue = static_cast<int16_t>(i);
+    item.opensPicker = settings[i].type == SettingType::ACTION || settings[i].nameId == StrId::STR_TIME_TO_SLEEP;
     rowItems_.push_back(item);
   }
 }
@@ -203,14 +209,8 @@ void SettingsActivity::activateIndex(const int index) {
 }
 
 void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
-  // Theme changes take effect immediately, on this screen — reload the theme
-  // and re-derive the app's tokens so the very next repaint is in the new look.
-  if (valuePtr != &CrossPointSettings::uiTheme) {
-    return;
-  }
-  UITheme::getInstance().reload();
-  // Re-derive the shared tokens for the new look; the gate stays closed until
-  // the repaint that rebuilds the interaction table in the new layout.
+  if (valuePtr != &CrossPointSettings::uiTheme) return;
+  UITheme::getInstance().changeTheme(static_cast<CrossPointSettings::UI_THEME>(SETTINGS.uiTheme));
   resetUi();
 }
 
@@ -326,6 +326,9 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
           return;
         }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        activity->setRestartHandoff();
+#endif
         startActivityForResult(std::move(activity), [](const ActivityResult&) {
           SETTINGS.saveToFile();
           // Every other WiFi consumer hands the radio to a session it owns;
@@ -508,17 +511,24 @@ void SettingsActivity::prepareRows() {
   }
 }
 
-void SettingsActivity::drawFooter() {
-  const int selected = selectedIndex();
-  const bool picker =
-      selected >= 0 && selected < static_cast<int>(settings.size()) &&
-      (settings[selected].type == SettingType::ACTION || settings[selected].nameId == StrId::STR_TIME_TO_SLEEP);
-  const auto labels =
-      mappedInput.mapLabels(tr(STR_BACK), picker ? tr(STR_SELECT) : tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+MappedInputManager::Labels SettingsActivity::footerLabels() const {
+  const auto* row = rowAt(selectedIndex());
+  return mappedInput.mapLabels(tr(STR_BACK), row && row->opensPicker ? tr(STR_SELECT) : tr(STR_TOGGLE), tr(STR_DIR_UP),
+                               tr(STR_DIR_DOWN));
+}
+
+bool SettingsActivity::buildRustScene(XpUiScene& scene) {
+  SettingsRowsLock rows(rowsState, SettingsRowsLock::Owner::Render);
+  if (rowsNeedRebuild) {
+    rebuildRowItems();
+    rowsNeedRebuild = false;
+  }
+  return SettingsUiActivity::buildRustScene(scene);
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  // Navigation publishes the section before its entry callback runs.
+  if (!entryReady.load(std::memory_order_acquire)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
   SettingsUiActivity::render(std::move(lock));
 }

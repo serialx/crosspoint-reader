@@ -260,6 +260,16 @@ const _: () = {
     assert!(core::mem::offset_of!(XpEpubPopupInput, consumed) == 2);
 };
 
+#[cfg(not(feature = "app-test"))]
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum StatusPhase {
+    Live,
+    Prepare,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Commit,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct XpEpubStatus {
@@ -412,7 +422,8 @@ pub struct XpEpubLeaves {
     #[cfg(feature = "app-test")]
     pub paint_status: unsafe extern "C" fn(status: *const XpEpubStatus),
     #[cfg(not(feature = "app-test"))]
-    pub status_facts: unsafe extern "C" fn(out: *mut xp_ui::reader::status::Facts),
+    pub status_facts:
+        unsafe extern "C" fn(out: *mut xp_ui::reader::status::Facts, phase: StatusPhase),
     #[cfg(any(not(feature = "sd-font-catalog"), feature = "app-test"))]
     pub fonts_ensure_loaded: unsafe extern "C" fn(),
     #[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
@@ -545,7 +556,11 @@ pub struct XpEpubLeaves {
     pub popup_input:
         unsafe extern "C" fn(popup: *mut core::ffi::c_void, out: *mut XpEpubPopupInput),
     pub popup_paint: unsafe extern "C" fn(popup: *mut core::ffi::c_void),
-    pub popup_process_render: unsafe extern "C" fn(popup: *mut core::ffi::c_void),
+    pub popup_process_render: unsafe extern "C" fn(
+        popup: *mut core::ffi::c_void,
+        source: *const core::ffi::c_void,
+        white_bands: u8,
+    ) -> u8,
     pub end_open: unsafe extern "C" fn() -> *mut core::ffi::c_void,
     pub end_close: unsafe extern "C" fn(r#end: *mut core::ffi::c_void),
     pub end_load: unsafe extern "C" fn(r#end: *mut core::ffi::c_void, path: XpAppText),
@@ -555,7 +570,7 @@ pub struct XpEpubLeaves {
         result: unsafe extern "C" fn(*mut core::ffi::c_void, u8, XpAppText),
         context: *mut core::ffi::c_void,
     ),
-    pub end_paint: unsafe extern "C" fn(r#end: *mut core::ffi::c_void),
+    pub end_paint: unsafe extern "C" fn(r#end: *mut core::ffi::c_void) -> u8,
 
     #[cfg(feature = "app-test")]
     pub recents_remove: unsafe extern "C" fn(path: XpAppText) -> u8,
@@ -583,7 +598,7 @@ pub struct XpEpubLeaves {
     pub store_document: unsafe extern "C" fn(
         u8,
         *mut core::ffi::c_void,
-        *mut crate::settings::JsonOps,
+        *mut crate::settings::wire::OutputSink,
         *mut crate::settings::PersistOps,
         *mut crate::settings::State,
     ),

@@ -5,6 +5,7 @@
 #include <cassert>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 constexpr int GO_HOME_MS = 1000;
@@ -83,6 +84,7 @@ class FileBrowserActivity : public RustActivityAdapter {
     state.list.selected = 1;
   }
   int listCount() const { return files.size(); }
+  std::string_view entryName(size_t index) const { return files[index]; }
   XpUiFileFacts facts(int selected) const;
   void activateSelected();
   void showEntryActions();

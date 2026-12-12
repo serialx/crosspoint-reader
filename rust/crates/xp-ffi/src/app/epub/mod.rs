@@ -2,6 +2,8 @@ use session_section::Section as ReaderSection;
 extern crate alloc;
 
 pub(super) mod abi;
+#[cfg(feature = "display-uc8253")]
+mod band_geometry;
 mod base;
 mod book;
 pub(super) mod book_owner;
@@ -67,6 +69,13 @@ mod sync;
 #[cfg(feature = "app-test")]
 mod test_support;
 mod text;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none",
+    not(feature = "app-test")
+))]
+mod toolbar_bands;
 mod view_values;
 
 use super::{abi as app_abi, resources::Text};
@@ -90,6 +99,12 @@ pub(super) struct EpubSession {
     #[cfg(feature = "app-test")]
     legacy_pages: core::cell::Cell<Option<&'static test_support::legacy_page::LegacyPageServices>>,
     state: UnsafeCell<State>,
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    recovery: Option<Box<UnsafeCell<state::PageRecovery>>>,
     guarded: GuardedCell,
     leaves: &'static abi::XpEpubLeaves,
     input_services: core::cell::OnceCell<&'static xp_ui::reader::input::Services>,
@@ -161,6 +176,23 @@ impl EpubSession {
         resources: &'static app_abi::Resources,
     ) -> Option<Box<Self>> {
         let path = Text::copy(path).ok()?;
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        let recovery = {
+            use render_resources::physical::{Physical, Query};
+            if leaves.query(Query::UsesBandPath) != 0 {
+                Some(unsafe {
+                    super::stable_owner::allocate(|p: *mut UnsafeCell<state::PageRecovery>| {
+                        p.write(Default::default())
+                    })
+                }?)
+            } else {
+                None
+            }
+        };
         let owner = NonNull::new(unsafe { alloc(Layout::new::<Self>()) }.cast::<Self>())?;
         // Construction runs on the loop task, before publishing this allocation.
         unsafe {
@@ -175,6 +207,12 @@ impl EpubSession {
             core::ptr::addr_of_mut!((*ptr).legacy_pages).write(core::cell::Cell::new(None));
             core::ptr::addr_of_mut!((*ptr).state)
                 .write(UnsafeCell::new(State::new(fast_initial, frequency)));
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                not(feature = "app-test")
+            ))]
+            core::ptr::addr_of_mut!((*ptr).recovery).write(recovery);
             GuardedCell::initialize(core::ptr::addr_of_mut!((*ptr).guarded));
             core::ptr::addr_of_mut!((*ptr).leaves).write(leaves);
             core::ptr::addr_of_mut!((*ptr).input_services).write(core::cell::OnceCell::new());
@@ -242,6 +280,24 @@ impl EpubSession {
         update(unsafe { &mut *self.state.get() })
     }
 
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    fn with_recovery<R>(
+        &self,
+        update: impl FnOnce(&mut State, &mut state::PageRecovery) -> R,
+    ) -> Option<R> {
+        let recovery = self.recovery.as_ref()?;
+        Some(self.model(|state| update(state, unsafe { &mut *recovery.get() })))
+    }
+
+    fn set_child_intent(&self, intent: state::ChildIntent) {
+        // The outgoing visit can own heap storage. Drop it outside the model lock.
+        drop(self.model(|state| core::mem::replace(&mut state.child, intent)));
+    }
+
     fn lock_resources(&self) -> ResourceAccess<'_> {
         let token = NonNull::new(unsafe { (self.runtime.render_lock)() })
             .expect("reader resource lock failed");
@@ -307,7 +363,16 @@ impl EpubSession {
 
     fn drop_section(&self, access: &ResourceAccess<'_>) {
         let section = self.take_section(access);
-        self.model(|state| state.facts.section = None);
+        self.model(|state| {
+            state.facts.section = None;
+            #[cfg(feature = "display-uc8253")]
+            {
+                #[cfg(not(feature = "reader-strips"))]
+                {
+                    state.retry_render = false;
+                }
+            }
+        });
         if let Some(section) = section {
             drop(section);
         }
@@ -318,3 +383,16 @@ impl EpubSession {
 pub(super) use test_support::legacy_book::LegacyBookServices;
 
 mod status_paint;
+
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none"
+))]
+pub(crate) unsafe fn reader_image_fingerprint(reader: *const c_void, layout: u32) -> Option<u32> {
+    let reader = reader.cast::<EpubSession>().as_ref()?;
+    let receipt = reader
+        .page_resources(&reader.borrowed_resources())
+        .receipt()?;
+    (receipt.source_crc == layout).then_some(receipt.images?.fingerprint)
+}

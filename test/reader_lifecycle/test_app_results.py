@@ -2,6 +2,7 @@
 
 Uses physical storage/UI fakes and checks ordering with actual-source mutants.
 """
+from test_part import positive_only
 import argparse
 import hashlib
 import json
@@ -122,7 +123,7 @@ def main():
             run([*compile_args, *rust_link_flags(archive=str(args.archive.resolve())), '-o', str(executable)], 'compile')
             for mode, cancelled in cases:
                 run([str(executable), mode, str(cancelled)], f'{mode}-{cancelled}')
-            if args.mutants:
+            if args.mutants and not positive_only():
                 copied = work / 'copied'
                 shutil.copytree(root / 'rust', copied / 'rust', ignore=shutil.ignore_patterns('target', '__pycache__'))
                 for name in ('scripts', 'lib', 'src'):
@@ -142,8 +143,15 @@ def main():
                     ('no-parent-publication', ui, once(ui_source,
                         '            services.publish(parent, visit);\n            drop(guard);\n            if let Some(parent) = parent {',
                         '            let _ = visit;\n            drop(guard);\n            if let Some(parent) = parent {'), 'menu', 'APP_RESULT_NOT_PUBLISHED'),
-                    ('retained-result-intent', child, once((root / 'rust' / child).read_text(), 'let intent = self.model(|state| core::mem::take(&mut state.child));\n        let cancelled', 'let intent = self.model(|state| state.child);\n        let cancelled'), 'menu', 'APP_RESULT_INTENT_RETAINED'),
-                    ('retained-stack-intent', owner, once((root / 'rust' / owner).read_text(), '        self.model(|state| state.child = super::state::ChildIntent::None);', ''), 'stack-failure', 'APP_STACK_INTENT_RETAINED'),
+                    ('retained-result-intent', child, once((root / 'rust' / child).read_text(),
+                        'let intent = self.model(|state| core::mem::take(&mut state.child));\n        let cancelled',
+                        'let intent = self.model(|state| match state.child {\n'
+                        '            ChildIntent::Menu(_) => ChildIntent::Menu(Default::default()),\n'
+                        '            _ => core::mem::take(&mut state.child),\n'
+                        '        });\n        let cancelled'), 'menu', 'APP_RESULT_INTENT_RETAINED'),
+                    ('retained-stack-intent', owner, once((root / 'rust' / owner).read_text(),
+                        '        self.set_child_intent(super::state::ChildIntent::None);', ''),
+                        'stack-failure', 'APP_STACK_INTENT_RETAINED'),
                     ('wrong-reopen-destination', recovery, once((root / 'rust' / recovery).read_text(),
                         'path: self.path().wire(),\n                fast_initial: 0,',
                         'path: app_abi::Text::from_bytes(b"/wrong.epub"),\n                fast_initial: 0,'),

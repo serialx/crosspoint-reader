@@ -20,7 +20,7 @@ unsafe impl Gate for ModelCell<Phase> {
     }
 }
 
-fn with<R>(action: impl FnOnce(&mut NativeStore) -> R) -> Option<R> {
+pub(super) fn with<R>(action: impl FnOnce(&mut NativeStore) -> R) -> Option<R> {
     let app = app()?;
     let mut operation = app.clippings.operation()?;
     // True means this task owns the mutex, not merely that it is busy. The caller

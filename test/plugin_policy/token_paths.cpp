@@ -1,3 +1,4 @@
+#include <ArduinoJson.h>
 #include <HalStorage.h>
 
 #include <cassert>
@@ -40,8 +41,74 @@ size_t check(const std::string& path, const std::string& value, const std::strin
   return maximum;
 }
 
+void byteRoundTrip() {
+  const std::string file = "/plugins/demo/generated.json";
+  for (unsigned byte = 0; byte <= 255; ++byte) {
+    const std::string text = {'a', static_cast<char>(byte), 'z'};
+    JsonDocument old;
+    old["nested"]["value"] = text;
+    std::string released;
+    serializeJson(old, released);
+    oracle::files[file] = {released.begin(), released.end()};
+    std::string loaded;
+    assert(pluginhttp::loadTokenFromFile(file, "nested.value", loaded));
+    assert(loaded == text.c_str());
+    assert(pluginhttp::saveTokenToFile(file, "nested.value", text));
+    const auto& current = oracle::files[file];
+    JsonDocument downgrade;
+    assert(!deserializeJson(downgrade, current.data(), current.size()));
+    const auto saved = downgrade["nested"]["value"].as<JsonString>();
+    assert(std::string(saved.c_str(), saved.size()) == text);
+    assert(pluginhttp::loadTokenFromFile(file, "nested.value", loaded) && loaded == text.c_str());
+  }
+  for (const std::string bad :
+       {std::string("{'nested':{'value':'x'}}"), std::string("{\"nested\":{\"value\":\"x\"},\"unknown\":\"\xff\"}")}) {
+    oracle::files[file] = {bad.begin(), bad.end()};
+    std::string value = "previous";
+    assert(!pluginhttp::loadTokenFromFile(file, "nested.value", value) && value.empty());
+  }
+  for (const size_t n : {340, 341}) {
+    const std::string input(n, '\x01');
+    assert(pluginhttp::saveTokenToFile(file, "v", input));
+    assert(oracle::files[file].size() == 8 + n * 6);
+    std::string loaded;
+    assert(pluginhttp::loadTokenFromFile(file, "v", loaded) == (n == 340));
+    assert(loaded == (n == 340 ? input : ""));
+  }
+}
+
+extern "C" void xp_test_fail_allocation_after(size_t count);
+extern "C" size_t xp_test_allocation_attempts();
+void saveFailurePreservesFile() {
+  const std::string path = "/plugins/demo/save.json";
+  const std::string value(180, 'x');
+  const std::string previous = R"({"key":"previous"})";
+  xp_test_fail_allocation_after(SIZE_MAX);
+  assert(pluginhttp::saveTokenToFile(path, "nested.key", value));
+  const auto allocations = xp_test_allocation_attempts();
+  assert(allocations > 0);
+  for (size_t i = 0; i < allocations; ++i) {
+    oracle::files[path] = {previous.begin(), previous.end()};
+    xp_test_fail_allocation_after(i);
+    const bool saved = pluginhttp::saveTokenToFile(path, "nested.key", value);
+    xp_test_fail_allocation_after(SIZE_MAX);
+    const auto& file = oracle::files.at(path);
+    assert(!saved && std::string(file.begin(), file.end()) == previous);
+  }
+}
 int main() {
   oracle::dirs = {"/plugins", "/plugins/demo"};
+  saveFailurePreservesFile();
+  for (const std::string file : {"/generated.epub.meta.json", "/plugins/demo/events.jsonl"}) {
+    const std::string previous = R"({"old":1})";
+    oracle::files[file] = {previous.begin(), previous.end()};
+    oracle::fault = "concat";
+    assert(!pluginhttp::saveTextFile(file.c_str(), R"({"id":00123})"));
+    oracle::fault.clear();
+    const auto& saved = oracle::files.at(file);
+    assert(std::string(saved.begin(), saved.end()) == previous);
+  }
+  byteRoundTrip();
   const auto shallow = check("x", "fresh", R"({"x":"fresh"})");
   check("", "fresh", "");
   check("...", "fresh", "");

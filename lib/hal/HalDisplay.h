@@ -8,8 +8,24 @@ class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
+#if FREEINK_BAND_ONLY
+  static constexpr bool usesBandPath() { return true; }
+#else
+  bool usesBandPath() const;
+#endif
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   bool setFrameSource(XpDisplaySource* source);
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  using DeferredBaseline = EInkDisplay::DeferredBaseline;
+  bool deferResidentBaseline(DeferredBaseline*);
+  DeferredBaseline* pendingResidentBaseline() const { return einkDisplay.pendingResidentBaseline(); }
+  bool hasResidentBaseline() const { return einkDisplay.hasResidentBaseline(); }
+  bool setResidentTextSource(XpDisplaySource* source, bool replacePendingBaseline = false);
+  // Only the sleep transition parks a prepared fallback while another source draws.
+  void swapIdleResidentSource(freeink::X3BandTransfer*& standby) { einkDisplay.swapIdleResidentSource(standby); }
+  void abandonResidentText();
 #endif
 
   using GrayscaleMode = freeink::GrayscaleMode;

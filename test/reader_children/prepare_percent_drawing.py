@@ -42,7 +42,8 @@ definitions = [
 ]
 base = read("src/components/themes/BaseTheme.cpp")
 for signature in ("void BaseTheme::drawHintLabel(", "int BaseTheme::headerStatusInset(",
-                  "void BaseTheme::applyHeaderStatus(", "freeink::ui::Rect BaseTheme::headerBand("):
+                  "void BaseTheme::applyHeaderStatus(", "freeink::ui::Rect BaseTheme::headerBand(",
+                  "static inline freeink::ui::Rect configureHeader("):
     definitions.append(definition(base, signature).replace("BaseTheme::", ""))
 for path, owner, method, renamed in (
     ("src/components/themes/BaseTheme.cpp", "BaseTheme", "drawHeader", "nativeHeader"),

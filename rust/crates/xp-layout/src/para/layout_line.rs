@@ -57,6 +57,7 @@ impl Alignment {
 /// # Safety
 /// The callbacks borrow a stable count-word line and never reenter layout.
 /// gap is the natural advance before index (queried only for index > 0).
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub unsafe fn metrics(s: &Spec, c: &Callbacks) -> Metrics {
     let mut m = Metrics::default();
     for i in 0..s.count {
@@ -82,6 +83,7 @@ pub unsafe fn metrics(s: &Spec, c: &Callbacks) -> Metrics {
 /// # Safety
 /// Same callback contract as metrics. out has count writable i16 elements,
 /// disjoint from all inputs. Metrics must have been computed for this same line.
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub unsafe fn position(s: &Spec, c: &Callbacks, m: &Metrics, out: *mut i16) {
     let effective = s.page - s.indent;
     let alignment = Alignment::from_wire(s.alignment);

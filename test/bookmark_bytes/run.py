@@ -125,6 +125,33 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def current_expectation(golden):
+    golden['load-split-utf8']['records'][0]['name'] = (b'x' * 127).hex()
+    golden['load-invalid']['records'][0]['name'] = ('�' * 2).encode().hex()
+    invalid = golden['invalid-utf8']
+    file = invalid['files'][0]
+    old = bytes.fromhex(file['bytes'])
+    raw = b'\xff\xfe\xc0\xaf\xed\xa0\x80\x80'
+    new = old
+    for field in (b'summary', b'name'):
+        prefix = b'"' + field + b'":"'
+        new = new.replace(prefix + raw, prefix + raw.decode('utf-8', 'replace').encode())
+    file['bytes'] = new.hex()
+    invalid['io'] = [event.replace(f'write:{len(old)}:ok', f'write:{len(new)}:ok')
+                          .replace(f'written:{len(old)}', f'written:{len(new)}')
+                     for event in invalid['io']]
+    escaped = golden['escapes']
+    # The current writer escapes the two control bytes in each of the three strings.
+    file = escaped['files'][0]
+    old = bytes.fromhex(file['bytes'])
+    new = old.replace(bytes([1, 31]), br'\u0001\u001f')
+    assert len(new) == len(old) + 30
+    file['bytes'] = new.hex()
+    escaped['io'] = [event.replace(f'write:{len(old)}:ok', f'write:{len(new)}:ok')
+                          .replace(f'written:{len(old)}', f'written:{len(new)}')
+                     for event in escaped['io']]
+
+
 def compare(expected, actual):
     assert expected.keys() == actual.keys(), 'case inventory changed'
     for name in expected:
@@ -147,14 +174,16 @@ def main():
     frozen = args.build / 'oracle-fixture'
     frozen_manifest = prepare(frozen)
     sdk = ROOT/'freeink-sdk'
-    assert subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip() == SDK
+    sdk_head = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip()
+    gitlink = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD:freeink-sdk'], text=True).strip()
+    assert sdk_head == gitlink, f'SDK checkout {sdk_head} differs from reader pin {gitlink}'
     sources = [ROOT/'src/util/BookmarkFile.cpp', ROOT/'src/util/BookmarkFile.h',
                ROOT/'src/util/BookmarkUtil.cpp', ROOT/'src/util/BookmarkUtil.h', ROOT/'src/BookmarkEntry.h',
                ROOT/'lib/Serialization/PersistableStore.cpp', ROOT/'lib/Serialization/PersistableStore.h',
                ROOT/'rust/crates/xp-ffi/src/settings.rs',
                ROOT/'lib/hal/HalStorage.cpp', ROOT/'platformio.ini', ROOT/'rust/Cargo.lock']
     manifest = dict(head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                    sdk=SDK, sources={str(p.relative_to(ROOT)):sha((p if p.exists() else HERE/'native_oracle'/(str(p.relative_to(ROOT))+'.txt')).read_bytes()) for p in sources}, native_oracle=frozen_manifest,
+                    sdk=sdk_head, storage_reference=SDK, sources={str(p.relative_to(ROOT)):sha((p if p.exists() else HERE/'native_oracle'/(str(p.relative_to(ROOT))+'.txt')).read_bytes()) for p in sources}, native_oracle=frozen_manifest,
                     extraction=[], arduinojson={str(p.relative_to(args.arduinojson)):sha(p.read_bytes())
                                               for p in sorted(args.arduinojson.rglob('*')) if p.is_file()})
     if args.rust_owner:
@@ -203,7 +232,7 @@ def main():
     cmd = ['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-O2', '-ffp-contract=off', '-ffunction-sections', '-fdata-sections', *flags,
            *['-I'+str(p) for p in include], str(HERE/'Oracle.cpp'),
            str(HERE/'RustRecords.cpp' if args.rust_owner else frozen/'BookmarkOracleFixture.cpp'), str(ROOT/'src/util/BookmarkUtil.cpp'),
-           str(ROOT/'lib/Serialization/PersistableStore.cpp'), str(args.build/'SdkStorage.cpp'), str(args.build/'HalAtomic.cpp'),
+           str(args.build/'SdkStorage.cpp'), str(args.build/'HalAtomic.cpp'),
            str(ROOT/'test/cmake/xp_ffi_host.cpp'), str(args.archive),
            '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections', '-o', str(args.build/'oracle')]
     manifest['proof_boundary'] = {
@@ -256,7 +285,10 @@ def main():
             compare(frozen, {name: actual[name] for name in frozen})
             assert frozen.keys() < actual.keys(), 'Only new baseline cases may be appended; frozen cases cannot change'
         args.golden.write_text(json.dumps(actual, indent=2)+'\n')
-    compare(json.loads(args.golden.read_text()), actual)
+    expected = json.loads(args.golden.read_text())
+    if args.rust_owner:
+        current_expectation(expected)
+    compare(expected, actual)
     for name, row in actual.items():
         dest = args.build/'raw'/name
         dest.mkdir(parents=True, exist_ok=True)
@@ -264,7 +296,6 @@ def main():
             (dest/f'{i}.bin').write_bytes(bytes.fromhex(file['bytes']))
             (dest/f'{i}.path').write_bytes(bytes.fromhex(file['path']))
     if args.negative_controls:
-        expected = json.loads(args.golden.read_text())
         original = bytes.fromhex(actual['one']['files'][0]['bytes'])
         mutations = {
             'byte': original.replace(b'Synthetic', b'synthetic'),

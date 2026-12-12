@@ -17,6 +17,7 @@ mod reference;
 #[cfg(feature = "app-test")]
 pub(super) use reference::NativeReference;
 mod inflate;
+pub(super) use inflate::ChapterScratch;
 mod items;
 mod load;
 pub(in crate::app) mod log;
@@ -287,12 +288,13 @@ impl Protection {
         path: &[u8],
         sink: Sink,
         context: *mut c_void,
+        #[cfg(not(feature = "app-test"))] scratch: Option<&mut ChapterScratch>,
     ) -> bool {
         match self {
             Self::Plain => false,
             #[cfg(not(feature = "app-test"))]
             Self::Encrypted(loan) => unsafe {
-                protection::stream(loan, resources, path, sink, context)
+                protection::stream(loan, resources, path, sink, context, scratch)
             },
             #[cfg(feature = "app-test")]
             Self::Encrypted(loan) => unsafe {

@@ -36,7 +36,7 @@ impl EpubSession {
     }
 
     pub(super) fn push_child(&self, child: NonNull<c_void>, intent: ChildIntent) {
-        self.model(|state| state.child = intent);
+        self.set_child_intent(intent);
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.navigation_hooks {
             unsafe { (hooks.push)(hooks.context, child.as_ptr()) };
@@ -108,6 +108,12 @@ impl EpubSession {
         }
         let (message, offer_sync) = match self.model(|state| state.failure) {
             LoadFailure::None => return false,
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            LoadFailure::IndexMemory => return false,
             LoadFailure::Protected => (ids::STR_DRM_PROTECTED_FILE, false),
             LoadFailure::Expired => (ids::STR_LOAN_EXPIRED, false),
             LoadFailure::Unverified => (ids::STR_LOAN_TIME_UNVERIFIED, true),
@@ -206,8 +212,17 @@ impl EpubSession {
         if unsafe { (self.leaves.popup_active)(popup.as_ptr()) } == 0 {
             return false;
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null(), 1) } != 0
+        {
+            return true;
+        }
         self.render_operation(access, Command::Clear(255));
-        unsafe { (self.leaves.popup_process_render)(popup.as_ptr()) };
+        unsafe { (self.leaves.popup_process_render)(popup.as_ptr(), core::ptr::null(), 0) };
         true
     }
 }

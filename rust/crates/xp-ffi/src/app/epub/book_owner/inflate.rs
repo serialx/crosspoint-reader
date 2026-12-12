@@ -40,11 +40,19 @@ impl InflateStorage {
         resources: &'static abi::Resources,
         leaves: &'static XpEpubLeaves,
         streaming: bool,
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))] prefer_owned: bool,
     ) -> Option<Self> {
         let state_layout = Layout::new::<InflateState>();
         let aligned = state_layout.pad_to_align().size();
         let needed = aligned + if streaming { WINDOW } else { 0 };
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
         let lease = ScratchLease::claim(leaves, needed);
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        let lease = if prefer_owned {
+            None
+        } else {
+            ScratchLease::claim(leaves, needed)
+        };
         let heap_state = if lease.is_none() {
             let Some(state) = Buffer::allocate(resources, abi::MEMORY_DEFAULT, state_layout.size())
             else {
@@ -128,6 +136,12 @@ impl InflateStorage {
 #[path = "../test_support/book_scratch.rs"]
 mod tests;
 
+#[derive(Default)]
+pub(in crate::app::epub) struct ChapterScratch {
+    pub(super) reserved: Option<InflateStorage>,
+    pub(in crate::app::epub) memory_failure: bool,
+}
+
 pub(super) struct Inflater {
     storage: InflateStorage,
     input: *const u8,
@@ -150,8 +164,30 @@ impl Inflater {
         fill: xp_core::book_io::zip_read::FillFn,
         fill_context: *mut core::ffi::c_void,
     ) -> Option<Self> {
-        Some(Self {
-            storage: InflateStorage::new(resources, leaves, streaming)?,
+        #[cfg(feature = "display-uc8253")]
+        let prefer_owned = {
+            use super::super::render_resources::physical::{Physical, Query};
+            leaves.query(Query::UsesBandPath) != 0
+        };
+        #[cfg(all(feature = "app-test", not(feature = "display-uc8253")))]
+        let prefer_owned = false;
+        let storage = InflateStorage::new(
+            resources,
+            leaves,
+            streaming,
+            #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+            prefer_owned,
+        )?;
+        Some(Self::with_storage(storage, fill, fill_context))
+    }
+
+    pub(super) fn with_storage(
+        storage: InflateStorage,
+        fill: xp_core::book_io::zip_read::FillFn,
+        fill_context: *mut core::ffi::c_void,
+    ) -> Self {
+        Self {
+            storage,
             input: core::ptr::null(),
             available: 0,
             fill,
@@ -162,7 +198,7 @@ impl Inflater {
             pending_start: 0,
             pending_length: 0,
             one_shot_start: core::ptr::null_mut(),
-        })
+        }
     }
 
     // The output is writable for max bytes. Non-streaming calls use contiguous,

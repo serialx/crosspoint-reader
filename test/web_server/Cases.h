@@ -750,6 +750,48 @@ int main() {
     }
     return 0;
   }
+  if (std::getenv("WEB_RELAY_STRING_LIMIT_CHECK")) {
+    for (size_t size : {65535u, 65536u, 131072u}) {
+      record("relay-decoded-string-limit", [&](auto& app) {
+        app.server->args["plain"] =
+            std::string(R"({"plugin":"p","url":"https://example.test","method":"POST","body":")") +
+            std::string(size, 'x') + "\"}";
+        bool contacted = false;
+        pluginhttp::beforeRequest = [&] { contacted = true; };
+        app.handleRelay();
+        pluginhttp::beforeRequest = {};
+        if (contacted != (size == 65535)) std::abort();
+        if (!contacted && std::find(host::trace.begin(), host::trace.end(),
+                                    R"(response:400:application/json:{"error":"bad json"})") == host::trace.end())
+          std::abort();
+        // The fixture HTTP log includes the entire outbound body.
+        std::erase_if(host::trace, [](const auto& event) { return event.starts_with("relay:"); });
+      });
+    }
+    return 0;
+  }
+  if (std::getenv("WEB_RELAY_SLOT_LIMIT_CHECK")) {
+    for (size_t count : {65525u, 65526u}) {
+      for (bool replace : {false, true}) {
+        record("relay-document-slot-limit", [&](auto& app) {
+          std::string body = R"({"plugin":"p","url":"https://example.test","method":"GET","body":"","ignored":[)";
+          for (size_t i = 0; i < count; ++i) body += i ? ",0" : "0";
+          body += "]";
+          if (replace) body += R"(,"ignored":null,"more":[0,0,0,0])";
+          app.server->args["plain"] = body + "}";
+          bool contacted = false;
+          pluginhttp::beforeRequest = [&] { contacted = true; };
+          app.handleRelay();
+          pluginhttp::beforeRequest = {};
+          if (contacted != (count == 65525)) std::abort();
+          if (!contacted && std::find(host::trace.begin(), host::trace.end(),
+                                      R"(response:400:application/json:{"error":"bad json"})") == host::trace.end())
+            std::abort();
+        });
+      }
+    }
+    return 0;
+  }
   if (std::getenv("WEB_KEY_LIFETIME_CHECK")) {
     record("book-key-body-lifetime", [](auto& app) {
       app.server->args["plain"] =

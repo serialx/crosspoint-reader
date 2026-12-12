@@ -13,6 +13,8 @@
 #include <iostream>
 #include <limits>
 
+#include "../support/StoreWire.h"
+
 static void line(const std::string& s) {
   for (unsigned char c : s) std::cout << "0123456789abcdef"[c >> 4] << "0123456789abcdef"[c & 15];
   std::cout << '\n';
@@ -26,7 +28,9 @@ static void position(const CrossPointPosition& p) {
             << ',' << p.hasLiIndex << ',' << p.hasResolvedSpineIndex << ',' << p.hasMappedPage << ':';
   line(p.xpathAnchorId);
 }
-int main() {
+int wireOracle();
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--wire") return wireOracle();
   logging_stub::Capture logs;
   auto& store = KOREADER_STORE;
   for (const std::string path : {"", "/", "book.epub", "/folder/é中.epub", "a//book.epub", "\\book.epub"})
@@ -55,7 +59,7 @@ int main() {
     JsonDocument in;
     deserializeJson(in, config);
     fake::resaves = 0;
-    std::cout << store.fromJson(in.as<JsonVariantConst>()) << ',' << fake::resaves << '\n';
+    std::cout << wire_test::load(store, in.as<JsonVariantConst>()) << ',' << fake::resaves << '\n';
     store.saveToFile();
     line(fake::persisted);
     line(store.getBaseUrl());
@@ -63,7 +67,7 @@ int main() {
     JsonDocument round;
     deserializeJson(round, fake::persisted);
     fake::resaves = 0;
-    store.fromJson(round.as<JsonVariantConst>());
+    wire_test::load(store, round.as<JsonVariantConst>());
     store.saveToFile();
     line(fake::persisted);
     std::cout << fake::resaves << '\n';

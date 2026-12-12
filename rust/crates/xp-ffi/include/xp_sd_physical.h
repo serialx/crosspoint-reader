@@ -15,6 +15,7 @@ typedef struct {
 void xp_native_sd_handle_init(XpSdFileSlot* slot);
 void xp_native_sd_handle_destroy(XpSdFileSlot* slot);
 uint8_t xp_native_sd_file_open(XpSdFileSlot* slot, const char* path, uint32_t* size);
+bool xp_native_sd_source_identity(const char* path, uint32_t* identity);
 int32_t xp_native_sd_file_read(XpSdFileSlot* slot, uint8_t* bytes, size_t length);
 uint8_t xp_native_sd_file_seek(XpSdFileSlot* slot, uint32_t offset);
 // file_close finishes I/O but retains the HAL Impl; release destroys then reinitializes the same slot.

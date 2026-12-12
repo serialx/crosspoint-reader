@@ -76,11 +76,11 @@ entry = [
     match("::send(XpAppEvent const&)"),
     "xp_app_event",
     match(">>::drain::<xp_ffi::app::App>"),
-    match(">>::install::<xp_ffi::app::App>"),
+    *([match(">>::install::<xp_ffi::app::App>")] if any(">>::install::<xp_ffi::app::App>" in name for name in f) else []),
     enter,
     legacy,
     on,
-    match("SleepActivity::renderSleepRoute(unsigned char)"),
+    match("SleepActivity::renderSleepRoute(unsigned char"),
 ]
 # Qualified dispatch prefixes use each caller's nominal frame. A tail call that has already
 # restored SP consumes no frame; use its DWARF CFA at that instruction.
@@ -160,6 +160,9 @@ def witness(a, b):
 
 
 def report(label, chain):
+    # Keep the cross-image presentation labels stable. The chain retains the linked function signatures.
+    label = label.replace("renderScreenReadyBmp(HalFile&, char const*)", "renderScreenReadyBmp(HalFile&)")
+    label = label.replace("renderBmpFile(HalFile&, char const*, SleepActivity::BmpSource", "renderBmpFile(HalFile&, SleepActivity::BmpSource")
     chain = [n for n in chain if n]
     prefix = sum(witness(a, b) for a, b in zip(chain, chain[1:]))
     last = chain[-1]
@@ -195,7 +198,7 @@ def connect(chain, end, via=()):
 native = lambda name: match("SleepActivity::" + name + "(")
 custom = native("renderCustomSleepScreen")
 overlay = native("renderTransparentCustomSleepScreen")
-cover = "SleepActivity::renderCoverSleepScreen()"
+cover = match("SleepActivity::renderCoverSleepScreen(")
 clone = maybe(cover + " [clone")
 bmap = native("renderBitmapSleepScreen")
 default = native("renderDefaultSleepScreen")
@@ -221,8 +224,8 @@ read = "HalStorage::openFileForRead(char const*, char const*, HalFile&)"
 write = read.replace("ForRead", "ForWrite")
 readOver = match("HalStorage::openFileForRead(char const*, std::__cxx11")
 overlayPath = native("renderSleepOverlayPath")
-overlayFile = "SleepActivity::renderSleepOverlayFile(HalFile&, char const*)"
-overlayClone = maybe(overlayFile + " [clone")
+overlayFile = match("SleepActivity::renderSleepOverlayFile(HalFile&, char const*")
+overlayClone = maybe("SleepActivity::renderRegularSleepOverlay(") or maybe(overlayFile + " [clone")
 png = native("renderTransparentOverlayPng")
 draw = match("GfxRenderer::drawBitmap(Bitmap const&")
 readrow = match("Bitmap::readNextRow(unsigned char*, unsigned char*) const")
@@ -262,7 +265,7 @@ binding(
     "xp_png_dimensions second native argument: readFile, preserved in s0",
 )
 site_filter["xp_png_dimensions", png_file_read] = lambda reg, lines: reg == "s0"
-decode_step = match(
+decode_step = "xp_ffi::png::decode_rows" if "xp_ffi::png::decode_rows" in f else match(
     "<xp_core::png::Decoder>::decode::<xp_ffi::png::Services, xp_ffi::png::xp_png_render::{closure#0}>"
 )
 png_refill = match("<xp_core::png::Decoder>::refill::<xp_ffi::png::Services>")
@@ -285,19 +288,27 @@ for label, r in [
 report("boot/decode state fields", boot + [match("CrossPointState::fromJson("), "xp_store_state_load"])
 rootnum = match("<xp_ffi::settings::JsonOps>::root_num")
 rootput = match("<xp_ffi::settings::JsonOps>::root_put")
-jsonget = match(
-    "store_bridge::JsonInput::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long)#1}"
-)
-jsonput = match(
-    "store_bridge::Json::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long, XpStoreBytes)"
-)
-binding(rootnum, jsonget, "root_num -> JsonInput::ops.query for U32 / prior scalar fields")
-binding(rootput, jsonput, "root_put -> Json::ops.put for numbers")
+if "xp_store_input" in f:
+    jsonget = match("xp_ffi::settings::wire::get_number")
+    jsonput = match("xp_ffi::settings::wire::put")
+    parse = match("xp_store_input")
+    serialize = match("xp_store_output_finish")
+    binding(rootnum, jsonget, "xp_store_input installs wire::get_number in JsonOps.number")
+    binding(rootput, jsonput, "xp_store_output installs wire::put in JsonOps.put")
+else:
+    jsonget = match(
+        "store_bridge::JsonInput::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long)#1}"
+    )
+    jsonput = match(
+        "store_bridge::Json::ops()::{lambda(void*, XpStoreJsonPath const*, unsigned long, unsigned long long, XpStoreBytes)"
+    )
+    binding(rootnum, jsonget, "root_num -> JsonInput::ops.query for U32 / prior scalar fields")
+    binding(rootput, jsonput, "root_put -> Json::ops.put for numbers")
+    parse = next(n for n in g[ops] if "::parseVariant<" in n)
+    serialize = next(n for n in g[ops] if "::JsonSerializer<" in n)
 load = boot + [match("CrossPointState::fromJson("), "xp_store_state_load"]
 report("boot/JSON scalar or missing field", load + [rootnum, jsonget])
-parse = next(n for n in g[ops] if "::parseVariant<" in n)
 report("boot/parse state document", boot + [get, "xp_store_document", ops, parse])
-serialize = next(n for n in g[ops] if "::JsonSerializer<" in n)
 log = "logPrintf(char const*, char const*, char const*, ...)"
 save = match("PersistableStore<CrossPointState>::saveToFile() const")
 pre = entry[: entry.index("enterDeepSleep(bool)") + 1] + [save]
@@ -536,6 +547,10 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         parser = chain[-1]
         for target in sorted(g[parser] & phys["roots"].keys()):
             report(label + " -> " + target, chain + [target])
+        dither = "Bitmap::setDithering(bool)"
+        if dither in g[parser]:
+            for target in sorted(g[dither] & phys["roots"].keys()):
+                report(label + " -> " + target, chain + [dither, target])
         for helper in sorted(n for n in g[parser] if n.startswith("Bitmap::readLE")):
             for target in sorted(g[helper] & phys["roots"].keys()):
                 report(label + " -> " + helper + " -> " + target, chain + [helper, target])

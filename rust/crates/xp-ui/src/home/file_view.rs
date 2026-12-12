@@ -23,6 +23,7 @@ pub struct Layout {
     pub theme: Theme,
     pub hints_height: i16,
     pub side_padding: i16,
+    pub replay_rows: u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -193,7 +194,11 @@ pub fn view(
         let mut rows = Content::new(
             resources,
             f.count,
-            24,
+            if l.replay_rows == 0 {
+                24
+            } else {
+                u16::from(l.replay_rows).min(24)
+            },
             true,
             t.small_font,
             t.small_font,

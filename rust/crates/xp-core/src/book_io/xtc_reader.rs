@@ -4,7 +4,7 @@ use core::{cell::Cell, ffi::c_void};
 
 const FILE_NOT_FOUND: i32 = 1;
 const PAGE_OUT_OF_RANGE: i32 = 5;
-const MEMORY_ERROR: i32 = 8;
+pub const MEMORY_ERROR: i32 = 8;
 
 #[repr(u32)]
 enum Diagnostic {
@@ -347,6 +347,21 @@ pub unsafe fn load(
     output: *mut u8,
     capacity: usize,
 ) -> usize {
+    load_with(state, io, index, capacity, |size| {
+        (io.read)(io.context, output, size)
+    })
+}
+
+/// # Safety
+/// The reader callbacks obey the same contract as load. The destination reads
+/// one validated payload from the current file position and reports its length.
+pub unsafe fn load_with(
+    state: &State,
+    io: &Services,
+    index: u32,
+    capacity: usize,
+    read_payload: impl FnOnce(usize) -> i32,
+) -> usize {
     state.error.set(if !state.opened.get() {
         FILE_NOT_FOUND
     } else if index >= u32::from(state.header.get().page_count) {
@@ -415,7 +430,7 @@ pub unsafe fn load(
         state.error.set(MEMORY_ERROR);
         return 0;
     }
-    let count = (io.read)(io.context, output, size);
+    let count = read_payload(size);
     if count < 0 || count as usize != size {
         io.log(Diagnostic::PageRead, size as u32, count as u32, 0);
         state.error.set(READ_ERROR);

@@ -108,6 +108,9 @@ class HalFile : public Print {
   size_t size();
   size_t fileSize();
   uint64_t fileSize64();
+#if CONFIG_IDF_TARGET_ESP32C3
+  uint32_t sourceIdentity();
+#endif
   uint32_t modificationTime();
   bool seek(size_t pos);
   bool seek64(uint64_t pos);
@@ -116,6 +119,7 @@ class HalFile : public Print {
   bool truncate(uint64_t length);
   int available() const;
   size_t position() const;
+  bool hasReadError() const;
   int read(void* buf, size_t count);
   int read();  // read a single byte
   size_t write(const uint8_t* buf, size_t count) override;

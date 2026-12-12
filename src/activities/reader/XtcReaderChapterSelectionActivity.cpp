@@ -76,6 +76,9 @@ void XtcReaderChapterSelectionActivity::onEnter() {
 
 void XtcReaderChapterSelectionActivity::onExit() {
   publication.ready = false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   arena.reset();
   Activity::onExit();
 }
@@ -100,6 +103,81 @@ XpUiPaint XtcReaderChapterSelectionActivity::rustResources() {
             }
           }};
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+void XtcReaderChapterSelectionActivity::render(RenderLock&& lock) {
+  // Publish a rejected scene's retry at the same point as the buffered renderer.
+  if (!display.usesBandPath() || rustSceneRejected()) {
+    RustActivityAdapter::render(std::move(lock));
+    return;
+  }
+  forgetListPresentation();
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    return;
+  }
+  // tryBandList publishes the new hit bank before writing the receipt into the inactive one.
+  static_assert(sizeof(ListBandPresentation::Receipt) <= sizeof(arena->hits[0]));
+  static_assert(alignof(ListBandPresentation::Receipt) <= alignof(XpUiInteraction));
+  auto* receipt = reinterpret_cast<ListBandPresentation::Receipt*>(arena->hits[buildHits ^ 1]);
+  if (!tryBandList(scene, freeze, receipt, replay)) paintRustScene(scene);
+}
+
+bool XtcReaderChapterSelectionActivity::freeze(void* ctx, ListBandPresentation& frame, const XpUiCommand& command,
+                                               XpUiRect clip) {
+  auto& owner = *static_cast<XtcReaderChapterSelectionActivity*>(ctx);
+  const auto ink = command.kind != XP_UI_HINT_TEXT && command.paint == 1 ? ListBandPresentation::Ink::White
+                                                                         : ListBandPresentation::Ink::Black;
+  return frame.stamp(ink, owner.rustResources().resource, ctx, command, clip, true);
+}
+
+bool XtcReaderChapterSelectionActivity::replay(void* ctx, PresentationSource::Use use, void* data,
+                                               DetachedRows* detached, bool repeat) {
+  auto& self = *static_cast<XtcReaderChapterSelectionActivity*>(ctx);
+  const auto* current = self.renderer.presentationSource();
+  if (!current || current->owner != ctx || !self.arena) return false;
+  const auto& receipt = *reinterpret_cast<const ListBandPresentation::Receipt*>(current);
+  if (receipt.commands > std::size(self.arena->commands)) return false;
+  if (detached && repeat) {
+    auto commands = makeUniqueNoThrow<XpUiCommand[]>(receipt.commands);
+    if (!commands) return false;
+    std::copy_n(self.arena->commands, receipt.commands, commands.get());
+    for (unsigned i = 0; i < receipt.commands; ++i)
+      if (commands[i].kind == XP_UI_HINT_TEXT) commands[i].kind = XP_UI_TEXT_HANDLE;
+    const auto describe = [](void* p, const XpUiCommand& c, SleepListLeaf& leaf) {
+      const auto& self = *static_cast<XtcReaderChapterSelectionActivity*>(p);
+      leaf.labels[0] = self.text(c.resource);
+      if (c.resource >= XP_UI_XTC_FOOTER && c.resource < XP_UI_XTC_FOOTER + 4) {
+        leaf.kind = SleepListLeaf::Kind::Custom;
+        leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                         const SleepListLeaf& leaf) {
+          struct Hint {
+            GfxRenderer& renderer;
+            const char* label;
+          } hint{renderer, leaf.labels[0]};
+          return frame.stamp(
+              ListBandPresentation::Ink::Black,
+              [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect clip) {
+                const auto& hint = *static_cast<Hint*>(p);
+                const auto old = hint.renderer.getClipRect();
+                hint.renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+                BaseTheme::drawHintLabel(hint.renderer, c->font, hint.label, c->rect.x, c->rect.w, c->rect.y,
+                                         c->rect.h);
+                hint.renderer.setClipRect(old[0], old[1], old[2], old[3]);
+              },
+              &hint, c, clip, true);
+        };
+      }
+      return leaf.labels[0] != nullptr;
+    };
+    if (captureSleepList(self.renderer, commands.get(), receipt.commands, receipt, ctx, describe, *detached))
+      return true;
+  }
+  XpUiBuffer buffer{self.arena->commands, nullptr, static_cast<uint16_t>(std::size(self.arena->commands)), 0};
+  return self.replayList(buffer, receipt, freeze, use, data, detached);
+}
+#endif
 
 bool XtcReaderChapterSelectionActivity::buildRustScene(XpUiScene& scene) {
   if (!arena) return false;

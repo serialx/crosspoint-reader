@@ -1,6 +1,6 @@
 use super::tags::*;
 use super::{fill, flipped, wait_start, x3_luts::*};
-use crate::{constants::*, Bus};
+use crate::{constants::*, frame::Source, Bus};
 
 // Tags 30..40 preserve the SDK's UC8279-X3 wait messages.
 const PON: u32 = TAG_UC8279_X3_PON;
@@ -24,8 +24,12 @@ const STATE_DIRECT_ON_PANEL: u16 = 1 << 7;
 const STATE_PENDING: u16 = 1 << 8;
 const STATE_PENDING_OFF: u16 = 1 << 9;
 const STATE_PENDING_GC: u16 = 1 << 10;
+const STATE_FINISHED_SOURCE: u16 = 1 << 11;
+const STATE_RESTORE_WINDOW: u16 = 1 << 12;
 
 pub struct Uc8279X3 {
+    generation: u32,
+    pending_columns: Option<(u8, u8)>,
     width: u16,
     height: u16,
     initial_fulls: u8,
@@ -46,6 +50,8 @@ impl Uc8279X3 {
 
     pub const fn new(width: u16, height: u16) -> Self {
         Self {
+            generation: 0,
+            pending_columns: None,
             state_flags: STATE_FIRST,
             width,
             height,
@@ -74,9 +80,60 @@ impl Uc8279X3 {
             bus.data_span(&row[1..]);
         }
     }
-    fn plane(&self, bus: &mut impl Bus, cmd: u8, data: &[u8], invert: bool) {
-        flipped(bus, cmd, data, self.width / 8, invert);
+    fn plane(
+        &self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        source: &mut dyn Source,
+        invert: bool,
+    ) -> Result<(), u32> {
+        crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
+            if invert {
+                let mut row = [0; 99];
+                for input in band.rchunks_exact(99) {
+                    for (dst, src) in row.iter_mut().zip(input) {
+                        *dst = !*src;
+                    }
+                    bus.txn_write(&row);
+                }
+                Ok(())
+            } else {
+                bus.reverse_band(band)
+            }
+        })?;
+
         bus.cmd(0x11);
+        Ok(())
+    }
+    fn upload_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        source: &mut dyn Source,
+        columns: Option<(u8, u8)>,
+    ) -> Result<(), u32> {
+        let Some((first, end)) = columns else {
+            return self.plane(bus, cmd, source, false);
+        };
+        let xs = (u16::from(first) * 8).to_be_bytes();
+        let xe = (u16::from(end) * 8 - 1).to_be_bytes();
+        bus.cmd_data(0x90, &[xs[0], xs[1], xe[0], xe[1], 0, 0, 2, 0x0f, 1]);
+        let result = crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| {
+            bus.reverse_columns(band, first, end)
+        });
+        // Data Stop belongs inside partial mode, before restoring the full scan.
+        bus.cmd(0x11);
+        self.set(STATE_RESTORE_WINDOW, true);
+        self.restore_window(bus)?;
+        result
+    }
+    fn restore_window(&mut self, bus: &mut impl Bus) -> Result<(), u32> {
+        // On timeout the next operation must still restore the full address range.
+        Self::ready(bus)?;
+        bus.cmd_data(0x90, &[0, 0, 3, 0x17, 0, 0, 2, 0x0f, 1]);
+        Self::ready(bus)?;
+        self.set(STATE_RESTORE_WINDOW, false);
+        Ok(())
     }
     fn cdi(&self, bus: &mut impl Bus) {
         bus.cmd(0x50);
@@ -103,11 +160,116 @@ impl Uc8279X3 {
         self.set(STATE_OLD_VALID, false);
         self.initial_fulls = 2;
     }
-    pub fn display(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
-        self.start(bus, data, mode, off);
-        self.finish(bus, data);
+    pub fn display(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.start_bw(bus, data, mode, off, None)?;
+        self.finish_bw(bus, data, None)
     }
-    pub fn start(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
+    fn ready(bus: &mut impl Bus) -> Result<(), u32> {
+        if bus.busy_level() == 0 {
+            bus.refresh_wait(DRF);
+            if bus.busy_level() == 0 {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+    pub fn interrupt(&mut self, bus: &mut impl Bus, operation: u32) -> Result<(), u32> {
+        self.set(STATE_FINISHED_SOURCE, false);
+        if operation != OP_QUERY || self.has(STATE_PENDING) {
+            self.generation = 0;
+            self.pending_columns = None;
+        }
+        if operation == OP_BEGIN {
+            self.set(STATE_RESTORE_WINDOW, false);
+        } else if operation != OP_QUERY && self.has(STATE_RESTORE_WINDOW) {
+            self.restore_window(bus)?;
+        } else if self.has(STATE_PENDING) && !matches!(operation, OP_DISPLAY_FINISH | OP_QUERY) {
+            Self::ready(bus)?;
+        }
+        Ok(())
+    }
+    pub fn update_source(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        operation: u32,
+        mode: u32,
+        update: crate::HomeUpdate,
+    ) -> Result<u32, u32> {
+        // A generation is provisional between START and a matching FINISH.
+        let generation = core::mem::take(&mut self.generation);
+        let pending = self.pending_columns.take();
+        let finished = self.has(STATE_FINISHED_SOURCE);
+        self.set(STATE_FINISHED_SOURCE, false);
+        if self.has(STATE_RESTORE_WINDOW) {
+            self.restore_window(bus)?;
+        }
+        let matched = generation != 0 && generation == update.current;
+        match operation {
+            OP_DISPLAY | OP_DISPLAY_START => {
+                let columns = if bus.busy_level() == 0 {
+                    Self::ready(bus)?;
+                    None
+                } else if self.has(STATE_OLD_VALID)
+                    && !self
+                        .has(STATE_FIRST | STATE_FORCE_FULL | STATE_DIRECT_ON_PANEL | STATE_PENDING)
+                {
+                    update.columns(generation)
+                } else {
+                    None
+                };
+                self.start_bw(bus, data, mode, false, columns)?;
+                if operation == OP_DISPLAY_START {
+                    self.pending_columns = columns;
+                    self.generation = update.current;
+                    return Ok(RESULT_COMMITTED | RESULT_ASYNC);
+                }
+                self.finish_bw(bus, data, columns)?;
+                self.generation = update.current;
+            }
+            OP_DISPLAY_FINISH => {
+                if self.has(STATE_PENDING) {
+                    self.finish_bw(bus, data, if matched { pending } else { None })?;
+                    if matched {
+                        self.generation = generation;
+                        self.set(STATE_FINISHED_SOURCE, true);
+                    }
+                }
+            }
+            OP_GRAY_CLEANUP => {
+                Self::ready(bus)?;
+                self.cleanup(bus, Some(data))?;
+                if finished && matched {
+                    self.generation = generation;
+                }
+            }
+            _ => return Err(UNSUPPORTED),
+        }
+        Ok(RESULT_COMMITTED)
+    }
+    pub fn start(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.start_bw(bus, data, mode, off, None)
+    }
+    fn start_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        mode: u32,
+        off: bool,
+        columns: Option<(u8, u8)>,
+    ) -> Result<(), u32> {
         let paint = self.has(STATE_DIRECT_ON_PANEL);
         self.set(STATE_DIRECT_ON_PANEL, false);
         self.set(STATE_DIRECT_PASS, false);
@@ -117,8 +279,8 @@ impl Uc8279X3 {
             || self.initial_fulls > 0;
         if paint {
             Self::window(bus);
-            self.plane(bus, 0x10, data, true);
-            self.plane(bus, 0x13, data, false);
+            self.plane(bus, 0x10, data, true)?;
+            self.plane(bus, 0x13, data, false)?;
             self.cdi(bus);
             Self::bank(bus, &BW_DU);
             self.power_on(bus, PON);
@@ -131,7 +293,7 @@ impl Uc8279X3 {
             fill(bus, 0x10, self.height, self.width / 8);
             bus.cmd(0x11);
         }
-        self.plane(bus, 0x13, data, false);
+        self.upload_bw(bus, 0x13, data, columns)?;
         self.cdi(bus);
         Self::bank(bus, if gc { &BW_GC } else { &BW_DU });
         self.set(STATE_PENDING_GC, gc);
@@ -140,6 +302,7 @@ impl Uc8279X3 {
         wait_start(bus);
         self.set(STATE_PENDING_OFF, off);
         self.set(STATE_PENDING, true);
+        Ok(())
     }
     fn power_on(&mut self, bus: &mut impl Bus, tag: u32) {
         if !self.has(STATE_SCREEN_ON) {
@@ -153,16 +316,30 @@ impl Uc8279X3 {
         Self::wait(bus, tag);
         self.set(STATE_SCREEN_ON, false);
     }
-    pub fn finish(&mut self, bus: &mut impl Bus, data: &[u8]) {
+    pub fn finish(&mut self, bus: &mut impl Bus, data: &mut dyn Source) -> Result<(), u32> {
+        self.finish_bw(bus, data, None)
+    }
+    fn finish_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut dyn Source,
+        columns: Option<(u8, u8)>,
+    ) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
-            return;
+            return Ok(());
         }
         self.set(STATE_PENDING, false);
         bus.refresh_wait(DRF);
+        if bus.busy_level() == 0 {
+            return Err(INVALID);
+        }
         bus.cmd(0x50);
         bus.data8(0xd7);
-        self.plane(bus, 0x10, data, false);
+        self.upload_bw(bus, 0x10, data, columns)?;
         bus.cmd(0x92);
+        if columns.is_some() {
+            Self::ready(bus)?;
+        }
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_FIRST, false);
         self.set(STATE_FORCE_FULL, false);
@@ -172,6 +349,7 @@ impl Uc8279X3 {
         if self.has(STATE_PENDING_OFF) {
             self.power_off(bus, POF);
         }
+        Ok(())
     }
     pub fn resync(&mut self) {
         self.set(STATE_DIRECT_PASS, false);
@@ -207,26 +385,28 @@ impl Uc8279X3 {
             self.power_off(bus, GRAY_POF);
         }
     }
-    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut dyn Source>) -> Result<(), u32> {
         self.set(STATE_LSB_VALID, false);
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x10, data, false);
+        self.plane(bus, 0x10, data, false)?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, true);
+        Ok(())
     }
-    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut dyn Source>) -> Result<(), u32> {
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if !self.has(STATE_LSB_VALID) {
-            return;
+            return Ok(());
         }
         Self::window(bus);
-        self.plane(bus, 0x13, data, false);
+        self.plane(bus, 0x13, data, false)?;
         bus.cmd(0x92);
+        Ok(())
     }
     pub fn strip(
         &mut self,
@@ -235,12 +415,12 @@ impl Uc8279X3 {
         plane: u32,
         y: u16,
         rows: u16,
-    ) {
+    ) -> Result<(), u32> {
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if rows == 0 || y >= self.height || rows > self.height - y {
-            return;
+            return Ok(());
         }
         let end = self.width - 1;
         let ys = self.height - y - rows;
@@ -260,17 +440,18 @@ impl Uc8279X3 {
                 1,
             ],
         );
-        flipped(
+        let result = flipped(
             bus,
             if plane == 0 { 0x10 } else { 0x13 },
             data,
             self.width / 8,
-            false,
         );
         bus.cmd(0x92);
+        result?;
         if plane == 0 {
             self.set(STATE_LSB_VALID, true);
         }
+        Ok(())
     }
     pub fn gray(&mut self, bus: &mut impl Bus, off: bool, factory: bool) {
         if !self.has(STATE_LSB_VALID) {
@@ -304,20 +485,21 @@ impl Uc8279X3 {
     pub fn gray_begin(
         &mut self,
         bus: &mut impl Bus,
-        data: &[u8],
+        data: Option<&mut dyn Source>,
         mode: u32,
         fallback: u32,
         off: bool,
-    ) {
+    ) -> Result<(), u32> {
         self.set(STATE_DIRECT_PASS, mode == 2);
         if self.has(STATE_DIRECT_PASS) {
             self.set(STATE_LSB_VALID, false);
             self.set(STATE_OLD_VALID, false);
             self.set(STATE_IN_GRAY, false);
             self.set(STATE_FORCE_FULL, true);
-            return;
+            return Ok(());
         }
-        self.gray_base(bus, data, fallback, off);
+        self.gray_base(bus, data.ok_or(INVALID)?, fallback, off)?;
+        Ok(())
     }
     fn pre_lut(bus: &mut impl Bus) {
         bus.cmd(0xe0);
@@ -326,7 +508,13 @@ impl Uc8279X3 {
         bus.data8(0x5a);
         Self::bank(bus, &XTF_PRE_BW_MID);
     }
-    pub fn gray_base(&mut self, bus: &mut impl Bus, data: &[u8], fallback: u32, off: bool) {
+    pub fn gray_base<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        data: &mut dyn Source,
+        fallback: u32,
+        off: bool,
+    ) -> Result<(), u32> {
         if self.has(STATE_IN_GRAY) {
             self.revert(bus);
         }
@@ -335,23 +523,25 @@ impl Uc8279X3 {
             || self.has(STATE_FORCE_FULL)
             || self.initial_fulls > 0;
         if clean {
-            self.display(bus, data, fallback, false);
+            self.display(bus, data, fallback, false)?;
         }
         Self::window(bus);
-        if !clean {
-            self.plane(bus, 0x13, data, false);
-        }
-        bus.cmd(0x50);
-        bus.data8(0xd7);
-        Self::pre_lut(bus);
-        self.gray_refresh(bus, off);
-        if !clean {
-            self.plane(bus, 0x10, data, false);
+        let mut refresh = |bus: &mut B| {
+            bus.cmd(0x50);
+            bus.data8(0xd7);
+            Self::pre_lut(bus);
+            self.gray_refresh(bus, off);
+        };
+        if clean {
+            refresh(bus);
+        } else {
+            write_bw_planes(bus, data, refresh)?;
         }
         bus.cmd(0x92);
         if !clean {
             self.set(STATE_OLD_VALID, true);
         }
+        Ok(())
     }
     pub fn precondition(&mut self, bus: &mut impl Bus, x: u16, y: u16, w: u16, h: u16) {
         if w == 0
@@ -389,21 +579,25 @@ impl Uc8279X3 {
         self.gray_refresh(bus, false);
         bus.cmd(0x92);
     }
-    pub fn cleanup(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn cleanup(
+        &mut self,
+        bus: &mut impl Bus,
+        data: Option<&mut dyn Source>,
+    ) -> Result<(), u32> {
         self.set(STATE_DIRECT_PASS, false);
         let Some(data) = data else {
             self.set(STATE_LSB_VALID, false);
             self.set(STATE_OLD_VALID, false);
             self.set(STATE_FORCE_FULL, true);
-            return;
+            return Ok(());
         };
         Self::window(bus);
-        self.plane(bus, 0x13, data, false);
-        self.plane(bus, 0x10, data, false);
+        write_bw_planes(bus, data, |_| {})?;
         bus.cmd(0x92);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_IN_GRAY, false);
+        Ok(())
     }
     pub fn revert(&mut self, bus: &mut impl Bus) {
         if !self.has(STATE_IN_GRAY) {
@@ -423,4 +617,23 @@ impl Uc8279X3 {
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_LSB_VALID, false);
     }
+}
+
+fn write_bw_planes<B: Bus>(
+    bus: &mut B,
+    source: &mut dyn Source,
+    mut between: impl FnMut(&mut B),
+) -> Result<(), u32> {
+    crate::frame::x3_resident_planes(
+        bus,
+        &[0x13, 0x10],
+        source,
+        |bus, data| bus.reverse_band(data),
+        |bus| {
+            bus.cmd(0x11);
+            between(bus);
+        },
+    )?;
+    bus.cmd(0x11);
+    Ok(())
 }

@@ -80,6 +80,47 @@ impl EpubSession {
     // Other activities must not pay for the EPUB loop frame.
     #[inline(never)]
     pub(in crate::app) fn loop_reader(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if self.retry_pending_toolbar() {
+            return;
+        }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if self
+            .with_recovery(|_, saved| saved.retry_position.is_some())
+            .unwrap_or(false)
+        {
+            let mut input = core::mem::MaybeUninit::uninit();
+            unsafe { self.leaves.input_snapshot(input.as_mut_ptr()) };
+            let input = unsafe { input.assume_init() };
+            let retry = self.with_recovery(|s, saved| {
+                // The release of the press that started the failed turn can arrive after render.
+                saved.retry_gesture |=
+                    input.pressed != 0 || input.touch_flags & xp_ui::model::TOUCH_PRESSED != 0;
+                if !(saved.retry_gesture
+                    && (input.released != 0
+                        || input.touch_flags & xp_ui::model::TOUCH_RELEASED != 0)
+                    || input.swipe != 0)
+                {
+                    return false;
+                }
+                s.current = saved.retry_position.take().unwrap();
+                saved.retry_gesture = false;
+                true
+            });
+            if retry == Some(true) {
+                self.request_update();
+            }
+            return;
+        }
         if self.try_idle_loop() || self.consume_rejected_input() {
             return;
         }
@@ -361,6 +402,11 @@ impl EpubSession {
         let touched = touch.prev != 0 || touch.next != 0;
         if !previous && !next {
             self.background_build();
+            return;
+        }
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if self.model(|state| state.retry_render) {
+            self.request_update();
             return;
         }
         if self.handle_end_turn(previous, next) {

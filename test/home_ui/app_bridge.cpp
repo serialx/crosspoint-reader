@@ -287,7 +287,7 @@ void init() {
     *out = {};
     out->input = input;
   };
-  runtime.display_geometry = []() -> XpAppDisplayGeometry { return {480, 800, 0, 0}; };
+  runtime.display_geometry = []() -> XpAppDisplayGeometry { return {480, 800, 0, 0, 0}; };
   resources.settings_snapshot = [] { return settings; };
   resources.opds_count = []() -> uint32_t { return OPDS_STORE.servers.size(); };
   resources.path_exists = [](XpAppText) -> uint8_t { return 1; };

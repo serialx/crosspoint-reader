@@ -49,6 +49,7 @@ class FsFile {
     return got;
   }
   int read() { return -1; }
+  uint8_t getError() const { return 0; }
   bool getModifyDateTime(uint16_t* d, uint16_t* t) {
     *d = 1;
     *t = 2;

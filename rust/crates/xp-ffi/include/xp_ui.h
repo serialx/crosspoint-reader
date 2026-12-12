@@ -40,6 +40,36 @@ typedef struct {
   uint8_t kind, paint, radius, width;
   uint8_t style, align, max_lines, corners;
 } XpUiCommand;
+typedef struct XpUiPlan XpUiPlan;
+typedef struct {
+  const uint8_t* bits;
+  XpUiRect rect;
+  uint16_t width, height;
+  uint8_t mode, rotation, flags;
+} XpPlanImage;
+typedef struct {
+  int16_t xy[6];
+} XpPlanTriangle;
+enum { XP_PLAN_PACKED_BITS = 8 }; /* Continuous MSB-first input, copied into padded plan rows. */
+/* The page layer owns its resolved native placements until the plan is dropped. */
+bool xp_ui_plan_page_source(XpUiPlan*, const uint8_t* data, size_t length, int32_t font, int32_t x, int32_t y,
+                            XpUiRect bounds, XpGlyphClip clip, uint8_t orientation);
+void xp_ui_plan_image(XpUiPlan*, const XpPlanImage*, XpGlyphClip, uint8_t, bool);
+uint8_t* xp_ui_plan_stage_mask(XpUiPlan*, XpUiRect visible, uint8_t orientation, bool white);
+bool xp_ui_plan_workspace(XpUiPlan*, size_t temporaryBytes);
+void xp_ui_plan_refuse(XpUiPlan*);
+void xp_ui_plan_triangle(XpUiPlan*, XpPlanTriangle, XpGlyphClip, uint8_t, uint8_t);
+XpUiPlan* xp_ui_plan_create(uint16_t width, uint16_t height, size_t budget);
+void xp_ui_plan_drop(XpUiPlan*);
+void xp_ui_plan_clear(XpUiPlan*, uint8_t byte);
+bool xp_ui_plan_ready(const XpUiPlan*);
+size_t xp_ui_plan_bytes(const XpUiPlan*);
+uint32_t xp_ui_plan_signature(const XpUiPlan*, uint32_t seed);
+bool xp_ui_plan_shape(XpUiPlan*, const XpUiCommand*, XpGlyphClip, uint8_t orientation);
+bool xp_ui_plan_replay(const XpUiPlan*, const XpGlyphTarget*);
+void xp_ui_plan_text(XpUiPlan*, const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int8_t, int32_t,
+                     uint8_t, void*, const void* const* (*)(void*, const uint8_t*, size_t), XpGlyphPaint*, XpGlyphMiss,
+                     bool (*)(const uint8_t*));
 typedef struct {
   XpUiRect rect;
   uint32_t action;
@@ -55,6 +85,12 @@ typedef struct {
   uint16_t command_count, text_len, interaction_count;
   uint8_t refresh, reserved;
 } XpUiScene;
+typedef struct {
+  void* context;
+  bool (*valid)(void*, uint32_t, uint32_t);
+  bool (*resource)(void*, XpUiPlan*, const XpUiCommand*, XpUiRect, const uint8_t*, size_t);
+} XpUiRecorder;
+bool xp_ui_plan_scene(XpUiPlan*, const XpUiScene*, uint8_t orientation, XpGlyphClip clip, const XpUiRecorder*);
 // Named bits cover every MappedInputManager button, including independent axes.
 typedef enum {
   XP_UI_BACK = 1u << 0,
@@ -153,6 +189,9 @@ typedef struct {
 
 uint8_t xp_ui_render(const XpUiScene* scene, const XpGlyphTarget* target, const XpUiPaint* paint,
                      const XpUiPaint* resources);
+// Borrow the scene and bindings validated for this presentation while painting a new band.
+uint8_t xp_ui_replay_band(const XpUiScene* scene, const XpGlyphTarget* target, const XpUiPaint* paint,
+                          const XpUiPaint* resources);
 // Layers may reuse local handles; each binds its own borrowed owner/services.
 typedef struct {
   const XpUiScene* scene;
@@ -174,7 +213,9 @@ typedef struct {
   uint8_t failed;
   uint8_t suppressed_contact;
 } XpUiSceneGate;
+enum { XP_UI_SCENE_RETRY_QUEUED = 3 };
 void xp_ui_scene_gate_reject(XpUiSceneGate* gate);
+void xp_ui_scene_gate_reject_until_input(XpUiSceneGate* gate);
 // Returns ready (1) or stale/repaint (0); stale publication is not rejection.
 uint8_t xp_ui_scene_gate_publish(XpUiSceneGate* gate, uint8_t current);
 // Bit 0: consume; bit 1: retry and run the screen-specific failed cancel rule.

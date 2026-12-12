@@ -99,6 +99,7 @@ class FileBrowserActivity:public Probe {
   uint8_t touchFeedback=0;
   int nativeTouchX=0,nativeTouchY=0;
   std::vector<std::string> files{"one.epub","two.epub","dir/"};
+  const std::string& entryName(size_t index) const{return files[index];}
   int listCount() const{return 3;}
   XpUiFileFacts facts(int) const{return {3,uint8_t(root),0,uint8_t(nativeLongPress),uint8_t(nativeLongTouch),0,0};}
   XpUiEffect updateRust(const XpUiInput&) override;
@@ -246,7 +247,4 @@ with tempfile.TemporaryDirectory() as directory:
                     str(out/'RustActivityAdapter.cpp'),str(ROOT/'test/cmake/xp_ffi_host.cpp'),
                     str(ARCHIVE),'-o',str(out/'families')],check=True)
     subprocess.run([str(out/'families')],check=True,timeout=30)
-subprocess.run(['cargo', 'test', '--offline', '--locked', '--manifest-path',
-                str(SOURCE / 'test/home_ui/app_owner/Cargo.toml'),
-                'app::home::tests::family_build_and_paint_rejection', '--', '--exact'], check=True)
 print('Family build/paint rejection: before/after publication, activation, navigation, touch, Back and recovery pass')

@@ -1,3 +1,6 @@
+pub(in crate::app::epub) type ToolbarPaint<'a> =
+    dyn FnMut(&xp_ui::ffi::SceneView, &xp_ui::ffi::Paint) -> bool + 'a;
+
 use super::{
     list as drawing,
     owned::{Toolbar, ToolbarFrame, ToolbarRow},
@@ -116,6 +119,13 @@ impl list::Resources for Rows<'_, '_> {
 struct Drawing<'a, 'b, 'c> {
     rows: &'a Rows<'b, 'c>,
     physical: &'a Physical,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    spare: (*mut Command, usize),
 }
 impl Drawing<'_, '_, '_> {
     unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
@@ -141,6 +151,35 @@ impl Drawing<'_, '_, '_> {
         }
     }
 }
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+#[no_mangle]
+unsafe extern "C" fn xp_epub_toolbar_spare(
+    drawing: &mut Drawing<'_, '_, '_>,
+    bytes: &mut usize,
+    labels: &mut *const c_void,
+) -> *mut u8 {
+    *labels = core::ptr::from_ref(drawing.rows).cast();
+    *bytes = drawing.spare.1 * core::mem::size_of::<Command>();
+    drawing.spare.0.cast()
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+#[no_mangle]
+unsafe extern "C" fn xp_epub_toolbar_text(rows: &Rows<'_, '_>, handle: u32) -> *const u8 {
+    rows.text(handle)
+        .map_or(core::ptr::null(), |text| text.data)
+}
+
 struct Indicator<'a> {
     bytes: &'a mut [u8; 16],
     used: usize,
@@ -166,8 +205,18 @@ impl Toolbar {
         physical: &Physical,
         content: &Content<'_>,
         fill: &mut dyn FnMut(i32, &mut ToolbarRow) -> bool,
+        paint_scene: &mut ToolbarPaint<'_>,
     ) -> Result<u16, Error> {
-        let result = unsafe { self.paint(services, physical, content, fill) };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            self.forget_command_source()
+        };
+        let result = unsafe { self.paint(services, physical, content, fill, paint_scene, None) };
         if result.is_err() {
             self.model.with(|model| {
                 model.ready = false;
@@ -182,6 +231,8 @@ impl Toolbar {
         physical: &Physical,
         content: &Content<'_>,
         fill: &mut dyn FnMut(i32, &mut ToolbarRow) -> bool,
+        paint_scene: &mut ToolbarPaint<'_>,
+        previous_theme: Option<&list::Theme>,
     ) -> Result<u16, Error> {
         let count = u16::try_from(content.count.max(0)).map_err(|_| Error::Invalid)?;
         let mut state = self.model.with(|model| model.navigation);
@@ -189,7 +240,7 @@ impl Toolbar {
             .selected
             .clamp(-1, (content.count.max(0) - 1).max(-1));
         state.active = -1;
-        state.follow = u8::from(state.selected >= 0);
+        state.follow = u8::from(previous_theme.is_none() && state.selected >= 0);
         let frame = unsafe { &mut *self.frame.get() };
         let ToolbarFrame {
             commands,
@@ -201,13 +252,17 @@ impl Toolbar {
             next,
             next_hits,
         } = frame;
-        unsafe {
-            physical.sample_theme(
-                services,
-                theme,
-                xp_ui::reader_chrome::runtime::ThemeMode::Toolbar,
-            )
-        }?;
+        if let Some(saved) = previous_theme {
+            *theme = *saved;
+        } else {
+            unsafe {
+                physical.sample_theme(
+                    services,
+                    theme,
+                    xp_ui::reader_chrome::runtime::ThemeMode::Toolbar,
+                )
+            }?;
+        }
         if !commands.recover(services) {
             return Err(Error::Capacity);
         }
@@ -276,12 +331,35 @@ impl Toolbar {
                     (content.count.max(0) + page_rows - 1) / page_rows
                 )
                 .map_err(|_| Error::Invalid)?;
+                let command_count = scene.commands.len();
+                #[cfg(not(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                )))]
+                let command_ptr = scene.commands.as_ptr();
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                let (command_ptr, spare) = {
+                    let arena = commands.as_mut_slice();
+                    let base = arena.as_mut_ptr();
+                    // Native capture can compact the finished scene anywhere in this arena.
+                    (
+                        base.cast_const(),
+                        (base.add(command_count), arena.len() - command_count),
+                    )
+                };
                 let view = SceneView {
-                    commands: scene.commands.as_ptr(),
+                    commands: command_ptr,
                     text: core::ptr::null(),
                     interactions: core::ptr::null(),
                     generation: 1,
-                    command_count: scene.commands.len() as u16,
+                    command_count: command_count as u16,
                     text_len: 0,
                     interaction_count: 0,
                     refresh: Refresh::None as u8,
@@ -290,6 +368,13 @@ impl Toolbar {
                 let mut drawing = Drawing {
                     rows: &rows,
                     physical,
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "reader-strips"),
+                        not(feature = "app-test")
+                    ))]
+                    spare,
                 };
                 let paint = Paint {
                     context: (&mut drawing as *mut Drawing<'_, '_, '_>).cast(),
@@ -298,7 +383,7 @@ impl Toolbar {
                     resource_valid: Some(Drawing::valid),
                     resource: Some(Drawing::paint),
                 };
-                if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
+                if !paint_scene(&view, &paint) {
                     return Err(Error::Invalid);
                 }
                 self.publish(next, *next_hits);
@@ -312,3 +397,28 @@ impl Toolbar {
 #[cfg(test)]
 #[path = "toolbar_view/tests.rs"]
 mod tests;
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+impl Toolbar {
+    unsafe fn forget_command_source(&self) {
+        let commands = (&mut *self.frame.get()).commands.as_mut_slice();
+        crate::app::scene::forget_command_source((commands.as_ptr(), commands.len()));
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+impl Drop for Toolbar {
+    fn drop(&mut self) {
+        unsafe { self.forget_command_source() };
+    }
+}

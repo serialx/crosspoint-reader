@@ -17,6 +17,12 @@ mod chapter;
 mod css;
 #[path = "../../../rust/crates/xp-ffi/src/section_cache.rs"]
 mod section_cache;
+#[path = "../../../rust/crates/xp-ffi/src/json.rs"]
+mod json;
+#[path = "../../../rust/crates/xp-ffi/src/json_value.rs"]
+mod json_value;
+#[path = "../../../rust/crates/xp-ffi/src/saved_json.rs"]
+mod saved_json;
 #[path = "../../../rust/crates/xp-ffi/src/settings.rs"]
 mod settings;
 
@@ -48,6 +54,18 @@ mod plugin {
         panic!("unexpected reader session subscription query")
     }
 }
+mod font_registry {
+    pub(crate) enum Owner {}
+    impl Owner {
+        pub(crate) unsafe fn data(
+            _: *const Self,
+            _: i32,
+            _: u8,
+        ) -> *const xp_core::font::raw::FontData {
+            panic!("owner fixture must use its scene observer");
+        }
+    }
+}
 mod font_runtime {
     pub(crate) unsafe fn scanning(_: *const core::ffi::c_void) -> u8 {
         panic!("owner fixture must use its scene observer");
@@ -57,7 +75,13 @@ mod page_render {
     pub use crate::page_plan_storage::Plan;
     pub mod images {
         use core::ffi::c_void;
-        type Stream = unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void) -> bool;
+        type Stream = unsafe fn(
+            *mut c_void,
+            &[u8],
+            xp_core::book::io::Sink,
+            *mut c_void,
+            bool,
+        ) -> Result<bool, ()>;
         pub(crate) unsafe fn supported(_: &[u8]) -> bool {
             panic!("owner fixture must not probe images");
         }
@@ -80,7 +104,10 @@ mod page_render {
             pub native: *mut c_void,
             pub inverted: u8,
         }
-        pub(crate) unsafe fn xp_native_render_target(_: *mut Target, _: *mut xp_ui::ffi::Paint) -> u8 {
+        pub(crate) unsafe fn xp_native_render_target(
+            _: *mut Target,
+            _: *mut xp_ui::ffi::Paint,
+        ) -> u8 {
             panic!("owner fixture must use its scene observer");
         }
         // Only the ownership contract is observed in this fixture.
@@ -116,9 +143,10 @@ mod page_render {
                     prepare: 0,
                     dither_images: 0,
                 },
+                true,
             )
         }
-        pub(crate) unsafe fn paint_request_current(bytes: &[u8], _: &Request) -> u32 {
+        pub(crate) unsafe fn paint_request_current(bytes: &[u8], _: &Request, _: bool) -> u32 {
             assert!(xp_core::page::Page::open(bytes).is_ok());
             OBSERVER.with(|v| {
                 if let Some(paint) = v.get() {
@@ -134,7 +162,7 @@ mod page_render {
 mod text_run {
     use crate::page_render::direct::Target;
     pub(crate) struct Run<'a> {
-        _target: &'a Target,
+        pub(crate) target: &'a Target,
     }
     impl<'a> Run<'a> {
         pub(crate) unsafe fn new(_: &'a Target, _: bool) -> Self {

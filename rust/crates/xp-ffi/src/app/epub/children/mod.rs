@@ -23,6 +23,12 @@ mod launch;
 mod list;
 mod menu;
 mod menu_actions;
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) mod menu_underlay;
 mod menu_view;
 mod owned;
 mod parent;
@@ -31,6 +37,7 @@ mod physical;
 mod qr;
 mod toolbar_owner;
 mod toolbar_view;
+pub(in crate::app::epub) use toolbar_view::ToolbarPaint;
 
 pub(in crate::app) use child_result::ReaderChildResult;
 pub(in crate::app) use definition_owned::{DefinitionOwner as Definition, DefinitionSession};
@@ -48,6 +55,12 @@ mod definition_text;
 mod definition_view;
 mod footnote;
 mod lookup;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+mod lookup_bands;
 mod lookup_view;
 mod selection_owned;
 pub(in crate::app::epub) mod selection_physical;

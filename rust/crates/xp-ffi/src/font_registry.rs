@@ -78,6 +78,14 @@ impl Owner {
         }
     }
     pub(crate) unsafe fn ensure(owner: *const Self, id: i32) -> bool {
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).screen_resident() {
+            let present = (*owner).registry.contains(id);
+            if !present && (*(*owner).cache.get()).checking_pixels() {
+                (*(*owner).cache.get()).reject_pixels();
+            }
+            return present;
+        }
         #[cfg(not(any(test, feature = "sd-font-catalog")))]
         {
             let native = (*owner).native;
@@ -129,6 +137,13 @@ unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
         }
     }
 }
+unsafe fn before_dynamic_lookup(owner: *const Owner) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if (*(*owner).cache.get()).screen_resident() {
+        return;
+    }
+    (*owner).registry.invalidate();
+}
 unsafe extern "C" fn glyph(
     context: *mut c_void,
     id: i32,
@@ -141,7 +156,7 @@ unsafe extern "C" fn glyph(
     if data.is_null() {
         return 0;
     }
-    (*owner).registry.invalidate();
+    before_dynamic_lookup(owner);
     let glyph = crate::font::xp_font_lookup(data, cp);
     if glyph.is_null() {
         return 0;
@@ -163,7 +178,7 @@ unsafe extern "C" fn coverage(context: *mut c_void, id: i32, cp: u32, style: u8)
 unsafe extern "C" fn kern(context: *mut c_void, id: i32, left: u32, right: u32, style: u8) -> i8 {
     let owner = context.cast::<Owner>();
     let data = Owner::data(owner, id, style);
-    (*owner).registry.invalidate();
+    before_dynamic_lookup(owner);
     if data.is_null() {
         0
     } else {
@@ -191,6 +206,10 @@ unsafe extern "C" fn diagnostic(
     xp_native_font_diagnostic((*context.cast::<Owner>()).native, event, value);
 }
 pub(crate) unsafe fn report(owner: *const Owner, event: u32, value: u32) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if !(*(*owner).cache.get()).pixels_valid() {
+        return;
+    }
     xp_native_font_diagnostic((*owner).native, event, value);
 }
 /// # Safety
@@ -226,6 +245,11 @@ pub unsafe extern "C" fn xp_font_registry_source(
     (*out).captured_generation = (*generation).load(core::sync::atomic::Ordering::Relaxed);
     (*out).font = font;
     if (*font).vector_bitmap_handler.is_some() {
+        #[cfg(any(
+            feature = "app-test",
+            all(feature = "vector-fonts", feature = "display-uc8253")
+        ))]
+        (*(*owner).cache.get()).decline_screen();
         return;
     }
     if (*font).interval_count != 0 {
@@ -251,9 +275,17 @@ pub unsafe extern "C" fn xp_font_registry_source(
             xp_native_sd_font_view((*owner).native, 0, ptr::null_mut(), out);
             return;
         }
-        xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx)
-            .0
-            .bitmap_view(font, &mut *out);
+        let (face, style) = xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx);
+        face.bitmap_view(font, &mut *out);
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).checking_pixels() {
+            (*out).bitmap_len = face.screen_bitmap_len(style, font).unwrap_or_else(|| {
+                (*(*owner).cache.get()).reject_pixels();
+                0
+            });
+        }
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+        let _ = style;
     }
 }
 const _: () = {

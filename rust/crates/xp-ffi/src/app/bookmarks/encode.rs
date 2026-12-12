@@ -54,44 +54,29 @@ fn visit<N: AsRef<[u8]>>(
             emit(b",")?;
         }
         emit(b"{\"xpath\":")?;
-        string(row.xpath.bytes(), emit)?;
+        xp_core::json::write_string(row.xpath.bytes(), &mut *emit)?;
         emit(b",\"percentage\":")?;
         emit(number::float(row.percentage, &mut buffer))?;
         emit(b",\"summary\":")?;
-        string(row.summary.bytes(), emit)?;
+        xp_core::json::write_display(row.summary.bytes(), &mut *emit)?;
         if !row.name.as_ref().is_empty() {
             emit(b",\"name\":")?;
-            string(row.name.as_ref(), emit)?;
+            let bytes = row.name.as_ref();
+            let mut display = [0; 128];
+            let size = xp_core::utf8::display_prefix(bytes, &mut display, bytes.len() == 128);
+            xp_core::json::write_string(&display[..size], &mut *emit)?;
         }
         emit(b",\"si\":")?;
-        emit(number::integer(u32::from(row.spine), &mut buffer))?;
+        emit(number::integer(u64::from(row.spine), &mut buffer))?;
         emit(b",\"pc\":")?;
-        emit(number::integer(u32::from(row.page_count), &mut buffer))?;
+        emit(number::integer(u64::from(row.page_count), &mut buffer))?;
         emit(b",\"pp\":")?;
-        emit(number::integer(u32::from(row.page), &mut buffer))?;
+        emit(number::integer(u64::from(row.page), &mut buffer))?;
         if let Some(offset) = row.visible_offset {
             emit(b",\"vo\":")?;
-            emit(number::integer(offset, &mut buffer))?;
+            emit(number::integer(u64::from(offset), &mut buffer))?;
         }
         emit(b"}")?;
     }
     emit(b"]}")
-}
-
-fn string(bytes: &[u8], emit: &mut impl FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error> {
-    emit(b"\"")?;
-    for byte in bytes {
-        match byte {
-            b'"' => emit(b"\\\"")?,
-            b'\\' => emit(b"\\\\")?,
-            b'\n' => emit(b"\\n")?,
-            b'\r' => emit(b"\\r")?,
-            b'\t' => emit(b"\\t")?,
-            8 => emit(b"\\b")?,
-            12 => emit(b"\\f")?,
-            0 => emit(b"\\u0000")?,
-            _ => emit(core::slice::from_ref(byte))?,
-        }
-    }
-    emit(b"\"")
 }

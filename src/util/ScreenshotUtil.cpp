@@ -12,6 +12,7 @@
 #include <string>
 
 #include "Bitmap.h"  // Required for BmpHeader struct definition
+#include "ScreenshotBands.h"
 #include "activities/Activity.h"
 
 void ScreenshotUtil::buildFilename(const ScreenshotInfo& info, char* buf, size_t bufSize) {
@@ -69,16 +70,23 @@ void ScreenshotUtil::buildFilename(const ScreenshotInfo& info, char* buf, size_t
 }
 
 void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
-  const uint8_t* fb = renderer.getFrameBuffer();
-  if (!fb) {
-    LOG_ERR("SCR", "Framebuffer not available");
-    return;
-  }
-
   ScreenshotInfo info = activityManager.getScreenshotInfo();
   char filename[256];
   buildFilename(info, filename, sizeof(filename));
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    const auto* source = renderer.displayedSource();
+    if (!source || takeBandScreenshot(renderer, *source, filename) != BandScreenshot::Complete)
+      LOG_ERR("SCR", "Failed to save screenshot");
+    return;
+  }
+#endif
+  const auto* fb = renderer.getFrameBuffer();
+  if (!fb) {
+    LOG_ERR("SCR", "Framebuffer not available");
+    return;
+  }
   bool saved = saveFramebufferAsBmp(filename, fb, renderer.getDisplayWidth(), renderer.getDisplayHeight());
   if (saved) {
     LOG_DBG("SCR", "Screenshot saved to %s", filename);
@@ -87,7 +95,10 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
     return;
   }
 
-  // Display a border around the screen to indicate a screenshot was taken
+  showBufferedFeedback(renderer);
+}
+
+void ScreenshotUtil::showBufferedFeedback(GfxRenderer& renderer) {
   if (renderer.storeBwBuffer()) {
     int marginTop, marginRight, marginBottom, marginLeft;
     renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
@@ -102,11 +113,7 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
   }
 }
 
-bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height) {
-  if (!framebuffer) {
-    return false;
-  }
-
+bool ScreenshotUtil::openScreenshot(const char* filename, HalFile& file) {
   std::string path(filename);
   size_t last_slash = path.find_last_of('/');
   if (last_slash != std::string::npos) {
@@ -118,11 +125,21 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
     }
   }
 
-  HalFile file;
   if (!Storage.openFileForWrite("SCR", filename, file)) {
     LOG_ERR("SCR", "Failed to save screenshot");
     return false;
   }
+
+  return true;
+}
+
+bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height) {
+  if (!framebuffer) {
+    return false;
+  }
+
+  HalFile file;
+  if (!openScreenshot(filename, file)) return false;
 
   const uint32_t status = xp_assets_screenshot(framebuffer, static_cast<size_t>(width / 8) * height, width, height,
                                                &file, [](void* context, const uint8_t* bytes, size_t len) {

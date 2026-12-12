@@ -75,7 +75,7 @@ impl Command {
         }
         let v = self.values;
         match self.kind {
-            CommandKind::Text => renderer.text(Text {
+            CommandKind::Text => renderer.text(&Text {
                 font: v[0],
                 bytes: slice::from_raw_parts(self.bytes, self.len),
                 x: v[1],
@@ -226,8 +226,9 @@ pub(super) unsafe fn render_plan<R: Resources>(
         prepare: prepare != 0,
         current: 0,
     };
+    let engine = Engine::new(*provider);
     let mut renderer = Renderer {
-        engine: Engine::new(*provider),
+        engine: &engine,
         provider: &*provider,
         services: &*services,
         paint,
@@ -239,6 +240,8 @@ pub(super) unsafe fn render_plan<R: Resources>(
         scan_font: 0,
         scan_style: 0,
         observer: direct::observer(),
+        #[cfg(feature = "display-uc8253")]
+        gray: None,
         strip: Some(state),
         plan: None,
     };

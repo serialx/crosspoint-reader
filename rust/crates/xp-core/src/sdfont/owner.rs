@@ -24,11 +24,47 @@ struct Face<'a> {
     advance_capacities: [u32; 4],
     stats: pool::Stats,
     file_size: u32,
-    loaded: bool,
+    records: Option<NonNull<FirstPageRecords>>,
     free_owner: MaybeUninit<unsafe extern "C" fn(*mut u8, usize)>,
     generation: *const core::sync::atomic::AtomicU32,
+    loaded: bool,
     corrupt_logged: u8,
+    screen_replay: bool,
+    screen_missed: bool,
 }
+#[repr(C)]
+struct Record {
+    offset: u32,
+    bytes: [u8; 16],
+}
+
+// Absolute offsets distinguish records from all styles in the same face.
+#[repr(C)]
+pub struct FirstPageRecords {
+    entries: [MaybeUninit<Record>; 160],
+    len: u16,
+    pub seek_after_hit: bool,
+}
+
+const _: () = assert!(mem::size_of::<FirstPageRecords>() == 3204);
+
+impl FirstPageRecords {
+    pub fn remember(&mut self, offset: u32, bytes: [u8; 16]) {
+        if let Some(slot) = self.entries.get_mut(usize::from(self.len)) {
+            slot.write(Record { offset, bytes });
+            self.len += 1;
+        }
+    }
+
+    pub fn get(&self, offset: u32) -> Option<[u8; 16]> {
+        self.entries[..usize::from(self.len)]
+            .iter()
+            .map(|slot| unsafe { slot.assume_init_ref() })
+            .find(|record| record.offset == offset)
+            .map(|record| record.bytes)
+    }
+}
+
 // Keep the native allocation request until the switch separately measures shrinkage.
 const OWNER_BYTES: usize = if mem::size_of::<Face<'_>>() > 484 {
     mem::size_of::<Face<'_>>()
@@ -83,6 +119,36 @@ impl<'a> FaceOwner<'a> {
     pub fn parsed(&self) -> &ParsedFont<'a> {
         unsafe { self.face.as_ref().parsed.assume_init_ref() }
     }
+    pub fn begin_first_page_records(&mut self) {
+        if self.records().is_some() {
+            return;
+        }
+        unsafe {
+            let bytes = (self.parsed().allocator.styles)(mem::size_of::<FirstPageRecords>());
+            let Some(records) = NonNull::new(bytes.cast::<FirstPageRecords>()) else {
+                return;
+            };
+            ptr::addr_of_mut!((*records.as_ptr()).len).write(0);
+            ptr::addr_of_mut!((*records.as_ptr()).seek_after_hit).write(false);
+            self.face.as_mut().records = Some(records);
+        }
+    }
+
+    pub fn records(&self) -> Option<NonNull<FirstPageRecords>> {
+        unsafe { self.face.as_ref().records }
+    }
+
+    pub fn end_first_page_records(&mut self) {
+        if let Some(records) = unsafe { self.face.as_mut() }.records.take() {
+            unsafe {
+                (self.parsed().allocator.free_styles)(
+                    records.as_ptr().cast(),
+                    mem::size_of::<FirstPageRecords>(),
+                )
+            };
+        }
+    }
+
     pub fn path(&self) -> &CStr {
         unsafe { CStr::from_ptr(self.face.as_ref().path.as_ptr().cast()) }
     }
@@ -136,6 +202,116 @@ impl<'a> FaceOwner<'a> {
                 generation.store(generation.load(Relaxed).wrapping_add(1), Relaxed);
             }
         }
+    }
+    /// During simple-screen replay an SD miss may only consult resident coverage.
+    pub fn screen_replay(&self) -> bool {
+        unsafe { self.face.as_ref().screen_replay }
+    }
+    pub fn set_screen_replay(&mut self, active: bool) -> bool {
+        let face = unsafe { self.face.as_mut() };
+        let valid = !face.screen_missed;
+        face.screen_replay = active;
+        face.screen_missed = false;
+        valid
+    }
+    pub fn note_screen_miss(&mut self, style: usize, cp: u32) {
+        let missing =
+            unsafe { self.with_cache(&unused_services(), |cache| cache.coverage(style, cp)) };
+        if missing {
+            unsafe { self.face.as_mut().screen_missed = true };
+        }
+    }
+    pub fn resident_overflow(&self, style: usize, cp: u32) -> Option<&crate::font::raw::Glyph> {
+        let face = unsafe { self.face.as_ref() };
+        face.overflow[..face.overflow_count as usize]
+            .iter()
+            .find(|entry| {
+                usize::from(entry.style) == style
+                    && entry.codepoint == cp
+                    && (entry.glyph.data_length == 0 || !entry.bitmap.is_null())
+            })
+            .map(|entry| &entry.glyph)
+    }
+
+    /// The mini can retain an allocation after a metadata-only rebuild.
+    /// Only bitmap_used bytes of a completed pixel load are initialized.
+    pub fn screen_bitmap_len(
+        &self,
+        style: usize,
+        font: *const crate::font::raw::FontData,
+    ) -> Option<u32> {
+        let s = self.parsed().style(style as u8)?;
+        if ptr::eq(font, &s.stub) {
+            return Some(0);
+        }
+        (ptr::eq(font, &s.mini)
+            && !s.metadata_only
+            && s.bitmap_used <= s.bitmap_capacity
+            && (s.bitmap_used == 0 || !s.mini_bitmap.is_null()))
+        .then_some(s.bitmap_used)
+    }
+
+    /// # Safety
+    /// The glyph belongs to the serialized, borrowed font or its overflow cache.
+    pub unsafe fn screen_glyph_bitmap(
+        &self,
+        style: usize,
+        font: *const crate::font::raw::FontData,
+        glyph: *const crate::font::raw::Glyph,
+    ) -> Option<*const u8> {
+        let face = self.face.as_ref();
+        if let Some(entry) = face.overflow[..face.overflow_count as usize]
+            .iter()
+            .find(|e| ptr::eq(&e.glyph, glyph))
+        {
+            return (entry.glyph.data_length == 0 || !entry.bitmap.is_null())
+                .then_some(entry.bitmap);
+        }
+        let used = self.screen_bitmap_len(style, font)?;
+        if (*glyph).data_length == 0 {
+            return Some(ptr::null());
+        }
+        let end = (*glyph)
+            .data_offset
+            .checked_add(u32::from((*glyph).data_length))?;
+        (end <= used).then(|| (*font).bitmap.add((*glyph).data_offset as usize))
+    }
+
+    /// The cache owns the glyph records and the separate, initialized bitmap range.
+    /// A metadata-only mini can retain an allocation from an earlier full mini.
+    pub fn contains_screen_pixels(&self, style: usize, text: &[u8]) -> bool {
+        let Some(s) = self.parsed().style(style as u8) else {
+            return false;
+        };
+        let font = unsafe { crate::font::Font::new(&*s.font) };
+        let covered = |cp| {
+            if let Some(i) = font.glyph_index(cp) {
+                if i >= s.glyph_count as usize {
+                    return false;
+                }
+                let Some(used) = self.screen_bitmap_len(style, s.font) else {
+                    return false;
+                };
+                let glyph = unsafe { &*s.mini_glyphs.add(i) };
+                return glyph.data_length == 0
+                    || glyph
+                        .data_offset
+                        .checked_add(u32::from(glyph.data_length))
+                        .is_some_and(|end| end <= used);
+            }
+            (unsafe { s.index(cp).is_none() }) || self.resident_overflow(style, cp).is_some()
+        };
+        let mut pos = 0;
+        while let Some(cp) = crate::utf8::next(text, &mut pos) {
+            if !covered(cp) {
+                return false;
+            }
+            let joined = font.apply_ligatures(cp, text, &mut pos);
+            if joined != cp && !covered(joined) {
+                return false;
+            }
+        }
+        true
     }
     pub fn report_corrupt(&mut self) -> (bool, bool) {
         let count = unsafe { &mut *ptr::addr_of_mut!((*self.face.as_ptr()).corrupt_logged) };
@@ -297,6 +473,7 @@ impl Drop for FaceOwner<'_> {
         unsafe {
             let free_owner = self.face.as_ref().free_owner.assume_init();
             if self.face.as_ref().loaded {
+                self.end_first_page_records();
                 let free_resident = self
                     .face
                     .as_ref()

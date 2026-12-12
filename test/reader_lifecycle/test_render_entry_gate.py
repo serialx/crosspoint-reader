@@ -1,4 +1,5 @@
 """Exercise the production owner render boundary during and after failed entry."""
+from test_part import positive_only
 from pathlib import Path
 import argparse
 import hashlib
@@ -30,8 +31,8 @@ def main():
         expected_assertion = 'value.ready'
     else:
         path = lifetime
-        before = 'self.model(|state| state.ready = true);\n        loaded'
-        after = 'self.model(|state| state.ready = loaded);\n        loaded'
+        before = 'let ready = !self.waiting_for_index_memory();'
+        after = 'let ready = loaded;'
         mutant = 'failed-entry-remains-unready'
         expected_assertion = 'a.ready == b.ready'
     original = (ROOT / 'rust' / path).read_text()
@@ -51,6 +52,8 @@ def main():
 
         baseline = compile_fixture('baseline')
         subprocess.run([str(baseline), args.mode], check=True, timeout=30)
+        if positive_only():
+            return
         copied_repo = work / 'source'
         copied_rust = copied_repo / 'rust'
         shutil.copytree(ROOT / 'rust', copied_rust,

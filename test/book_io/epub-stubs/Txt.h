@@ -13,7 +13,8 @@ struct Txt {
   }
   static bool streamTxtToHtml(const std::string&, Print&) { return false; }
   static std::string findCompanionCoverImage(const std::string&) { return {}; }
-  static bool convertCoverImageToBmp(const std::string&, const std::string&, int = 0, bool = false, bool = false) {
+  static bool convertCoverImageToBmp(const std::string&, const std::string&, int = 0, bool = false, bool = false,
+                                     bool* = nullptr) {
     return false;
   }
 };

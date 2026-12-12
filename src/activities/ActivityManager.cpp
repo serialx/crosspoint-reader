@@ -7,6 +7,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalPowerManager.h>
+#include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
@@ -22,8 +23,10 @@
 #include "RustAppResources.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
+#include "boot_sleep/SleepFrame.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UITheme.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "library/LibraryListActivity.h"
@@ -139,7 +142,11 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
               return ReaderActivity::create(renderer, input, owned(launch->value.reader.path),
                                             launch->value.reader.fast_initial != 0);
             case XP_APP_BITMAP:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+              return BmpViewerActivity::create(renderer, input, owned(launch->value.bitmap_path));
+#else
               return makeUniqueNoThrow<BmpViewerActivity>(renderer, input, owned(launch->value.bitmap_path));
+#endif
             case XP_APP_BOOT:
               return makeUniqueNoThrow<BootActivity>(renderer, input);
             case XP_APP_SLEEP:
@@ -149,6 +156,9 @@ void ActivityManager::begin(const XpAppRuntime& leaves) {
                   renderer, input, owned(launch->value.message.text),
                   static_cast<EpdFontFamily::Style>(launch->value.message.style));
             case XP_APP_CRASH:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+              if (display.usesBandPath()) return makeUniqueNoThrow<BandedCrashActivity>(renderer, input);
+#endif
               return makeUniqueNoThrow<CrashActivity>(renderer, input);
             case XP_APP_FRONTLIGHT_PANEL:
               return makeUniqueNoThrow<FrontlightPanelActivity>(renderer, input);
@@ -303,6 +313,7 @@ void ActivityManager::renderTaskLoop() {
   registerLogRenderTask();
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    while (UITheme::getInstance().themeChangePending()) vTaskDelay(1);
     {
       RenderLock lock;
       HalPowerManager::Lock powerLock;
@@ -387,7 +398,10 @@ void ActivityManager::goToReader(std::string path, bool fastInitial) {
 void ActivityManager::goToSleep(bool fromTimeout) {
   XpAppEvent event{.kind = XP_APP_SLEEP_REQUESTED};
   event.value.sleep_from_timeout = fromTimeout;
-  send(event);
+  [[maybe_unused]] const bool accepted = send(event);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!accepted && display.usesBandPath() && Storage.exists(SLEEP_FRAME_FILE)) Storage.remove(SLEEP_FRAME_FILE);
+#endif
 }
 void ActivityManager::goToBoot() { navigate({.kind = XP_APP_BOOT}); }
 void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::Style style) {
@@ -510,4 +524,9 @@ void RenderLock::unlock() {
  * @return true if renderingMutex is busy, otherwise false.
  *
  */
+bool RenderLock::heldByCaller() {
+  auto mutex = activityManager.renderingMutex;
+  return mutex && xSemaphoreGetMutexHolder(mutex) == xTaskGetCurrentTaskHandle();
+}
+
 bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };

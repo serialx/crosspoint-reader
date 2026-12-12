@@ -4,6 +4,8 @@ use super::{abi, app_abi, state::Overlay, EpubSession, ResourceAccess};
 use core::ffi::c_void;
 use xp_core::i18n::ids;
 
+use super::children::ToolbarPaint;
+
 #[cfg(feature = "app-test")]
 #[derive(Clone, Copy)]
 enum RowPart {
@@ -210,6 +212,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         mode: Overlay,
         model: &abi::XpEpubToolbarModel,
+        paint: &mut ToolbarPaint<'_>,
     ) {
         let toolbar = self.toolbar(access).expect("overlay toolbar");
         #[cfg(feature = "app-test")]
@@ -229,7 +232,7 @@ impl EpubSession {
                 ) != 0
             },
             super::children::ToolbarTarget::Owned(toolbar) => unsafe {
-                self.paint_toolbar_target(access, toolbar, mode, model)
+                self.paint_toolbar_target(access, toolbar, mode, model, paint)
             },
         };
         if painted {
@@ -247,6 +250,16 @@ impl EpubSession {
     }
 
     pub(super) fn render_overlay(&self, access: &ResourceAccess<'_>) {
+        self.render_overlay_to(access, &mut |view, paint| unsafe {
+            crate::app::scene::paint(self.resources, view, paint) != 0
+        })
+    }
+
+    pub(super) fn render_overlay_to(
+        &self,
+        access: &ResourceAccess<'_>,
+        paint: &mut ToolbarPaint<'_>,
+    ) {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.overlay_hooks {
             unsafe { (hooks.paint)(hooks.context) };
@@ -322,7 +335,7 @@ impl EpubSession {
                 model.chapter = chapter;
                 model.page_info = app_abi::Text::from_terminated(&info[..=used]);
                 model.progress_permille = (progress * 1000.0 + 0.5) as i32;
-                self.paint_overlay_model(access, mode, &model);
+                self.paint_overlay_model(access, mode, &model, paint);
             });
             if failed {
                 self.reject_reader_scene();
@@ -347,6 +360,6 @@ impl EpubSession {
         };
         model.item_count = count;
         model.panel_title = unsafe { self.resources.translate(title) };
-        self.paint_overlay_model(access, mode, &model);
+        self.paint_overlay_model(access, mode, &model, paint);
     }
 }

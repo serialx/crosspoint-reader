@@ -25,7 +25,6 @@ class OpdsSettingsActivity final : public CatalogUiActivity {
   bool rowAt(int index, XpUiCatalogRow& row) const override;
   void activateIndex(int index) override;
   const char* headerTitle() const override;
-  void drawFooter() override;
 
   int getMenuItemCount() const;
   void handleSelection();

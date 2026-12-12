@@ -193,7 +193,7 @@ class PluginCatalogActivity final : public CatalogActivity {
   void activateIndex(int index) override;
   void confirmUninstallPlugin(int pickerIndex);
   void onBackButton() override;
-  void drawFooter() override;
+  MappedInputManager::Labels footerLabels() override;
   bool rowAt(int, XpUiCatalogRow&) const override;
   void prepareRows() override;
   const char* headerTitle() const override { return renderedTitle.c_str(); }

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "xp_settings.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -855,6 +857,12 @@ typedef struct {
   int32_t stride, origin, rows, width, height;
   uint8_t mode, orientation, absolute;
 } XpImageTarget;
+void xp_viewer_packed_rows(const XpImageTarget* target, int32_t x, int32_t y, int32_t width, int32_t height,
+                           const uint8_t* pixels, uint8_t packing);
+
+void xp_sleep_overlay_rows(const XpImageTarget* target, int32_t y, int32_t width, int32_t rows, const uint8_t* pixels,
+                           const uint8_t* coverage);
+
 // Shared image events also travel through XpPngServices::diagnostic. All calls
 // are synchronous; nullable callbacks are silent and must not reenter Rust.
 // Unlisted arguments are zero. Dimension pairs put width in low 16 bits.
@@ -1571,6 +1579,9 @@ typedef struct {
 } XpPngBmpConfig;
 bool xp_png_dimensions(void*, XpPngRead, uint32_t size, uint32_t* width, uint32_t* height);
 bool xp_png_render(const XpPngServices*, const XpImageConfig*, bool cache);
+// The callback lends one packed 2-bit logical row for the duration of a decoder scanline.
+bool xp_png_overlay(const XpPngServices*, const XpImageConfig*, void* owner, uint8_t* (*row)(void*, int32_t),
+                    uint8_t* (*coverage)(void*, int32_t));
 // Optional exclusive framebuffer scratch loan, aligned to sizeof(uintptr_t).
 size_t xp_png_scratch_size(void);
 bool xp_png_bmp(const XpPngServices*, const XpPngBmpConfig*, uint8_t* scratch, size_t scratch_len);
@@ -1633,7 +1644,7 @@ typedef struct {
   uint16_t books, folders, duplicates, unreadable;
   uint32_t walk_ms;
   uint16_t unchanged, added, renamed, removed, enriched, parsed, reused;
-  uint8_t replaced, ranks_degraded, dedup_degraded;
+  uint8_t replaced, ranks_degraded, dedup_degraded, out_of_memory;
 } XpLibraryStats;
 typedef struct {
   void* context;
@@ -1724,11 +1735,8 @@ typedef enum {
   XP_SYNC_HTTP_POST = 8,
   XP_SYNC_HTTP_PUT = 9,
   XP_SYNC_HTTP_END = 10,
-  XP_SYNC_HTTP_JSON_RESET = 11,
-  XP_SYNC_HTTP_PARSE_RESPONSE = 12,
-  XP_SYNC_HTTP_PARSE_EXTRA = 13,
-  XP_SYNC_HTTP_SERIALIZE = 14,
-  XP_SYNC_HTTP_RELEASE_EXTRA = 15
+  XP_SYNC_HTTP_APPEND_BODY = 11,
+  XP_SYNC_HTTP_RESPONSE = 12
 } XpSyncTransportOp;
 typedef enum {
   XP_SYNC_METHOD_AUTH = 0,
@@ -1900,14 +1908,14 @@ typedef struct {
 XpSyncSpan xp_sync_base_url(XpSyncSpan, uint8_t*);
 uint8_t xp_sync_server_type(uint8_t);
 uint8_t xp_sync_behavior(uint8_t);
-void xp_sync_store_save(const XpSyncJson*, const XpSyncModel*);
-uint8_t xp_sync_store_load(const XpSyncJson*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
+void xp_sync_store_save(const XpStoreJsonOps*, const XpSyncModel*, XpSyncSpan (*encode)(void*, XpSyncSpan));
+uint8_t xp_sync_store_load(const XpStoreJsonOps*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
 typedef struct {
   void* ctx;
   XpSyncValue (*call)(void*, uint32_t, XpSyncSpan, XpSyncValue);
   void (*diagnostic)(void*, uint32_t, int32_t);
 } XpSyncTransport;
-uint32_t xp_sync_request(uint32_t, const XpSyncJson*, const XpSyncModel*, const XpSyncTransport*);
+uint32_t xp_sync_request(uint32_t, const XpSyncModel*, const XpSyncTransport*);
 const char* xp_sync_error_string(uint32_t);
 
 // Assets: synchronous borrowed buffers; callbacks must not reenter asset APIs.
@@ -1954,6 +1962,7 @@ bool xp_assets_qr_bitmap(const uint8_t*, size_t, uint8_t*, size_t, uint8_t*, voi
                          bool (*)(void*, const uint8_t*, size_t, uint8_t, uint8_t*));
 void xp_assets_qr_draw(const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*,
                        void (*)(void*, int32_t, int32_t, int32_t));
+void xp_assets_qr_band(const XpGlyphTarget*, const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t);
 // Image calls share the existing page-render owner and must be serialized with reset.
 void xp_assets_image_reset(bool release);
 bool xp_assets_image_failed(const uint8_t*, size_t);

@@ -6,6 +6,9 @@
 #include <memory>
 
 #include "activities/RustActivityAdapter.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "components/StatusPreviewSample.h"
+#endif
 
 struct SettingsUiRow {
   const char* label = nullptr;
@@ -16,16 +19,25 @@ struct SettingsUiRow {
   bool toggleChecked = false;
   bool enabled = true;
   int16_t actionValue = 0;
+  bool opensPicker = false;
 };
 
 class SettingsUiActivity : public RustActivityAdapter {
  public:
   SettingsUiActivity(const char*, GfxRenderer&, MappedInputManager&, XpUiSettingsKind);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ~SettingsUiActivity() override { forgetListPresentation(); }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;
+  void render(RenderLock&& lock) override;
 
  protected:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void renderStatusPreview();
+#endif
+  bool initializeUi();
   bool hasUiStorage() const { return commands != nullptr; }
   virtual int listCount() const = 0;
   virtual void prepareRows() {}
@@ -34,6 +46,7 @@ class SettingsUiActivity : public RustActivityAdapter {
   virtual const char* headerTitle() const { return nullptr; }
   virtual const char* headerTrailing() const { return nullptr; }
   virtual void drawFooter();
+  virtual MappedInputManager::Labels footerLabels() const;
   virtual void drawPreview() {}
   virtual uint8_t screenFlags() const { return 0; }
   virtual bool smallLabelsOnTouch() const { return false; }
@@ -47,6 +60,7 @@ class SettingsUiActivity : public RustActivityAdapter {
   bool routingReady() const;
   void resetUi();
   static void setCheckboxRow(SettingsUiRow&, bool);
+  bool buildRustScene(XpUiScene&) override;
 
  private:
   friend class KOReaderSettingsActivity;
@@ -55,8 +69,26 @@ class SettingsUiActivity : public RustActivityAdapter {
   XpUiSettingsKind kind;
   XpUiListState state{};
   XpUiListState next{};
-  XpUiSettingsHits publishedHits{}, nextHits{};
-  XpUiSettingsLayout layout{};
+  XpUiSettingsHits publishedHits{};
+  struct Build {
+    XpUiSettingsHits hits;
+    XpUiSettingsLayout layout;
+  };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Preview {
+    ListBandPresentation::Receipt receipt;
+    StatusPreviewSample sample;
+  };
+  static_assert(sizeof(Preview) <= sizeof(Build));
+  union {
+    Build building{};
+    Preview preview;
+  };
+  static bool replayPreview(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool freezePreviewRow(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#else
+  Build building{};
+#endif
   Publication publication;
   std::unique_ptr<XpUiCommand[]> commands;
   uint16_t commandCapacity = 0;
@@ -65,11 +97,16 @@ class SettingsUiActivity : public RustActivityAdapter {
   int32_t renderingScroll = 0;
   int touchX = -1, touchY = -1;
   freeink::ui::GfxRendererTarget textTarget;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool describeSleepRow(void*, const XpUiCommand&, SleepListLeaf&);
+  void renderBandList(ListBandPresentation::Freeze freeze) {
+    RustActivityAdapter::renderBandList(freeze, nullptr, nullptr, &commands, &commandCapacity, describeSleepRow, true);
+  }
+#endif
   bool reserveCommands(uint16_t);
   const char* text(uint32_t) const;
   XpUiSettingsResources resources();
   Publication* rustPublication() override { return &publication; }
-  bool buildRustScene(XpUiScene&) override;
   bool rustSceneCurrent() const override;
   void rustPublished() override;
   XpUiPaint rustResources() override;

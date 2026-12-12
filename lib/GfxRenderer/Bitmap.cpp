@@ -19,8 +19,7 @@ Bitmap::~Bitmap() {
   delete[] errorCurRow;
   delete[] errorNextRow;
 
-  delete atkinsonDitherer;
-  delete fsDitherer;
+  setDithering(false);
 }
 
 uint16_t Bitmap::readLE16(HalFile& f) {
@@ -169,8 +168,19 @@ BmpReaderError Bitmap::parseHeaders() {
   //  - Native palette → direct mapping, no processing needed
   //  - High-color + dithering enabled → error-diffusion dithering (Atkinson or Floyd-Steinberg)
   //  - High-color + dithering disabled → simple quantization (no error diffusion)
-  const bool highColor = !nativePalette;
-  if (highColor && dithering) {
+  return setDithering(dithering);
+}
+
+BmpReaderError Bitmap::setDithering(bool enabled) {
+  dithering = enabled;
+  if (!enabled) {
+    delete atkinsonDitherer;
+    atkinsonDitherer = nullptr;
+    delete fsDitherer;
+    fsDitherer = nullptr;
+    return BmpReaderError::Ok;
+  }
+  if (!nativePalette && !atkinsonDitherer && !fsDitherer) {
     if (USE_ATKINSON) {
       atkinsonDitherer = new (std::nothrow) AtkinsonDitherer(width, originalThresholds);
       if (!atkinsonDitherer || !atkinsonDitherer->isValid()) {
@@ -274,14 +284,20 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
       break;
     }
     case 1: {
-      for (int x = 0; x < width; x++) {
-        // Get palette index (0 or 1) from bit at position x
-        const uint8_t palIndex = (rowBuffer[x >> 3] & (0x80 >> (x & 7))) ? 1 : 0;
-        // Use palette lookup for proper black/white mapping
-        lum = paletteLum[palIndex];
-        packPixel(lum);
+      // Each source nibble expands to one packed byte, including non-black/white palettes.
+      const uint8_t zero = adjustPixel(paletteLum[0]) >> 6;
+      const uint8_t one = adjustPixel(paletteLum[1]) >> 6;
+      uint8_t expanded[16];
+      for (unsigned n = 0; n < 16; ++n) {
+        expanded[n] = ((n & 8 ? one : zero) << 6) | ((n & 4 ? one : zero) << 4) | ((n & 2 ? one : zero) << 2) |
+                      (n & 1 ? one : zero);
       }
-      break;
+      for (int x = 0; x < width; x += 4) {
+        const uint8_t bits = rowBuffer[x / 8];
+        data[x / 4] = expanded[(x & 4) ? bits & 15 : bits >> 4];
+      }
+      if (width % 4) data[width / 4] &= 0xff << (2 * (4 - width % 4));
+      return BmpReaderError::Ok;
     }
     default:
       return BmpReaderError::UnsupportedBpp;
@@ -333,6 +349,14 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
       return BmpReaderError::UnsupportedBpp;
   }
   return BmpReaderError::Ok;
+}
+
+bool Bitmap::seekUnditheredRow(int fileRow) const {
+  if (dithering || fileRow < 0 || fileRow >= height || rowBytes <= 0) return false;
+  const uint64_t offset = bfOffBits + static_cast<uint64_t>(fileRow) * rowBytes;
+  if (offset > UINT32_MAX || !file.seek(static_cast<uint32_t>(offset))) return false;
+  prevRowY = fileRow - 1;
+  return true;
 }
 
 BmpReaderError Bitmap::rewindToData() const {

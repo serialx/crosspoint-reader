@@ -142,6 +142,18 @@ pub struct Cache {
     pub services: *const Services,
 }
 
+fn sort_unique(values: &mut [u32]) -> usize {
+    sort_by_key(values, |cp| *cp);
+    let mut unique = 0;
+    for index in 0..values.len() {
+        if unique == 0 || values[index] != values[unique - 1] {
+            values[unique] = values[index];
+            unique += 1;
+        }
+    }
+    unique
+}
+
 // Bounded, allocation-free sorting avoids the general sort's firmware footprint.
 fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
     if values.len() <= 16 {
@@ -279,7 +291,7 @@ unsafe fn relocate<T>(p: &mut *mut T, capacity: u32, count: u32, io: &Services) 
     *p = replacement;
 }
 impl Resident {
-    unsafe fn index(&self, cp: u32) -> Option<u32> {
+    pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
         let mut lo = 0usize;
         let mut hi = self.header.interval_count as usize;
         while lo < hi {
@@ -1116,8 +1128,6 @@ impl Resident {
         // Fixed class maps match the old stack working set; no per-glyph allocation.
         let mut lmap = [0u8; 256];
         let mut rmap = [0u8; 256];
-        let mut lreverse = [0u8; 256];
-        let mut rreverse = [0u8; 256];
         let mut lentries = 0u16;
         let mut rentries = 0u16;
         for (&l, &r) in left.iter().zip(right.iter()) {
@@ -1136,12 +1146,10 @@ impl Resident {
             if lmap[i] != 0 {
                 lc += 1;
                 lmap[i] = lc as u8;
-                lreverse[lc] = i as u8;
             }
             if rmap[i] != 0 {
                 rc += 1;
                 rmap[i] = rc as u8;
-                rreverse[rc] = i as u8;
             }
         }
         if lc == 0 || rc == 0 {
@@ -1199,7 +1207,18 @@ impl Resident {
                 ri += 1;
             }
         }
-        for (l, &old_l) in lreverse.iter().enumerate().take(lc + 1).skip(1) {
+        // Compact IDs are ordered and never exceed the original ID. Reverse each map in place.
+        for old in 1..256 {
+            let l = usize::from(lmap[old]);
+            if l != 0 {
+                lmap[l] = old as u8;
+            }
+            let r = usize::from(rmap[old]);
+            if r != 0 {
+                rmap[r] = old as u8;
+            }
+        }
+        for (l, &old_l) in lmap.iter().enumerate().take(lc + 1).skip(1) {
             let offset = self.offsets[4].wrapping_add(
                 (u32::from(old_l) - 1) * u32::from(self.header.kern_right_class_count),
             );
@@ -1212,7 +1231,7 @@ impl Resident {
                 unsafe { self.free_kern(io) };
                 return false;
             }
-            for (r, &old_r) in rreverse.iter().enumerate().take(rc + 1).skip(1) {
+            for (r, &old_r) in rmap.iter().enumerate().take(rc + 1).skip(1) {
                 unsafe {
                     *self.kern_matrix.add((l - 1) * rc + r - 1) =
                         *block.add(usize::from(old_r) - 1) as i8
@@ -1341,22 +1360,31 @@ impl Cache {
         }
         let p = buffer.data;
         let mut count = 0;
+        let mut compacted = false;
         for i in 0..text_count {
-            if count >= budget {
-                break;
-            }
             let text = unsafe { input.text(i) };
             let mut at = 0;
             while count < budget {
                 let Some(cp) = crate::utf8::next(text, &mut at) else {
                     break;
                 };
-                if !unsafe { table(p, count) }.contains(&cp) {
+                if !compacted || !unsafe { table(p, count) }.contains(&cp) {
                     unsafe { p.add(count).write(cp) };
                     count += 1;
                 }
+                if count == budget && !compacted {
+                    count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+                    compacted = true;
+                }
+            }
+            if count == budget {
+                break;
             }
         }
+        if !compacted {
+            count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+        }
+        let sorted = count;
         if count < PAGE_LIMIT && !unsafe { table(p, count) }.contains(&0xfffd) {
             unsafe { p.add(count).write(0xfffd) };
             count += 1;
@@ -1387,7 +1415,9 @@ impl Cache {
             }
         }
         let cps = unsafe { slice::from_raw_parts_mut(p, count) };
-        sort_by_key(cps, |cp| *cp);
+        if compacted || count != sorted {
+            sort_by_key(cps, |cp| *cp);
+        }
         let mut missed = 0;
         for style in 0..4 {
             if mask & (1 << style) == 0 || !unsafe { self.has(style) } {

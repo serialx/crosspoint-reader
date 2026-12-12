@@ -1,12 +1,14 @@
 #pragma once
 #include <I18n.h>
 
+#include <atomic>
 #include <functional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "SettingsRowsLock.h"
 #include "SettingsSection.h"
 #include "SettingsUiActivity.h"
 #include "components/OptionPopup.h"
@@ -185,9 +187,11 @@ struct SettingInfo {
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public SettingsUiActivity {
   const SettingsSection section;
-  std::vector<SettingInfo> settings;
-
+  std::atomic<bool> entryReady{false};
+  bool rowsNeedRebuild = false;
+  SettingsRowsLock::State rowsState;
   XpUiSettingsQuickResume quickResume{};
+  std::vector<SettingInfo> settings;
 
   OptionPopup optionPopup;
 
@@ -206,12 +210,15 @@ class SettingsActivity final : public SettingsUiActivity {
   static std::string settingValueText(const SettingInfo& setting);
 
   int listCount() const override { return static_cast<int>(settings.size()); }
-  const SettingsUiRow* rowAt(int i) const override { return i >= 0 && i < listCount() ? &rowItems_[i] : nullptr; }
+  const SettingsUiRow* rowAt(int i) const override {
+    return i >= 0 && static_cast<size_t>(i) < rowItems_.size() ? &rowItems_[i] : nullptr;
+  }
+  bool buildRustScene(XpUiScene&) override;
   void prepareRows() override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
   const char* headerTitle() const override;
-  void drawFooter() override;
+  MappedInputManager::Labels footerLabels() const override;
 
  public:
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section);

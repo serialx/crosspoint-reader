@@ -1,0 +1,565 @@
+"""Verify the physical calls and callback addresses used by overlay and sleep routes."""
+
+import json
+import re
+import subprocess
+
+
+def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options):
+    # Resolve the actual physical frame and preserve the source-selected native transition binding.
+    install = "<xp_ui::app::Application<xp_ffi::app::Owner>>::install::<xp_ffi::app::App>"
+    drain = install.replace("::install::", "::drain::")
+    if install not in by_name:
+        enter = "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::enter"
+        (call,) = [x for x in by_name[drain]["calls"] if x["name"] == enter]
+        inlining = subprocess.check_output(
+            [
+                options.tool_prefix + "addr2line",
+                "-iCf",
+                "-e",
+                options.elf,
+                hex(int(call["pc"], 16) - 4),
+                "0x" + call["pc"],
+            ],
+            text=True,
+        )
+        assert install in inlining and drain in inlining, inlining
+        old = next(
+            x
+            for x in att["edges"]
+            if x["caller"] == install
+            and x["callee"] == "CrossPointWebServerActivity::run(unsigned char, unsigned char)"
+        )
+        att["edges"].append(
+            dict(
+                old,
+                caller=drain,
+                mechanism=old["mechanism"] + " DWARF places install in drain at the entry call below.",
+            )
+        )
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+        proof["inlined_install"] = {
+            "dwarf": inlining,
+            "physical_frame": by_name[drain]["frame"],
+            "edges": {},
+            "routes": [],
+        }
+        for name, row in spec["routes"].items():
+            steps = row["segments"]
+            if install not in steps:
+                continue
+            i = steps.index(install)
+            assert steps[i - 1] == drain
+            successor = steps[i + 1]
+            e = proof["inlined_install"]["edges"]
+            if successor not in e:
+                e[successor] = (
+                    dict(old, entry_instruction=instruction_edge(drain, enter))
+                    if successor == old["callee"]
+                    else instruction_edge(drain, successor)
+                )
+            proof["inlined_install"]["routes"].append(name)
+            steps.pop(i)
+    old_decoder = (
+        "<xp_core::png::Decoder>::decode::<xp_ffi::png::Services, xp_ffi::png::xp_png_render::{closure#0}>"
+    )
+    decoder = "xp_ffi::png::decode_rows"
+    if decoder in by_name:
+        import struct
+
+        callback = "xp_ffi::png::render::<xp_ffi::png::Services>::{closure#0}"
+        scanline = "<xp_core::image::Pipeline>::row::<xp_ffi::png::Services>"
+        gaps = "<xp_core::image::Pipeline>::gaps::<xp_ffi::png::Services>"
+        # The fourth argument is the vtable of the caller-specific scanline closure.
+        tables = set(
+            re.findall(
+                r"addi\s+a3,a3,-?\d+ # ([0-9a-f]+)[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*<xp_ffi::png::decode_rows>",
+                blocks["xp_png_render"],
+            )
+        )
+        assert len(tables) == 1, tables
+        address = int(tables.pop(), 16)
+        if address == int(by_name[callback]["address"], 16):
+            load = re.search(r"sw\s+a3,(\d+)\(sp\)", blocks[decoder])
+            assert load
+            slot = load[1]
+            target = address
+            via = f"direct callback address {address:x} in a3"
+        else:
+            elf = options.elf.read_bytes()
+            off = struct.unpack_from("<I", elf, 28)[0]
+            size, num = struct.unpack_from("<HH", elf, 42)
+            offsets = [
+                fo + address - va
+                for kind, fo, va, _, length, *_ in (
+                    struct.unpack_from("<8I", elf, off + i * size) for i in range(num)
+                )
+                if kind == 1 and va <= address <= va + length - 20
+            ]
+            (file_offset,) = offsets
+            (target,) = struct.unpack_from("<I", elf, file_offset + 16)
+            assert target == int(by_name[callback]["address"], 16)
+            load = re.search(r"lw\s+(\w+),16\(a3\)\s*\n[^\n]*sw\s+\1,(\d+)\(sp\)", blocks[decoder])
+            assert load, blocks[decoder]
+            slot = load[2]
+            via = f"vtable {address:x} slot +16 = {target:x}"
+        call = re.search(r"lw\s+(\w+)," + slot + r"\(sp\)\s*\n[^\n]*jalr\s+\1\b", blocks[decoder])
+        assert call
+        att["edges"].append(
+            dict(
+                caller=decoder,
+                callee=callback,
+                kind="linked scanline callback",
+                source="rust/crates/xp-ffi/src/png.rs",
+                mechanism=f"xp_png_render supplies {via}. " + load[0] + " " + call[0],
+            )
+        )
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+        pngproof = proof["shared_png_decoder"] = dict(
+            binding=via, callback_address=hex(target), load=load[0], dispatch=call[0], paths={}
+        )
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if old_decoder not in steps:
+                continue
+            i = steps.index(old_decoder)
+            assert steps[i - 1] == "xp_png_render"
+            next_frame = steps[i + 1]
+            new = [decoder]
+            checked = [instruction_edge("xp_png_render", decoder)]
+            if next_frame == gaps:
+                new.append(callback)
+                if any(x["name"] == gaps for x in by_name[callback]["calls"]):
+                    checked.append(instruction_edge(callback, gaps))
+                else:
+                    new.append(scanline)
+                    checked.append(instruction_edge(callback, scanline))
+                    checked.append(instruction_edge(scanline, gaps))
+            else:
+                checked.append(instruction_edge(decoder, next_frame))
+            steps[i : i + 1] = new
+            pngproof["paths"][name] = checked
+    old_overlay = "<xp_ffi::app::epub::EpubSession>::render_overlay"
+    new_overlay = old_overlay + "_to"
+    if old_overlay not in by_name and new_overlay in by_name:
+        for name, row in spec["routes"].items():
+            steps = row["segments"]
+            if old_overlay in steps:
+                i = steps.index(old_overlay)
+                proof.setdefault("reader toolbar buffered painter", {})[name] = [
+                    instruction_edge(steps[i - 1], new_overlay),
+                    instruction_edge(new_overlay, steps[i + 1]),
+                ]
+                steps[i] = new_overlay
+    if old_overlay not in by_name and new_overlay in by_name:
+        old, new = ">::render_overlay::{closure#1}", ">::render_overlay_to::{closure#1}"
+        source = "<xp_ffi::app::epub::EpubSession>::with_chapter_title::title"
+        seen = set()
+        for name, row in spec["routes"].items():
+            steps = row["segments"]
+            for i, step in enumerate(steps):
+                if old not in step:
+                    continue
+                rebound = step.replace(old, new)
+                assert rebound in by_name and step not in by_name
+                if steps[i - 1] == source:
+                    (evidence,) = [
+                        line.strip() for line in blocks[new_overlay].splitlines() if "<" + rebound + ">" in line
+                    ]
+                    assert "a2," in evidence
+                    if rebound not in seen:
+                        (baseline,) = [b for b in att["edges"] if b["caller"] == source and b["callee"] == step]
+                        att["edges"].append(
+                            dict(
+                                baseline,
+                                callee=rebound,
+                                mechanism=baseline["mechanism"] + " The current toolbar supplies " + evidence,
+                            )
+                        )
+                        seen.add(rebound)
+                    proof.setdefault("reader toolbar scoped title", {})[name] = evidence
+                else:
+                    proof.setdefault("reader toolbar title callback", {})[name] = instruction_edge(
+                        steps[i - 1], rebound
+                    )
+                steps[i] = rebound
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+
+    def keyboard_painter(key):
+        return (
+            key.replace(
+                "KeyboardEntryActivity::metrics() const::", "KeyboardEntryActivity::metricsFor(GfxRenderer&)::"
+            )
+            .replace(
+                "KeyboardEntryActivity::paintKey(XpUiCommand",
+                "KeyboardEntryActivity::paintKey(GfxRenderer&, XpUiCommand",
+            )
+            .replace(
+                "KeyboardEntryActivity::paintChrome(XpUiCommand",
+                "KeyboardEntryActivity::paintChrome(GfxRenderer&, MappedInputManager&, XpUiCommand",
+            )
+        )
+
+    if any(n.startswith("KeyboardEntryActivity::metricsFor(") for n in by_name):
+        for edge in list(att["edges"]):
+            changed = {k: keyboard_painter(edge[k]) for k in ("caller", "callee")}
+            if not any(changed[k] != edge[k] for k in changed):
+                continue
+            att["edges"].append(
+                dict(
+                    edge,
+                    **changed,
+                    mechanism=edge["mechanism"]
+                    + " Same physical painter with explicit renderer/input operands.",
+                )
+            )
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+        for name, row in spec["routes"].items():
+            steps = row["segments"]
+            for i, step in enumerate(steps):
+                new = keyboard_painter(step)
+                if new == step:
+                    continue
+                assert step not in by_name and new in by_name
+                if "::metricsFor(" in new:
+                    (location,) = [
+                        line.strip()
+                        for line in blocks["xp_keyboard_metrics"].splitlines()
+                        if "<" + new + ">" in line
+                    ]
+                    proof.setdefault("keyboard metric bind", {})[new] = [
+                        location,
+                        instruction_edge(new, steps[i + 1]),
+                    ]
+                else:
+                    proof.setdefault("keyboard physical painter", {})[new] = instruction_edge(steps[i - 1], new)
+                steps[i] = new
+    if old_overlay not in by_name and new_overlay in by_name:
+        from struct import unpack_from
+
+        owner = "<xp_ffi::app::epub::EpubSession>"
+        toolbar = "<xp_ffi::app::epub::children::owned::Toolbar>::render"
+        closure = owner + "::render_overlay::{closure#0}"
+        model = owner + "::paint_overlay_model"
+        scene = "xp_ffi::app::scene::paint"
+        (bind,) = re.findall(
+            r"addi\s+a3,a3,-?\d+ # ([0-9a-f]+)[^\n]*\n(?:[^\n]*\n){0,7}[^\n]*<" + re.escape(new_overlay) + r">",
+            blocks[owner + "::render"],
+        )
+        address = int(bind, 16)
+        image = options.elf.read_bytes()
+        (phoff,) = unpack_from("<I", image, 28)
+        size, count = unpack_from("<HH", image, 42)
+        (file_offset,) = (
+            offset + address - vaddr
+            for kind, offset, vaddr, _, length, *rest in (
+                unpack_from("<8I", image, phoff + i * size) for i in range(count)
+            )
+            if kind == 1 and vaddr <= address <= vaddr + length - 20
+        )
+        (fnmut,) = unpack_from("<I", image, file_offset + 16)
+        assert fnmut == int(by_name[closure]["address"], 16)
+
+        def spill_dispatch(body, arg, arg_out, target):
+            aliases = {arg, *re.findall(r"mv\s+(s\d+)," + arg + r"\b", body[:2200])}
+            slots = {slot for reg in aliases for slot in re.findall(r"sw\s+" + reg + r",(\d+)\(sp\)", body)}
+            (line,) = [
+                line
+                for slot in slots
+                for line in re.findall(
+                    r"(lw\s+" + arg_out + "," + slot + r"\(sp\)\n(?:[^\n]*\n){0,2}[^\n]*" + target + ")", body
+                )
+            ]
+            return line
+
+        active = blocks[toolbar]
+        moved = re.search(r"mv\s+(s\d+),a6\b", active[:2200])
+        painter = "<xp_ffi::app::epub::children::owned::Toolbar>::paint"
+        indirect_owner = toolbar
+        if painter in by_name and f"<{painter}>" in active:
+            indirect_owner = painter
+            assert moved
+            forwarded = re.search(r"mv\s+a7," + moved[1] + r"\n(?:[^\n]*\n){0,4}[^\n]*<" + re.escape(painter) + ">", active)
+            assert forwarded
+            body = blocks[painter]
+            saved = re.search(r"sw\s+a7,(\d+)\(sp\)", body)
+            assert saved
+            loaded = re.search(r"lw\s+a3," + saved[1] + r"\(sp\)\n", body[saved.end():])
+            assert loaded
+            after = body[saved.end()+loaded.end():]
+            call = re.search(r"jalr\s+a3\s*$", after, re.M)
+            assert call and not re.search(r"\s\w+\s+a3,|\s(?:jal|jalr)\s+", after[:call.start()])
+            dispatched = " ".join([moved[0], forwarded[0], saved[0], loaded[0], call[0]])
+        elif moved and re.search(r"jalr\s+a4\s*$", active, re.M):
+            # The menu operands add setup instructions after the FnMut dispatch pointer was reloaded.
+            store = re.search(r"sw\s+" + moved[1] + r",(\d+)\(sp\)", active[moved.end() :])
+            assert store
+            loaded = re.search(r"lw\s+a4," + store[1] + r"\(sp\)\n", active)
+            assert loaded
+            until_call = re.search(r"^.*?jalr\s+a4\s*$", active[loaded.end() :], re.M | re.S)
+            assert until_call and not re.search(r"\s\w+\s+a4,|\s(?:jal|jalr)\s+(?!a4\b)", until_call[0])
+            dispatched = " ".join([moved[0], store[0], loaded[0], until_call[0]])
+        else:
+            dispatched = spill_dispatch(active, "a6", "a3", r"jalr\s+a3\b")
+        passed = spill_dispatch(blocks[model], "a5", "a6", re.escape("<" + toolbar + ">"))
+        (reg,) = set(re.findall(r"mv\s+(s\d+),a3\b", blocks[new_overlay][:2300]))
+        load = re.search(
+            r"lw\s+a5,16\(" + reg + r"\)\n(?:[^\n]*\n){0,12}[^\n]*<" + re.escape(model) + ">",
+            blocks[new_overlay],
+        )
+        assert load
+        mechanism = (
+            f"Buffered render supplies vtable {address:x}, whose FnMut slot at +16 is {fnmut:x}. "
+            + load.group(0)
+            + " "
+            + passed
+            + " "
+            + dispatched
+        )
+        att["edges"].append(
+            dict(
+                caller=indirect_owner,
+                callee=closure,
+                kind="linked toolbar FnMut slot",
+                source="rust/crates/xp-ffi/src/app/epub/overlay_view.rs",
+                mechanism=mechanism,
+            )
+        )
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if toolbar in steps and steps[steps.index(toolbar) + 1 : steps.index(toolbar) + 2] == [scene]:
+                i = steps.index(toolbar) + 1
+                steps[i:i] = [closure] if indirect_owner == toolbar else [indirect_owner, closure]
+                proof.setdefault("toolbar scene callback", {})[name] = instruction_edge(closure, scene)
+    native = "OptionPopup::render(GfxRenderer const&) const"
+    helpers = [
+        name for name in by_name if name.startswith("void OptionPopup::paintContent<false, OptionPopup, 17u>")
+    ]
+    if helpers:
+        (helper,) = helpers
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if native in steps and steps[steps.index(native) + 1].startswith("void freeink::ui::layoutText<"):
+                i = steps.index(native)
+                proof.setdefault("options layout", {})[name] = [
+                    instruction_edge(native, helper),
+                    instruction_edge(helper, steps[i + 1]),
+                ]
+                steps.insert(i + 1, helper)
+    native = "OptionPopup::render(GfxRenderer const&) const"
+    process = "OptionPopup::processRender(GfxRenderer&, MappedInputManager const&) const"
+    if helpers:
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if native not in steps:
+                continue
+            i = steps.index(native)
+            if steps[i + 1] != helper:
+                steps.insert(i + 1, helper)
+            if steps[i - 1] == process:
+                proof.setdefault("inlined options render", {})[name] = instruction_edge(process, helper)
+                steps.pop(i)
+                i -= 1
+            proof.setdefault("shared option content", {})[name] = instruction_edge(helper, steps[i + 2])
+    front_labels = "MappedInputManager::mapFrontLabels(char const*, char const*, char const*, char const*)"
+    instance_labels = front_labels + " const"
+    if instance_labels not in by_name and front_labels in by_name:
+        steps = spec["routes"]["b1-footnote-hints-front-mapping"]["segments"]
+        pos = steps.index(instance_labels)
+        callback = steps[pos + 1].replace(instance_labels + "::", front_labels + "::", 1)
+        chain = [steps[pos - 1], front_labels, callback, steps[pos + 2]]
+        proof["static front labels"] = [instruction_edge(a, b) for a, b in zip(chain, chain[1:])]
+        steps[pos : pos + 2] = chain[1:-1]
+
+    footnote = "<xp_ffi::app::epub::children::selection_owned::Footnote>::highlight"
+    inst = footnote + "::<true>"
+    log = "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    if inst in by_name and footnote not in by_name:
+        (reg,) = re.findall(r"mv\s+(s\d+),a2\b", blocks[inst][:1500])
+        (jump,) = re.findall(r"[^\n]*jalr\s+" + reg + r"\n", blocks[inst])
+        parent = "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render"
+        edge = instruction_edge(parent, inst)
+        number = "<xp_ffi::app::epub::children::footnote::Number>::paint"
+        paint = "xp_ffi::app::scene::paint"
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if footnote in steps:
+                at = steps.index(footnote)
+                assert at > 0 and steps[at - 1] == parent
+                steps[at] = inst
+                if steps[at + 1:at + 2] == [paint] and any(c["name"] == number for c in by_name[inst]["calls"]):
+                    proof.setdefault("footnote number", {})[name] = [
+                        instruction_edge(inst, number), instruction_edge(number, paint)
+                    ]
+                    steps.insert(at + 1, number)
+        (baseline,) = [a for a in att["edges"] if a["caller"] == footnote and a["callee"] == log]
+        att["edges"].append(
+            dict(
+                baseline,
+                caller=inst,
+                mechanism=baseline["mechanism"]
+                + " The true specialization receives the log leaf in a2, saved in "
+                + reg
+                + "; "
+                + jump,
+            )
+        )
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+        proof["specialized highlight"] = dict(parent=edge, dispatch=jump)
+    extract = "<xp_ffi::page_render::images::Physical as xp_core::assets::image::Services>::extract"
+    stream = "xp_ffi::app::epub::book_owner::queries::image_stream"
+    enter = "<xp_ffi::app::epub::EpubSession>::enter"
+    if f"<{stream}>" not in blocks[extract]:
+        # In a multi-owner image build, the book installs its stream in the extractor slot.
+        install = "<xp_ffi::app::epub::EpubSession>::load_book"
+        if install not in blocks or f"<{stream}>" not in blocks[install]:
+            install = enter
+        binding = re.search(
+            r"addi\s+(\w+),\1,-?\d+ # \w+ <" + stream + r">\n[^\n]*\n[^\n]*sw\s+\1,(\d+)\((\w+)\)",
+            blocks[install],
+        )
+        def base(block, register):
+            return re.search(r"addi\s+" + register + "," + register + r",-?\d+ # (\w+) <", block)[1]
+
+        if binding:
+            slot = binding[2]
+            store = base(blocks[install][:binding.start()], binding[3])
+            setup = binding[0]
+        else:
+            binder = "xp_ffi::app::epub::book_owner::queries::bind_images"
+            setter = "xp_ffi::page_render::images::set_extractor"
+            bind = blocks[binder]
+            start = re.search(r"addi\s+a1,a1,-?\d+ # \w+ <" + stream + r">", bind)
+            assert start and f"<{setter}>" in bind[start.end():].split("li\ta1,0")[0]
+            # The setter saves the callback in a callee-saved register while clearing old page IDs.
+            body = blocks[setter]
+            saved = re.search(r"mv\s+(s\d+),a1", body)
+            assert saved
+            write = re.search(r"sw\s+" + saved[1] + r",(\d+)\((\w+)\)", body[saved.end():])
+            assert write
+            alias = re.search(r"mv\s+" + write[2] + r",(s\d+)", body[saved.end():][:write.start()])
+            assert alias
+            store = base(body, alias[1])
+            slot = write[1]
+            dispatch = instruction_edge(binder, setter)["instructions"][0]
+            setup = " / ".join((start[0], dispatch, saved[0], alias[0], write[0]))
+        load = re.search(r"lw\s+(\w+)," + slot + r"\((\w+)\)", blocks[extract])
+        assert load and base(blocks[extract][:load.start()], load[2]) == store
+        call = re.search(r"jalr\s+" + load[1] + r"\n", blocks[extract][load.end():])
+        assert call
+        proof["book image stream"] = [setup, store, load[0], call[0]]
+        att["edges"].append(dict(caller=extract, callee=stream, kind="book image stream callback",
+                                 source="rust/crates/xp-ffi/src/app/epub/book_owner/queries.rs",
+                                 mechanism=" / ".join(proof["book image stream"])))
+        attestations.write_text(json.dumps(att, indent=2) + "\n")
+    keyboard_build = "<xp_ui::keyboard::owner::Render<xp_ffi::app::keyboard::NativeMemory>>::build"
+    drop_reader = "<xp_ffi::app::stable_owner::StableOwner<xp_ffi::app::epub::EpubSession> as core::ops::drop::Drop>::drop"
+    finish_entry = "<xp_ffi::app::epub::EpubSession>::finish_entry_load"
+    load_book = "<xp_ffi::app::epub::EpubSession>::load_book"
+    clipping_load = "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load"
+    clipping_parent = enter
+    if finish_entry in by_name and load_book in by_name:
+        clipping_parent = load_book
+        for key, route in spec["routes"].items():
+            steps = route["segments"]
+            if enter not in steps or steps[-1] == enter:
+                continue
+            i = steps.index(enter)
+            target = steps[i + 1]
+            if any(edge["name"] == target for edge in by_name[enter]["calls"]):
+                continue
+            helpers = [finish_entry]
+            if not any(edge["name"] == target for edge in by_name[finish_entry]["calls"]):
+                helpers.append(load_book)
+            chain = [enter, *helpers]
+            if target != clipping_load:
+                chain.append(target)
+            proof.setdefault("book entry retry", {})[key] = [
+                instruction_edge(caller, callee) for caller, callee in zip(chain, chain[1:])
+            ]
+            steps[i + 1:i + 1] = helpers
+    for pred, middle, succ in [
+        (
+            clipping_parent,
+            "<xp_ffi::app::clippings_service::Service<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>, xp_ffi::app::sync::ModelCell<xp_ffi::app::clippings_service::Phase>>>::with::<bool, xp_ffi::app::epub::session_book::load_clippings::{closure#0}>",
+            "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load",
+        ),
+        ("xp_sd_font_prepare", "xp_ffi::font_registry::report", "xp_native_font_diagnostic"),
+        ("xp_sd_font_prepare_spans", "xp_ffi::font_registry::report", "xp_native_font_diagnostic"),
+        (
+            "<xp_ffi::app::epub::EpubSession>::activate_overlay_row",
+            "<xp_ffi::app::epub::EpubSession>::activate_more_row",
+            "<xp_ffi::app::epub::EpubSession>::add_bookmark",
+        ),
+        ("xp_ffi::app::keyboard::render", keyboard_build, "xp_ui::keyboard_view::view"),
+        (
+            "core::ptr::drop_glue::<xp_ffi::app::Owner>",
+            drop_reader,
+            "<xp_ffi::app::epub::section_owner::SectionSlot as core::ops::drop::Drop>::drop",
+        ),
+    ]:
+        if middle not in by_name or f"<{succ}>" in blocks[pred]:
+            continue
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if pred in steps and steps[steps.index(pred) + 1 : steps.index(pred) + 2] == [succ]:
+                proof.setdefault("outlined physical frames", {})[name] = [
+                    instruction_edge(pred, middle),
+                    instruction_edge(middle, succ),
+                ]
+                steps.insert(steps.index(pred) + 1, middle)
+
+
+def rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge):
+    message = "<xp_ffi::app::dialog::NativeHost as xp_ui::utility::owner::Host>::paint::<xp_ui::utility::owner::message::Empty>"
+    if message not in by_name:
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            if message not in steps:
+                continue
+            pos = steps.index(message)
+            prior, following = steps[pos - 1], steps[pos + 1]
+            assert prior == "<xp_ffi::app::dialog::Target>::enter" and following == "xp_ffi::app::scene::paint"
+            proof.setdefault("inlined full-screen message", {})[name] = instruction_edge(prior, following)
+            del steps[pos]
+    dialog_target = "<xp_ffi::app::dialog::Target>::render"
+    dialog_view = "xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost>"
+    dialog_host = "<xp_ffi::app::dialog::NativeHost as xp_ui::utility::owner::Host>::paint"
+    old_host = dialog_host + "::<" + dialog_view + ">"
+    old_callback = dialog_host + "::paint::<" + dialog_view + ">"
+    new_callback = "xp_ffi::app::dialog::paint::<" + dialog_view + ">"
+    if old_host not in by_name and new_callback in by_name:
+        # Both typed branches bind Paint.resource to the same dialog view thunk.
+        bindings = [
+            line.strip() for line in blocks[dialog_target].splitlines() if "<" + new_callback + ">" in line
+        ]
+        assert len(bindings) == 2, bindings
+        proof["dialog view callbacks"] = bindings
+        for edge in list(att["edges"]):
+            changed = {
+                field: new_callback if edge[field] == old_callback else edge[field]
+                for field in ("caller", "callee")
+            }
+            if any(changed[field] != edge[field] for field in changed):
+                att["edges"].append(
+                    dict(
+                        edge,
+                        **changed,
+                        mechanism=edge["mechanism"]
+                        + " Shared native dialog Paint resource binding: "
+                        + " / ".join(bindings),
+                    )
+                )
+        for name, row in spec["routes"].items():
+            steps = row["segments"]
+            if old_host in steps:
+                pos = steps.index(old_host)
+                assert steps[pos - 1] == dialog_target
+                proof.setdefault("folded dialog dispatch", {})[name] = instruction_edge(
+                    steps[pos - 1], steps[pos + 1]
+                )
+                del steps[pos]
+            if old_callback in steps:
+                steps[steps.index(old_callback)] = new_callback
+        attestations.write_text(json.dumps(att, indent=2) + "\n")

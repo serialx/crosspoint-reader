@@ -1,9 +1,16 @@
 #include "BootUiActivity.h"
 
+#include <HalStorage.h>
 #include <I18n.h>
+#include <Memory.h>
 
+#include <cassert>
 #include <cstddef>
 
+#include "SleepFrame.h"
+#include "components/BootSplashPresentation.h"
+#include "components/ResidentImageFrame.h"
+#include "components/SimpleScreenPresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -110,6 +117,9 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
       return paintBootViewWithCapacity<1>(view, refresh, data, flags);
     case XP_UI_BOOT_CRASH:
       // Clear/header + 10 description lines + reason + 5 panic lines + hints.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+      if (display.usesBandPath()) return paintCrashView(refresh, data, flags);
+#endif
       return paintBootViewWithCapacity<19>(view, refresh, data, flags);
     case XP_UI_BOOT_IMAGE_ERROR:
       return paintBootViewWithCapacity<3>(view, refresh, data, flags);
@@ -119,8 +129,124 @@ bool BootUiActivity::paintBootView(const XpUiBootView view, const XpUiRefresh re
   return paintBootViewWithCapacity<1>(view, refresh, data, flags);
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+namespace {
+[[noreturn]] void bootAllocationFailed() {
+  assert(false && "boot screen allocation failed");
+  abort();
+}
+}  // namespace
+
+[[gnu::noinline]] bool BootUiActivity::paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags) {
+  // The panel calls the painter synchronously. Keep the 19 commands off its render-task stack.
+  constexpr uint16_t capacity = 19;
+  auto commands = makeUniqueNoThrow<XpUiCommand[]>(capacity);
+  if (!commands) {
+    if (refresh == XP_UI_NONE) return false;
+    bootAllocationFailed();
+  }
+  const XpUiBuffer buffer{commands.get(), nullptr, capacity, 0};
+  return paintBootViewInto(XP_UI_BOOT_CRASH, refresh, data, flags, buffer, true);
+}
+
+[[gnu::noinline]] bool BootUiActivity::presentMoonScene(const XpUiScene& scene, DetachedRows& underlay) {
+  if (scene.command_count != 1 || scene.commands[0].resource != XP_UI_BOOT_MOON_ICON) return false;
+  struct Moon {
+    BootUiActivity& activity;
+    const XpUiCommand& icon;
+    DetachedRows& page;
+  } moon{*this, scene.commands[0], underlay};
+  ResidentImageFrame frame(
+      renderer,
+      [](void* context, const XpGlyphTarget& target, uint8_t) {
+        auto& m = *static_cast<Moon*>(context);
+        const auto* rows = m.page.band(target.originY, target.rows);
+        if (!rows) return false;
+        memcpy(target.buffer, rows, target.bufferLen);
+        m.activity.renderer.beginStripTarget(target.buffer, target.originY, target.rows);
+        auto paint = m.activity.rustResources();
+        paint.resource(paint.context, &target, &m.icon, m.icon.rect);
+        m.activity.renderer.endStripTarget();
+        return true;
+      },
+      &moon);
+  if (!frame.install(display.isInverted())) return false;
+  finishPaintedScene(scene, true);
+  renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
+  LOG_INF("SLP", "Quick Resume bands=%u", frame.bands());
+  // The glass and file share the same frozen source. SD is idle during the panel transfer.
+  HalFile file;
+  bool saved = Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file);
+  for (int y = 0; saved && y < residentpanel::height(); y += underlay.bandHeight) {
+    const int rows = std::min(underlay.bandHeight, residentpanel::height() - y);
+    const size_t bytes = rows * residentpanel::stride();
+    const auto* band = frame.logicalBand(y, rows);
+    saved = band && file.write(band, bytes) == bytes;
+  }
+  if (file.isOpen()) saved = file.close() && saved;
+  if (!saved) Storage.remove(SLEEP_FRAME_FILE);
+  return true;
+}
+
+[[gnu::noinline]] bool BootUiActivity::reserveSleepScreen(SleepStandby& standby, bool dark) {
+  standby.commands = makeUniqueNoThrow<XpUiCommand[]>(4);
+  if (!standby.commands) return false;
+  const XpUiBuffer buffer{standby.commands.get(), nullptr, 4, 0};
+  return paintBootViewInto(XP_UI_BOOT_SLEEP, XP_UI_HALF, {.subtitle = tr(STR_SLEEPING), .standby = &standby},
+                           dark ? darkSleep : 0, buffer);
+}
+
+[[gnu::noinline]] bool BootUiActivity::presentSleepScene(const XpUiScene& scene, const bool invert,
+                                                         SleepStandby* standby) {
+  {
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene, invert);
+    if (frame) frame->useListPlan(false);
+    auto freeze = [](void* context, ListBandPresentation& target, const XpUiCommand& command, XpUiRect clip) {
+      auto& self = *static_cast<BootUiActivity*>(context);
+      if (command.resource == XP_UI_BOOT_LOGO) {
+        return target.borrow(self.rustResources().resource, context, command, clip);
+      }
+      return target.text(command, clip, self.resourceText(command.resource));
+    };
+    if (frame && frame->prepare(rustResources(), freeze) && frame->install()) {
+      if (standby) {
+        standby->frame = std::move(frame);
+        display.swapIdleResidentSource(standby->parked);
+        return true;
+      }
+      finishPaintedScene(scene, true);
+      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      LOG_INF("SLP", "Sleep scene bands=%u", frame->bands());
+      return true;
+    }
+  }
+  return false;
+}
+
+[[gnu::noinline]] bool BootUiActivity::paintImageErrorBands(const XpUiScene& scene, ImageErrorReplay* replay) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  const auto capture = [](void* ctx, ListBandPresentation& target, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<BootUiActivity*>(ctx);
+    auto ink = ListBandPresentation::Ink::Both;
+    if (c.kind == XP_UI_TEXT_HANDLE) {
+      ink = c.paint == 1 ? ListBandPresentation::Ink::White : ListBandPresentation::Ink::Black;
+    }
+    return target.stamp(ink, self.rustResources().resource, ctx, c, clip, true);
+  };
+  if (!frame || (replay && !frame->ownScene()) || !frame->prepare(rustResources(), capture, true)) return false;
+  if (replay) return ListBandPresentation::deliver(std::move(frame), replay->use, replay->context, replay->detached);
+  if (!frame->install()) {
+    LOG_DBG("BMP", "Band refusal: source-install (image error)");
+    return false;
+  }
+  finishPaintedScene(scene, !deferPublication);
+  LOG_DBG("BMP", "Image error bands=%u", frame->bands());
+  return true;
+}
+#endif
+
 bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefresh refresh, const ViewData& data,
-                                       const uint16_t flags, const XpUiBuffer& buffer) {
+                                       const uint16_t flags, const XpUiBuffer& buffer, const bool crashBands) {
   const auto& m = UITheme::getInstance().getMetrics();
   XpUiBootLayout layout{};
   layout.screen = {0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
@@ -147,7 +273,100 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
         return static_cast<int32_t>(text ? self.renderer.getTextWidth(f, text, static_cast<EpdFontFamily::Style>(s))
                                          : -1);
       }};
-  const bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene) && paintRustScene(scene, !deferPublication);
+  bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_NONE && data.imageError) {
+    const bool ready = result && paintImageErrorBands(scene, data.imageError);
+    activeView = nullptr;
+    return ready;
+  }
+#endif
+  if (result) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !(defined(XP_FBF_COMPARE) && XP_FBF_COMPARE)
+    if (view == XP_UI_BOOT_SPLASH && display.usesBandPath()) {
+      if (!tryBandList(scene,
+                       [](void* context, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
+                         auto& self = *static_cast<BootUiActivity*>(context);
+                         if (command.resource == XP_UI_BOOT_LOGO) {
+                           return frame.borrow(self.rustResources().resource, context, command, clip);
+                         }
+                         return frame.text(command, clip, self.resourceText(command.resource));
+                       }))
+        bootAllocationFailed();
+      renderer.publishPresentation(&renderer, BootSplashPresentation::replay);
+      activeView = nullptr;
+      return true;
+    }
+    if (crashBands) {
+      const auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+        auto& self = *static_cast<BootUiActivity*>(p);
+        if (c.resource == XP_UI_BOOT_HEADER) return frame.screenHeader(c, clip, tr(STR_CRASH_TITLE), nullptr, false);
+        if (c.resource == XP_UI_BOOT_HINTS)
+          return frame.stamp(ListBandPresentation::Ink::Both, self.rustResources().resource, p, c, clip, true);
+        return frame.text(c, clip, self.resourceText(c.resource));
+      };
+      auto& request = *data.crash;
+      if (refresh == XP_UI_NONE) {
+        result = scene.command_count == request.receipt.commands &&
+                 replayList(buffer, request.receipt, freeze, request.use, request.context, request.detached);
+      } else if (!tryBandList(scene, freeze, &request.receipt, request.replay)) {
+        bootAllocationFailed();
+      }
+      activeView = nullptr;
+      return result;
+    }
+#endif
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (view == XP_UI_BOOT_MOON && data.underlay) {
+      result = presentMoonScene(scene, *data.underlay);
+      activeView = nullptr;
+      return result;
+    }
+    if ((view == XP_UI_BOOT_SLEEP || view == XP_UI_BOOT_BLANK) && refresh == XP_UI_HALF) {
+      scene.refresh = XP_UI_NONE;
+      result = presentSleepScene(scene, flags & darkSleep, view == XP_UI_BOOT_SLEEP ? data.standby : nullptr);
+      activeView = nullptr;
+      return result;
+    }
+#endif
+#if FREEINK_DEVICE_X3 && defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+    if (view == XP_UI_BOOT_CRASH && display.usesBandPath()) {
+      using Result = SimpleScreenPresentation::Result;
+      // A refused capture must release its stack before the ordinary header draws.
+      const auto compare = [&]() __attribute__((noinline)) {
+        SimpleScreenPresentation frame(renderer, scene, rustResources(), XP_UI_BOOT_HEADER, XP_UI_BOOT_HINTS,
+                                       {&mappedInput, [](const void* owner) {
+                                          return static_cast<const MappedInputManager*>(owner)->mapLabels(tr(STR_BACK),
+                                                                                                          "", "", "");
+                                        }});
+        frame.useSceneChromeClip();
+        if (!frame.prepareHeader(tr(STR_CRASH_TITLE), nullptr, false)) return Result::Unavailable;
+        return frame.paintBuffered() ? Result::Painted : Result::Rejected;
+      };
+      switch (compare()) {
+        case Result::Unavailable:
+          result = paintRustScene(scene);
+          break;
+        case Result::Painted:
+          finishPaintedScene(scene, true);
+          break;
+        case Result::Rejected:
+          result = false;
+          break;
+      }
+    } else
+#endif
+    {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_HALF && display.usesBandPath()) {
+        const bool presented = paintImageErrorBands(scene, nullptr);
+        if (data.imageError) data.imageError->presented = presented;
+        result = presented || paintRustScene(scene, !deferPublication);
+      } else
+#endif
+        result = paintRustScene(scene, !deferPublication);
+    }
+  }
   activeView = nullptr;
   if (!result) {
     viewsValid = false;

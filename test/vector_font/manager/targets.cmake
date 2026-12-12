@@ -11,12 +11,17 @@ foreach(side parent candidate)
   if(side STREQUAL "candidate")
     string(APPEND manager_features ",vector-fonts")
   endif()
-  add_custom_target(vector_manager_${side}_rust
-    COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS
-      "CARGO_TARGET_DIR=${manager_target}" ${XP_FFI_CARGO} build
-      --manifest-path ${XP_FFI_HOST_WORKSPACE}/Cargo.toml -p xp-ffi --release --locked --offline
-      --target ${XP_FFI_HOST_TRIPLE} --features "${manager_features}"
-    BYPRODUCTS ${manager_archive} VERBATIM)
+  if(side STREQUAL "parent" AND (NOT XP_FFI_HOST_CARGO_ARGS OR XP_FFI_HOST_CARGO_ARGS STREQUAL "--offline"))
+    set(manager_archive ${XP_FFI_HOST_ARCHIVE})
+    add_custom_target(vector_manager_${side}_rust DEPENDS xp_ffi_host_build)
+  else()
+    add_custom_target(vector_manager_${side}_rust
+      COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS
+        "CARGO_TARGET_DIR=${manager_target}" ${XP_FFI_CARGO} build
+        --manifest-path ${XP_FFI_HOST_WORKSPACE}/Cargo.toml -p xp-ffi --release --locked --offline
+        --target ${XP_FFI_HOST_TRIPLE} --features "${manager_features}"
+      BYPRODUCTS ${manager_archive} VERBATIM)
+  endif()
   if(side STREQUAL "parent")
     set(manager_source frozen/SdCardFontSystem.cpp)
     set(manager_include frozen)
@@ -55,5 +60,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${REPO_ROOT}/src/
 add_test(NAME VectorManagerDifferential COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/manager/check.py
   $<TARGET_FILE:VectorManager_parent> $<TARGET_FILE:VectorManager_candidate>
   ${REPO_ROOT}/lib/EpdFont/builtinFonts/source/NotoSans/NotoSans-Regular.ttf)
-add_test(NAME VectorManagerLifetime COMMAND ${XP_FFI_CARGO} test
-  --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/lifetime/Cargo.toml --offline --locked)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/rust_test.cmake)
+xp_rust_test(VectorManagerLifetime ${CMAKE_CURRENT_SOURCE_DIR}/lifetime/Cargo.toml
+  CARGO ${XP_FFI_CARGO} DOCS ARGS --offline --locked)

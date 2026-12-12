@@ -128,7 +128,7 @@ typedef struct {
   int32_t ui_font_12;
   uint8_t title_mode;
   uint8_t has_framebuffer;
-  uint8_t async_refresh;
+  uint8_t async_refresh;  // Reserved in the reader geometry ABI.
   uint8_t xteink_panel;
   uint8_t a4;
 #ifdef XP_APP_TEST
@@ -165,6 +165,8 @@ typedef struct {
   uint8_t consumed;
 } XpEpubPopupInput;
 
+enum { XP_EPUB_STATUS_LIVE, XP_EPUB_STATUS_PREPARE, XP_EPUB_STATUS_COMMIT };
+
 // Synchronous native facts for Rust composition; no font or paint callbacks.
 typedef struct {
   int32_t screen_width, screen_height, margin_left, margin_right, margin_bottom;
@@ -175,10 +177,10 @@ typedef struct {
   uint8_t show_count, show_percent, title_mode, show_battery, show_battery_percent;
   uint8_t clock_mode, bar_mode, bar_height, clock_available, clock_valid, charging, battery_style;
   uint8_t clock[9];
+  uint8_t clock_12h;
 } XpEpubStatusFacts;
 
-#ifdef XP_APP_TEST
-// Fixture-only native painter input (HOST-RETIRE).
+// Page operands shared by the XTC and EPUB status painters.
 typedef struct {
   XpAppText title;
   float book_progress;  // Negative means the whole-book size query failed.
@@ -188,7 +190,6 @@ typedef struct {
   uint8_t bookmarked;
   uint8_t building;
 } XpEpubStatus;
-#endif
 
 typedef struct {
   XpAppText xpath;
@@ -272,7 +273,10 @@ typedef enum {
   XP_EPUB_RENDER_MAX_BLOCK,
   XP_EPUB_RENDER_MODE,
   XP_EPUB_RENDER_INVERTED,
-  XP_EPUB_RENDER_WIDTH
+  XP_EPUB_RENDER_WIDTH,
+  XP_EPUB_RENDER_USES_BAND_PATH,
+  XP_EPUB_RENDER_IS_UC8253 = XP_EPUB_RENDER_USES_BAND_PATH,
+  XP_EPUB_RENDER_ASYNC_REFRESH
 } XpEpubPhysicalQuery;
 
 typedef enum {
@@ -382,7 +386,7 @@ typedef struct XpEpubLeaves {
   void (*paint_status)(const XpEpubStatus* status);
 #else
   // Fills caller-owned facts; retained HAL continuations provide battery/RTC data.
-  void (*status_facts)(XpEpubStatusFacts* out);
+  void (*status_facts)(XpEpubStatusFacts* out, uint8_t phase);
 #endif
   // Catalog builds request native effects; no font policy runs in this callback.
   void (*fonts_ensure_loaded)(
@@ -492,13 +496,14 @@ typedef struct XpEpubLeaves {
   // Choice has already run synchronously. Handle changed last after this call returns.
   void (*popup_input)(void* popup, XpEpubPopupInput* out);
   void (*popup_paint)(void* popup);
-  void (*popup_process_render)(void* popup);
+  // white_bands asks the resident driver to present the load-error dialog on a cleared page.
+  uint8_t (*popup_process_render)(void* popup, const void* source, uint8_t white_bands);
   void* (*end_open)(void);
   void (*end_close)(void* end);
   void (*end_load)(void* end, XpAppText path);
   uint8_t (*end_menu_active)(void* end);
   void (*end_input)(void* end, void (*result)(void* context, uint8_t action, XpAppText selected_path), void* context);
-  void (*end_paint)(void* end);
+  uint8_t (*end_paint)(void* end);
   // Fixture-only fields/signatures (HOST-RETIRE); absent from firmware.
 #ifdef XP_APP_TEST
   uint8_t (*recents_remove)(XpAppText path);
@@ -516,7 +521,7 @@ typedef struct XpEpubLeaves {
 #ifdef XP_APP_TEST
   void (*state_save)(void);
 #else
-  void (*store_document)(uint8_t operation, void* storage, XpStoreJsonOps* json, XpStorePersistOps* file,
+  void (*store_document)(uint8_t operation, void* storage, XpStoreSink* sink, XpStorePersistOps* file,
                          XpStoreState* state);
 #endif
   uint8_t (*has_sync_credentials)(void);

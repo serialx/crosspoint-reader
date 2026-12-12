@@ -12,6 +12,7 @@ struct Native {
     result: i32,
     error: i32,
     progressive: u8,
+    readback: *const Readback,
 }
 #[repr(u32)]
 enum Operation {
@@ -44,7 +45,10 @@ impl Jpeg<'_, '_> {
         unsafe { xp_native_page_jpeg(&mut self.native, operation, argument) }
     }
     unsafe extern "C" fn diagnostic(raw: *mut c_void, event: u32, argument: u32) {
-        let this = &*raw.cast::<Self>();
+        let this = &mut *raw.cast::<Self>();
+        if matches!(event, 0 | 1 | 5 | 11) {
+            (*(*this.rows).decode).physical.shortage = true;
+        }
         xp_native_page_jpeg_log(
             &this.native,
             event,
@@ -198,6 +202,7 @@ pub(super) fn render(decode: &mut Decode<'_, '_>, config: ImageConfig) -> bool {
         native: Native {
             decoder: ptr::null_mut(),
             path: unsafe { (*rows.decode).physical.image.path },
+            readback: unsafe { (*rows.decode).readback.map_or(ptr::null(), ptr::from_ref) },
             rows: ptr::null_mut(),
             width: 0,
             height: 0,
@@ -273,6 +278,7 @@ pub(super) fn probe(decode: &mut Decode<'_, '_>, width: &mut u16, height: &mut u
         native: Native {
             decoder: ptr::null_mut(),
             path: decode.physical.image.path,
+            readback: ptr::null(),
             rows: ptr::null_mut(),
             width: 0,
             height: 0,

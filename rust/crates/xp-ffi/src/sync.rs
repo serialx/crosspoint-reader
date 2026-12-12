@@ -170,7 +170,7 @@ pub extern "C" fn xp_sync_xpath_target(total: usize, progress: f32) -> usize {
 }
 use xp_core::sync::{
     credentials,
-    json::{Json, Model},
+    json::Model,
 };
 /// # Safety
 /// Span is readable; prefix is writable. Returned span borrows input or static storage.
@@ -188,35 +188,14 @@ pub extern "C" fn xp_sync_server_type(v: u8) -> u8 {
 pub extern "C" fn xp_sync_behavior(v: u8) -> u8 {
     credentials::behavior(v)
 }
-/// # Safety
-/// Both descriptors and their callbacks are valid for this synchronous call.
-#[no_mangle]
-pub unsafe extern "C" fn xp_sync_store_save(j: *const Json, m: *const Model) {
-    credentials::save(&*j, &*m);
-}
-/// # Safety
-/// Both descriptors and their callbacks are valid; diagnostics do not reenter Rust.
-#[no_mangle]
-pub unsafe extern "C" fn xp_sync_store_load(
-    j: *const Json,
-    m: *const Model,
-    resave: u8,
-    diag: credentials::Diagnostic,
-) -> u8 {
-    u8::from(credentials::load(&*j, &*m, resave != 0, diag))
-}
-use xp_core::sync::protocol::{self, Transport};
+mod protocol;
+use protocol::Transport;
 /// # Safety
 /// Descriptors and callbacks remain live for the synchronous request. No callback
 /// may retain borrowed spans. Only defined model fields are requested by Rust.
 #[no_mangle]
-pub unsafe extern "C" fn xp_sync_request(
-    method: u32,
-    j: *const Json,
-    m: *const Model,
-    t: *const Transport,
-) -> u32 {
-    protocol::run(method, &*j, &*m, &*t)
+pub unsafe extern "C" fn xp_sync_request(method: u32, m: *const Model, t: *const Transport) -> u32 {
+    protocol::run(method, &*m, &*t)
 }
 #[no_mangle]
 pub extern "C" fn xp_sync_error_string(error: u32) -> *const core::ffi::c_char {

@@ -1,5 +1,6 @@
 extern crate alloc;
 
+use super::super::page_owner::LoadError;
 use super::{cache, items::Items, log, ReaderBook};
 use crate::app::{abi as app_abi, epub::abi};
 use core::ffi::c_void;
@@ -48,7 +49,7 @@ pub(crate) unsafe fn progress(raw: *mut c_void, index: i32, fraction: f32) -> Op
     ))
 }
 
-fn spine_row(book: &ReaderBook, index: i32) -> Option<cache::Spine> {
+fn spine_row(book: &ReaderBook, index: i32) -> Result<cache::Spine, cache::Error> {
     let plan = residual::lookup(
         book.cache.loaded,
         index,
@@ -71,13 +72,38 @@ fn spine_row(book: &ReaderBook, index: i32) -> Option<cache::Spine> {
         _ => (),
     }
     if plan.index >= 0 {
-        return book.cache.spine(plan.index).ok();
+        return book.cache.spine(plan.index);
     }
-    Some(cache::Spine {
+    Ok(cache::Spine {
         href: alloc::vec::Vec::new(),
         cumulative: 0,
         toc_index: -1,
     })
+}
+
+fn chapter_error(error: cache::Error) -> LoadError {
+    match error {
+        cache::Error::OutOfMemory => LoadError::Memory,
+        cache::Error::Invalid | cache::Error::Io => LoadError::Source,
+    }
+}
+
+pub(in crate::app::epub) unsafe fn chapter_spine(
+    raw: *mut c_void,
+    index: i32,
+) -> Result<(alloc::vec::Vec<u8>, i16), LoadError> {
+    let row = spine_row(unsafe { owner(raw) }, index).map_err(chapter_error)?;
+    Ok((row.href, row.toc_index))
+}
+
+pub(in crate::app::epub) unsafe fn chapter_toc(
+    raw: *mut c_void,
+    index: i32,
+) -> Result<cache::Toc, LoadError> {
+    unsafe { owner(raw) }
+        .cache
+        .toc(index)
+        .map_err(chapter_error)
 }
 
 pub(crate) unsafe extern "C" fn spine(
@@ -87,7 +113,7 @@ pub(crate) unsafe extern "C" fn spine(
     context: *mut c_void,
 ) -> u8 {
     // The row owns its text and the cache guard is gone before the sink can reenter.
-    let Some(row) = spine_row(unsafe { owner(raw) }, index) else {
+    let Ok(row) = spine_row(unsafe { owner(raw) }, index) else {
         return 0;
     };
     let value = abi::XpEpubSpine {
@@ -152,7 +178,7 @@ pub(crate) unsafe extern "C" fn toc(
 }
 pub(crate) unsafe fn toc_for_spine(raw: *mut c_void, index: i32) -> Option<i32> {
     Some(i32::from(
-        spine_row(unsafe { owner(raw) }, index)?.toc_index,
+        spine_row(unsafe { owner(raw) }, index).ok()?.toc_index,
     ))
 }
 
@@ -211,6 +237,79 @@ pub(crate) unsafe extern "C" fn stream(
     };
     u8::from(unsafe { items(owner(raw)).stream(href, chunk as usize, early != 0, sink, context) })
 }
+// ZIP and protected streams acquire their scratch before the first sink write.
+pub(in crate::app::epub) unsafe fn checked_image_stream(
+    raw: *mut c_void,
+    href: &[u8],
+    chunk: usize,
+    early: bool,
+    sink: book::io::Sink,
+    context: *mut c_void,
+) -> Result<bool, ()> {
+    let book = unsafe { owner(raw) };
+    let source = items(book);
+    let mut scratch = super::ChapterScratch::default();
+    let mut attempt = || {
+        scratch.memory_failure = false;
+        let ok = unsafe {
+            source.stream_reserved(href, chunk, early, sink, context, Some(&mut scratch))
+        };
+        if scratch.memory_failure {
+            Err(())
+        } else {
+            Ok(ok)
+        }
+    };
+    attempt().or_else(|()| {
+        unsafe { source.leaves.font_release(source.resources.font_owner) };
+        attempt()
+    })
+}
+#[cfg(feature = "display-uc8253")]
+pub(in crate::app::epub) unsafe fn reserve_chapter(
+    raw: *mut c_void,
+    spine: i32,
+    scratch: &mut super::ChapterScratch,
+) -> bool {
+    let book = unsafe { owner(raw) };
+    if super::txt::is_text(book.path.bytes()) {
+        return true;
+    }
+    // Only a deflated, unprotected item uses the streaming history window.
+    let row = match spine_row(book, spine) {
+        Ok(row) => row,
+        Err(cache::Error::OutOfMemory) => return false,
+        Err(_) => return true,
+    };
+    let mut path = alloc::vec::Vec::new();
+    if xp_core::epub::normalize_href(&mut path, &row.href).is_err() {
+        return false;
+    }
+    if book.protection.is_encrypted(&path) {
+        return true;
+    }
+    let leaves = book.cache.file.leaves;
+    let mut archive = super::zip::Archive::new(&book.path, book.resources, leaves);
+    let mut shortage = false;
+    match archive.lookup_checked(&path, &mut shortage) {
+        Some(entry) if entry.method == 8 => {}
+        _ => return !shortage,
+    }
+    scratch.reserved = super::inflate::InflateStorage::new(book.resources, leaves, true, true);
+    scratch.reserved.is_some()
+}
+
+#[cfg(feature = "display-uc8253")]
+pub(in crate::app::epub) unsafe fn stream_chapter(
+    raw: *mut c_void,
+    href: &[u8],
+    sink: book::io::Sink,
+    context: *mut c_void,
+    scratch: &mut super::ChapterScratch,
+) -> bool {
+    unsafe { items(owner(raw)).stream_reserved(href, 8192, false, sink, context, Some(scratch)) }
+}
+
 pub(crate) unsafe extern "C" fn item_size(
     raw: *mut c_void,
     href: app_abi::Text,
@@ -237,7 +336,7 @@ fn find_spine(book: &ReaderBook, target: &[u8], filename: bool) -> Option<i32> {
     unsafe extern "C" fn get(raw: *mut c_void, index: usize) -> residual::Span {
         let context = unsafe { &mut *raw.cast::<Context<'_>>() };
         if !context.failed {
-            context.row = spine_row(context.book, index as i32);
+            context.row = spine_row(context.book, index as i32).ok();
         }
         let Some(row) = context.row.as_ref() else {
             context.failed = true;
@@ -418,8 +517,12 @@ pub(crate) unsafe fn image_stream(
     href: &[u8],
     sink: book::io::Sink,
     context: *mut c_void,
-) -> bool {
-    stream(raw, app_abi::Text::from_bytes(href), 8192, 0, sink, context) != 0
+    recovery: bool,
+) -> Result<bool, ()> {
+    if recovery {
+        return checked_image_stream(raw, href, 8192, false, sink, context);
+    }
+    Ok(stream(raw, app_abi::Text::from_bytes(href), 8192, 0, sink, context) != 0)
 }
 
 pub(crate) unsafe fn bind_images(raw: *mut c_void) {

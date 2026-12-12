@@ -23,6 +23,14 @@ extern "C" uint8_t xp_native_sd_file_open(XpSdFileSlot* slot, const char* path, 
   *size = file(slot).fileSize();
   return 1;
 }
+#if CONFIG_IDF_TARGET_ESP32C3
+extern "C" bool xp_native_sd_source_identity(const char* path, uint32_t* identity) {
+  HalFile source;
+  if (!Storage.openFileForRead("SDCF", path, source)) return false;
+  *identity = source.sourceIdentity();
+  return true;
+}
+#endif
 extern "C" int32_t xp_native_sd_file_read(XpSdFileSlot* slot, uint8_t* bytes, size_t length) {
   return file(slot).read(bytes, length);
 }

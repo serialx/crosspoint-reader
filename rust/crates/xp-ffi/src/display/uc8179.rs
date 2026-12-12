@@ -1,7 +1,9 @@
 use super::*;
 use xp_display::ultrachip::x4::{Config, Kind, X4};
 
-use super::ultrachip::{data, Allocator};
+#[cfg(not(feature = "band-only"))]
+use super::ultrachip::data;
+use super::ultrachip::Allocator;
 #[repr(C)]
 struct State {
     header: Header,
@@ -82,63 +84,24 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
             let s = &mut *storage.cast::<State>();
             let p = &mut s.panel;
             let mut memory = Allocator(s.platform);
-            let d = match data(r, 48000) {
+            #[cfg(feature = "band-only")]
+            let mut d: Option<&[u8]> = None;
+            #[cfg(not(feature = "band-only"))]
+            let mut d = match data(r, 48000) {
                 Ok(d) => d,
                 Err(e) => return e,
             };
-            let off = r.flags & FLAG_TURN_OFF != 0;
-            let factory = r.flags & FLAG_FACTORY != 0;
-            let mut value = RESULT_COMMITTED;
-            match r.operation {
-                OP_BEGIN => p.begin(bus, &mut memory),
-                OP_SLEEP => p.sleep(bus),
-                OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START => {
-                    let Some(d) = d else {
-                        return INVALID;
-                    };
-                    if r.mode > 2 {
-                        return INVALID;
-                    }
-                    if r.operation == OP_DISPLAY_START {
-                        p.start(bus, d, r.mode, off);
-                        value |= RESULT_ASYNC;
-                    } else if r.operation == OP_DISPLAY_WINDOW {
-                        p.display_window(bus, d, [r.x, r.y, r.width, r.height], off);
-                    } else {
-                        p.display(bus, d, r.mode, off);
-                    }
-                }
-                OP_DISPLAY_FINISH => {
-                    let Some(d) = d else {
-                        return INVALID;
-                    };
-                    p.finish(bus, d);
-                }
-                OP_GRAY_BEGIN => {
-                    if r.mode > 2 || r.arg > 2 {
-                        return INVALID;
-                    }
-                    p.gray_begin(bus, d, r.mode, r.arg, off);
-                }
-                OP_GRAY_BASE => {
-                    if r.mode > 2 {
-                        return INVALID;
-                    }
-                    p.gray_base(bus, d, r.mode, off);
-                }
-                OP_GRAY_LSB => p.lsb(bus, d),
-                OP_GRAY_MSB => p.msb(bus, d),
-                OP_GRAY_DISPLAY => p.gray(bus, off, factory),
-                OP_GRAY_CALIBRATE => p.gray(bus, false, true),
-                OP_GRAY_CLEANUP => p.cleanup(bus, d),
-                OP_RESYNC => p.resync(),
-                OP_SKIP_INITIAL_RESYNC => p.skip_initial(),
-                OP_SEED_PREVIOUS | OP_GRAY_PRECONDITION | OP_GRAY_STRIP | OP_GRAY_PREPARE
-                | OP_GRAY_REVERT | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST | OP_QUERY
-                | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT
-                | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
-                _ => return UNSUPPORTED,
-            }
+            let value = match execute(
+                p,
+                bus,
+                r,
+                d.as_mut(),
+                &mut memory,
+                cfg!(feature = "band-only") || r.flags & FLAG_RESIDENT_SOURCE != 0,
+            ) {
+                Ok(value) => value,
+                Err(e) => return e,
+            };
             if !result.is_null() {
                 *result = value;
             }
@@ -146,4 +109,107 @@ pub(super) unsafe fn dispatch_x4(action: Action<'_>, controller: u32) -> u32 {
         }
         Action::Extra { .. } => UNSUPPORTED,
     }
+}
+
+fn execute(
+    p: &mut X4,
+    bus: &mut impl xp_display::Bus,
+    r: &DisplayRequest,
+    d: Option<&mut impl xp_display::ultrachip::x4::Image>,
+    memory: &mut Allocator,
+    resident: bool,
+) -> Result<u32, u32> {
+    let off = r.flags & FLAG_TURN_OFF != 0;
+    let factory = r.flags & FLAG_FACTORY != 0;
+    let mut value = RESULT_COMMITTED;
+    match r.operation {
+        OP_BEGIN => p.begin(bus, memory, resident),
+        OP_SLEEP => p.sleep(bus),
+        OP_DISPLAY | OP_DISPLAY_WINDOW | OP_DISPLAY_START => {
+            let Some(d) = d else {
+                return Err(INVALID);
+            };
+            if r.mode > 2 {
+                return Err(INVALID);
+            }
+            if r.operation == OP_DISPLAY_START {
+                p.start(bus, d, r.mode, off)?;
+                value |= RESULT_ASYNC;
+            } else if r.operation == OP_DISPLAY_WINDOW {
+                p.display_window(bus, d, [r.x, r.y, r.width, r.height], off)?;
+            } else {
+                p.display(bus, d, r.mode, off)?;
+            }
+        }
+        OP_DISPLAY_FINISH => {
+            let Some(d) = d else {
+                return Err(INVALID);
+            };
+            p.finish(bus, d)?;
+        }
+        OP_GRAY_BEGIN => {
+            if r.mode > 2 || r.arg > 2 {
+                return Err(INVALID);
+            }
+            p.gray_begin(bus, d, r.mode, r.arg, off)?;
+        }
+        OP_GRAY_BASE => {
+            if r.mode > 2 {
+                return Err(INVALID);
+            }
+            p.gray_base(bus, d, r.mode, off)?;
+        }
+        OP_GRAY_LSB => p.lsb(bus, d)?,
+        OP_GRAY_MSB => p.msb(bus, d)?,
+        OP_GRAY_DISPLAY => p.gray(bus, off, factory, d)?,
+        OP_GRAY_CALIBRATE => p.gray(bus, false, true, d)?,
+        OP_GRAY_CLEANUP => p.cleanup(bus, d)?,
+        OP_RESYNC => p.resync(),
+        OP_SKIP_INITIAL_RESYNC => p.skip_initial(),
+        OP_SEED_PREVIOUS | OP_GRAY_PRECONDITION | OP_GRAY_STRIP | OP_GRAY_PREPARE
+        | OP_GRAY_REVERT | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST | OP_QUERY
+        | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT
+        | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
+        _ => return Err(UNSUPPORTED),
+    }
+    Ok(value)
+}
+
+#[cfg(feature = "ssd1677-resident")]
+pub(super) unsafe fn execute_source(
+    storage: *mut c_void,
+    bus: &mut &DisplayBus,
+    r: &DisplayRequest,
+    source: &mut DisplaySource,
+    plane: Option<crate::display_source::PaintPlane>,
+) -> Result<u32, u32> {
+    if source.width != 800 || source.rows != 80 || r.flags & FLAG_RESIDENT_SOURCE == 0 {
+        return Err(INVALID);
+    }
+    let paint = source.paint.ok_or(INVALID)?;
+    let ctx = source.ctx;
+    let mut bands = xp_display::ultrachip::x4::bands::Bands {
+        scratch: core::slice::from_raw_parts_mut(source.scratch, 8000),
+        paint: |requested: Option<u8>, dest: &mut [u8], y, rows| {
+            let status = match (requested, plane) {
+                (Some(p), Some(render)) => render(ctx, dest.as_mut_ptr(), y, rows, p),
+                (None, _) | (Some(0), None) => paint(ctx, dest.as_mut_ptr(), y, rows),
+                (Some(_), None) => return Err(INVALID),
+            };
+            if status == OK {
+                Ok(())
+            } else {
+                Err(status)
+            }
+        },
+    };
+    let s = &mut *storage.cast::<State>();
+    execute(
+        &mut s.panel,
+        bus,
+        r,
+        Some(&mut bands),
+        &mut Allocator(s.platform),
+        true,
+    )
 }

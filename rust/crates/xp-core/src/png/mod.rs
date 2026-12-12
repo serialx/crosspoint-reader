@@ -625,53 +625,92 @@ fn unfilter(current: &mut [u8], previous: &[u8], bpp: usize, permissive: bool) -
     let filter = current[0];
     let current = &mut current[1..];
     let previous = &previous[1..];
-    match filter {
-        0 => {}
-        1 => {
-            for i in bpp..current.len() {
-                current[i] = current[i].wrapping_add(current[i - bpp]);
-            }
-        }
-        2 => {
+    match (filter, bpp) {
+        (0, _) => {}
+        (2, _) => {
             for (c, p) in current.iter_mut().zip(previous) {
                 *c = c.wrapping_add(*p);
             }
         }
-        3 => {
-            let first = bpp.min(current.len());
-            for (c, p) in current[..first].iter_mut().zip(previous) {
-                *c = c.wrapping_add(*p / 2);
-            }
-            for i in first..current.len() {
-                current[i] = current[i]
-                    .wrapping_add(((current[i - bpp] as u16 + previous[i] as u16) / 2) as u8);
+        (5.., _) => return permissive,
+        // Gray, RGB and RGBA at 8 bits; other layouts keep the byte loop.
+        (_, 1) => unfilter_pixels::<1>(filter, current, previous),
+        (_, 3) => unfilter_pixels::<3>(filter, current, previous),
+        (_, 4) => unfilter_pixels::<4>(filter, current, previous),
+        _ => unfilter_tail(filter, current, previous, bpp, 0),
+    }
+    true
+}
+
+// Whole pixels keep the left and upper-left bytes in registers instead of indexing back by bpp.
+// The bytes before the first pixel count as zero, so the first pixel needs no separate loop.
+#[inline(always)]
+fn unfilter_pixels<const N: usize>(filter: u8, current: &mut [u8], previous: &[u8]) {
+    let whole = current.len().min(previous.len()) / N * N;
+    let pixels = &mut current[..whole];
+    let above = &previous[..whole];
+    let mut left = [0u8; N];
+    let mut upper_left = [0u8; N];
+    match filter {
+        1 => {
+            for c in pixels.as_chunks_mut::<N>().0 {
+                for k in 0..N {
+                    left[k] = c[k].wrapping_add(left[k]);
+                    c[k] = left[k];
+                }
             }
         }
-        4 if bpp == 1 => {
-            let mut left = 0u8;
-            let mut upper_left = 0u8;
-            for (c, &up) in current.iter_mut().zip(previous) {
-                left = c.wrapping_add(paeth(left, up, upper_left));
-                *c = left;
-                upper_left = up;
+        3 => {
+            for (c, p) in pixels
+                .as_chunks_mut::<N>()
+                .0
+                .iter_mut()
+                .zip(above.as_chunks::<N>().0)
+            {
+                for k in 0..N {
+                    left[k] = c[k].wrapping_add(((left[k] as u16 + p[k] as u16) / 2) as u8);
+                    c[k] = left[k];
+                }
             }
         }
         4 => {
-            let first = bpp.min(current.len());
-            for (c, p) in current[..first].iter_mut().zip(previous) {
-                *c = c.wrapping_add(*p);
-            }
-            for i in first..current.len() {
-                current[i] = current[i].wrapping_add(paeth(
-                    current[i - bpp],
-                    previous[i],
-                    previous[i - bpp],
-                ));
+            for (c, p) in pixels
+                .as_chunks_mut::<N>()
+                .0
+                .iter_mut()
+                .zip(above.as_chunks::<N>().0)
+            {
+                for k in 0..N {
+                    left[k] = c[k].wrapping_add(paeth(left[k], p[k], upper_left[k]));
+                    c[k] = left[k];
+                    upper_left[k] = p[k];
+                }
             }
         }
-        _ => return permissive,
+        _ => {}
     }
-    true
+    // Rows of whole pixels end here; a partial pixel keeps the byte rule.
+    unfilter_tail(filter, current, previous, N, whole);
+}
+
+// Byte-indexed filters for bytes from `start`; bytes before `start` are already final.
+fn unfilter_tail(filter: u8, current: &mut [u8], previous: &[u8], bpp: usize, start: usize) {
+    for i in start..current.len() {
+        let a = if i >= bpp { current[i - bpp] } else { 0 };
+        let b = previous.get(i).copied().unwrap_or(0);
+        let c = if i >= bpp {
+            previous.get(i - bpp).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        current[i] = current[i].wrapping_add(match filter {
+            1 => a,
+            2 => b,
+            3 => ((a as u16 + b as u16) / 2) as u8,
+            4 => paeth(a, b, c),
+            _ => 0,
+        });
+    }
 }
 
 #[inline]
@@ -799,6 +838,51 @@ mod tests {
                 assert_eq!(current, expected);
             }
         }
+    }
+    // The byte-indexed filters this module used before the whole-pixel loops.
+    fn reference(current: &mut [u8], previous: &[u8], bpp: usize) {
+        let filter = current[0];
+        let current = &mut current[1..];
+        let previous = &previous[1..];
+        for i in 0..current.len() {
+            let a = if i >= bpp { current[i - bpp] } else { 0 };
+            let b = previous[i];
+            let c = if i >= bpp { previous[i - bpp] } else { 0 };
+            current[i] = current[i].wrapping_add(match filter {
+                1 => a,
+                2 => b,
+                3 => ((a as u16 + b as u16) / 2) as u8,
+                4 => paeth(a, b, c),
+                _ => 0,
+            });
+        }
+    }
+    #[test]
+    fn whole_pixel_filters_match_byte_filters() {
+        let mut seed = 0x1234_5678u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for bpp in 1..=8 {
+            for filter in 0..=4u8 {
+                for len in [1, 2, 3, 7, 8, 13, 24, 49, 64, 97, 600 * 3 + 1] {
+                    let previous: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+                    let mut current: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+                    current[0] = filter;
+                    let mut expected = current.clone();
+                    reference(&mut expected, &previous, bpp);
+                    assert!(unfilter(&mut current, &previous, bpp, false));
+                    assert_eq!(current, expected, "bpp {bpp} filter {filter} len {len}");
+                }
+            }
+        }
+        let mut row = [5u8, 1, 2];
+        assert!(unfilter(&mut row, &[0, 9, 9], 1, true));
+        assert_eq!(row, [5, 1, 2]);
+        assert!(!unfilter(&mut row, &[0, 9, 9], 1, false));
     }
     #[test]
     fn invalid_history_rejects_before_rows() {

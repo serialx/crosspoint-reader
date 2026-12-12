@@ -69,6 +69,7 @@ struct ConfirmationActivity:DialogActivity {
       :DialogActivity("Confirmation"),heading(h),body(std::move(b)){}
   ~ConfirmationActivity(){assert(!locked && !modelLocked);++children;}
 };
+using DeleteConfirmation = ConfirmationActivity;
 template<class T,class... A> auto makeUniqueNoThrow(A&&...a){
   if constexpr(std::is_same_v<T,OwnedLegacyActivity>)++wrappers;
   return std::unique_ptr<T>(new(std::nothrow)T(std::forward<A>(a)...));
@@ -118,7 +119,8 @@ struct LibraryListActivity:Activity {
   void rowTextFor(int,std::string& title,std::string& author){title="A public book";author="Author";}
   bool removeBookFile(const std::string&){assert(false && "cancel must not delete");return false;}
   void resolvePinned(){assert(false);}
-  void rebuildIndex(){assert(false);}
+  enum class Rebuild { Finished, AwaitInput };
+  Rebuild rebuildIndex(){assert(false);return Rebuild::Finished;}
   void resetAfterRebuild(){assert(false);}
   int listCount(){return 1;}
   void event(int,int=0,int=0){assert(false);}

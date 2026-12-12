@@ -106,6 +106,7 @@ impl Writer<'_> {
         self.pos = end;
         Ok(())
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn record(&mut self, kind: Kind, values: &[u32]) -> Result<()> {
         let mut record = Record {
             kind: kind as u32,
@@ -114,16 +115,19 @@ impl Writer<'_> {
         record.values[..values.len()].copy_from_slice(values);
         let mut data = [0; section::HEADER_SIZE];
         let len = section::encode(&record, &mut data).map_err(|_| Error::Invalid)?;
-        section::decode(kind, &data[..len]).map_err(|_| Error::Invalid)?;
+        section::validate_encoded(&record).map_err(|_| Error::Invalid)?;
         self.bytes(&data[..len])
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn string(&mut self, s: &[u8]) -> Result<()> {
+        // A U32 record is its four little-endian bytes and always validates.
         let len = u32::try_from(s.len()).map_err(|_| Error::Invalid)?;
-        self.record(Kind::U32, &[len])?;
+        self.bytes(&len.to_le_bytes())?;
         self.bytes(s)
     }
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     let n = l.offsets.len();
     let focus = !l.boundaries.is_empty();
@@ -217,6 +221,7 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     }
     Ok(())
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub(crate) fn element(w: &mut Writer<'_>, x: i16, y: i16, content: &Content<'_>) -> Result<()> {
     let x = x as u32;
     let y = y as u32;

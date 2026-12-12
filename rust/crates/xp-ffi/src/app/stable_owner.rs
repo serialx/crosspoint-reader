@@ -1,7 +1,16 @@
 extern crate alloc;
 
-use alloc::boxed::Box;
-use core::{ops::Deref, ptr::NonNull};
+use alloc::{alloc::alloc, boxed::Box};
+use core::{alloc::Layout, ops::Deref, ptr::NonNull};
+
+// Initialize in place to keep large owners off the render-task stack.
+// The initializer must initialize every field without failing or unwinding.
+pub(crate) unsafe fn allocate<T>(initialize: impl FnOnce(*mut T)) -> Option<Box<T>> {
+    const { assert!(core::mem::size_of::<T>() > 0) };
+    let owner = NonNull::new(alloc(Layout::new::<T>()).cast::<T>())?;
+    initialize(owner.as_ptr());
+    Some(Box::from_raw(owner.as_ptr()))
+}
 
 // Sole owner of one existing Box allocation. Moving this handle must not retag
 // the payload: App retains targets while moving owners between current/parents.

@@ -72,8 +72,14 @@ const STATE_PENDING_FULL: u16 = 1 << 10;
 const STATE_PENDING_FAST: u16 = 1 << 11;
 // RAM cleanup restores the B/W planes while the glass still holds AA gray.
 const STATE_GRAY_ON_GLASS: u16 = 1 << 12;
+const STATE_FINISHED_SOURCE: u16 = 1 << 13;
+
+use crate::HomeUpdate;
 
 pub struct Uc8253 {
+    // A generation is provisional while STATE_PENDING is set.
+    generation: u32,
+    pending_columns: Option<(u8, u8)>,
     width: u16,
     height: u16,
     custom: *const X3Config,
@@ -118,6 +124,8 @@ impl Uc8253 {
             }
         }
         Ok(Self {
+            generation: 0,
+            pending_columns: None,
             state_flags: 0,
             width,
             height,
@@ -202,16 +210,61 @@ impl Uc8253 {
             RowOrder::Reverse,
         )
     }
+    fn frame_pair<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        frame: &mut Frame<'_>,
+        mut between: impl FnMut(&mut Self, &mut B),
+    ) -> Result<(), u32> {
+        if frame.resident && self.width == 792 && self.height == 528 {
+            if let Some(source) = frame.source().filter(|source| source.rows() == 80) {
+                return crate::frame::x3_resident_planes(
+                    bus,
+                    &[0x13, 0x10],
+                    source,
+                    |bus, data| bus.reverse_band(data),
+                    |bus| between(self, bus),
+                );
+            }
+        }
+        self.frame_plane(bus, 0x13, frame)?;
+        between(self, bus);
+        self.frame_plane(bus, 0x10, frame)
+    }
     fn frame_plane(
         &self,
         bus: &mut impl Bus,
         command: u8,
         frame: &mut Frame<'_>,
     ) -> Result<(), u32> {
+        let resident = frame.resident;
+        let columns = frame.columns;
         let Some(source) = frame.source() else {
             self.plane(bus, command, frame.bytes(), self.height)?;
             return Ok(());
         };
+        if resident && self.width == 792 && self.height == 528 && source.rows() == 80 {
+            if let Some((first, end)) = columns {
+                self.window(
+                    bus,
+                    u16::from(first) * 8,
+                    u16::from(end) * 8 - 1,
+                    0,
+                    self.height - 1,
+                );
+                let result = crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
+                    bus.reverse_columns(data, first, end)
+                });
+                Self::wait_ready(bus)?;
+                self.full_window(bus);
+                bus.cmd(0x92);
+                Self::wait_ready(bus)?;
+                return result;
+            }
+            return crate::frame::x3_resident_plane(bus, command, source, |bus, data| {
+                bus.reverse_band(data)
+            });
+        }
         let stride = usize::from(self.width / 8);
         let mut y = 0;
         while y < self.height {
@@ -237,6 +290,15 @@ impl Uc8253 {
         // The next waveform must never inherit the last band's gate window.
         self.full_window(bus);
         bus.cmd(0x92);
+        Ok(())
+    }
+    fn wait_ready(bus: &mut impl Bus) -> Result<(), u32> {
+        if bus.busy_level() == 0 {
+            bus.refresh_wait(TAG_X3_DRF);
+            if bus.busy_level() == 0 {
+                return Err(INVALID);
+            }
+        }
         Ok(())
     }
     fn window(&self, bus: &mut impl Bus, xs: u16, xe: u16, ys: u16, ye: u16) {
@@ -299,6 +361,11 @@ impl Uc8253 {
             || !self.has(STATE_RED_SYNCED)
             || self.initial_syncs > 0
             || self.has(STATE_FORCE_SYNC);
+        // A matching source generation already identifies both controller RAM planes,
+        // even when a previous grayscale waveform still affects the glass.
+        if !fast || full || leaving_direct || !self.has(STATE_SCREEN_ON) {
+            fb.columns = None;
+        }
         if leaving_direct && full {
             self.load_cdi(bus, 0xa9, Bank::Half);
             self.full_window(bus);
@@ -335,7 +402,12 @@ impl Uc8253 {
         self.set(STATE_PENDING, true);
         Ok(())
     }
-    fn display_finish(&mut self, bus: &mut impl Bus, fb: &mut Frame<'_>) -> Result<(), u32> {
+    fn display_finish(
+        &mut self,
+        bus: &mut impl Bus,
+        fb: &mut Frame<'_>,
+        guard_busy: bool,
+    ) -> Result<(), u32> {
         if !self.has(STATE_PENDING) {
             return Ok(());
         }
@@ -343,6 +415,9 @@ impl Uc8253 {
         let off = self.has(STATE_PENDING_OFF);
         let full = self.has(STATE_PENDING_FULL);
         bus.refresh_wait(TAG_X3_DRF);
+        if (guard_busy || fb.columns.is_some()) && bus.busy_level() == 0 {
+            return Err(INVALID);
+        }
         if off {
             bus.cmd(0x02);
             bus.busy_wait(2, TAG_X3_POF);
@@ -368,7 +443,10 @@ impl Uc8253 {
             }
         }
         self.frame_plane(bus, 0x10, fb)?;
-        bus.cmd(0x11);
+        // Partial-out ends the cropped write. Data Stop here reasserts BUSY for a refresh interval.
+        if fb.columns.is_none() {
+            bus.cmd(0x11);
+        }
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_RED_SYNCED, true);
         if full {
@@ -393,7 +471,7 @@ impl Uc8253 {
         off: bool,
     ) -> Result<(), u32> {
         self.display_start(bus, fb, mode, off)?;
-        self.display_finish(bus, fb)?;
+        self.display_finish(bus, fb, false)?;
         Ok(())
     }
     fn gray_base(
@@ -419,10 +497,10 @@ impl Uc8253 {
             self.trigger(bus, off, TAG_X3_DRF);
             return Ok(());
         }
-        self.frame_plane(bus, 0x13, fb)?;
-        self.load_cdi(bus, 0xa9, Bank::PreBwMid);
-        self.trigger(bus, off, TAG_X3_DRF);
-        self.frame_plane(bus, 0x10, fb)?;
+        self.frame_pair(bus, fb, |panel, bus| {
+            panel.load_cdi(bus, 0xa9, Bank::PreBwMid);
+            panel.trigger(bus, off, TAG_X3_DRF);
+        })?;
         bus.cmd(0x11);
         self.set(STATE_RED_SYNCED, true);
         Ok(())
@@ -525,6 +603,31 @@ impl Uc8253 {
         self.set(STATE_ABSOLUTE, false);
         self.set(STATE_DIRECT_PASS, false);
     }
+
+    fn resident_gray_plane(
+        &self,
+        bus: &mut impl Bus,
+        command: u8,
+        frame: &mut Frame<'_>,
+    ) -> Result<(), u32> {
+        if !frame.resident {
+            return Err(UNSUPPORTED);
+        }
+        let direct = self.has(STATE_DIRECT_PASS);
+        if direct {
+            if self.width != 792
+                || self.height != 528
+                || frame.source().map(|s| s.rows()) != Some(80)
+            {
+                return Err(UNSUPPORTED);
+            }
+            // A full-height direct plane uses the same gate window as one full-height strip.
+            self.full_window(bus);
+        }
+        self.frame_plane(bus, command, frame)?;
+        bus.cmd(if direct { 0x92 } else { 0x11 });
+        Ok(())
+    }
     fn cleanup(&mut self, bus: &mut impl Bus, bw: Option<&mut Frame<'_>>) -> Result<(), u32> {
         if self.has(STATE_DIRECT_PASS) || self.has(STATE_DIRECT_ON_PANEL) {
             self.set(STATE_ABSOLUTE, false);
@@ -540,9 +643,7 @@ impl Uc8253 {
             self.set(STATE_RED_SYNCED, false);
             return Ok(());
         };
-        self.frame_plane(bus, 0x13, bw)?;
-        bus.cmd(0x11);
-        self.frame_plane(bus, 0x10, bw)?;
+        self.frame_pair(bus, bw, |_, bus| bus.cmd(0x11))?;
         bus.cmd(0x11);
         self.set(STATE_LSB_VALID, false);
         self.set(STATE_RED_SYNCED, true);
@@ -575,10 +676,35 @@ impl Uc8253 {
         r: Request<'_>,
         source: Option<&mut dyn crate::frame::Source>,
     ) -> Result<u32, u32> {
+        self.execute_home_source(bus, r, source, None)
+    }
+    pub fn execute_home_source(
+        &mut self,
+        bus: &mut impl Bus,
+        r: Request<'_>,
+        source: Option<&mut dyn crate::frame::Source>,
+        home: Option<HomeUpdate>,
+    ) -> Result<u32, u32> {
+        let pending = self.has(STATE_PENDING);
+        let pending_columns = self.pending_columns.take();
+        let finished_source = self.has(STATE_FINISHED_SOURCE);
+        self.set(STATE_FINISHED_SOURCE, false);
+        if r.operation == OP_QUERY {
+            if pending {
+                self.generation = 0;
+            }
+            return Ok(RESULT_COMMITTED);
+        }
+        let generation = core::mem::take(&mut self.generation);
+        let synced = if pending { 0 } else { generation };
+        if pending && generation != 0 && r.operation != OP_DISPLAY_FINISH {
+            Self::wait_ready(bus)?;
+        }
         let mut frame = match source {
             Some(source) => Frame::streamed(source)?,
             None => Frame::buffered(r.data.unwrap_or(&[])),
         };
+        frame.resident = r.flags & FLAG_RESIDENT_SOURCE != 0;
         let off = r.flags & FLAG_TURN_OFF != 0;
         let mut result = RESULT_COMMITTED;
         match r.operation {
@@ -606,11 +732,32 @@ impl Uc8253 {
                 } else {
                     Refresh::decode(r.mode)?
                 };
+                // A qualified source stays frozen through its old-plane upload.
+                let home = home.filter(|h| {
+                    matches!(r.operation, OP_DISPLAY | OP_DISPLAY_START)
+                        && !off
+                        && fb.resident
+                        && self.width == 792
+                        && self.height == 528
+                        && fb.source().is_some_and(|s| s.rows() == 80)
+                        && h.current != 0
+                });
+                if let Some(h) = home {
+                    if bus.busy_level() == 0 {
+                        // An unfinished operation makes the saved RAM baseline uncertain.
+                        Self::wait_ready(bus)?;
+                    } else {
+                        fb.columns = h.columns(synced);
+                    }
+                }
                 if r.operation == OP_DISPLAY_START {
                     self.display_start(bus, fb, mode, off)?;
+                    self.generation = home.map_or(0, |h| h.current);
+                    self.pending_columns = fb.columns;
                     result |= RESULT_ASYNC;
                 } else {
                     self.display(bus, fb, mode, off)?;
+                    self.generation = home.map_or(0, |h| h.current);
                 }
             }
             OP_DISPLAY_FINISH => {
@@ -618,7 +765,19 @@ impl Uc8253 {
                     if !frame.available(self.frame_size()) {
                         return Err(INVALID);
                     }
-                    self.display_finish(bus, &mut frame)?;
+                    // The SDK can replace the deferred baseline with a different source.
+                    let matched = generation != 0
+                        && home.is_some_and(|h| h.current == generation)
+                        && frame.resident
+                        && frame.source().is_some_and(|s| s.rows() == 80);
+                    if matched {
+                        frame.columns = pending_columns;
+                    }
+                    self.display_finish(bus, &mut frame, generation != 0)?;
+                    if matched {
+                        self.generation = generation;
+                        self.set(STATE_FINISHED_SOURCE, true);
+                    }
                 }
             }
             OP_GRAY_BEGIN => {
@@ -649,7 +808,10 @@ impl Uc8253 {
             }
             OP_GRAY_PRECONDITION => self.precondition(bus, r.x, r.y, r.width, r.height),
             OP_GRAY_LSB => {
-                if self.has(STATE_DIRECT_PASS) {
+                if frame.is_streamed() {
+                    self.resident_gray_plane(bus, 0x10, &mut frame)?;
+                    self.set(STATE_LSB_VALID, true);
+                } else if self.has(STATE_DIRECT_PASS) {
                     self.strip(bus, r.data, false, 0, self.height)?;
                 } else if let Some(data) = r.data {
                     self.plane(bus, 0x10, self.frame(Some(data))?, self.height)?;
@@ -660,7 +822,9 @@ impl Uc8253 {
                 }
             }
             OP_GRAY_MSB => {
-                if let Some(data) = r.data.filter(|_| self.has(STATE_LSB_VALID)) {
+                if frame.is_streamed() && self.has(STATE_LSB_VALID) {
+                    self.resident_gray_plane(bus, 0x13, &mut frame)?;
+                } else if let Some(data) = r.data.filter(|_| self.has(STATE_LSB_VALID)) {
                     if self.has(STATE_DIRECT_PASS) {
                         self.strip(bus, Some(data), true, 0, self.height)?;
                     } else {
@@ -687,7 +851,19 @@ impl Uc8253 {
                     self.frame(r.data)?;
                 }
                 let present = r.data.is_some() || frame.is_streamed();
+                if frame.resident && home.is_some_and(|h| h.current != 0) {
+                    Self::wait_ready(bus)?;
+                }
+                let replays_committed = finished_source
+                    && synced != 0
+                    && home.is_some_and(|h| h.current == synced)
+                    && frame.resident
+                    && frame.source().is_some_and(|s| s.rows() == 80)
+                    && !self.has(STATE_DIRECT_PASS | STATE_DIRECT_ON_PANEL);
                 self.cleanup(bus, present.then_some(&mut frame))?;
+                if replays_committed {
+                    self.generation = synced;
+                }
             }
             OP_GRAY_REVERT => self.revert(bus),
             OP_RESYNC => {
@@ -705,8 +881,8 @@ impl Uc8253 {
                 self.set(STATE_RED_SYNCED, true);
             }
             OP_SEED_PREVIOUS | OP_GRAY_PREPARE | OP_BACKGROUND | OP_BEGIN_WORK | OP_ABORT_POST
-            | OP_QUERY | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES
-            | OP_ACCENT | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
+            | OP_MAINTENANCE | OP_IDLE | OP_COMPLETE_NEXT | OP_FULL_COMPLETES | OP_ACCENT
+            | OP_FAST_CUTOFF | OP_HOLD_FULL | OP_CUSTOM_LUT => {}
             _ => return Err(UNSUPPORTED),
         }
         Ok(result)
@@ -714,6 +890,7 @@ impl Uc8253 {
 }
 impl Panel for Uc8253 {
     fn begin(&mut self, bus: &mut impl Bus) {
+        self.generation = 0;
         bus.reset(50);
         self.set(STATE_RED_SYNCED, false);
         self.initial_syncs = 1;

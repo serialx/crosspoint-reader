@@ -33,8 +33,6 @@ struct InstallRequest {
 #[repr(C)]
 pub struct Fonts {
     transfers: *const Transfers,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    json_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
     #[cfg(feature = "sd-font-catalog")]
     registry: unsafe extern "C" fn(*mut c_void, *mut bool) -> *const crate::font_registry::Owner,
     #[cfg(not(feature = "sd-font-catalog"))]
@@ -336,18 +334,21 @@ impl FontRequest<'_> {
     }
     fn delete(&self) {
         let body = unsafe { (self.r().services.argument)(self.r().ctx, c"plain".as_ptr()) };
-        let err = unsafe { (self.fonts.parse)(self.r().ctx, body) };
+        let name =
+            crate::json::Value::parse(unsafe { body.bytes() }, xp_core::json::reader::MAX_DEPTH)
+                .ok()
+                .and_then(|root| root.member(b"family").decoded().ok())
+                .and_then(|name| super::Text::new(super::c_bytes(&name)).ok());
         unsafe {
             (self.r().services.argument)(self.r().ctx, core::ptr::null());
         }
-        let name = unsafe { (self.fonts.json_string)(self.r().ctx, c"family".as_ptr()) };
-        if err.len != 0 || name.data.is_null() {
+        let Some(name) = name else {
             self.json(400, b"{\"error\":\"Invalid request\"}");
             return;
-        }
+        };
         let ok = self.install(
             Install::RemoveFamily,
-            name.data.cast(),
+            name.ptr(),
             core::ptr::null(),
             &mut [],
         );
@@ -363,7 +364,7 @@ impl FontRequest<'_> {
             } else {
                 Event::DeleteFailed
             },
-            unsafe { name.bytes() },
+            name.bytes(),
             b"",
             0,
             false,

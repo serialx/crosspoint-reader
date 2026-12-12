@@ -50,3 +50,49 @@ void QrUtils::drawQrBytes(const GfxRenderer& renderer, const Rect& bounds, const
   xp_assets_qr_draw(bitmap.get(), bytes, size, bounds.x, bounds.y, bounds.width, bounds.height,
                     const_cast<GfxRenderer*>(&renderer), draw);
 }
+
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+#include "components/ListBandPresentation.h"
+
+bool QrUtils::makeModules(const uint8_t* data, size_t count, std::unique_ptr<uint8_t[]>& bits, size_t& bytes,
+                          uint8_t& modules) {
+  uint8_t version = 0;
+  size_t length = 0;
+  bytes = xp_assets_qr_plan(data, count, &version, &length);
+  bits = makeUniqueNoThrow<uint8_t[]>(bytes);
+  return bits && xp_assets_qr_bitmap(data, count, bits.get(), bytes, &modules, nullptr, encode);
+}
+
+static bool prepareQr(ListBandPresentation& presentation, GfxRenderer& renderer, const uint8_t* data, size_t count,
+                      const XpUiCommand& command, XpUiRect clip, bool detached) {
+  struct Bitmap {
+    GfxRenderer& renderer;
+    std::unique_ptr<uint8_t[]> bits;
+    size_t bytes = 0;
+    uint8_t modules = 0;
+  };
+  auto qr = makeUniqueNoThrow<Bitmap>(renderer);
+  if (!qr) return false;
+  if (!QrUtils::makeModules(data, count, qr->bits, qr->bytes, qr->modules)) return false;
+#ifndef XP_HOME_BAND_TEST
+  if (presentation.recordingList())
+    return presentation.qrModules(command.rect, clip, qr->bits.get(), qr->bytes, qr->modules);
+#endif
+  auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand* c, XpUiRect) {
+    const auto& qr = *static_cast<Bitmap*>(p);
+    const auto& r = c->rect;
+    xp_assets_qr_draw(qr.bits.get(), qr.bytes, qr.modules, r.x, r.y, r.w, r.h, &qr.renderer, draw);
+  };
+  if (detached) return presentation.stamp(ListBandPresentation::Ink::Black, paint, qr.get(), command, clip);
+  return presentation.borrow(paint, qr.release(), command, clip, [](void* p) { delete static_cast<Bitmap*>(p); });
+}
+bool QrUtils::freeze(ListBandPresentation& frame, GfxRenderer& renderer, const uint8_t* data, size_t size,
+                     const XpUiCommand& command, XpUiRect clip) {
+  return prepareQr(frame, renderer, data, size, command, clip, false);
+}
+
+bool QrUtils::freezeForReplay(ListBandPresentation& frame, GfxRenderer& renderer, const uint8_t* data, size_t size,
+                              const XpUiCommand& command, XpUiRect clip) {
+  return prepareQr(frame, renderer, data, size, command, clip, true);
+}
+#endif

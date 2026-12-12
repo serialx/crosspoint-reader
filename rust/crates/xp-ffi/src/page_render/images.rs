@@ -4,6 +4,9 @@ use super::{direct::Target, *};
 mod decode;
 #[path = "images/jpeg.rs"]
 mod jpeg;
+#[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+#[path = "images/resident.rs"]
+pub(crate) mod resident;
 use core::{cell::UnsafeCell, marker::PhantomPinned, mem::MaybeUninit, pin::Pin};
 use xp_core::{
     assets::image::{Config, Services},
@@ -11,7 +14,7 @@ use xp_core::{
 };
 
 pub(crate) type Stream =
-    unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void) -> bool;
+    unsafe fn(*mut c_void, &[u8], xp_core::book::io::Sink, *mut c_void, bool) -> Result<bool, ()>;
 struct Extractor(UnsafeCell<(*mut c_void, Option<Stream>)>);
 // SAFETY: entry binds before publishing state.ready through the model lock;
 // render returns before image access until ready. Later access holds the render lock.
@@ -41,11 +44,12 @@ pub unsafe extern "C" fn xp_epub_test_image_stream(owner: *mut c_void, stream: O
         source: &[u8],
         sink: xp_core::book::io::Sink,
         context: *mut c_void,
-    ) -> bool {
-        unsafe {
+        _recovery: bool,
+    ) -> Result<bool, ()> {
+        Ok(unsafe {
             (*TEST_SOURCE.0.get()).unwrap()(owner, source.as_ptr(), source.len(), sink, context)
                 != 0
-        }
+        })
     }
     *TEST_SOURCE.0.get() = stream;
     set_extractor(owner, stream.map(|_| forward as Stream));
@@ -127,7 +131,10 @@ struct Physical<'a> {
     file: Pin<&'a mut File>,
     cache: *const u8,
     initialized: bool,
+    shortage: bool,
+    retry_shortage: bool,
     dither_images: bool,
+    write_cache: bool,
 }
 impl Physical<'_> {
     fn scalar(&mut self, op: FileOp, value: usize) -> usize {
@@ -166,7 +173,14 @@ impl Physical<'_> {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(source.len())];
-        let ok = stream(owner, source, xp_native_page_image_write, file.cast());
+        let ok = stream(
+            owner,
+            source,
+            xp_native_page_image_write,
+            file.cast(),
+            false,
+        )
+        .unwrap_or(false);
         self.scalar(FileOp::Flush, 0);
         self.scalar(FileOp::Close, 0);
         if !ok {
@@ -210,7 +224,10 @@ unsafe fn cache_valid(path: &[u8], width: i32, height: i32) -> bool {
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -227,6 +244,10 @@ impl Drop for Physical<'_> {
 // SAFETY: the pass lends the target exclusively. File operations do not retain
 // its bytes or reenter the assets owner; decoding finishes synchronously.
 unsafe impl Services for Physical<'_> {
+    fn retry_shortage(&mut self, allocation_failed: bool) -> bool {
+        self.shortage |= allocation_failed;
+        self.retry_shortage && self.shortage
+    }
     fn open_cache(&mut self, path: &[u8]) -> bool {
         self.cache = path.as_ptr();
         self.open(path.as_ptr())
@@ -245,7 +266,7 @@ unsafe impl Services for Physical<'_> {
     fn seek(&mut self, offset: usize) {
         self.scalar(FileOp::Seek, offset);
     }
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn seek_rows(&mut self, offset: usize) -> bool {
         self.scalar(FileOp::Seek, offset) != 0
     }
@@ -384,12 +405,7 @@ unsafe fn placeholder(target: &Target, x: i32, y: i32, width: i32, height: i32) 
 }
 unsafe fn preserve_polarity(target: &Target, x: i32, y: i32, width: i32, height: i32) {
     let t = &target.glyphs;
-    if t.plane != 0
-        || target.inverted == 0
-        || (t.strip != 0 && !cfg!(feature = "reader-strips"))
-        || width <= 0
-        || height <= 0
-    {
+    if t.plane != 0 || target.inverted == 0 || width <= 0 || height <= 0 {
         return;
     }
     let left = x.max(t.clip.left);
@@ -438,13 +454,15 @@ pub(super) unsafe fn paint(
     height: i32,
     placeholders: bool,
     dither_images: bool,
-) {
+    write_cache: bool,
+    retry_shortage: bool,
+) -> bool {
     if dither_images && target.glyphs.plane != 0 {
-        return;
+        return true;
     }
     if placeholders {
         placeholder(target, x, y, width, height);
-        return;
+        return true;
     }
     let t = &target.glyphs;
     let mut file = core::pin::pin!(File {
@@ -468,7 +486,10 @@ pub(super) unsafe fn paint(
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage,
         dither_images,
+        write_cache,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -488,10 +509,13 @@ pub(super) unsafe fn paint(
         intersects: t.intersects_strip(x, y, x + width - 1, y + height - 1),
     };
     match crate::assets::render_image(path, config, &mut physical) {
-        1 => preserve_polarity(target, x, y, width, height),
+        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") || retry_shortage => {
+            preserve_polarity(target, x, y, width, height)
+        }
         2 => placeholder(target, x, y, width, height),
         _ => (),
     }
+    !(retry_shortage && physical.shortage)
 }
 
 // Host oracle enters the same Physical::decode implementation as the reader.
@@ -514,7 +538,10 @@ unsafe extern "C" fn xp_page_image_test_decode(
         file: file.as_mut(),
         cache,
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -537,6 +564,8 @@ unsafe extern "C" fn xp_page_image_test_paint(target: &Target, image: &Image) {
         image.width,
         image.height,
         false,
+        false,
+        true,
         false,
     );
 }
@@ -586,7 +615,10 @@ pub(crate) unsafe fn dimensions(path: &[u8], width: &mut u16, height: &mut u16) 
         file: file.as_mut(),
         cache: c"".as_ptr().cast(),
         initialized: false,
+        shortage: false,
+        retry_shortage: false,
         dither_images: false,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;

@@ -5,7 +5,7 @@ struct State {
     header: Header,
     panel: Uc8253,
 }
-const _: () = assert!(size_of::<State>() <= 16 + size_of::<*const c_void>());
+const _: () = assert!(size_of::<State>() <= 20 + 2 * size_of::<*const c_void>());
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[inline(always)]
 pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
@@ -97,14 +97,16 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
     }
 }
 
-#[cfg(feature = "reader-strips")]
 pub(super) unsafe fn execute_source(
     storage: *mut c_void,
     bus: &mut &DisplayBus,
     request: &DisplayRequest,
     source: &mut DisplaySource,
+    home: Option<xp_display::HomeUpdate>,
 ) -> Result<u32, u32> {
-    if request.data.is_null() || request.data_len as usize > isize::MAX as usize {
+    if (request.data.is_null() && request.flags & FLAG_RESIDENT_SOURCE == 0)
+        || request.data_len as usize > isize::MAX as usize
+    {
         return Err(INVALID);
     }
     if !matches!(
@@ -114,6 +116,8 @@ pub(super) unsafe fn execute_source(
             | OP_DISPLAY_FINISH
             | OP_GRAY_BASE
             | OP_GRAY_BEGIN
+            | OP_GRAY_LSB
+            | OP_GRAY_MSB
             | OP_GRAY_CLEANUP
     ) {
         return Err(UNSUPPORTED);
@@ -130,5 +134,5 @@ pub(super) unsafe fn execute_source(
         data: None,
     };
     let panel = &mut (*storage.cast::<State>()).panel;
-    panel.execute_source(bus, r, Some(source))
+    panel.execute_home_source(bus, r, Some(source), home)
 }

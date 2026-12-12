@@ -1,6 +1,6 @@
 extern crate alloc;
 
-mod abi;
+pub(crate) mod abi;
 #[allow(dead_code, unused_imports)]
 mod bookmarks;
 // App-owned clipping storage shared by reader and retiring native callers.
@@ -9,6 +9,8 @@ pub(crate) mod ble_ports;
 mod clippings;
 #[path = "clippings/facade.rs"]
 mod clippings_facade;
+#[path = "clippings/wire.rs"]
+mod clippings_wire;
 #[allow(dead_code)]
 #[path = "clippings/native.rs"]
 mod clippings_native;
@@ -19,19 +21,31 @@ mod cover_cache;
 mod dialog;
 mod driver;
 mod epub;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none"
+))]
+pub(crate) use epub::reader_image_fingerprint;
 mod home;
 mod home_books;
 mod home_text;
+#[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+mod home_thumbnail;
 mod input_ports;
 mod keyboard;
 mod network_modes;
 mod popup;
-mod resources;
+#[cfg(feature = "display-uc8253")]
+mod preview_page;
+pub(crate) mod resources;
 mod result;
 mod runtime_ports;
 mod scene;
 mod settings;
-mod stable_owner;
+pub(crate) mod stable_owner;
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+mod status_glyphs;
 mod sync;
 #[cfg(test)]
 mod test_resources;
@@ -185,7 +199,12 @@ struct Signals {
     requested: bool,
 }
 
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+mod column_damage;
+
 struct App {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    list_history: UnsafeCell<column_damage::Visit>,
     clippings: clippings_facade::ClippingService,
     navigation: Application<Owner>,
     input: RefCell<HomeInput>,
@@ -532,6 +551,7 @@ impl App {
                 | Target::NetworkModes(_)
                 | Target::Settings(_),
             ) => true,
+            Some(Target::Epub(epub)) => unsafe { epub.as_ref() }.waiting_for_index_memory(),
             Some(Target::ReaderChild { child, .. }) => !matches!(child, ChildTarget::Lookup(_)),
             _ => false,
         };
@@ -615,7 +635,14 @@ impl App {
                     (self.legacy.r#loop)(target.as_ptr())
                 },
                 Target::Definition(_) => unreachable!("Definition input already dispatched"),
-                Target::Epub(epub) => unsafe { epub.as_ref() }.loop_reader(),
+                Target::Epub(epub) => {
+                    let epub = unsafe { epub.as_ref() };
+                    if full_buttons {
+                        epub.retry_index_input(&frame.input);
+                    } else {
+                        epub.loop_reader();
+                    }
+                }
                 Target::Dialog(dialog) => dialog.input(frame.input),
                 Target::NetworkModes(modes) => network_modes::input(modes, frame.input),
                 Target::Wifi(wifi) => wifi::poll(wifi),
@@ -747,6 +774,15 @@ fn image_path(path: &[u8]) -> bool {
         })
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "app-test")
+))]
+unsafe extern "C" {
+    fn xp_native_finish_navigation_loading();
+}
+
 impl Services<Owner> for App {
     type RenderGuard = RenderGuard;
     type Result = ActivityResult;
@@ -760,6 +796,10 @@ impl Services<Owner> for App {
         unsafe { self.runtime.ble_before_screen_change(u8::from(reader)) != 0 }
     }
     fn publish(&self, target: Option<Target>, visit: u32) {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            *self.list_history.get() = Default::default()
+        };
         self.signals.with(|signals| {
             signals.target = target;
             signals.visit = visit;
@@ -797,14 +837,28 @@ impl Services<Owner> for App {
                 }
             }
         }
+        // Synchronous entry, including a refused replacement, has no first render pending.
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if !self.requested() {
+            unsafe { xp_native_finish_navigation_loading() };
+        }
+    }
+    fn suspend(&self, target: Target) {
+        if let Target::Home(home) = target {
+            unsafe { home.as_ref() }.release_masks();
+        }
     }
     fn exit(&self, target: Target) {
         match target {
-            Target::Home(home) => unsafe { home.as_ref() }.exit(),
+            Target::Home(home) => unsafe { home.as_ref().exit(&*self.widths.get()) },
             Target::Dialog(dialog) => dialog.exit(),
             Target::NetworkModes(modes) => network_modes::exit(modes),
             Target::Wifi(wifi) => wifi::exit(wifi),
-            Target::Settings(root) => unsafe { root.as_ref() }.exit(),
+            Target::Settings(root) => settings::exit(unsafe { root.as_ref() }),
             Target::Keyboard(keyboard) => keyboard::exit(unsafe { keyboard.as_ref() }),
             Target::Definition(target) => self.definition_exit(target),
             Target::Epub(epub) => unsafe { epub.as_ref().exit_owned() },
@@ -924,14 +978,21 @@ impl Services<Owner> for App {
         }
         unsafe { (self.runtime.diagnostic)(2, 1, 0) };
     }
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    fn freeze_sleep_background(&self, incoming: Target) {
+        if let Target::Legacy(sleep) = incoming {
+            unsafe { (self.legacy.prepare_sleep)(sleep.as_ptr()) };
+        }
+    }
+
     fn prepare_sleep(&self, target: Target) {
         match target {
             Target::Epub(epub) => unsafe { epub.as_ref() }.flush_session(),
             Target::Legacy(target) | Target::SettingsSection(target) => unsafe {
                 (self.legacy.prepare_sleep)(target.as_ptr())
             },
-            Target::Home(_)
-            | Target::NetworkModes(_)
+            Target::Home(home) => unsafe { home.as_ref() }.release_masks(),
+            Target::NetworkModes(_)
             | Target::Wifi(_)
             | Target::Keyboard(_)
             | Target::Dialog(_)
@@ -1057,6 +1118,8 @@ pub unsafe extern "C" fn xp_app_init(
             },
             runtime,
         ),
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        list_history: UnsafeCell::default(),
         widths: UnsafeCell::new(xp_ui::home::view::Widths::default()),
         #[cfg(feature = "app-test")]
         clipping_loaded_observer: Cell::new(None),
@@ -1128,6 +1191,14 @@ pub unsafe extern "C" fn xp_app_render(token: *mut abi::RenderToken) {
         None => false,
     };
     if painted {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            xp_native_finish_navigation_loading()
+        };
         app.signals.with(|signals| signals.painted_visit = visit);
     }
 }

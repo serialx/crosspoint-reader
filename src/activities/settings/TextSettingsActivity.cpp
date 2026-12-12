@@ -1,7 +1,9 @@
 #include "TextSettingsActivity.h"
 
+#include <Epub/Page.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -149,6 +151,9 @@ void TextSettingsActivity::onEnter() {
   requestUpdate();
 }
 void TextSettingsActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&receipt.source);
+#endif
   publication.ready = false;
   commands.reset();
   Activity::onExit();
@@ -172,9 +177,133 @@ void TextSettingsActivity::loop() {
   RustActivityAdapter::loop();
 }
 void TextSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup_.processRender(renderer, mappedInput)) return;
+  if (optionPopup_.processOver(renderer, mappedInput, this)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    renderTextBands();
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
+  // Building the hit map reuses the published receipt's storage.
+  renderer.forgetPresentation(&receipt.source);
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
+    return;
+  }
+  if (!tryTextBands(scene)) paintRustScene(scene);
+}
+
+[[gnu::noinline]] bool TextSettingsActivity::tryTextBands(const XpUiScene& scene) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame) return false;
+  ListBandPresentation::Receipt committed{{this, replayText}, {}, 0, scene.command_count};
+  frame->record(committed);
+  if (!prepareTextBands(*frame) || !frame->install()) return false;
+  finishPaintedScene(scene, true);
+  ::new (&receipt) ListBandPresentation::Receipt(committed);
+  renderer.publishPresentation(&receipt.source);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+bool TextSettingsActivity::replayText(void* owner, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                      bool) {
+  auto& self = *static_cast<TextSettingsActivity*>(owner);
+  const auto buffer = self.commands.buffer();
+  if (self.renderer.presentationSource() != &self.receipt.source || !self.receipt.commands ||
+      self.receipt.commands > buffer.command_capacity)
+    return false;
+  const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, self.receipt.commands, 0, 0, XP_UI_NONE, 0};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
+  if (!frame || (rows && !frame->ownScene())) return false;
+  frame->replay(self.receipt);
+  return self.prepareTextBands(*frame) && frame->reproducesOriginal() &&
+         ListBandPresentation::deliver(std::move(frame), use, context, rows);
+}
+
+bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
+  if (!frame.collect(rustResources(), true)) return false;
+  struct Capture {
+    TextSettingsActivity& owner;
+    std::unique_ptr<textsettings::Preview> preview;
+    bool painted = true;
+  } capture{*this, nullptr};
+  if (const auto* command = frame.collectedResource(XP_UI_TEXT_PREVIEW)) {
+    const auto& r = command->rect;
+    capture.preview = makeUniqueNoThrow<textsettings::Preview>(renderer, layout.preview_padding, layout.theme.spacing,
+                                                               Rect{r.x, r.y, r.w, r.h});
+    if (!capture.preview) return false;
+    capture.preview->layOut(renderer, previewLayout_);
+    if (capture.preview->geometry.text_visible && !capture.preview->page) return false;
+  }
+  auto freeze = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& capture = *static_cast<Capture*>(ctx);
+    auto& self = capture.owner;
+    switch (c.resource) {
+      case XP_UI_READER_HEADER: {
+        const auto r = UITheme::getInstance().getHeaderRect(self.renderer, true, false);
+        auto header = c;
+        header.rect = {static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
+                       static_cast<int16_t>(r.height)};
+        return frame.screenHeader(header, clip, tr(STR_TEXT_SETTINGS), nullptr, true);
+      }
+      case XP_UI_READER_FOOTER: {
+        const auto& s = self.rendering;
+        const auto* confirm = xp_ui_text_label(s.language, 5, s.tab, s.tabs[s.tab].selected, nullptr, 0);
+        return frame.footer(c, clip,
+                            self.mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_UP), tr(STR_DIR_DOWN)));
+      }
+      case XP_UI_TEXT_PREVIEW:
+        if (capture.preview && capture.preview->page && self.renderer.isSdCardFont(capture.preview->key.font_id) &&
+            !frame.pageFontPixels(capture.preview->key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT),
+                                  capture.preview->key.focus ? 0x03 : 0x01))
+          return true;  // Capture the page after the shallow font load.
+        if (capture.preview && frame.recordingList()) {
+          const bool caption = frame.stamp(
+              ListBandPresentation::Ink::Black,
+              [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+                auto& capture = *static_cast<Capture*>(p);
+                capture.preview->drawCaption(capture.owner.renderer, capture.owner.caption);
+              },
+              ctx, c, clip);
+          const auto& preview = *capture.preview;
+          return caption && (!preview.page || frame.nativePage(preview.page->sourceBytes(), preview.key.font_id,
+                                                               preview.geometry.text.x, preview.geometry.text.y, clip));
+        }
+        return capture.preview &&
+               frame.stamp(
+                   ListBandPresentation::Ink::Black,
+                   [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
+                     auto& capture = *static_cast<Capture*>(p);
+                     auto& renderer = capture.owner.renderer;
+                     renderer.setClipRect(clip.x, clip.y, clip.w, clip.h);
+                     capture.preview->drawCaption(renderer, capture.owner.caption);
+                     capture.painted &= capture.preview->drawPage(renderer);
+                   },
+                   ctx, c, clip) &&
+               capture.painted;
+      default:
+        return frame.text(c, clip, self.text(c.resource));
+    }
+  };
+  bool missingSdPixels;
+  if (!frame.freezeResources(freeze, &capture, &missingSdPixels)) {
+    // A cached layout skips prewarm. The buffered preview must reload missing SD bitmaps before drawing.
+    if (missingSdPixels && capture.preview && capture.preview->page &&
+        renderer.isSdCardFont(capture.preview->key.font_id))
+      previewLayout_.key = {};
+    return false;
+  }
+  return true;
+}
+#endif
 bool TextSettingsActivity::applyFamily(int index) {
   RenderLock lock;
   if (rustSceneRejected()) {

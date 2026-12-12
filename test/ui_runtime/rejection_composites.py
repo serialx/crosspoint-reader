@@ -56,7 +56,7 @@ class BootUiActivity:public RustActivityAdapter {
  const ViewData* activeView=nullptr;
  bool deferPublication=false,viewsValid=true;
  const char* resourceText(uint32_t)const{return "text";}
- bool paintBootViewInto(XpUiBootView,XpUiRefresh,const ViewData&,uint16_t,const XpUiBuffer&);
+ bool paintBootViewInto(XpUiBootView,XpUiRefresh,const ViewData&,uint16_t,const XpUiBuffer&,bool=false);
  bool failed(){return rustSceneRejected();}
 '''
 code += method('src/activities/boot_sleep/BootUiActivity.h', '  class ViewPublication') + ';\n};\n'
@@ -88,10 +88,11 @@ class EndOfBookOptions {
  const char* text(uint32_t)const{return "text";}
  std::string fullPath(size_t i)const{return "book"+std::to_string(i);}
  Action handleMenuInput(const MappedInputManager&,std::string*);
- void render(GfxRenderer&,const MappedInputManager&);
+ bool render(GfxRenderer&,const MappedInputManager&);
+ void publish(bool,const XpUiReaderHitLayout&);
 };
 '''
-for sig in ['EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(', 'void EndOfBookOptions::render(']:
+for sig in ['EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(', 'bool EndOfBookOptions::render(', 'void EndOfBookOptions::publish(']:
     code += method('src/activities/reader/EndOfBookOptions.cpp', sig).replace('xp_ui_reader_list_view(', 'buildEnd(')
 code += r'''
 class DictionaryDefinitionActivity:public RustActivityAdapter {

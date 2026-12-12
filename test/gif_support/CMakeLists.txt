@@ -59,3 +59,7 @@ add_executable(GifAllocationTest AllocationTest.cpp)
 target_compile_definitions(GifAllocationTest PRIVATE XP_FFI_HOST_FAULT_INJECTION)
 target_link_libraries(GifAllocationTest PRIVATE xp_ffi_host GTest::gtest_main)
 gtest_discover_tests(GifAllocationTest)
+
+add_executable(viewer_resident_rows ${REPO_ROOT}/test/image_golden/ViewerRows.cpp)
+target_link_libraries(viewer_resident_rows PRIVATE xp_ffi_host)
+add_test(NAME viewer_resident_rows COMMAND viewer_resident_rows)

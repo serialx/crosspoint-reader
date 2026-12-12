@@ -1,10 +1,7 @@
 #include "LcpDevice.h"
 
-#include <ArduinoJson.h>
 #include <LcpLicense.h>
 #include <Logging.h>
-#include <ObfuscationUtils.h>
-#include <PersistableStore.h>
 #include <StreamingJsonParser.h>
 #include <Util.h>
 #include <WolfsslCrypto.h>
@@ -13,6 +10,7 @@
 
 #include <cstring>
 
+#include "LcpDeviceStore.h"
 #include "network/HttpDownloader.h"
 
 // Injected from CI secrets into official release builds; self-compiled
@@ -29,31 +27,6 @@ namespace {
 
 constexpr char RELEASE_KEY[] = FREEINK_LCP_RELEASE_KEY;
 constexpr const char* LCP_ENROLL_URL = "https://lcp.freeink.org/enroll";
-
-// One enrolled identity per device, persisted like the other credential
-// stores: the private key obfuscated with the device key, the id plain.
-class LcpDeviceStore : public PersistableStore<LcpDeviceStore> {
- private:
-  LcpDeviceStore() = default;
-  friend class PersistableStore<LcpDeviceStore>;
-
- public:
-  std::string deviceId;
-  std::string privHex;  // 64 hex chars
-
-  static const char* getFilePath() { return "/.crosspoint/lcp_device.json"; }
-  void toJson(JsonDocument& doc) const {
-    doc["device_id"] = deviceId;
-    doc["priv_obf"] = obfuscation::obfuscateToBase64(privHex);
-  }
-  bool fromJson(JsonVariantConst doc) {
-    deviceId = doc["device_id"] | "";
-    bool ok = false;
-    bool tooLong = false;
-    privHex = obfuscation::deobfuscateFromBase64(doc["priv_obf"] | "", 64, &ok, &tooLong);
-    return true;
-  }
-};
 
 #define LCP_DEVICE LcpDeviceStore::getInstance()
 
@@ -124,9 +97,8 @@ size_t operation(void* opaque, uint32_t op, size_t n, uint8_t* bytes) {
   }
   return 0;
 }
-bool parse(void* opaque, XpLcpParse* state) {
+bool parse(const Context& c, XpLcpParse* state) {
   if constexpr (sizeof(RELEASE_KEY) == 1) return false;
-  auto& c = *static_cast<Context*>(opaque);
   JsonCallbacks callbacks{};
   callbacks.ctx = state;
   callbacks.onKey = [](void* p, const char* s, size_t n) {
@@ -146,8 +118,7 @@ bool parse(void* opaque, XpLcpParse* state) {
   parser.feed(c.response.data(), c.response.size());
   return !parser.hasError();
 }
-void diagnostic(void* opaque, uint32_t event) {
-  auto& c = *static_cast<Context*>(opaque);
+void diagnostic(const Context& c, uint32_t event) {
   switch (event) {
     case 0:
       LOG_ERR("LCPDEV", "Keygen failed");
@@ -166,8 +137,10 @@ void diagnostic(void* opaque, uint32_t event) {
 XpLcpServices services(Context& c) {
   return {&c,
           operation,
-          parse,
-          sizeof(RELEASE_KEY) == 1 ? nullptr : diagnostic,
+          [](void* ctx, XpLcpParse* state) { return parse(*static_cast<const Context*>(ctx), state); },
+          sizeof(RELEASE_KEY) == 1
+              ? nullptr
+              : +[](void* ctx, uint32_t event) { diagnostic(*static_cast<const Context*>(ctx), event); },
           &loaded,
           reinterpret_cast<const uint8_t*>(RELEASE_KEY),
           strlen(RELEASE_KEY)};

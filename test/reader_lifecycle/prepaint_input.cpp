@@ -144,10 +144,11 @@ static const LegacyEpubLeaves leaves = [] {
     assert(text == "/book.epub");
     active->endOfBookOptions->loadOnce(text);
   };
-  table.physical.end_paint = [](void* value) {
+  table.physical.end_paint = [](void* value) -> uint8_t {
     leaf();
     assert(value == active->endOfBookOptions.get());
     active->endOfBookOptions->render(active->renderer, active->mappedInput);
+    return 0;
   };
   table.physical.end_menu_active = [](void* value) -> uint8_t {
     leaf();

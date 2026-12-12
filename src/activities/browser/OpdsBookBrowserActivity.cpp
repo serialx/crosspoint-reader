@@ -16,6 +16,7 @@
 #include <StreamingJsonParser.h>
 #include <Util.h>
 #include <WolfsslCrypto.h>
+#include <xp_json.h>
 
 #include <iterator>
 
@@ -182,7 +183,7 @@ const char* OpdsBookBrowserActivity::browserTitle() const {
                                     : server.name.c_str();
 }
 
-void OpdsBookBrowserActivity::drawFooter() {
+MappedInputManager::Labels OpdsBookBrowserActivity::footerLabels() {
   MappedInputManager::Labels labels;
   switch (getState()) {
     case State::BROWSING: {
@@ -205,7 +206,7 @@ void OpdsBookBrowserActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return labels;
 }
 
 void OpdsBookBrowserActivity::startBrowse() {
@@ -543,16 +544,29 @@ OpdsBookBrowserActivity::LcpUnlock OpdsBookBrowserActivity::requestLcpUnlock(con
     return LcpUnlock::Failed;
   }
 
+  // Fulfillment forwards the original license. Here it becomes a field in a new JSON request.
+  if (!xp_json_license_document(reinterpret_cast<const uint8_t*>(pendingLcpLicenseText.data()),
+                                pendingLcpLicenseText.size(), StreamingJsonParser::MAX_NESTING)) {
+    fail(StrId::STR_DOWNLOAD_FAILED);
+    return LcpUnlock::Failed;
+  }
+
   // Up to two attempts: a 401 means the registry no longer knows this device
   // (revoked or reset), so re-enroll fresh once and retry.
   for (int attempt = 0; attempt < 2; ++attempt) {
     std::string request;
     request.reserve(pendingLcpLicenseText.size() + 160);
-    request += "{\"device_id\":\"";
-    request += deviceId;
-    request += "\",\"user_key\":\"";
-    request += userKeyHex;
-    request += "\",\"license\":";
+    const auto quoted = [&request](const std::string& value) {
+      xp_json_write_string(reinterpret_cast<const uint8_t*>(value.data()), value.size(), &request,
+                           [](void* out, const uint8_t* bytes, size_t len) {
+                             static_cast<std::string*>(out)->append(reinterpret_cast<const char*>(bytes), len);
+                           });
+    };
+    request += "{\"device_id\":";
+    quoted(deviceId);
+    request += ",\"user_key\":";
+    quoted(userKeyHex);
+    request += ",\"license\":";
     request += pendingLcpLicenseText;  // verbatim: it parsed as JSON at download time
     request += '}';
 
@@ -776,6 +790,9 @@ void OpdsBookBrowserActivity::openPublicationDetail(const OpdsEntry& entry) {
     startBrowse();
     return;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!detailCoverPath.empty()) details->useTemporaryCover(detailCoverPath);
+#endif
   startActivityForResult(std::move(details), [this](const ActivityResult& result) {
     if (!detailCoverPath.empty()) {
       if (Storage.exists(detailCoverPath.c_str())) Storage.remove(detailCoverPath.c_str());

@@ -23,7 +23,16 @@ class KOReaderSyncActivity final : public KOReaderUiActivity {
   bool oracleFreeze = false;
 #endif
   std::shared_ptr<Epub> epub;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  union {
+    Epub* paintingEpub = nullptr;
+    int presentedSpine;
+  };
+  friend class KOReaderUiActivity;
+  bool restoreChapterLabel();
+#else
   Epub* paintingEpub = nullptr;
+#endif
   std::string epubPath, localChapterName, documentHash;
   CrossPointPosition localPosition{}, remotePosition{};
   SavedProgressPosition localProgress;

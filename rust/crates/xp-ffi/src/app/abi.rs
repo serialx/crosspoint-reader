@@ -439,6 +439,7 @@ pub struct DisplayGeometry {
     pub height: i32,
     pub orientation: i32,
     pub frame_available: u8,
+    pub uc8253: u8,
 }
 
 #[repr(C)]
@@ -663,7 +664,7 @@ pub struct Runtime {
     pub battery_capacity_step: unsafe extern "C" fn() -> u8,
     pub fading_fix: unsafe extern "C" fn(u8),
     pub memory_diagnostic: unsafe extern "C" fn(),
-    pub console_service: unsafe extern "C" fn(),
+    pub console_service: unsafe extern "C" fn(u8) -> u8,
     pub screenshot: unsafe extern "C" fn(),
     pub touch_feedback: unsafe extern "C" fn(u8),
     pub frontlight_present: unsafe extern "C" fn() -> u8,

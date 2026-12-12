@@ -8,8 +8,8 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('root', type=Path)
 a = p.parse_args()
 src = (a.root / 'rust/crates/xp-ffi/src/app/epub/view_values.rs').read_text()
-def method(name):
-    start = src.index('    fn ' + name + '(')
+def method(name, src=src):
+    start = src.rindex('\n', 0, src.index('fn ' + name + '(')) + 1
     brace = src.index('{', start)
     depth = 1
     end = brace + 1
@@ -27,6 +27,7 @@ mod app_abi {
     pub struct Text(pub &'static [u8]);
 }
 mod abi {
+    #[repr(u8)] pub enum StatusPhase { Live, Prepare, Commit }
     use super::app_abi::Text;
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct XpEpubStatus {
@@ -43,31 +44,35 @@ mod status_paint {
         super::PAINT.with(|p| p.borrow_mut().push((*f, *value)));
     }
 }
-unsafe extern "C" fn facts(out: *mut Facts) {
+unsafe extern "C" fn facts(out: *mut Facts, _: abi::StatusPhase) {
     READS.with(|n| n.set(n.get()+1));
     out.write(Facts { marker: 0x1357 });
 }
-struct Leaves { status_facts: unsafe extern "C" fn(*mut Facts) }
+struct Leaves { status_facts: unsafe extern "C" fn(*mut Facts, abi::StatusPhase) }
 struct ResourceAccess<'a>(PhantomData<&'a ()>);
 struct State { bookmarked: bool }
 struct ReaderSection;
 impl ReaderSection { unsafe fn building(section: bool) -> bool { section } }
 mod dispatch {
     use super::*;
-    struct Session { leaves: Leaves, section_value: Option<bool>, bookmarked: bool }
+    struct Session { leaves: Leaves, section_value: Option<bool>, bookmarked: bool, value: abi::XpEpubStatus }
     impl Session {
         fn model<T>(&self, f: impl FnOnce(&State) -> T) -> T { f(&State { bookmarked: self.bookmarked }) }
         fn section(&self, _: &ResourceAccess<'_>) -> Option<bool> { self.section_value }
+        fn with_status(&self, access: &ResourceAccess<'_>, draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus)) {
+            let mut facts = MaybeUninit::uninit();
+            self.status_facts(&mut facts, false);
+            self.paint_status_title(access, unsafe { facts.assume_init_ref() }, &self.value, app_abi::Text(b"replacement"), draw);
+        }
         METHODS
     }
     #[test]
     fn shipping_facts_and_direct_paint_preserve_values() {
         for (section, bookmark) in [(None, false), (Some(false), true), (Some(true), false)] {
             READS.with(|n| n.set(0)); PAINT.with(|p| p.borrow_mut().clear());
-            let session = Session { leaves: Leaves { status_facts: facts }, section_value: section, bookmarked: bookmark };
             let value = abi::XpEpubStatus { title: app_abi::Text(b"old"), bookmarked: 99, building: 99, page: 2, pages: 37, book_progress: 5.5, y_offset: -3 };
-            let snapshot = session.status_facts();
-            session.paint_status_title(&ResourceAccess(PhantomData), &snapshot, &value, app_abi::Text(b"replacement"));
+            let session = Session { leaves: Leaves { status_facts: facts }, section_value: section, bookmarked: bookmark, value };
+            session.render_status_bar(&ResourceAccess(PhantomData));
             assert_eq!(READS.with(Cell::get), 1);
             PAINT.with(|p| {
                 let p = p.borrow(); assert_eq!(p.len(), 1);
@@ -77,7 +82,63 @@ mod dispatch {
         }
     }
 }
-'''.replace('METHODS', method('status_facts') + '\n' + method('paint_status_title'))
+'''.replace('METHODS', '\n'.join(method(name) for name in ('status_facts', 'paint_status_title', 'render_status_bar')))
+render = (a.root / 'rust/crates/xp-ffi/src/app/epub/render.rs').read_text()
+start = src.index('pub(super) struct StatusPublication {')
+publication = src[start:src.index('\n}', start) + 2]
+code += 'mod publication { #[derive(Clone, Copy)] ' + publication + ' }\n'
+code += r'''
+use publication::StatusPublication;
+struct BandStatus { facts: Facts, publication: StatusPublication }
+struct Owner { leaves: Leaves, published: RefCell<Vec<(Option<i32>, bool, u8)>> }
+impl Owner {
+    fn publish_status(&self, p: Option<i32>, shown: bool, note: u8) {
+        self.published.borrow_mut().push((p, shown, note));
+    }
+}
+struct Access<'a> { owner: &'a Owner }
+mod committed {
+    use super::*;
+    trait Context {
+        type BandStatus;
+        fn sample(&self, status: &mut Self::BandStatus);
+    }
+    struct Reader<'a> { access: Access<'a>, recovery: Option<()> }
+    impl Context for Reader<'_> {
+        type BandStatus = BandStatus;
+        METHOD
+    }
+    #[test]
+    fn commits_the_sensor_read_and_publishes_the_frozen_note_once() {
+        unsafe extern "C" fn sensor(out: *mut Facts, phase: abi::StatusPhase) {
+            assert!(matches!(phase, abi::StatusPhase::Commit));
+            READS.with(|n| n.set(n.get() + 1));
+            (*out).marker = 80;
+        }
+        READS.with(|n| n.set(0));
+        let owner = Owner { leaves: Leaves { status_facts: sensor }, published: RefCell::new(Vec::new()) };
+        let mut reader = Reader { access: Access { owner: &owner }, recovery: None };
+        let frozen = || BandStatus {
+            facts: Facts { marker: 79 },
+            publication: StatusPublication { progress: Some(17), shown: true, note: 3, rate: 6 },
+        };
+        let _abandoned = frozen();
+        assert!(owner.published.borrow().is_empty());
+        assert_eq!(READS.with(Cell::get), 0);
+        let mut accepted = frozen();
+        reader.sample(&mut accepted);
+        assert_eq!(accepted.facts.marker, 80);
+        assert_eq!(READS.with(Cell::get), 1);
+        assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
+        reader.recovery = Some(());
+        let mut recovered = frozen();
+        reader.sample(&mut recovered);
+        assert_eq!(recovered.facts.marker, 79);
+        assert_eq!(READS.with(Cell::get), 1);
+        assert_eq!(*owner.published.borrow(), [(Some(17), true, 3)]);
+    }
+}
+'''.replace('METHOD', method('sample', render[render.index('impl Context for RenderContext'):]))
 with tempfile.TemporaryDirectory(prefix='status-shipping-') as directory:
     root = Path(directory)
     source = root / 'dispatch.rs'

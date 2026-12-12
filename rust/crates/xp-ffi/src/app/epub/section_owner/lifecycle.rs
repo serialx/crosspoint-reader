@@ -3,6 +3,7 @@ extern crate alloc;
 use super::super::{
     abi::XpEpubRenderSpec,
     book_owner::{log, queries, FileSlot},
+    page_owner::LoadError,
     Text,
 };
 use super::{
@@ -70,9 +71,12 @@ fn cleanup(
     output: &mut FileSlot,
     leaves: &super::super::abi::XpEpubLeaves,
     html: bool,
+    error: LoadError,
 ) {
     output.close();
-    unsafe { (leaves.path_remove)(paths.temporary_cache.wire()) };
+    if error != LoadError::Memory || !super::retain_on_shortage(leaves) {
+        unsafe { (leaves.path_remove)(paths.temporary_cache.wire()) };
+    }
     if html {
         unsafe { (leaves.path_remove)(paths.temporary_html.wire()) };
     }
@@ -104,6 +108,21 @@ impl ReaderSection {
             return false;
         }
         unsafe { ((*owner).resources.path_exists)(path.wire()) != 0 }
+    }
+
+    #[cfg(feature = "display-uc8253")]
+    pub(in crate::app::epub) unsafe fn reserve_chapter(raw: NonNull<Self>) -> bool {
+        let owner = raw.as_ptr();
+        if unsafe { (*owner).build.is_some() || Self::html_cached(raw) } {
+            return true;
+        }
+        unsafe {
+            queries::reserve_chapter(
+                (*owner).book.as_ptr(),
+                (*owner).spine,
+                &mut *Self::chapter_scratch(raw),
+            )
+        }
     }
 
     pub(in crate::app::epub) unsafe fn create(
@@ -146,6 +165,7 @@ impl ReaderSection {
         unsafe {
             leaves.font_release(resources.font_owner);
             (*owner).complete = false;
+            (*owner).memory_failure = false;
             (*owner).readable.pages = if (*owner).readable.partial != 0 {
                 (*owner).readable.partial_pages
             } else {
@@ -154,22 +174,44 @@ impl ReaderSection {
         }
         // Remove the stale binary before allocating the remaining preparation paths.
         let mut temporary = Text::default();
-        if temporary
-            .assign_parts(&[unsafe { (*owner).path.bytes() }, b".part"])
-            .is_err()
+        if super::retry_allocation(
+            resources,
+            leaves,
+            || temporary.assign_parts(&[unsafe { (*owner).path.bytes() }, b".part"]),
+            Result::is_err,
+        )
+        .is_err()
         {
+            unsafe { (*owner).memory_failure = true };
             return false;
         }
         if unsafe { (resources.path_exists)(temporary.wire()) } != 0 {
             unsafe { (leaves.path_remove)(temporary.wire()) };
         }
         drop(temporary);
-        let Ok((mut paths, href)) = (unsafe { Paths::prepare(book, spine) }) else {
-            return false;
+        let (mut paths, href) = match super::retry_allocation(
+            resources,
+            leaves,
+            || unsafe { Paths::prepare(book, spine) },
+            |r| matches!(r, Err(LoadError::Memory)),
+        ) {
+            Ok(paths) => paths,
+            Err(error) => {
+                unsafe { (*owner).memory_failure = error == LoadError::Memory };
+                return false;
+            }
         };
         let mut directory = Text::default();
         let cache = unsafe { queries::cache_bytes(book.as_ptr()) };
-        if directory.assign_parts(&[cache, b"/sections"]).is_err() {
+        if super::retry_allocation(
+            resources,
+            leaves,
+            || directory.assign_parts(&[cache, b"/sections"]),
+            Result::is_err,
+        )
+        .is_err()
+        {
+            unsafe { (*owner).memory_failure = true };
             return false;
         }
         unsafe { (leaves.path_mkdir)(directory.wire()) };
@@ -184,13 +226,24 @@ impl ReaderSection {
                 format_args!(""),
             );
         } else {
-            if directory.assign_parts(&[cache, b"/html"]).is_err() {
+            if super::retry_allocation(
+                resources,
+                leaves,
+                || directory.assign_parts(&[cache, b"/html"]),
+                Result::is_err,
+            )
+            .is_err()
+            {
+                unsafe { (*owner).memory_failure = true };
                 return false;
             }
             unsafe { (leaves.path_mkdir)(directory.wire()) };
             let mut streamed = false;
             let mut size = 0;
-            for attempt in 0..3 {
+            let mut attempt = 0;
+            #[cfg(feature = "display-uc8253")]
+            let mut retried_memory = false;
+            while attempt < 3 {
                 if attempt > 0 {
                     log::message(
                         leaves,
@@ -205,6 +258,7 @@ impl ReaderSection {
                 }
                 let mut file = FileSlot::new();
                 if !file.open(leaves, &paths.temporary_html, true, c"SCT") {
+                    attempt += 1;
                     continue;
                 }
                 unsafe extern "C" fn write(
@@ -215,7 +269,7 @@ impl ReaderSection {
                     (unsafe { (&mut *raw.cast::<FileSlot>()).write(bytes, length) } == length)
                         .into()
                 }
-                streamed = unsafe {
+                let mut stream = || unsafe {
                     queries::stream(
                         book.as_ptr(),
                         href.wire(),
@@ -225,6 +279,27 @@ impl ReaderSection {
                         (&mut file as *mut FileSlot).cast(),
                     ) != 0
                 };
+                #[cfg(feature = "display-uc8253")]
+                {
+                    streamed = if super::retain_on_shortage(leaves) {
+                        unsafe {
+                            (*Self::chapter_scratch(raw)).memory_failure = false;
+                            queries::stream_chapter(
+                                book.as_ptr(),
+                                href.bytes(),
+                                write,
+                                (&mut file as *mut FileSlot).cast(),
+                                &mut *Self::chapter_scratch(raw),
+                            )
+                        }
+                    } else {
+                        stream()
+                    };
+                }
+                #[cfg(not(feature = "display-uc8253"))]
+                {
+                    streamed = stream();
+                }
                 size = file.size();
                 file.close();
                 if !streamed && unsafe { (resources.path_exists)(paths.temporary_html.wire()) } != 0
@@ -237,9 +312,23 @@ impl ReaderSection {
                         format_args!("Removed incomplete temp file after failed attempt"),
                     );
                 }
+                #[cfg(feature = "display-uc8253")]
+                if !streamed
+                    && super::retain_on_shortage(leaves)
+                    && unsafe { (*Self::chapter_scratch(raw)).memory_failure }
+                {
+                    if retried_memory {
+                        unsafe { (*owner).memory_failure = true };
+                        return false;
+                    }
+                    retried_memory = true;
+                    unsafe { leaves.font_release(resources.font_owner) };
+                    continue;
+                }
                 if streamed {
                     break;
                 }
+                attempt += 1;
             }
             if !streamed {
                 log::message(
@@ -289,8 +378,16 @@ impl ReaderSection {
             ),
             &header(spec, pages),
         );
-        if paths.select_html(cached).is_err() {
-            cleanup(&paths, &mut output, leaves, !reused);
+        if super::retry_allocation(
+            resources,
+            leaves,
+            || paths.select_html(cached),
+            Result::is_err,
+        )
+        .is_err()
+        {
+            cleanup(&paths, &mut output, leaves, !reused, LoadError::Memory);
+            unsafe { (*owner).memory_failure = true };
             return false;
         }
         let init = Init {
@@ -317,26 +414,55 @@ impl ReaderSection {
             language: 0,
         };
         let mut pending = Some(init);
-        let mut build = match unsafe { BuildOwner::allocate(&mut pending) } {
+        let mut build = match super::retry_allocation(
+            resources,
+            leaves,
+            || unsafe { BuildOwner::allocate(&mut pending) },
+            Option::is_none,
+        ) {
             Some(build) => build,
             None => {
                 let mut init = pending.take().unwrap();
                 log::message(leaves, 1, b"SCT", format_args!("OOM: BuildContext"));
-                cleanup(&init.paths, &mut init.output, leaves, !reused);
+                cleanup(
+                    &init.paths,
+                    &mut init.output,
+                    leaves,
+                    !reused,
+                    LoadError::Memory,
+                );
+                unsafe { (*owner).memory_failure = true };
                 return false;
             }
         };
         if spec.embedded_style != 0 {
-            let cache = match Text::copy(cache) {
+            let cache = match super::retry_allocation(
+                resources,
+                leaves,
+                || Text::copy(cache),
+                Result::is_err,
+            ) {
                 Ok(cache) => cache,
                 Err(_) => {
-                    build
-                        .services()
-                        .output(|file| cleanup(&build.services().paths, file, leaves, !cached));
+                    build.services().output(|file| {
+                        cleanup(
+                            &build.services().paths,
+                            file,
+                            leaves,
+                            !cached,
+                            LoadError::Memory,
+                        )
+                    });
+                    unsafe { (*owner).memory_failure = true };
                     return false;
                 }
             };
-            match build.load_css(&cache) {
+            match super::retry_allocation(
+                resources,
+                leaves,
+                || build.load_css(&cache),
+                |r| *r == CssStatus::LowMemory,
+            ) {
                 CssStatus::LowMemory => {
                     log::message(
                         leaves,
@@ -345,9 +471,16 @@ impl ReaderSection {
                         format_args!("Insufficient heap to hydrate CSS; section build deferred"),
                     );
                     build.clear_css();
-                    build
-                        .services()
-                        .output(|file| cleanup(&build.services().paths, file, leaves, !cached));
+                    build.services().output(|file| {
+                        cleanup(
+                            &build.services().paths,
+                            file,
+                            leaves,
+                            !cached,
+                            LoadError::Memory,
+                        )
+                    });
+                    unsafe { (*owner).memory_failure = true };
                     return false;
                 }
                 CssStatus::Invalid => log::message(
@@ -359,20 +492,39 @@ impl ReaderSection {
                 CssStatus::Complete => {}
             }
         }
-        let Ok(toc) = (unsafe { book::toc(book, spine) }) else {
-            build.clear_css();
-            build
-                .services()
-                .output(|file| cleanup(&build.services().paths, file, leaves, !reused));
-            return false;
+        let toc = match super::retry_allocation(
+            resources,
+            leaves,
+            || unsafe { book::toc(book, spine) },
+            |r| matches!(r, Err(LoadError::Memory)),
+        ) {
+            Ok(toc) => toc,
+            Err(error) => {
+                unsafe { (*owner).memory_failure = error == LoadError::Memory };
+                build.clear_css();
+                build
+                    .services()
+                    .output(|file| cleanup(&build.services().paths, file, leaves, !reused, error));
+                return false;
+            }
         };
-        let Some(language) =
-            Text::receive(|sink, raw| unsafe { queries::language(book.as_ptr(), sink, raw) })
-        else {
+        let Some(language) = super::retry_allocation(
+            resources,
+            leaves,
+            || Text::receive(|sink, raw| unsafe { queries::language(book.as_ptr(), sink, raw) }),
+            Option::is_none,
+        ) else {
+            unsafe { (*owner).memory_failure = true };
             build.clear_css();
-            build
-                .services()
-                .output(|file| cleanup(&build.services().paths, file, leaves, !reused));
+            build.services().output(|file| {
+                cleanup(
+                    &build.services().paths,
+                    file,
+                    leaves,
+                    !reused,
+                    LoadError::Memory,
+                )
+            });
             return false;
         };
         build.configure(toc, unsafe { leaves.hyphen_language(language.wire()) });
@@ -385,7 +537,7 @@ impl ReaderSection {
         let began = unsafe { (*owner).build.as_mut().unwrap().begin(&options(spec)) };
         if !began {
             log::message(leaves, 1, b"SCT", format_args!("Failed to begin parse"));
-            unsafe { Self::abandon(raw) };
+            unsafe { Self::fail_build(raw) };
             return false;
         }
         unsafe {
@@ -420,7 +572,7 @@ impl ReaderSection {
                         b"SCT",
                         format_args!("Parse error during incremental build"),
                     );
-                    unsafe { Self::abandon(raw) };
+                    unsafe { Self::fail_build(raw) };
                     return false;
                 }
                 Step::Done => return unsafe { Self::finish(raw) },
@@ -448,7 +600,7 @@ impl ReaderSection {
                 b"SCT",
                 format_args!("Parse finalize failed; abandoning section build"),
             );
-            unsafe { Self::abandon(raw) };
+            unsafe { Self::fail_build(raw) };
             return false;
         }
         let build = unsafe { (*owner).build.as_ref().unwrap() };
@@ -522,6 +674,27 @@ impl ReaderSection {
                 0
             };
         }
+    }
+
+    unsafe fn fail_build(raw: NonNull<Self>) {
+        #[cfg(feature = "display-uc8253")]
+        {
+            let owner = raw.as_ptr();
+            let build = unsafe { (*owner).build.as_ref().expect("active section build") };
+            if build.services().memory_failure.get() {
+                use super::super::render_resources::physical::{Physical, Query};
+                if build.services().leaves.query(Query::UsesBandPath) != 0 {
+                    unsafe {
+                        (*owner).memory_failure = true;
+                        // The published page can still refer to bytes in the unfinished section.
+                        Self::release_build(raw, false, false);
+                        (*owner).readable.pages = (*owner).readable.partial_pages;
+                    }
+                    return;
+                }
+            }
+        }
+        unsafe { Self::abandon(raw) };
     }
 
     pub(in crate::app::epub) unsafe fn abandon(raw: NonNull<Self>) {

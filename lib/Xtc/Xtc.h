@@ -25,7 +25,7 @@ class Xtc {
   std::string cachePath;
   std::unique_ptr<xtc::XtcParser> parser;
   bool loaded;
-  bool generateImage(bool, int) const;
+  bool generateImage(bool, int, bool* outOfMemory = nullptr) const;
 
  public:
   explicit Xtc(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)), loaded(false) {
@@ -57,6 +57,7 @@ class Xtc {
 
   // Metadata
   std::string getTitle() const;
+  std::string_view residentTitle() const;
   std::string getAuthor() const;
   bool hasChapters() const;
   std::span<const XpXtcChapterRow> getChapters();
@@ -67,7 +68,7 @@ class Xtc {
   // Thumbnail support (for Continue Reading card)
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
-  bool generateThumbBmp(int height) const;
+  bool generateThumbBmp(int height, bool* outOfMemory = nullptr) const;
 
   // Page access
   uint32_t getPageCount() const;
@@ -83,6 +84,9 @@ class Xtc {
    * @return Number of bytes read
    */
   size_t loadPage(uint32_t pageIndex, uint8_t* buffer, size_t bufferSize) const;
+  XpResidentXtc* loadResidentPage(uint32_t pageIndex, uint32_t* generation = nullptr) const {
+    return loaded && parser ? parser->loadResidentPage(pageIndex, generation) : nullptr;
+  }
 
   /**
    * Load page with streaming callback

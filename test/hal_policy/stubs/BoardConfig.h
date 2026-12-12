@@ -25,5 +25,6 @@ inline bool isPaperMono() { return false; }
 inline bool isM5PaperV11() { return false; }
 inline bool isSticky() { return false; }
 inline bool isMetalioEInk4() { return false; }
+inline bool usesDetectedBandPath() { return false; }
 }  // namespace BoardConfig
 enum gpio_num_t { GPIO_NUM_13 = 13 };

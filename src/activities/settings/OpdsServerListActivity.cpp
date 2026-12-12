@@ -184,7 +184,7 @@ bool OpdsServerListActivity::rowAt(int index, XpUiCatalogRow& row) const {
 }
 
 void OpdsServerListActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
 
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the base skeleton.

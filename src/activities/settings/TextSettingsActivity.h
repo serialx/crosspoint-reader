@@ -37,7 +37,16 @@ class TextSettingsActivity final : public RustActivityAdapter {
   XpUiTextState state{}, rendering{}, next{};
   XpUiTextValues values{};
   XpUiTextLayout layout{};
-  XpUiReaderHitLayout publishedHits{}, nextHits{};
+  XpUiReaderHitLayout publishedHits{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Once published, the next hit map is free until the following render.
+  union {
+    XpUiReaderHitLayout nextHits{};
+    ListBandPresentation::Receipt receipt;
+  };
+#else
+  XpUiReaderHitLayout nextHits{};
+#endif
   ReaderChromeCommands commands;
   Publication publication{};
   char rowValues[7][16]{};
@@ -51,6 +60,12 @@ class TextSettingsActivity final : public RustActivityAdapter {
   bool applySize(int index);
   void activateRow(int index);
   const char* text(uint32_t handle) const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool tryTextBands(const XpUiScene&);
+  bool prepareTextBands(ListBandPresentation&);
+  static bool replayText(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  void renderTextBands();
+#endif
   XpUiReaderRows rows();
   Publication* rustPublication() override { return &publication; }
   bool buildRustScene(XpUiScene&) override;

@@ -1,6 +1,13 @@
 use super::{file::CacheFile, owner::ReaderSection};
 use crate::section_cache::Query;
-use core::ptr::NonNull;
+use core::{num::NonZeroU32, ptr::NonNull};
+
+#[derive(Clone, Copy)]
+pub(in crate::app::epub) struct PageRange {
+    pub(super) offset: NonZeroU32,
+    pub(super) length: u32,
+    pub(super) visible: u32,
+}
 
 impl ReaderSection {
     pub(in crate::app::epub) unsafe fn page_count(raw: NonNull<Self>) -> u16 {
@@ -135,12 +142,37 @@ impl ReaderSection {
         raw: NonNull<Self>,
         page: i32,
     ) -> Option<super::super::page_owner::Page> {
+        unsafe { Self::load_page_result(raw, page) }.ok()
+    }
+
+    pub(in crate::app::epub) unsafe fn load_page_result(
+        raw: NonNull<Self>,
+        page: i32,
+    ) -> Result<super::super::page_owner::Page, super::super::page_owner::LoadError> {
         let resources = unsafe { (*raw.as_ptr()).resources };
         unsafe {
             Self::with_page_file(raw, page, |file, bytes, visible| {
-                file.load_page(resources, bytes, visible)
+                Some(file.load_page(resources, bytes, visible))
             })
         }
+        .unwrap_or(Err(super::super::page_owner::LoadError::Source))
+    }
+
+    pub(in crate::app::epub) unsafe fn building_page_range(
+        raw: NonNull<Self>,
+        index: usize,
+    ) -> Option<PageRange> {
+        let services = unsafe { raw.as_ref().build.as_ref()? }.services();
+        let records = &services.records().pages;
+        let entry = records.get(index)?;
+        let offset = NonZeroU32::new(entry.offset)?;
+        let write = services.output(|file| file.physical_position());
+        let end = records.get(index + 1).map_or(write, |next| next.offset);
+        (entry.offset < end && end <= write).then_some(PageRange {
+            offset,
+            length: end.wrapping_sub(entry.offset),
+            visible: entry.visible,
+        })
     }
 
     pub(in crate::app::epub) unsafe fn with_page_file<T>(
@@ -152,28 +184,17 @@ impl ReaderSection {
             return None;
         };
         let owner = raw.as_ptr();
-        if let Some(build) = unsafe { (*owner).build.as_ref() } {
-            let services = build.services();
-            let records = services.records();
-            if let Some(entry) = records.pages.get(index) {
-                return services.output(|file| {
-                    if !file.is_open() || entry.offset == 0 {
-                        return None;
-                    }
-                    let write = file.physical_position();
-                    let end = records
-                        .pages
-                        .get(index + 1)
-                        .map_or(write, |entry| entry.offset);
-                    if end <= entry.offset || end > write || !file.seek(entry.offset) {
-                        return None;
-                    }
-                    let page = load(file, end - entry.offset, entry.visible);
-                    // The original adapter returns the Page even if this restore fails.
-                    file.seek(write);
-                    page
-                });
-            }
+        if let Some(range) = unsafe { Self::building_page_range(raw, index) } {
+            let build = unsafe { (*owner).build.as_ref().unwrap() };
+            return build.services().output(|file| {
+                let write = file.position();
+                if !file.seek(range.offset.get()) {
+                    return None;
+                }
+                let page = load(file, range.length, range.visible);
+                file.seek(write);
+                page
+            });
         }
         let readable = unsafe { (*owner).readable };
         let disk = if readable.partial != 0 {

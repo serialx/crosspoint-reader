@@ -73,6 +73,16 @@ impl Text {
         Ok(())
     }
 
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.bytes.capacity()
+    }
+
     pub fn bytes(&self) -> &[u8] {
         self.bytes
             .get(..self.bytes.len().saturating_sub(1))
@@ -232,6 +242,13 @@ impl Drop for Buffer {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum ThumbnailResult {
+    Failed,
+    Saved,
+    OutOfMemory,
+}
+
 pub struct Book {
     object: NonNull<c_void>,
     services: &'static abi::Resources,
@@ -265,13 +282,17 @@ impl Book {
         }
     }
 
-    pub fn generate(&mut self, height: i32, from_source: bool) -> bool {
+    pub fn generate(&mut self, height: i32, from_source: bool) -> ThumbnailResult {
         let generate = if from_source {
             self.services.book_generate_thumb_from_source
         } else {
             self.services.book_generate_thumb
         };
-        unsafe { generate(self.object.as_ptr(), height) != 0 }
+        match unsafe { generate(self.object.as_ptr(), height) } {
+            1 => ThumbnailResult::Saved,
+            2 => ThumbnailResult::OutOfMemory,
+            _ => ThumbnailResult::Failed,
+        }
     }
 }
 
@@ -287,6 +308,11 @@ pub struct Bitmap {
 }
 
 impl Bitmap {
+    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+    pub(super) fn handle(&self) -> *mut c_void {
+        self.object.as_ptr()
+    }
+
     pub fn open(services: &'static abi::Resources, path: &Text) -> Option<Self> {
         Some(Self {
             object: NonNull::new(unsafe { (services.bitmap_open)(path.wire()) })?,

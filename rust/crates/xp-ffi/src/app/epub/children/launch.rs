@@ -13,6 +13,59 @@ use core::{fmt::Write, ptr::NonNull};
 use xp_core::i18n::ids;
 use xp_ui::app::Transition;
 
+pub(super) fn menu_progress(
+    services: &crate::app::abi::Resources,
+    display_page: i32,
+    pages: i32,
+    book_percent: i32,
+    known_percent: bool,
+) -> Option<Text> {
+    let mut current = Fixed::<16>::new();
+    let mut total = Fixed::<16>::new();
+    let mut percent = Fixed::<16>::new();
+    write!(current, "{}", display_page).ok()?;
+    write!(total, "{}", pages).ok()?;
+    if known_percent {
+        write!(percent, "{}", book_percent).ok()?;
+    }
+    let translated = |id| unsafe { services.translate(id).bytes().unwrap_or_default() };
+    let mut progress = Text::default();
+    let chapter = pages > 0;
+    progress
+        .assign_parts(&[
+            if chapter {
+                translated(ids::STR_CHAPTER_PREFIX)
+            } else {
+                b""
+            },
+            if chapter {
+                unsafe { current.wire().bytes() }?
+            } else {
+                b""
+            },
+            if chapter { b"/" } else { b"" },
+            if chapter {
+                unsafe { total.wire().bytes() }?
+            } else {
+                b""
+            },
+            if chapter && known_percent {
+                translated(ids::STR_PAGES_SEPARATOR)
+            } else {
+                b""
+            },
+            if known_percent {
+                translated(ids::STR_BOOK_PREFIX)
+            } else {
+                b""
+            },
+            unsafe { percent.wire().bytes() }?,
+            if known_percent { b"%" } else { b"" },
+        ])
+        .ok()?;
+    Some(progress)
+}
+
 impl EpubSession {
     fn reader_menu_can_sync(&self) -> bool {
         if unsafe { (self.leaves.has_sync_credentials)() } != 0 {
@@ -49,7 +102,7 @@ impl EpubSession {
             return;
         };
         let app = crate::app::app().expect("application initialized");
-        self.model(|state| state.child = intent);
+        self.set_child_intent(intent);
         app.input.borrow_mut().reset();
         app.navigation.queue(Transition::Push(Owner::ReaderChild {
             child,
@@ -64,50 +117,13 @@ impl EpubSession {
     ) {
         let owner = (|| {
             let title = Text::copy(unsafe { args.title.bytes() }?).ok()?;
-            let mut current = Fixed::<16>::new();
-            let mut total = Fixed::<16>::new();
-            let mut percent = Fixed::<16>::new();
-            write!(current, "{}", args.display_page).ok()?;
-            write!(total, "{}", args.pages).ok()?;
-            if known_percent {
-                write!(percent, "{}", args.percent).ok()?;
-            }
-            let translated =
-                |id| unsafe { self.resources.translate(id).bytes().unwrap_or_default() };
-            let mut progress = Text::default();
-            let chapter = args.pages > 0;
-            progress
-                .assign_parts(&[
-                    if chapter {
-                        translated(ids::STR_CHAPTER_PREFIX)
-                    } else {
-                        b""
-                    },
-                    if chapter {
-                        unsafe { current.wire().bytes() }?
-                    } else {
-                        b""
-                    },
-                    if chapter { b"/" } else { b"" },
-                    if chapter {
-                        unsafe { total.wire().bytes() }?
-                    } else {
-                        b""
-                    },
-                    if chapter && known_percent {
-                        translated(ids::STR_PAGES_SEPARATOR)
-                    } else {
-                        b""
-                    },
-                    if known_percent {
-                        translated(ids::STR_BOOK_PREFIX)
-                    } else {
-                        b""
-                    },
-                    unsafe { percent.wire().bytes() }?,
-                    if known_percent { b"%" } else { b"" },
-                ])
-                .ok()?;
+            let progress = menu_progress(
+                self.resources,
+                args.display_page,
+                args.pages,
+                args.percent,
+                known_percent,
+            )?;
             let items = self.reader_menu_items(
                 args.footnotes != 0,
                 args.bookmarks != 0,
@@ -123,9 +139,32 @@ impl EpubSession {
                 selected,
             )
         })();
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let background = {
+            use super::super::render_resources::physical::{Physical, Query};
+            if owner.is_some() && self.leaves.query(Query::UsesBandPath) != 0 {
+                super::menu_underlay::Visit::new(
+                    args.display_page,
+                    args.pages,
+                    known_percent.then_some(args.percent),
+                )
+            } else {
+                None
+            }
+        };
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        )))]
+        let background = ();
         self.push_owned_child(
             owner.map(StableOwner::from).map(ReaderChild::Menu),
-            ChildIntent::Menu,
+            ChildIntent::Menu(background),
         );
     }
 
@@ -158,12 +197,15 @@ impl EpubSession {
         );
     }
 
-    pub(in crate::app::epub) fn launch_owned_percent(&self, value: i32) {
+    pub(in crate::app::epub) fn launch_owned_percent(
+        &self,
+        value: i32,
+        background: super::super::state::MenuBackground,
+    ) {
+        let owner = Percent::try_new(self.runtime, value);
         self.push_owned_child(
-            Percent::try_new(self.runtime, value)
-                .map(StableOwner::from)
-                .map(ReaderChild::Percent),
-            ChildIntent::Percent,
+            owner.map(StableOwner::from).map(ReaderChild::Percent),
+            ChildIntent::Percent(background),
         );
     }
     pub(in crate::app::epub) fn launch_owned_qr(&self, payload: Text) {

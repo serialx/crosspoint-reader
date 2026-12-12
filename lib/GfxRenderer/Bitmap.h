@@ -69,8 +69,10 @@ class Bitmap {
       : file(file), dithering(dithering), originalThresholds(originalThresholds) {}
   ~Bitmap();
   BmpReaderError parseHeaders();
+  BmpReaderError setDithering(bool enabled);
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
   BmpReaderError rewindToData() const;
+  bool seekUnditheredRow(int fileRow) const;
   // Unprocessed luminance of display-order row y (0 = top); leaves readNextRow()'s dither state alone.
   BmpReaderError readRowGray(int y, uint8_t* gray, uint8_t* rowBuffer) const;
   bool hasCompletePixelData() const;

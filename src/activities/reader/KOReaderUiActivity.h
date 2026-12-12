@@ -10,6 +10,9 @@ class KOReaderUiActivity : public RustActivityAdapter {
  public:
   KOReaderUiActivity(const char*, GfxRenderer&, MappedInputManager&, XpKoKind);
   void onExit() override;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  void render(RenderLock&&) override;
+#endif
   bool preventAutoSleep() override;
 
  protected:
@@ -30,6 +33,12 @@ class KOReaderUiActivity : public RustActivityAdapter {
     RunGuard(const RunGuard&) = delete;
     RunGuard& operator=(const RunGuard&) = delete;
   };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
+  static bool freeze(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
+  MappedInputManager::Labels hints(int kind) const;
   XpKoState model{};
   XpKoState painting{};
   bool initializeUi();

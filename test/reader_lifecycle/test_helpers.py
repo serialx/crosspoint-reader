@@ -5,6 +5,7 @@ disable_fast_initial_refresh makes one state write with no interleaving physical
 calls. The adapter observes the production counter after that method returns and
 prints its value; it does not supply the expected zero or add a production hook.
 """
+from test_part import positive_only
 import argparse
 import hashlib
 import json
@@ -87,7 +88,7 @@ def main():
     production_file = ROOT / 'rust' / PRODUCTION_PATH
     production = production_file.read_text()
     mutants = [
-        ('overlay', 'popup-settle', 'self.settle_overlay_refresh(&access);',
+        ('overlay', 'popup-settle', 'self.settle_overlay_refresh(access);',
          '/* deliberate mutant: omitted pending-refresh settlement */'),
         ('refresh-orientation', 'refresh-counter', 'self.set_refresh_counter(0);',
          'self.set_refresh_counter(1);'),
@@ -113,6 +114,8 @@ def main():
             print(json.dumps({'mode': mode, 'bytes': len(actual), 'sha256': digest(actual),
                               'counter_event_projection': 'observed final production value; no physical interleaving'
                               if mode == 'refresh-orientation' else None}), flush=True)
+        if positive_only():
+            return
         copied_repo = work / 'source'
         copied_rust = copied_repo / 'rust'
         shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))

@@ -242,7 +242,7 @@ int main(){
     def test_auth_poll_does_not_wait_for_panel(self):
         source = method((ROOT/'src/activities/plugins/PluginCatalogActivity.cpp').read_text(), '::pollAuth(')
         # ESP32 long is 32-bit; the host's long is 64-bit.
-        source = source[:source.index('  JsonDocument doc;')].replace('static_cast<long>', 'static_cast<int32_t>') + '}\n'
+        source = source[:source.index('  pluginhttp::Value doc;')].replace('static_cast<long>', 'static_cast<int32_t>') + '}\n'
         fixture = r"""
 #include <cassert>
 #include <chrono>
@@ -300,7 +300,7 @@ extern "C" XpUiEffect xp_ui_catalog_update(XpUiCatalogState* state,const XpUiInp
 struct CatalogUiActivity {
  bool sceneFailed=false,touchActivated=false,rejectedTouch=false;uint16_t rejectedButtons=0;
  struct {bool ready=true;} publication;
- XpUiCatalogState ui{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};int32_t consumedScroll=0;
+ XpUiCatalogState ui{},paintState{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};
  void rustPublished();
  int listCount(){return 8;}bool hasSearch(){return true;}uint8_t pageLinks(){return 0;}
  XpUiEffect updateRust(const XpUiInput&);

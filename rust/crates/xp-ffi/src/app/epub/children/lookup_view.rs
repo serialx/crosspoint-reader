@@ -12,16 +12,16 @@ use xp_ui::{
     scene::{Arena, Command, Error, Kind, Rect, Refresh},
 };
 
-struct Drawing<'a> {
-    owner: &'a LookupData,
+pub(super) struct Drawing<'a> {
+    pub(super) owner: &'a LookupData,
     services: &'a abi::Resources,
-    leaves: &'a XpEpubLeaves,
-    message: abi::Text,
+    pub(super) leaves: &'a XpEpubLeaves,
+    pub(super) message: abi::Text,
     prewarm: *mut FontScan,
     started: Cell<bool>,
 }
 impl Drawing<'_> {
-    fn paint(&mut self, commands: &[Command]) -> Result<(), Error> {
+    pub(super) fn paint(&mut self, commands: &[Command]) -> Result<(), Error> {
         let paint = Paint {
             context: (self as *mut Self).cast(),
             clear: None,
@@ -96,7 +96,7 @@ impl LookupData {
     /// Render lock excludes Page release and keeps prewarm through the refresh.
     pub(super) unsafe fn render(
         &self,
-        services: &abi::Resources,
+        services: &'static abi::Resources,
         leaves: &XpEpubLeaves,
         screen: Rect,
     ) -> Result<(), Error> {
@@ -110,10 +110,11 @@ impl LookupData {
 
     unsafe fn draw(
         &self,
-        services: &abi::Resources,
+        services: &'static abi::Resources,
         leaves: &XpEpubLeaves,
         screen: Rect,
     ) -> Result<(), Error> {
+        self.forget_source();
         let state = self.model.with(|model| model.state);
         let messages = [
             STR_DICT_LOOKING_UP,
@@ -134,6 +135,16 @@ impl LookupData {
             prewarm: unsafe { core::ptr::addr_of_mut!((*frame).prewarm).cast() },
             started: Cell::new(false),
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if unsafe { super::lookup_bands::present(&mut drawing, services, state.popup != 0) }
+            .is_some()
+        {
+            return Ok(());
+        }
         unsafe {
             (*frame).commands[0] = Command {
                 kind: Kind::Clear as u8,

@@ -25,3 +25,70 @@ void ConfirmationActivity::releaseLaunch() {
   std::string().swap(cancelLabel);
   std::string().swap(confirmLabel);
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "activities/reader/RustReaderDrawing.h"
+#include "components/ListBandPresentation.h"
+#include "components/UiAppHelpers.h"
+
+std::unique_ptr<ListBandPresentation> prepareConfirmationFrame(GfxRenderer& renderer, const MappedInputManager& input,
+                                                               const XpUiMetrics& metrics, const char* heading,
+                                                               const char* body, uint8_t selection) {
+  struct Contents {
+    GfxRenderer& renderer;
+    const MappedInputManager& input;
+    const char* labels[4];
+    const char* text(uint32_t handle) const { return handle >= 1 && handle <= 4 ? labels[handle - 1] : nullptr; }
+  } displayed{renderer, input, {heading, body, tr(STR_CANCEL), tr(STR_CONFIRM)}};
+  struct Arena {
+    XpUiCommand commands[10];
+    XpUiInteraction hits[3];
+  };
+  auto arena = makeUniqueNoThrow<Arena>();
+  if (!arena) return {};
+  XpUiUtilityState selected{};
+  selected.kind = XP_UI_UTILITY_CONFIRMATION;
+  selected.selected = selection;
+  XpUiUtilityLayout layout{};
+  sampleReaderUtilityLayout(renderer, input, layout);
+  const XpUiUtilityTexts labels{
+      &displayed, [](void* p, uint32_t h) { return static_cast<Contents*>(p)->text(h); },
+      [](void* p, uint32_t h, int32_t font, int16_t width, uint8_t style, uint8_t lines) -> int16_t {
+        auto& self = *static_cast<Contents*>(p);
+        const char* label = self.text(h);
+        if (!label) return -1;
+        freeink::ui::GfxRendererTarget target(self.renderer);
+        target.setFont(0, font);
+        freeink::ui::TextStyle format;
+        format.bold = style;
+        format.maxLines = lines;
+        return freeink::ui::measureWrappedText(target, label, format, width).height;
+      }};
+  const XpUiBuffer buffer{arena->commands, arena->hits, 10, 3};
+  XpUiUtilityFeedback feedback{};
+  XpUiScene scene{};
+  if (!xp_ui_utility_view(&selected, &layout, &metrics, &labels, &buffer, &feedback, &scene)) return {};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  XpUiPaint bindings{};
+  bindings.context = &displayed;
+  bindings.resource_valid = [](void* p, uint32_t h, uint32_t g) -> uint8_t {
+    return g == 1 && (h == 1001 || static_cast<Contents*>(p)->text(h));
+  };
+  auto freeze = [](void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& self = *static_cast<Contents*>(p);
+    if (c.resource != 1001) return frame.text(c, clip, self.text(c.resource));
+    return frame.stamp(
+        ListBandPresentation::Ink::Both,
+        [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect clip) {
+          auto& self = *static_cast<Contents*>(p);
+          const char* hints[] = {tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN)};
+          XpAppText labels[4]{};
+          for (unsigned i = 0; i < 4; ++i) labels[i] = {reinterpret_cast<const uint8_t*>(hints[i]), strlen(hints[i])};
+          drawReaderUtilityFooter(self.renderer, self.input, clip, labels);
+        },
+        p, c, clip, true);
+  };
+  if (!frame || !frame->ownScene() || !frame->prepare(bindings, freeze, true)) return {};
+  return frame;
+}
+#endif

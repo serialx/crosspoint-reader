@@ -1,4 +1,7 @@
 #include "KOReaderUiActivity.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "KOReaderSyncActivity.h"
+#endif
 
 #include <I18n.h>
 #include <Memory.h>
@@ -30,6 +33,9 @@ bool KOReaderUiActivity::initializeUi() {
   return true;
 }
 void KOReaderUiActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  forgetListPresentation();
+#endif
   publication.ready = false;
   commands.reset();
   Activity::onExit();
@@ -174,6 +180,108 @@ bool KOReaderUiActivity::buildRustScene(XpUiScene& scene) {
                     2};
   return xp_ui_koreader_view(&painting, &layout, &buffer, &scene);
 }
+MappedInputManager::Labels KOReaderUiActivity::hints(int kind) const {
+  const char* confirm = "";
+  const char* up = "";
+  const char* down = "";
+  switch (kind) {
+    case 0:
+      break;
+    case 1:
+      confirm = tr(STR_SELECT);
+      up = tr(STR_DIR_UP);
+      down = tr(STR_DIR_DOWN);
+      break;
+    case 2:
+      confirm = tr(STR_UPLOAD);
+      break;
+    case 3:
+      confirm = tr(STR_DONE);
+      break;
+  }
+  return mappedInput.mapLabels(tr(STR_BACK), confirm, up, down);
+}
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool KOReaderUiActivity::describe(void* p, const XpUiCommand& c, SleepListLeaf& leaf) {
+  auto& owner = *static_cast<KOReaderUiActivity*>(p);
+  if (c.resource == 1) {
+    leaf.kind = SleepListLeaf::Kind::Header;
+    leaf.back = true;
+    leaf.labels[0] = owner.resourceText(c.font);
+  } else if (c.resource == 2) {
+    const auto hints = owner.hints(c.font);
+    leaf.kind = SleepListLeaf::Kind::Footer;
+    leaf.labels[0] = hints.btn1;
+    leaf.labels[1] = hints.btn2;
+    leaf.labels[2] = hints.btn3;
+    leaf.labels[3] = hints.btn4;
+  } else if (c.kind == XP_UI_BITMAP) {
+    leaf.kind = SleepListLeaf::Kind::Icon;
+    leaf.icon = freeink::ui::bitmapFromIcon(c.resource == 9 ? icon_download_24 : icon_upload_24);
+  } else {
+    leaf.labels[0] = owner.resourceText(c.resource);
+    if (!leaf.labels[0]) return false;
+    if (!c.max_lines && c.align == 1) {
+      leaf.kind = SleepListLeaf::Kind::Custom;
+      leaf.custom = [](GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
+                       const SleepListLeaf& leaf) {
+        auto placed = c;
+        placed.rect.x +=
+            (c.rect.w - renderer.getTextWidth(c.font, leaf.labels[0], static_cast<EpdFontFamily::Style>(c.style))) / 2;
+        return frame.text(placed, clip, leaf.labels[0]);
+      };
+    }
+  }
+  return true;
+}
+
+bool KOReaderUiActivity::freeze(void* p, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+  auto& self = *static_cast<KOReaderUiActivity*>(p);
+  SleepListLeaf leaf;
+  return describe(p, c, leaf) && freezeListLeaf(self.renderer, frame, c, clip, leaf);
+}
+
+bool KOReaderUiActivity::replay(void* p, PresentationSource::Use use, void* context, DetachedRows* rows, bool repeat) {
+  auto& self = *static_cast<KOReaderUiActivity*>(p);
+  const auto* source = self.renderer.presentationSource();
+  if (!source || source->owner != p || source->replay != replay) return false;
+  const auto& receipt = *reinterpret_cast<const ListBandPresentation::Receipt*>(source);
+  const uint16_t count = self.painting.kind == XP_KO_SYNC ? 32 : 6;
+  auto* sync = self.painting.kind == XP_KO_SYNC && self.painting.phase == XP_KO_RESULT
+                   ? static_cast<KOReaderSyncActivity*>(&self)
+                   : nullptr;
+  if (sync && !sync->restoreChapterLabel()) return false;
+  const bool ready =
+      repeat && rows ? captureSleepList(self.renderer, self.commands.get(), count, receipt, p, describe, *rows)
+                     : self.replayList({self.commands.get(), nullptr, count, 0}, receipt, freeze, use, context, rows);
+  if (sync) std::string().swap(sync->remoteChapter);
+  return ready;
+}
+
+void KOReaderUiActivity::render(RenderLock&& lock) {
+  if (!display.usesBandPath()) {
+    RustActivityAdapter::render(std::move(lock));
+    return;
+  }
+  forgetListPresentation();
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    return;
+  }
+  using Receipt = ListBandPresentation::Receipt;
+  static_assert(sizeof(Receipt) <= sizeof(hitBuffers));
+  const uint16_t capacity = painting.kind == XP_KO_SYNC ? 32 : 6;
+  constexpr size_t slots = (sizeof(Receipt) + sizeof(XpUiCommand) - 1) / sizeof(XpUiCommand);
+  Receipt* slot = nullptr;
+  if (scene.command_count + slots <= capacity)
+    slot = reinterpret_cast<Receipt*>(commands.get() + capacity - slots);
+  else if (!scene.interaction_count)
+    slot = reinterpret_cast<Receipt*>(hitBuffers);
+  if (!tryBandList(scene, freeze, slot, replay)) paintRustScene(scene);
+}
+#endif
+
 XpUiPaint KOReaderUiActivity::rustResources() {
   return {
       this, nullptr, nullptr,
@@ -190,25 +298,7 @@ XpUiPaint KOReaderUiActivity::rustResources() {
           return;
         }
         if (command->resource == 2) {
-          const char* confirm = "";
-          const char* up = "";
-          const char* down = "";
-          switch (command->font) {
-            case 0:
-              break;
-            case 1:
-              confirm = tr(STR_SELECT);
-              up = tr(STR_DIR_UP);
-              down = tr(STR_DIR_DOWN);
-              break;
-            case 2:
-              confirm = tr(STR_UPLOAD);
-              break;
-            case 3:
-              confirm = tr(STR_DONE);
-              break;
-          }
-          const auto labels = self.mappedInput.mapLabels(tr(STR_BACK), confirm, up, down);
+          const auto labels = self.hints(command->font);
           GUI.drawButtonHints(self.renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
           return;
         }

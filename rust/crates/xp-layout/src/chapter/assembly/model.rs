@@ -9,6 +9,7 @@ pub enum Error {
 }
 pub type Result<T = ()> = core::result::Result<T, Error>;
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub(super) fn push<T>(items: &mut Vec<T>, item: T) -> Result {
     reserve_one(items)?;
     items.push(item);

@@ -60,7 +60,12 @@ pub unsafe trait Host {
     fn width(&self, text: &CStr, font: i32, style: u8) -> i32;
     fn height(&self, text: &CStr, font: i32, style: u8, lines: u8, width: i16) -> i32;
     fn line(&self, font: i32) -> i32;
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool;
+    type Painted<'a>;
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>>;
     fn text(&self, command: &Command, clip: Rect, text: &CStr);
     fn chrome(&self, command: &Command, clip: Rect, title: &CStr, icon: u8);
     fn footer(&self);
@@ -332,11 +337,11 @@ impl<H: Host> Root<H> {
             generation: 1,
             refresh: prepared.refresh,
         };
-        if !self.host.paint(&scene, &mut rows) {
+        let Some(_painted) = self.host.paint(&scene, &mut rows) else {
             self.host.log(Log::Paint);
             self.reject();
             return false;
-        }
+        };
         let current = self.model(|m| {
             let current = m.state.navigation_revision == frame.next.navigation_revision;
             if m.gate.publish(current) == Publication::Current {
@@ -354,6 +359,16 @@ impl<H: Host> Root<H> {
         self.host.refresh(prepared.refresh);
         true
     }
+    /// The render or teardown caller keeps this command arena alive.
+    pub unsafe fn command_storage(&self) -> (*mut Command, usize) {
+        let commands = unsafe { &*self.commands.get() };
+        (commands.pointer(), usize::from(commands.capacity()))
+    }
+
+    pub fn label_pointers(&self) -> [*const core::ffi::c_char; 6] {
+        self.model(|model| model.labels.map(CStr::as_ptr))
+    }
+
     pub fn exit(&self) {
         let first = self.model(|m| {
             m.ready = false;

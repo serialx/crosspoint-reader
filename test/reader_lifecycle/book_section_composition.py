@@ -96,7 +96,7 @@ def section_owner_source(root):
 #include <Epub/hyphenation/Hyphenator.h>
 const XpParaAllocator* paragraphAllocator();
 struct DriverRenderer : GfxRenderer {
-  bool hasFrameBuffer() const { return loanDepth == 0; }
+  bool canDrawReaderUi() const { return loanDepth == 0; }
   void releaseFrameBufferForBuild() { assert(loanDepth == 0); ++loanDepth; }
   bool restoreFrameBufferAfterBuild() { assert(loanDepth == 1); --loanDepth; return true; }
 };

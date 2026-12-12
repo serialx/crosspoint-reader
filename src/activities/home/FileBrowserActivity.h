@@ -4,18 +4,29 @@
 
 #include <memory>
 #include <string>
-#include <vector>
 
 #include "activities/RustActivityAdapter.h"
 #include "activities/reader/ReaderChromeListActivity.h"
 #include "components/OptionPopup.h"
 
+struct SleepListLeaf;
+
 class FileBrowserActivity final : public RustActivityAdapter {
  public:
   // Books = standard reader browser; PickFirmware = filter to .bin only and return path via ActivityResult.
   enum class Mode { Books, PickFirmware };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static void finishNavigationLoading();
+#endif
 
  private:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class Navigation;
+  class NavigationRows;
+  static bool withPresentationRows(void* owner, PresentationSource::Use use, void* context, DetachedRows* serial, bool);
+  static bool describeLeaf(void*, const XpUiCommand&, SleepListLeaf&);
+  static bool freezeResource(void*, ListBandPresentation&, const XpUiCommand&, XpUiRect);
+#endif
   // File actions
   bool removeDirFile(const std::string& fullPath);
   void showEntryActions();
@@ -28,7 +39,17 @@ class FileBrowserActivity final : public RustActivityAdapter {
 
   // Files state
   std::string basepath = "/";
-  std::vector<std::string> files;
+  struct NameChunk {
+    // Each entry, including its directory suffix and terminator, stays in one chunk.
+    char names[1024];
+    size_t used = 0;
+    std::unique_ptr<NameChunk> next;
+    ~NameChunk();
+  };
+  std::unique_ptr<NameChunk> names;
+  std::unique_ptr<const char*[]> files;
+  size_t fileCount = 0;
+  void clearFiles();
   std::unique_ptr<char[]> fileNameBuffer;
   OptionPopup optionPopup;
 
@@ -45,18 +66,39 @@ class FileBrowserActivity final : public RustActivityAdapter {
   int prewarmedStart = -1;
   void prewarmRowGlyphs(int start);
 
-  int listCount() const { return static_cast<int>(files.size()); }
+  int listCount() const;
+  std::string_view entryName(size_t index) const;
+  bool listEntry(const char* name, bool isDirectory) const;
   void activateSelected();
   XpUiFileState state{};
   Publication publication;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // A temporary reconstruction never accepts input or publishes hit rectangles.
+  union {
+    XpUiHomeListHits publishedHits{};
+    const NavigationRows* navigationRows;
+  };
+#else
   XpUiHomeListHits publishedHits{};
+#endif
   struct Frame {
     ReaderChromeCommands commands;
     XpUiFileState snapshot{};
     XpUiFileFeedback next{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    // Publishing copies hits to publishedHits before the completed frame records its header.
+    union {
+      XpUiHomeListHits hits{};
+      ListBandPresentation::Receipt receipt;
+    };
+#else
     XpUiHomeListHits hits{};
+#endif
   } frame;
   bool nativeLongPress = false, nativeLongTouch = false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool rebuilding = false;
+#endif
   int nativeTouchX = 0, nativeTouchY = 0;
   uint8_t touchFeedback = 0;
   Publication* rustPublication() override { return &publication; }
@@ -67,6 +109,7 @@ class FileBrowserActivity final : public RustActivityAdapter {
   void rustPublished() override;
   void rustSceneFailed() override;
   void cancelRejectedInput(const XpUiInput&) override;
+  MappedInputManager::Labels footerLabels() const;
   XpUiPaint rustResources() override;
   XpUiHomeRows rows();
   XpUiFileFacts facts(int selected) const;
@@ -80,6 +123,9 @@ class FileBrowserActivity final : public RustActivityAdapter {
  public:
   explicit FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialPath = "/",
                                Mode mode = Mode::Books);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  ~FileBrowserActivity() override { renderer.forgetPresentation(&frame.receipt.source); }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;

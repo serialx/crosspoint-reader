@@ -75,6 +75,7 @@ impl Positions<'_> {
                 i
             }
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn word(&self, i: usize) -> &[u8] {
         let offset = usize::from(
             self.offsets[if self.reordered {
@@ -86,6 +87,7 @@ impl Positions<'_> {
         let bytes = &self.text[offset..];
         &bytes[..bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len())]
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn flags(&self, i: usize) -> u8 {
         let t = self
             .paragraph
@@ -106,6 +108,7 @@ impl Positions<'_> {
         u8::from(continues) | if continues { 0 } else { t.flags & 2 }
     }
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 unsafe extern "C" fn line_word(raw: *mut c_void, i: usize) -> layout_line::WordMetrics {
     let c = &*raw.cast::<Positions>();
     layout_line::WordMetrics {
@@ -114,6 +117,7 @@ unsafe extern "C" fn line_word(raw: *mut c_void, i: usize) -> layout_line::WordM
         space: u8::from(c.word(i) == b" "),
     }
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 unsafe extern "C" fn line_gap(raw: *mut c_void, i: usize) -> i32 {
     let c = &*raw.cast::<Positions>();
     let p = c.paragraph;
@@ -134,6 +138,7 @@ fn sanitized_len(word: &[u8]) -> usize {
 
 // Line output scratch is only needed after break selection finishes.
 #[inline(never)]
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 unsafe fn extract(
     p: *mut Paragraph,
     m: &Metrics,

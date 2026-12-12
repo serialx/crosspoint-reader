@@ -246,7 +246,10 @@ struct EndOfBookOptions {
     event("end-load");
     std::puts(p.c_str());
   }
-  void render(GfxRenderer&, MappedInputManager&) { event("end-render"); }
+  bool render(GfxRenderer&, MappedInputManager&) {
+    event("end-render");
+    return false;
+  }
   Action handleMenuInput(MappedInputManager&, std::string* p) {
     event("end-input", int(action));
 #ifdef XP_BASE_OWNER

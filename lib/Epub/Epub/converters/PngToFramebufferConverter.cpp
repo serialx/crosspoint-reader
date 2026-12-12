@@ -32,13 +32,25 @@ size_t read(void* context, uint32_t offset, uint8_t* bytes, size_t length) {
   return readFile(&self.input, offset, bytes, length);
 }
 void target(void* context, XpImageTarget* output) {
-  *output = imageWriteTarget(static_cast<Context*>(context)->renderer);
+  auto& self = *static_cast<Context*>(context);
+  *output = imageWriteTarget(self.renderer);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (self.config.resident) {
+    output->rows = 0;
+    output->len = 0;
+  }
+#endif
 }
 void progress(void* context) {
   ImageToFramebufferDecoder::yieldDuringDecode(static_cast<Context*>(context)->lastYieldMs);
 }
 void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
   auto& self = *static_cast<Context*>(raw);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (self.config.resident && (event == XP_PNG_DIAG_DecoderAlloc || event == XP_IMAGE_DIAG_CacheAllocation ||
+                               event == XP_IMAGE_DIAG_RowAllocation))
+    self.config.resident->shortage = true;
+#endif
   if (event >= XP_IMAGE_DIAG_CacheBand && event <= XP_IMAGE_DIAG_JpegSummary) {
     logImageDiagnostic(event, a, b, c, d, self.config.cachePath.c_str(), self.path, self.color, self.depth);
     return;
@@ -64,6 +76,9 @@ void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, u
 enum class Operation : uint32_t { Open, Write, Close, Abort };
 bool write(void* context, uint32_t operation, const uint8_t* bytes, size_t length) {
   auto& self = *static_cast<Context*>(context);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (self.config.resident) return self.config.resident->io(self.config.resident->context, operation, bytes, length);
+#endif
   switch (static_cast<Operation>(operation)) {
     case Operation::Open:
       return Storage.openFileForWrite("IMG", self.config.cachePath, self.cache);
@@ -94,8 +109,9 @@ bool PngToFramebufferConverter::getDimensionsStatic(const std::string& imagePath
   return validateAndStoreDimensions(static_cast<int32_t>(width), static_cast<int32_t>(height), out, "PNG");
 }
 
-bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath, GfxRenderer& renderer,
-                                                    const RenderConfig& config) {
+namespace {
+template <typename Decode>
+bool decode(const std::string& imagePath, GfxRenderer& renderer, const RenderConfig& config, Decode run) {
   LOG_DBG("PNG", "Decoding PNG: %s", imagePath.c_str());
   Context context{{}, {}, renderer, config, imagePath.c_str(), millis()};
   if (!Storage.openFileForRead("PNG", imagePath, context.input) || context.input.size() > UINT32_MAX) {
@@ -114,10 +130,27 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
                               config.useDithering,
                               config.preserveAlpha,
                               0};
-  const XpPngServices services{&context,  read, target, write, progress, static_cast<uint32_t>(context.input.size()),
-                               diagnostic};
-  if (!xp_png_render(&services, &options, !config.cachePath.empty())) {
-    return false;
-  }
-  return true;
+  XpPngServices services{&context,  read, target, write, progress, static_cast<uint32_t>(context.input.size()),
+                         diagnostic};
+  return run(services, options);
 }
+
+}  // namespace
+
+bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& path, GfxRenderer& renderer,
+                                                    const RenderConfig& config) {
+  return decode(path, renderer, config, [&](XpPngServices& io, const XpImageConfig& options) {
+    return xp_png_render(&io, &options, config.hasPixelOutput());
+  });
+}
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool PngToFramebufferConverter::decodeOverlay(const std::string& path, GfxRenderer& renderer,
+                                              const RenderConfig& config, void* owner, uint8_t* (*row)(void*, int32_t),
+                                              uint8_t* (*coverage)(void*, int32_t)) {
+  return decode(path, renderer, config, [&](XpPngServices& io, const XpImageConfig& options) {
+    io.target = nullptr;
+    return xp_png_overlay(&io, &options, owner, row, coverage);
+  });
+}
+#endif

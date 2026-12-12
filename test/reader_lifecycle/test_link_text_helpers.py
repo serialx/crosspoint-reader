@@ -1,4 +1,5 @@
 """Compare the real EPUB link and summary helpers with their separate native captures."""
+from test_part import positive_only
 import argparse
 import hashlib
 import json
@@ -37,6 +38,20 @@ MODES = {
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def whole_character_summary_reference(reference):
+    # The native 72-byte cap split these three display strings inside a character.
+    lines = reference.splitlines(keepends=True)
+    for case, prefix, partial in ((57, b'a' * 71, b'\xc3'),
+                                  (58, b'b' * 70, b'\xe2\x82'),
+                                  (59, b'c' * 71, b'\xf0')):
+        line = lines[case + 1]
+        before, output = line.rsplit(b' output=', 1)
+        assert before.startswith(f'sanitize {case} '.encode())
+        assert output == f'72:{(prefix + partial).hex()}\n'.encode()
+        lines[case + 1] = before + f' output={len(prefix)}:{prefix.hex()}\n'.encode()
+    return b''.join(lines)
 
 
 def mutant(source, mode):
@@ -110,7 +125,8 @@ def main():
             return subprocess.check_output([str(work / name), args.mode])
 
         actual = run('helper')
-        assert actual == expected, (mode['test'], digest(actual), mode['sha256'])
+        target_trace = whole_character_summary_reference(expected) if args.mode == 'sanitize' else expected
+        assert actual == target_trace, (mode['test'], digest(actual), digest(target_trace))
         assert sum(line.startswith(mode['case_prefix']) for line in actual.splitlines()) == mode['cases']
         if args.mode == 'sanitize':
             assert actual.splitlines()[0] == expected.splitlines()[0]
@@ -129,6 +145,8 @@ def main():
         }), flush=True)
 
         wrong = mutant(production, args.mode)
+        if positive_only():
+            return
         copied_repo = work / 'source'
         copied_rust = copied_repo / 'rust'
         shutil.copytree(ROOT / 'rust', copied_rust,

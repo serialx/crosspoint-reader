@@ -1,3 +1,5 @@
+extern crate alloc;
+
 pub(super) use xp_ui::reader::SessionAccounting;
 
 #[derive(Clone, Copy, Default)]
@@ -39,6 +41,12 @@ pub(super) enum LoadFailure {
     Protected,
     Expired,
     Unverified,
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "app-test")
+    ))]
+    IndexMemory,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Notice {
@@ -67,13 +75,26 @@ pub(super) struct BasePublication {
     pub(super) rendered: bool,
     pub(super) remembered: bool,
 }
-#[derive(Clone, Copy, Default)]
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) type MenuBackground = Option<alloc::boxed::Box<super::children::menu_underlay::Visit>>;
+#[cfg(not(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+)))]
+pub(super) type MenuBackground = ();
+
+#[derive(Default)]
 pub(super) enum ChildIntent {
     #[default]
     None,
-    Menu,
+    Menu(MenuBackground),
     Chapter,
-    Percent,
+    Percent(MenuBackground),
     TextSettings {
         from_overlay: bool,
     },
@@ -125,6 +146,21 @@ pub(super) struct SceneGate {
     pub(super) suppress_contact: bool,
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+#[derive(Default)]
+pub(super) struct PageRecovery {
+    pub(super) committed_position: Option<Position>,
+    pub(super) committed_clips: Option<(u16, u32)>,
+    pub(super) committed_range: Option<super::section_owner::PageRange>,
+    pub(super) retry_position: Option<Position>,
+    pub(super) retry_gesture: bool,
+    pub(super) before_indexing: Option<super::render_resources::ActionLabels>,
+}
+
 // Shared scalar state only. Readers copy the required fields, never a whole State.
 #[derive(Default)]
 pub(super) struct State {
@@ -141,6 +177,8 @@ pub(super) struct State {
     pub(super) last_turn_ms: u32,
     pub(super) turn_duration_ms: u32,
     pub(super) last_render_ms: u32,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) retry_render: bool,
     pub(super) manual_turn: i8,
     pub(super) manual_touch: bool,
     pub(super) auto_turn: bool,
@@ -163,6 +201,13 @@ pub(super) struct State {
     // Published with the panel mode; render never queries live input for layout.
     pub(super) panel_dense: bool,
     pub(super) page_stored: bool,
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        target_os = "none",
+        not(feature = "app-test")
+    ))]
+    pub(super) toolbar_retry: super::toolbar_bands::Pending,
     pub(super) refresh_pending: bool,
     pub(super) auto_option: u8,
     pub(super) last_percent: u8,

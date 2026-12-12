@@ -103,6 +103,7 @@ impl<'a> Font<'a> {
     /// `view.data` must be non-null. `new`'s contract applies to it and every
     /// pointer/count pair in `view`. Coverage must describe the complete font,
     /// and advance entries must use SdCardFont::AdvanceEntry's sorted layout.
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub unsafe fn from_sd(view: &'a SdView) -> Self {
         Self {
             data: unsafe { &*view.data },

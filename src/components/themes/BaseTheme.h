@@ -9,9 +9,11 @@
 class Bitmap;
 class GfxRenderer;
 struct RecentBook;
+struct PreparedStatusPreview;
 namespace freeink {
 namespace ui {
 struct HeaderProps;
+class GfxRendererTarget;
 struct Rect;
 struct BitmapRef;
 struct ListItem;
@@ -25,6 +27,12 @@ struct Rect {
   int height;
 
   explicit Rect(int x = 0, int y = 0, int width = 0, int height = 0) : x(x), y(y), width(width), height(height) {}
+};
+
+struct HeaderSample {
+  uint16_t percentage;
+  bool charging;
+  char clock[10];
 };
 
 struct ThemeMetrics {
@@ -240,9 +248,13 @@ class BaseTheme {
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
+  static void logProgressBar(size_t current, size_t total);
+  static void paintProgressBar(const GfxRenderer&, Rect, size_t current, size_t total);
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
   void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
                        bool showPercentage = true) const;  // Left aligned (reader mode)
+  static Rect drawBatteryLabelAndOutline(const GfxRenderer&, Rect, bool showPercentage, uint16_t percentage);
+  static void paintBatteryFill(const GfxRenderer&, Rect, uint16_t percentage, bool charging, uint8_t style);
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
@@ -258,13 +270,17 @@ class BaseTheme {
   // screens that own their stack bottom pass backButton = false.
   virtual void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle = nullptr,
                           bool backButton = true) const;
+  static freeink::ui::Rect prepareHeader(const GfxRenderer& renderer, Rect rect, const char* title,
+                                         const char* subtitle, bool backButton, freeink::ui::GfxRendererTarget& target,
+                                         freeink::ui::HeaderProps& props, const HeaderSample* sample = nullptr);
   // Fill the battery/clock status chrome (settings + theme metrics) into
   // header props, so FUI-native screens drawing their own interactive header
   // carry the same band as drawHeader. Status text is styled with the
   // FONT_LABEL slot (bound to the fixed small font by makeUiTarget and
   // drawHeader). The label strings point at internal static buffers refreshed
   // per call (headers draw on the single render task).
-  static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
+  static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props,
+                                const HeaderSample* sample = nullptr);
   // The header band every screen draws in: the caller's full-width rect inset
   // by the board's side insets, its top edge lowered by the board's
   // headerOffsetY (bottom edge fixed, so content below keeps its boundary).
@@ -281,6 +297,12 @@ class BaseTheme {
 
   static void drawSelectionHandle(const GfxRenderer& renderer, Rect rect, bool left);
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int count = 3);
+  static Rect popupBounds(const GfxRenderer& renderer, const char* message);
+  static void paintPopup(const GfxRenderer& renderer, const char* message, const Rect& bounds);
+  static void paintPopupProgress(const GfxRenderer& renderer, const Rect& bounds, int progress);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static bool drawPopupFrom(const GfxRenderer&, const struct PresentationSource&, const char*, const Rect&, int);
+#endif
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,

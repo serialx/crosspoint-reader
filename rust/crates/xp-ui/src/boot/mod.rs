@@ -243,6 +243,184 @@ pub fn xtc_pixels(
     if w == 0 || h == 0 || data.len() < needed || pass > 2 {
         return false;
     }
+    xtc_region(
+        target,
+        frame,
+        |i| data[i],
+        w,
+        h,
+        depth,
+        pass,
+        0..w,
+        0..h,
+        outside,
+    )
+}
+
+/// Paint the part of a validated packed page that intersects a physical band.
+pub fn xtc_band(
+    t: &xp_core::glyph::GlyphTarget,
+    frame: &mut [u8],
+    byte: impl Fn(usize) -> u8,
+    size: [u16; 2],
+    depth: u8,
+    pass: u8,
+) -> bool {
+    let first = t.origin_y as usize;
+    let end = first + t.rows as usize;
+    let height = t.height as usize;
+    let (w, h) = (usize::from(size[0]), usize::from(size[1]));
+    let vertical = t.orientation & 1 == 0;
+    let panel = if vertical {
+        [t.height, t.width]
+    } else {
+        [t.width, t.height]
+    };
+    if [w as i32, h as i32] == panel
+        && w.is_multiple_of(8)
+        && h.is_multiple_of(8)
+        && t.clip.left <= 0
+        && t.clip.top <= 0
+        && t.clip.right >= panel[0]
+        && t.clip.bottom >= panel[1]
+        && t.scanning == 0
+        && t.valid()
+        && frame.len() >= t.buffer_len as usize
+    {
+        // XTH columns run right to left. Treat each plane as a row-major
+        // bitmap already rotated a quarter turn relative to XTG.
+        let orientation = if depth == 2 {
+            (t.orientation + 3) & 3
+        } else {
+            t.orientation
+        };
+        let source_stride = if depth == 2 { h / 8 } else { w / 8 };
+        let plane = w * h / 8;
+        let mask = |i| {
+            let a = byte(i);
+            if depth != 2 {
+                !a
+            } else {
+                let b = byte(plane + i);
+                match pass {
+                    0 => a | b,
+                    1 => !a & b,
+                    2 => a ^ b,
+                    _ => 0,
+                }
+            }
+        };
+        xtc_bytes(
+            t,
+            frame,
+            orientation,
+            source_stride,
+            depth != 2 || pass == 0,
+            mask,
+        );
+        return true;
+    }
+    let (xs, ys) = match t.orientation {
+        0 => ((height - end).min(w)..(height - first).min(w), 0..h),
+        1 => (0..w, (height - end).min(h)..(height - first).min(h)),
+        2 => (first.min(w)..end.min(w), 0..h),
+        _ => (0..w, first.min(h)..end.min(h)),
+    };
+    xtc_region(t, frame, byte, w, h, depth, pass, xs, ys, &mut |_, _, _| {})
+}
+
+fn xtc_bytes(
+    t: &xp_core::glyph::GlyphTarget,
+    frame: &mut [u8],
+    orientation: u8,
+    source_stride: usize,
+    clear: bool,
+    mask: impl Fn(usize) -> u8,
+) {
+    let width = t.width as usize;
+    let height = t.height as usize;
+    let pitch = t.stride as usize;
+    let first = t.origin_y as usize;
+    let end = first + t.rows as usize;
+    let write = |dest: &mut u8, bits: u8| {
+        if clear {
+            *dest &= !bits;
+        } else {
+            *dest |= bits;
+        }
+    };
+    if orientation & 1 != 0 {
+        for y in first..end {
+            let dest = &mut frame[(y - first) * pitch..][..width / 8];
+            if orientation == 3 {
+                for (x, out) in dest.iter_mut().enumerate() {
+                    write(out, mask(y * source_stride + x));
+                }
+            } else {
+                for (x, out) in dest.iter_mut().rev().enumerate() {
+                    write(
+                        out,
+                        mask((height - 1 - y) * source_stride + x).reverse_bits(),
+                    );
+                }
+            }
+        }
+        return;
+    }
+    for group in first / 8..end.div_ceil(8) {
+        let column = if orientation == 0 {
+            height / 8 - 1 - group
+        } else {
+            group
+        };
+        for x in 0..width / 8 {
+            let row = if orientation == 0 {
+                x
+            } else {
+                width / 8 - 1 - x
+            };
+            let mut tile = 0u64;
+            for dy in 0..8 {
+                tile = (tile << 8) | u64::from(mask((row * 8 + dy) * source_stride + column));
+            }
+            // Transpose eight source bytes. Each resulting byte covers one physical row.
+            for (shift, bits) in [
+                (7, 0x00aa00aa00aa00aa),
+                (14, 0x0000cccc0000cccc),
+                (28, 0x00000000f0f0f0f0),
+            ] {
+                let swap = (tile ^ (tile >> shift)) & bits;
+                tile ^= swap ^ (swap << shift);
+            }
+            let bytes = tile.to_be_bytes();
+            for y in first.max(group * 8)..end.min(group * 8 + 8) {
+                let bits = if orientation == 0 {
+                    bytes[7 - y % 8]
+                } else {
+                    bytes[y % 8].reverse_bits()
+                };
+                write(&mut frame[(y - first) * pitch + x], bits);
+            }
+        }
+    }
+}
+
+/// Paint a logical rectangle from a validated XTC page. The packed bytes can
+/// occupy multiple resident allocations on the reader.
+#[allow(clippy::too_many_arguments)]
+fn xtc_region(
+    target: &xp_core::glyph::GlyphTarget,
+    frame: &mut [u8],
+    byte: impl Fn(usize) -> u8,
+    w: usize,
+    h: usize,
+    depth: u8,
+    pass: u8,
+    xs: core::ops::Range<usize>,
+    ys: core::ops::Range<usize>,
+    outside: &mut dyn FnMut(i32, i32, bool),
+) -> bool {
+    let plane = w * h.div_ceil(8);
     let Some(mut surface) = xp_core::glyph::Surface::new(target, frame) else {
         return false;
     };
@@ -264,12 +442,12 @@ pub fn xtc_pixels(
             }
         }
     };
-    for y in 0..h {
-        for x in 0..w {
+    for y in ys {
+        for x in xs.clone() {
             if depth == 2 {
                 let offset = (w - 1 - x) * h.div_ceil(8) + y / 8;
                 let bit = 7 - y % 8;
-                let value = ((data[offset] >> bit) & 1) * 2 + ((data[plane + offset] >> bit) & 1);
+                let value = ((byte(offset) >> bit) & 1) * 2 + ((byte(plane + offset) >> bit) & 1);
                 let write = match pass {
                     0 => value >= 1,
                     1 => value == 1,
@@ -279,7 +457,7 @@ pub fn xtc_pixels(
                 if write {
                     draw(x as i32, y as i32, pass == 0);
                 }
-            } else if data[y * w.div_ceil(8) + x / 8] & (1 << (7 - x % 8)) == 0 {
+            } else if byte(y * w.div_ceil(8) + x / 8) & (1 << (7 - x % 8)) == 0 {
                 draw(x as i32, y as i32, true);
             }
         }

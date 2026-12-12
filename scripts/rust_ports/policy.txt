@@ -8,8 +8,9 @@ table Modes XP_NETWORK_MODES_PHYSICAL XpNetworkModesPhysical rust/crates/xp-ffi/
 # Physical permission is an exact root/export pair and still requires a lock line.
 physical EPUB.input_raw_contact xp_hal_input_adc # ADC HAL sample.
 physical EPUB.local_calendar xp_hal_clock_read # Clock HAL calendar.
-physical EPUB.render_physical_operation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Panel/bus HAL continuation.
-physical App.refresh xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Panel/bus HAL continuation.
+owned EPUB.render_physical_operation xp_font_scanning font_runtime # The cleanup frame constructs a non-scanning page target through the shared glyph target provider.
+physical EPUB.render_physical_operation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason xp_display_execute_source # Panel/bus HAL continuation. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
+physical App.refresh xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason xp_display_execute_source # Panel/bus HAL continuation. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 physical WiFi.clock_sync xp_hal_clock_sync # Clock HAL synchronization.
 physical XP_WIFI_PHYSICAL xp_hal_clock_sync # Same clock HAL slot reached through the directly imported Wi-Fi table.
 physical EPUB.child_definition_payload_find xp_inflate_small_step_segmented # 280895ff6: DictZip borrows four caller-owned history buffers to decode one SD chunk.
@@ -17,7 +18,7 @@ physical EPUB.child_lookup_find xp_inflate_small_step_segmented # 280895ff6: Dic
 physical EPUB.protection_index xp_inflate_init xp_inflate_state_align xp_inflate_state_size xp_inflate_step # SDK ProtectedBook index scans encryption XML through MinizCompat; named physical byte stream, no reader policy callback.
 # SDK UI measurement/drawing continuations use runtime callbacks; audit them at R8b.
 # Battery HAL and nested clipping_physical callbacks also require manual R8b review.
-callback xp_native_plugin_metadata # Plugin owner borrows the native JSON vtable only until releasing the parsed document; the output cannot call back into Rust (e0bcd26b4, #4200).
+callback xp_native_plugin_metadata # The plugin event owner borrows the native sidecar buffer until release. Reading bytes makes no call back into Rust.
 callback EPUB.protection_stream # Prepare opens caller-owned SD scratch; Read synchronously emits SDK decrypted bytes to the borrowed sink, which is not retained after Read returns.
 callback EPUB.popup_show # Retains label/choice callbacks until the popup is dismissed; review both lifetimes.
 callback EPUB.end_input # Delivers the selected end-menu action synchronously.
@@ -53,7 +54,7 @@ deferred EPUB.child_definition_draw_body R6 # Deferred dictionary/selection/chap
 deferred EPUB.child_definition_payload_find R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_definition_payload_prepare R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_definition_selection_build R6 # Deferred dictionary/selection/chapter child bridge.
-physical EPUB.child_definition_selection_child xp_dictionary_registry # 6b863e485: Constructor retains the onEnter vtable address; DefinitionLookup mode always bypasses the registry.
+physical EPUB.child_definition_selection_child xp_dictionary_registry xp_display_execute_source # 6b863e485: Constructor retains the onEnter vtable address; DefinitionLookup mode always bypasses the registry. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 deferred EPUB.child_definition_selection_child R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_list_help R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_list_icon R6 # Deferred dictionary/selection/chapter child bridge.
@@ -62,7 +63,7 @@ deferred EPUB.child_lookup_find R6 # Deferred dictionary/selection/chapter child
 deferred EPUB.child_lookup_index R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_lookup_open R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_qr_draw R6 # Deferred dictionary/selection/chapter child bridge.
-physical EPUB.child_selection xp_dictionary_registry # 6b863e485: Constructor retains the onEnter vtable address; the enter callback checks the selected dictionary on SD before extracting words.
+physical EPUB.child_selection xp_dictionary_registry xp_display_execute_source # 6b863e485: Constructor retains the onEnter vtable address; the enter callback checks the selected dictionary on SD before extracting words. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 deferred EPUB.child_selection R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_sync R6 # Deferred dictionary/selection/chapter child bridge.
 deferred EPUB.child_text_settings R5 # Deferred preview/popup/end-of-book path.
@@ -118,6 +119,8 @@ patch Runtime.model_lock _ZZN15ActivityManager5beginERK12XpAppRuntimeENUlvE2_4_F
 patch Runtime.model_unlock _ZZN15ActivityManager5beginERK12XpAppRuntimeENUlvE3_4_FUNEv # ActivityManager.cpp:248-270 overwrites this null static slot before xp_app_init; synchronous mutex/task primitive.
 patch Runtime.notify_render _ZZN15ActivityManager5beginERK12XpAppRuntimeENUlvE4_4_FUNEv # ActivityManager.cpp:248-270 overwrites this null static slot before xp_app_init; synchronous mutex/task primitive.
 patch Runtime.render_unlock _ZZN15ActivityManager5beginERK12XpAppRuntimeENUlPvE6_4_FUNES3_ # ActivityManager.cpp:248-270 overwrites this null static slot before xp_app_init; synchronous mutex/task primitive.
+owned Legacy.prepare_sleep xp_ui_sleep_plan RUNTIME-SLEEP # Read the existing sleep plan to identify a repeated underlay before the reader exits.
+dispatch sleep.background root:Legacy.prepare_sleep _ZTV13SleepActivity .*15prepareForSleepEv # Sleep transition freezes the still-current activity under its render guard before releasing that owner.
 dispatch theme.header root:App.header_draw|EPUB.child_header _ZTV(?:9BaseTheme|9LyraTheme|16Lyra3CoversTheme|16RoundedRaffTheme) .*10drawHeader.* # UITheme::setTheme stores one of these four concrete themes; select only the invoked virtual method.
 dispatch theme.footer root:App.footer_draw|EPUB.child_utility_footer _ZTV(?:9BaseTheme|9LyraTheme|16Lyra3CoversTheme|16RoundedRaffTheme) .*15drawButtonHints.* # UITheme::setTheme stores one of these four concrete themes; select only the invoked virtual method.
 dispatch theme.directional root:EPUB.child_directional_hints _ZTV(?:9BaseTheme|9LyraTheme|16Lyra3CoversTheme|16RoundedRaffTheme) .*15drawButtonHints.* # UITheme::setTheme stores one of these four concrete themes; select only the invoked virtual method.
@@ -172,7 +175,7 @@ rustfill XpEpubBookBorrow.spine (?:_ZNK4Epub12getSpineItemEi|_ZZNK4Epub12getSpin
 rustfill XpEpubBookBorrow.toc (?:_ZNK4Epub10getTocItemEi|_ZZNK4Epub10getTocItemEiENUlPvPK9XpEpubTocE_4_FUNES0_S3_) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.cumulative (?:_ZNK4Epub26getCumulativeSpineItemSizeEi) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.spine_for_size (?:_ZNK4Epub20getSpineIndexForSizeEj) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
-rustfill XpEpubBookBorrow.stream (?:_ZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5Printjb|_ZZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbENUlPvPKhjE_4_FUNESA_SC_j) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
+rustfill XpEpubBookBorrow.stream (?:_ZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbPb|_ZZNK4Epub24readItemContentsToStreamERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEER5PrintjbPbENUlPvPKhjE_4_FUNESB_SD_j) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 rustfill XpEpubBookBorrow.item_size (?:_ZNK4Epub11getItemSizeERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPj) rust/crates/xp-ffi/include/xp_epub_session.h # Host-fixture-only BORROW registration stores the Rust query; the dormant native borrowed-facade branch calls this field.
 callback EPUB.child_selection # XpEpubOwnedPage.destroy is retained until the deferred selection child releases the page.
 import XP_NETWORK_MODES_PHYSICAL # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
@@ -190,6 +193,7 @@ import xp_dialog_launch # Existing direct native ABI at 5ff7aa05; review its hea
 import xp_dialog_layout # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_dialog_log # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_dialog_metrics # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
+import xp_dialog_record_selection # Copies the selected row of a completed dialog to its still-live native parent. No callback or retained frame.
 import xp_dialog_release_launch # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_display_platform_increment # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_keyboard_chrome # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
@@ -208,13 +212,14 @@ import xp_native_font_cache_diagnostic # Existing direct native ABI at 5ff7aa05;
 import xp_native_font_diagnostic # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_page_image_file # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_page_image_log # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
-import xp_native_plugin_metadata # Plugin event owner reads and releases the bounded ArduinoJson sidecar for e0bcd26b4 (#4200).
+import xp_native_plugin_metadata # Plugin event owner reads and releases the bounded book metadata buffer.
 import xp_native_render_target # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_allocate # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_diagnostic # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_directory_next # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_directory_open # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_close # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
+import xp_native_sd_source_identity # Reader page receipt checks the SD face path against its current FAT identity before replay. Both arguments are synchronous loans.
 import xp_native_sd_file_open # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_read # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
 import xp_native_sd_file_seek # Existing direct native ABI at 5ff7aa05; review its header signature and retained pointers whenever changed; callbacks require a separate contract.
@@ -234,10 +239,8 @@ deferred EPUB.popup_input R5 # Runtime-pointer study retirement assignment in RE
 deferred Runtime.screenshot RUNTIME-SHOT # Explicit R-RUNTIME decision: rare screenshot storage/feedback orchestration, not a page-turn path.
 deferred Runtime.settings_save SET-OWN # Explicit R-RUNTIME decision and ruling 45: synchronous settings serialization, not a page-turn path.
 deferred Runtime.sleep_enter RUNTIME-SLEEP # Explicit R-RUNTIME decision: sleep/storage orchestration remains a named exception.
-physical EPUB.render_geometry xp_display_capabilities # Stored RustPanelDriver virtual method; panel capability/operation continuation.
 physical EPUB.render_physical_query xp_display_capabilities # Stored RustPanelDriver virtual method; panel capability/operation continuation.
-physical EPUB.render_restore_bw xp_display_execute # Stored RustPanelDriver virtual method; panel capability/operation continuation.
-physical EPUB.framebuffer_lend xp_display_execute # Stored RustPanelDriver virtual method; panel capability/operation continuation.
+physical EPUB.render_restore_bw xp_display_execute xp_display_execute_source # Stored RustPanelDriver virtual method; panel capability/operation continuation. C2 2d962be9: the RustPanelDriver dispatch also references its resident-source method.
 physical EPUB.protection_stream xp_inflate_init xp_inflate_state_align xp_inflate_state_size xp_inflate_step # Reader readPrepared calls SDK ZIP/miniz byte-stream decompression through MinizCompat directly; legacy decryptToSink is not called.
 callback xp_dialog_deliver # Borrows XpAppLegacy to deliver a dialog result synchronously; retained parent stays owned by the app.
 callback xp_keyboard_deliver # Borrows XpAppLegacy to deliver a keyboard result synchronously; no callback retention.
@@ -245,7 +248,7 @@ callback xp_native_render_target # Fills XpPageTarget and XpUiPaint output table
 callback EPUB.input_sources # Returns native-only mapped input probes; Rust supplies a synchronous XpEpubInputQuery with its current Home action and consumes any returned tilt state directly; no pointer is retained.
 callback EPUB.build_metrics # Returns native layout metric callbacks for the section build.
 callback EPUB.build_allocator # Returns process-lifetime physical allocation/free/log callbacks; no reclaim or Rust callback on firmware.
-callback EPUB.display_source # Receives a Rust display source table; lifetime covers the configured display source.
+callback EPUB.display_source # C2 2d962be9, RustPanelDriver borrows the render task descriptor, painter and scratch until synchronous detach. No paint runs in the SPI2 ISR.
 callback Modes.resources # Returns native settings resources including label/draw function pointers.
 callback EPUB.time_services # Returns native time service callbacks; no Rust callback parameter is retained.
 callback EPUB.time_start_sync # Registers a Rust time notification callback for asynchronous SNTP completion; review context lifetime.
@@ -257,12 +260,13 @@ callback EPUB.key_platform # Writes native-only key/NVS service pointers into ca
 callback Runtime.power_context # Returns existing native power state plus physical services for one synchronous call; state mutation remains under the existing Rust HAL mutex.
 callback Runtime.tilt_context # Returns existing native tilt state and IMU services for one synchronous app-loop call; no callback or context is retained.
 import xp_native_page_jpeg # Physical JPEGDEC operations only; Rust owns decode sequence, dimensions policy, pipeline and close/drop/free order.
-callback xp_native_page_jpeg # rows borrows the stable Rust JPEG context; JPEGDEC retains it only between configure and close and its block callback synchronously calls xp_page_image_jpeg_row, the accepted physical stream up-call.
-physical xp_native_page_jpeg xp_page_image_jpeg_row # JPEGDEC block callback only; file callbacks stay native and pipeline/clock/yield orchestration stays Rust-owned.
+callback xp_native_page_jpeg # JPEGDEC borrows the output rows and optional read-only book member until close. Its reads and decoded block callbacks are synchronous.
+physical xp_native_page_jpeg xp_page_image_jpeg_row # The JPEGDEC block callback supplies decoded MCU rows to the Rust pipeline.
 import xp_native_page_jpeg_log # One-way synchronous diagnostic formatting from borrowed JPEG facts; no retained pointers or Rust calls.
+callback xp_native_page_jpeg_log # The diagnostic reads JPEG facts only. It does not dereference the optional readback or invoke its callbacks.
 # EPUB.document_io is a one-way HAL file/SDK MD5 primitive in caller storage; no sampling, string sink or Rust callback.
 
-callback EPUB.event_codec # Rust events::emit borrows native ArduinoJson/line storage and the sequence/nonce shared with pluginevents::emit; native-only callbacks, no Rust pointer accepted or retained.
+callback EPUB.event_codec # Rust events::emit borrows native event line storage and the sequence/nonce shared with pluginevents::emit; native-only callbacks, no Rust pointer accepted or retained.
 callback EPUB.event_append # Rust events::append obtains native HalFile operations over the codec-owned line; Rust calls its append owner directly; destruction ends all event/subscriber borrows.
 
 # THEME-CHROME: provisional R8b exception, owner UI-SCENE CP3 (all-screens theme migration).
@@ -271,3 +275,1112 @@ deferred App.text_draw THEME-CHROME # Reader toolbar_view.rs:140 and children/li
 deferred App.text_box_height THEME-CHROME # Reader children/list.rs:188 measures wrapped menu text through the same shared native chrome.
 deferred EPUB.child_header THEME-CHROME # Reader children/list.rs:53 -> RustReaderDrawing.cpp drawReaderHeader uses the shared native theme header.
 deferred App.footer_draw THEME-CHROME # Reader children/list.rs:59 and book_render.rs book_error draw shared native hints on menu and error screens.
+
+import freeink_x3_reverse_band # C2 2d962be9, SDK X3BandTransfer borrows the bus and rows through return, copies for asynchronous use, and drains on zero length.
+import freeink_x3_abandon_band # C2 2d962be9, SDK X3BandTransfer isolates the panel and aborts on loss of the admitted font view. No callback or retained argument.
+physical EPUB.child_sync xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical EPUB.child_text_settings xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical EPUB.display_source xp_display_execute xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical EPUB.popup_process_render xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical Legacy.create xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical Runtime.screenshot xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical Runtime.sleep_enter xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+physical xp_settings_shell_theme_reload xp_display_execute_source # C2 2d962be9, RustPanelDriver owns panel dispatch. The resident source runs only during its synchronous loan.
+owned EPUB.child_selection xp_dictionary_words_present DICTIONARY-WORDS # The reader word selector borrows one page and publishes its prepared scene.
+owned EPUB.child_definition_selection_child xp_dictionary_words_present DICTIONARY-WORDS # Nested definition lookup uses the same word selector.
+owned Legacy.create xp_xtc_resident_load XTC-PAGE # XtcReaderActivity borrows the XTC file owner to freeze one page before panel upload.
+owned Legacy.create xp_xtc_resident_paint XTC-PAGE # ResidentImageFrame borrows that page to rasterize one synchronous physical band.
+owned Legacy.create xp_xtc_resident_drop XTC-PAGE # XtcReaderActivity releases the page after detaching the panel source.
+owned Legacy.create xp_xtc_status_prepare XTC-PAGE # Freeze the page overlay before installing the display source.
+owned Legacy.create xp_xtc_status_commit XTC-PAGE # Compose the already prepared status from the committed gauge and clock sample.
+owned Legacy.create xp_xtc_status_overlay XTC-PAGE # Replay the page owner's frozen status on this physical band.
+owned Legacy.create xp_xtc_status_drop XTC-PAGE # Release the scoped status operands after the transfer.
+owned Legacy.create xp_viewer_packed_rows VIEWER-IMAGE # The synchronous viewer source paints its owned packed rows with the existing image writer.
+
+# Definition result presentation. These direct functions do not receive callback parameters.
+import xp_native_dictionary_record_begin # Bind the caller's plan in caller-owned scope storage during synchronous decoration preparation.
+import xp_native_dictionary_record_end # Restore the renderer when the dictionary decoration traversal ends.
+import xp_native_dictionary_recording # Read the operation-scoped recorder for a dictionary child scene.
+import xp_native_dictionary_labels_prepare # DICTIONARY-RESULT: A temporary dictionary widget layout owns all fallible line buffers.
+import xp_native_dictionary_labels_next # DICTIONARY-RESULT: Dictionary overlay preflight replays the same checked label layout in each strip.
+import xp_native_dictionary_labels_finish # DICTIONARY-RESULT: Release the dictionary widget layout before source installation.
+import xp_native_definition_band_prepare # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_book_page_allocation DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_glyph_miss DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_lookup DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_record_text DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_provider DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_query DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_registry_source DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_font_scanning DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_clock_format DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_clock_read DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_hal_power_battery DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_draw_pixels DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_resolve DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_native_width DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_arena_size_diagnostic DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_finish DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_init DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_builder_line DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_decode_diagnostic DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_element DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_line DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_line_capacity DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_plain_line_arena_capacity DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_page_position DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_sd_font_prewarm DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+owned xp_native_definition_band_prepare xp_utf8_safe_truncate DICTIONARY-RESULT # Borrows the result slot and synthesizes a header with no sensor reads.
+import xp_native_definition_band_title # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_glyph_miss DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_lookup DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_record_text DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_provider DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_query DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_registry_source DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_font_scanning DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_draw_pixels DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_resolve DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_native_width DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+owned xp_native_definition_band_title xp_sd_font_prewarm DICTIONARY-RESULT # Paints the static SDK header into preflight scratch.
+import xp_native_definition_band_battery # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_glyph_miss DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_lookup DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_record_text DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_provider DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_query DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_registry_source DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_font_scanning DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_draw_pixels DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_resolve DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_native_width DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+owned xp_native_definition_band_battery xp_sd_font_prewarm DICTIONARY-RESULT # Paints the SDK battery icon without a label into committed scratch.
+import xp_native_definition_band_sample # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_clock_format DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_clock_read DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+owned xp_native_definition_band_sample xp_hal_power_battery DICTIONARY-RESULT # Calls the stock hardware getters once after admission.
+import xp_native_definition_band_drop # Drops the temporary header and any owned plain line page.
+
+# X3 Home and list presentation.
+import xp_native_home_band_prepare # Home lends the complete scene and bindings through synchronous detach. Native resources are prepared before installing the UC8253 source.
+callback xp_native_home_band_prepare # The render task keeps the resource callbacks and immutable thumbnail owners live until the presentation is released.
+import xp_native_home_band_release # Home detaches the synchronous panel source before dropping its prepared resource owners.
+import xp_native_home_thumbnail_rows # The native Bitmap owns BMP row conversion and lends one packed row at a time.
+callback xp_native_home_thumbnail_rows # Home consumes each borrowed decoded BMP row synchronously during preparation.
+owned Legacy.create xp_font_screen_page_pixels font_runtime # Stage the primary preview font before capturing its paragraph.
+owned Legacy.create xp_font_screen_pin_resident font_runtime # File and library resource capture consults resident SD glyphs only.
+owned Legacy.create xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned Legacy.create xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned Legacy.create xp_font_screen_end font_runtime # Release the file or library capture before panel installation or fallback.
+owned xp_native_home_band_prepare xp_font_screen_pin_resident font_runtime # Freeze Home text with physical SD misses disabled.
+owned xp_native_home_band_prepare xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned xp_native_home_band_prepare xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned xp_native_home_band_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the Home scene.
+physical xp_native_home_band_release xp_display_execute xp_display_execute_source # Detach the borrowed UC8253 source through the panel driver.
+physical xp_native_home_band_prepare xp_display_execute xp_display_execute_source # Install the preflighted synchronous panel transport.
+owned xp_native_home_band_prepare xp_app_home_band_resource home # Bind a frozen Home resource or its decoded thumbnail.
+owned xp_native_home_band_prepare xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned Legacy.create xp_ui_replay_band ui # File and library replay keeps its validated row bindings through the last strip.
+owned xp_native_home_band_prepare xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_home_band_prepare xp_hal_power_battery power # Capture the visible header battery value.
+owned xp_native_home_band_prepare xp_hal_clock_format clock # Format the visible header clock.
+owned xp_native_home_band_prepare xp_hal_clock_read clock # Capture the visible header clock.
+owned xp_native_home_band_prepare xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_home_band_prepare xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_home_band_prepare xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_home_band_prepare xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_home_band_prepare xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_home_band_prepare xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_home_band_prepare xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_home_band_prepare xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_home_band_prepare xp_native_resolve textm # Resolve a label font.
+owned xp_native_home_band_prepare xp_native_width textm # Measure the label.
+owned xp_native_home_band_prepare xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned App.footer_draw xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned App.header_draw xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned App.text_box_height xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned App.text_draw xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_definition_draw_body xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_definition_selection_child xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_directional_hints xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_header xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_list_help xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_list_icon xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_selection xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_sync xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_text_settings xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_toolbar_icon xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_utility_footer xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_utility_layout xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.child_wifi xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.end_open xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.end_paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.popup_paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned EPUB.popup_process_render xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned Legacy.create xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned Modes.paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned WiFi.paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned XP_NETWORK_MODES_PHYSICAL xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned XP_WIFI_PHYSICAL xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_dialog_layout xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_keyboard_draw_key xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_home_band_prepare xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_render_target xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_settings_shell_paint xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_settings_shell_snapshot xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_settings_shell_theme_reload xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+
+import xp_native_menu_forget # Drop the menu source before its command arena is reused or freed.
+import xp_native_simple_band_prepare # Freeze the full-screen presentation before publication on the UC8253.
+callback xp_native_simple_band_prepare # Borrow immutable scene arrays through detach and use the resource callbacks only during preparation.
+import xp_native_simple_band_release # Detach the source after the synchronous refresh.
+owned xp_native_simple_band_prepare xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+physical xp_native_simple_band_prepare xp_display_execute xp_display_execute_source # Bind or detach the existing UC8253 source.
+owned xp_native_simple_band_prepare xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_simple_band_prepare xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_simple_band_prepare xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_simple_band_prepare xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_simple_band_prepare xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_simple_band_prepare xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_simple_band_prepare xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_simple_band_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned xp_native_simple_band_prepare xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned xp_native_simple_band_prepare xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned xp_native_simple_band_prepare xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned xp_native_simple_band_prepare xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_simple_band_prepare xp_native_resolve textm # Resolve a label font.
+owned xp_native_simple_band_prepare xp_native_width textm # Measure the label.
+owned xp_native_simple_band_prepare xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_simple_band_prepare xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned xp_native_simple_band_prepare xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+physical xp_native_simple_band_release xp_display_execute xp_display_execute_source # Bind or detach the existing UC8253 source.
+owned xp_native_simple_band_prepare xp_hal_clock_format clock # Format the visible header clock.
+owned xp_native_simple_band_prepare xp_hal_clock_read clock # Capture the visible header clock.
+owned xp_native_simple_band_prepare xp_hal_power_battery power # Capture the visible header battery value.
+owned xp_native_simple_band_prepare xp_i18n_get i18n # Resolve the frozen screen title before transfer.
+owned xp_native_simple_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_simple_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_simple_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_simple_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned Legacy.create xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_home_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned Legacy.create xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_home_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned Legacy.create xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_home_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_home_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_simple_band_prepare xp_assets_qr_plan qr # Size the compact QR module array before admission.
+owned xp_native_simple_band_prepare xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
+owned xp_native_simple_band_prepare xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
+owned EPUB.child_sync xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_sync xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_sync xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.child_sync xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned EPUB.child_sync xp_hal_clock_format clock # Format the visible header clock.
+owned EPUB.child_sync xp_hal_clock_read clock # Capture the visible header clock.
+owned EPUB.child_sync xp_hal_power_battery power # Capture the visible header battery value.
+owned EPUB.child_sync xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_sync xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned EPUB.child_sync xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned EPUB.child_sync xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned EPUB.child_sync xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_ui_status_preview ui # Prepare the settings preview using the same status painter as the reader.
+owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independent preview after the two stock percentage reads.
+owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
+owned Legacy.create xp_ui_status_preview_drop ui # Release the preview masks and prepared title.
+owned EPUB.child_text_settings xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.child_text_settings xp_font_screen_page_pixels font_runtime # Stage the primary preview font before capturing its paragraph.
+owned EPUB.child_text_settings xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.child_text_settings xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.child_text_settings xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned EPUB.child_text_settings xp_hal_clock_format clock # Format the visible header clock.
+owned EPUB.child_text_settings xp_hal_clock_read clock # Capture the visible header clock.
+owned EPUB.child_text_settings xp_hal_power_battery power # Capture the visible header battery value.
+owned EPUB.child_text_settings xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_text_settings xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned EPUB.child_text_settings xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned EPUB.child_text_settings xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned EPUB.child_text_settings xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned Legacy.create xp_page_screen_text_ready page_render # Check the catalog preview's image and font dependencies before its scan.
+
+owned xp_native_definition_band_battery xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
+owned xp_native_definition_band_prepare xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
+owned xp_native_definition_band_title xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
+owned xp_native_home_band_prepare xp_app_home_band_replay home # Bind the completed Home command arena for a later capture.
+owned xp_native_home_band_replay xp_font_screen_pin_resident font_runtime # Freeze Home text with physical SD misses disabled.
+owned xp_native_home_band_replay xp_font_screen_end font_runtime # Require complete SD pixels before admitting the Home scene.
+physical xp_native_home_band_replay xp_display_execute xp_display_execute_source # Releasing a source uses the shared resident-source destructor.
+owned xp_native_home_band_replay xp_app_home_band_resource home # Bind a frozen Home resource or its decoded thumbnail.
+owned xp_native_home_band_replay xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned xp_native_home_band_replay xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_home_band_replay xp_hal_power_battery power # Shared header preparation selects the captured fields during Home replay.
+owned xp_native_home_band_replay xp_hal_clock_format clock # Shared header preparation selects the captured fields during Home replay.
+owned xp_native_home_band_replay xp_hal_clock_read clock # Shared header preparation selects the captured fields during Home replay.
+owned xp_native_home_band_replay xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_home_band_replay xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_home_band_replay xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_home_band_replay xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_home_band_replay xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_home_band_replay xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_home_band_replay xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_home_band_replay xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_home_band_replay xp_native_resolve textm # Resolve a label font.
+owned xp_native_home_band_replay xp_native_width textm # Measure the label.
+owned xp_native_home_band_replay xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_home_band_replay xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+import xp_native_home_band_forget # Clear the Home source before its command arena changes or its visit ends.
+import xp_native_home_band_replay # Validate the committed Home resources against the uploaded rows before reuse.
+callback xp_native_home_band_replay # The render lock holds the visit for synchronous replay. Detached captures own their scene and masks before returning.
+owned Legacy.create xp_png_overlay RUNTIME-SLEEP # The sleep activity decodes visible PNG samples into the selected cover before uploading its gray planes.
+dispatch xtc.detached.prepare root:Runtime.console_service|Legacy.create _ZN12_GLOBAL__N_111DetachedXtc7prepareEPv # The serial command and the Sleep draw reopen the named XTC page after unlocking and after outgoing teardown, respectively.
+dispatch xtc.detached.band root:Runtime.console_service|Legacy.create _ZN12_GLOBAL__N_111DetachedXtc4bandEPvii # Serial payload and moon composition paint the frozen page with no card access.
+dispatch lists.detached.band root:Runtime.console_service|Legacy.create _ZN20ListBandPresentation6Frozen4bandEPvii # Detached scenes supply logical rows to the serial payload and Quick Resume.
+owned Runtime.console_service xp_ui_replay_band RUNTIME-SHOT # Replays owned list commands with immutable resource masks.
+owned Runtime.console_service xp_xtc_owner_drop RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_owner_init RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_owner_open RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_owner_view RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_resident_drop RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_resident_load RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_xtc_resident_paint RUNTIME-SHOT # The serial capture reopens and paints the named XTC page outside the render mutex.
+owned Runtime.console_service xp_hal_power_lock power # A host-requested serial screenshot keeps the normal CPU clock while it redraws the source.
+owned Runtime.console_service xp_hal_power_unlock power # The scoped lock is released when the screenshot call returns.
+import xp_native_popup_band # Synchronous UC8253 update. The message is a translated C string and the bounds are borrowed through return.
+physical xp_native_popup_band xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # The admitted popup uses the shared FAST display operation.
+owned xp_native_popup_band xp_font_registry_provider font_runtime # Measure the translated popup with the current UI font.
+owned xp_native_popup_band xp_font_registry_query font_runtime # Read the metrics for the UI font.
+owned xp_native_popup_band xp_native_width font_runtime # Use the existing renderer's text width for the popup bounds.
+owned xp_native_home_band_replay xp_i18n_get i18n # The common popup compositor translates option-footer labels when replaying a native list dialog.
+import xp_native_reader_images # Access the current UC8253 reader descriptor under the render lock.
+import xp_native_borrow_reader_page # Look up a live reader operation under the page ownership lock.
+owned xp_native_borrow_reader_page xp_epub_retain_page RUNTIME-READER # Acquire an independent reference before preparing the next toolbar.
+owned xp_native_reader_source xp_epub_retain_page RUNTIME-READER # A consumer reuses the committed page of an overlapping operation.
+owned xp_native_simple_band_prepare xp_epub_toolbar_image_state RUNTIME-READER # The reader owns the shared page-preparation helper; percent intervals omit the optional identity output.
+owned xp_native_simple_band_prepare xp_epub_retain_page RUNTIME-READER # The interval menu can share its reader underlay.
+owned Runtime.sleep_enter xp_epub_retain_page RUNTIME-SLEEP # Sleep borrows the page used by a pending toolbar before plugin delivery.
+owned Legacy.prepare_sleep xp_epub_release_page RUNTIME-SLEEP # Drop the entry reference after the sleep activity captures its background.
+owned Legacy.create xp_epub_release_page RUNTIME-SLEEP # A prepared sleep activity takes over the page from sleep entry.
+owned xp_native_toolbar_release xp_epub_release_page RUNTIME-READER # A completed synchronous toolbar releases its page.
+owned Runtime.sleep_enter xp_epub_release_page RUNTIME-SLEEP # Release the entry reference once the sleep consumer has its rows.
+import xp_native_reader_source # A completed UC8253 page publishes its live session under the render lock and forgets it on exit.
+callback xp_native_reader_source # Native consumers freeze the guarded page while its session is alive. Detached rows own the glyphs and status masks.
+owned xp_native_reader_source xp_epub_page_operands RUNTIME-READER # Transfer the cache location and status operands for a second sleep draw.
+owned xp_native_reader_source xp_epub_page_reopen RUNTIME-READER # Prepare a fresh page from the transferred operands after reader teardown.
+owned xp_native_reader_source xp_epub_page_operands_release RUNTIME-READER # Release the transferred operands at the end of the sleep draw.
+owned xp_native_reader_source xp_epub_freeze_page RUNTIME-READER # Prepare the logical page from its section and last committed status sample.
+owned xp_native_reader_source xp_epub_frozen_rows RUNTIME-READER # Paint a strip from the owned placement and status data.
+owned xp_native_reader_source xp_epub_release_page RUNTIME-READER # Release the operations and source operands after replay.
+dispatch epub.detached.band root:Runtime.console_service|Legacy.create _ZN12_GLOBAL__N_112EpubPageRows4bandEPvii # Frozen text and footer rows feed the serial payload or the sleep presentation.
+owned Runtime.console_service xp_epub_frozen_rows RUNTIME-SHOT # A frozen reader page supplies immutable rows after the render lock is released.
+owned Legacy.create xp_epub_frozen_rows RUNTIME-SLEEP # The entering-sleep and Quick Resume views compose with the detached reader page.
+import xp_native_toolbar_prepare # Freeze the page and toolbar scene before installing the UC8253 source.
+callback xp_native_toolbar_prepare # Toolbar bindings last through geometry and glyph capture. The source owns all operands used in the upload.
+import xp_native_toolbar_release # Detach the menu source after the stock FAST operation.
+physical xp_native_toolbar_prepare xp_display_execute xp_display_execute_source # The SDK owns installation and detachment of the strip producer.
+physical xp_native_toolbar_release xp_display_execute xp_display_execute_source # The SDK owns installation and detachment of the strip producer.
+owned xp_native_toolbar_prepare xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_toolbar_prepare xp_epub_frozen_rows RUNTIME-READER # Paint the reconstructed text page before its menu.
+owned xp_native_toolbar_prepare xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_toolbar_prepare xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_toolbar_prepare xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_toolbar_prepare xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_toolbar_prepare xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_toolbar_prepare xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_toolbar_prepare xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_toolbar_prepare xp_font_screen_end font_runtime # Require complete SD pixels before admitting the toolbar scene.
+owned xp_native_toolbar_prepare xp_font_screen_pin_resident font_runtime # Freeze toolbar text with physical SD misses disabled.
+owned xp_native_toolbar_prepare xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_toolbar_prepare xp_native_resolve textm # Resolve a label font.
+owned xp_native_toolbar_prepare xp_native_width textm # Measure the label.
+owned xp_native_toolbar_prepare xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_toolbar_prepare xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned xp_native_toolbar_prepare xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_toolbar_prepare xp_epub_freeze_page RUNTIME-READER # Prepare the logical page from its section and last committed status sample.
+owned xp_native_toolbar_prepare xp_epub_page_actions RUNTIME-READER # Read the committed page labels beneath the toolbar.
+owned xp_native_toolbar_prepare xp_epub_page_operands RUNTIME-READER # Transfer the cache location and status operands for a second sleep draw.
+owned xp_native_toolbar_prepare xp_epub_page_operands_release RUNTIME-READER # Release the transferred operands at the end of the sleep draw.
+owned xp_native_toolbar_prepare xp_epub_page_reopen RUNTIME-READER # Prepare a fresh page from the transferred operands after reader teardown.
+owned xp_native_toolbar_prepare xp_epub_retain_page RUNTIME-READER # Share the pending toolbar's immutable page with a detached consumer.
+owned xp_native_toolbar_prepare xp_epub_release_page RUNTIME-READER # Release the operations and source operands after replay.
+owned xp_native_toolbar_prepare xp_epub_toolbar_popup RUNTIME-READER # Validate the reader-owned option dialog before copying its labels.
+owned xp_native_toolbar_prepare xp_epub_toolbar_spare RUNTIME-READER # Borrow the unused command tail for the committed toolbar description.
+owned xp_native_toolbar_prepare xp_epub_toolbar_text RUNTIME-READER # Resolve the visible label while its command builder is alive.
+owned xp_native_toolbar_prepare xp_hal_clock_format clock # Format the visible header clock.
+owned xp_native_toolbar_prepare xp_hal_clock_read clock # Capture the visible header clock.
+owned xp_native_toolbar_prepare xp_hal_power_battery power # Capture the visible header battery value.
+owned xp_native_toolbar_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_toolbar_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_toolbar_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_toolbar_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+
+import xp_native_dialog_begin # Retire the completed dialog receipt before Rust overwrites its utility layout. The parent is borrowed while suspended.
+import xp_native_keyboard_rows # Bind the detached keyboard scene during sleep preparation.
+callback xp_native_keyboard_rows # Borrow the synchronous resource table to freeze each key before transfer.
+owned xp_native_keyboard_rows xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+physical xp_native_keyboard_rows xp_display_execute xp_display_execute_source # Bind or detach the existing UC8253 source.
+owned xp_native_keyboard_rows xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_keyboard_rows xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_keyboard_rows xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_keyboard_rows xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_keyboard_rows xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_keyboard_rows xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_keyboard_rows xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_keyboard_rows xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned xp_native_keyboard_rows xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned xp_native_keyboard_rows xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_keyboard_rows xp_native_resolve textm # Resolve a label font.
+owned xp_native_keyboard_rows xp_native_width textm # Measure the label.
+owned xp_native_keyboard_rows xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_keyboard_rows xp_ui_render ui # Rasterize the validated scene geometry and invoke its scoped resource bindings.
+owned xp_native_keyboard_rows xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_keyboard_rows xp_hal_clock_format clock # Format the visible header clock.
+owned xp_native_keyboard_rows xp_hal_clock_read clock # Capture the visible header clock.
+owned xp_native_keyboard_rows xp_hal_power_battery power # Capture the visible header battery value.
+owned xp_native_keyboard_rows xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_keyboard_rows xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_keyboard_rows xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_keyboard_rows xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_keyboard_rows xp_assets_qr_plan qr # Size the compact QR module array before admission.
+owned xp_native_keyboard_rows xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
+owned xp_native_keyboard_rows xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
+owned Legacy.create xp_sleep_overlay_rows RUNTIME-SLEEP # Paint covered sleep artwork into the reconstructed monochrome underlay.
+owned xp_native_simple_band_prepare xp_keyboard_last_image ui # The keyboard owns its detached editable text and reconstructs its command arena during capture.
+owned xp_native_simple_band_prepare xp_keyboard_image_rows ui # The keyboard owns its detached editable text and reconstructs its command arena during capture.
+owned xp_native_simple_band_prepare xp_keyboard_release_image ui # The keyboard owns its detached editable text and reconstructs its command arena during capture.
+dispatch keyboard.detached.prepare root:Legacy.create _ZN12_GLOBAL__N_114KeyboardReplay7prepareEPv # Rebuild the keyboard after the outgoing activity has been destroyed.
+owned Legacy.create XpEpubBookBorrow.spine ui # A KOReader Result source resolves the published spine while its book is live.
+owned Legacy.create XpEpubBookBorrow.toc ui # Read the original chapter label under the Result render lock.
+owned Legacy.create xp_book_lookup ui # Select the TOC entry for the displayed KOReader progress.
+owned Legacy.create xp_book_metadata_entry ui # Read the selected item's title through the existing book owner.
+owned Legacy.create xp_page_info ui # Details interprets a borrowed, already validated HTML page during replay.
+owned Legacy.create xp_keyboard_image_rows RUNTIME-SLEEP # Rebuild the detached keyboard for the second transparent-sleep update.
+owned xp_native_toolbar_prepare xp_i18n_get i18n # Prepare localized option-dialog text through the shared UI painter.
+owned xp_native_home_band_replay xp_app_home_sleep_operand home # Transfer the prior Home model's visible logical operands before teardown.
+owned xp_native_home_band_replay xp_app_home_sleep_stamp home # Prepare the saved thumbnail or flash art for one sleep presentation.
+owned Legacy.create xp_xtc_status_reproduce XTC-PAGE # Rebuild the displayed status using its original clock and battery operands.
+owned Legacy.create xp_xtc_frozen_status_overlay XTC-PAGE # Paint committed XTC status rows over the reopened page.
+owned Legacy.create xp_xtc_frozen_status_drop XTC-PAGE # Release this overlay's private status ink.
+owned Runtime.console_service xp_xtc_status_reproduce RUNTIME-SHOT # Prepare the displayed XTC status before detaching the page.
+owned Runtime.console_service xp_xtc_frozen_status_overlay RUNTIME-SHOT # Compose the detached XTC status in the serial payload.
+owned xp_native_reader_source xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_reader_source xp_display_execute display # Preserve the ordinary refresh on a refused producer.
+owned xp_native_reader_source xp_display_execute_source display # Send the prepared reader and popup with its existing refresh mode.
+owned xp_native_reader_source xp_epub_page_actions RUNTIME-READER # Read or publish the flash message and progress operands of the completed reader update.
+owned xp_native_reader_source xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_reader_source xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_reader_source xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_reader_source xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_reader_source xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_reader_source xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_reader_source xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_reader_source xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned xp_native_reader_source xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned xp_native_reader_source xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
+owned xp_native_reader_source xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_reader_source xp_native_resolve textm # Resolve a label font.
+owned xp_native_reader_source xp_native_width textm # Measure the label.
+owned xp_native_reader_source xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_reader_source xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_home_band_replay xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.
+owned xp_native_home_band_replay xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
+owned xp_native_keyboard_rows xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.
+owned xp_native_keyboard_rows xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
+owned xp_native_toolbar_prepare xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.
+owned xp_native_toolbar_prepare xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
+owned xp_native_home_band_replay xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
+owned xp_native_home_band_replay xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
+owned xp_native_home_band_replay xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
+owned xp_native_home_band_replay xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
+owned xp_native_simple_band_prepare xp_epub_freeze_page RUNTIME-READER # Rebuild the page restored under the reader percent interval.
+owned xp_native_simple_band_prepare xp_epub_frozen_rows RUNTIME-READER # Paint the restored page into each percent interval band.
+owned xp_native_simple_band_prepare xp_epub_page_actions RUNTIME-READER # Recover the labels from the restored reader page.
+owned xp_native_simple_band_prepare xp_epub_page_operands RUNTIME-READER # Detach the percent interval underlay before reader teardown.
+owned xp_native_simple_band_prepare xp_epub_page_operands_release RUNTIME-READER # Release the detached page operands after sleep.
+owned xp_native_simple_band_prepare xp_epub_page_reopen RUNTIME-READER # Reopen the percent interval underlay for the selected sleep art.
+owned xp_native_simple_band_prepare xp_epub_release_page RUNTIME-READER # Release the reader source after the interval refresh.
+
+physical EPUB.end_paint xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # The admitted end menu presents its FAST update while the list source is live.
+owned EPUB.end_paint xp_font_screen_end font_runtime # Require complete SD pixels before admitting the screen scene.
+owned EPUB.end_paint xp_font_screen_pin_resident font_runtime # Freeze screen text with physical SD misses disabled.
+owned EPUB.end_paint xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.
+owned EPUB.end_paint xp_font_screen_load_pixels font_runtime # Stage missing glyph pixels after widget paint returns.
+owned EPUB.end_paint xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+
+owned EPUB.end_paint xp_hal_clock_format clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_hal_clock_read clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_hal_power_battery power # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_draw ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_glyphs ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_glyphs_drop ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+owned EPUB.end_paint xp_ui_status_ink ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
+
+import xp_native_dictionary_publish # Register the completed child and its live capture callback in the guarded renderer.
+callback xp_native_dictionary_publish # Renderer consumers call the registered function under the render lock. Child exit invalidates the owner.
+import xp_native_definition_band_own_title # Detach the borrowed header title into the consumer before sleep teardown.
+owned EPUB.child_definition_selection_child xp_dictionary_capture_words DICTIONARY-WORDS # Capture the committed selection span and its logical page for the consumer.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned EPUB.child_definition_selection_child xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned EPUB.child_definition_selection_child xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_definition_selection_child xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned EPUB.child_definition_selection_child xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned EPUB.child_selection xp_dictionary_capture_words DICTIONARY-WORDS # Capture the committed selection span and its logical page for the consumer.
+owned EPUB.child_selection xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned EPUB.child_selection xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned EPUB.child_selection xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned EPUB.child_selection xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned EPUB.child_selection xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned EPUB.child_selection xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned EPUB.child_selection xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_dictionary_publish xp_book_bidi_should_shape textm # The checked label hook tests for shaping only while preparing a UC8253 UI presentation.
+owned xp_native_dictionary_publish xp_dictionary_rows_band DICTIONARY-WORDS # Rasterize a band from the command-owned glyphs, images and decorations.
+owned xp_native_dictionary_publish xp_dictionary_rows_drop DICTIONARY-WORDS # Release the command-owned logical and prepared page after delivery.
+owned xp_native_dictionary_publish xp_dictionary_rows_prepare DICTIONARY-WORDS # Rebuild private raster operands for the second sleep update after teardown.
+owned xp_native_dictionary_publish xp_dictionary_rows_release_pixels DICTIONARY-WORDS # Drop the first sleep upload's private pixels before the following update.
+owned xp_native_dictionary_publish xp_display_execute display # Preserve the ordinary refresh on a refused producer.
+owned xp_native_dictionary_publish xp_display_execute_source display # Send the prepared reader and popup with its existing refresh mode.
+owned xp_native_dictionary_publish xp_font_glyph_miss font_runtime # Observe an unresolved glyph during text preparation.
+owned xp_native_dictionary_publish xp_font_lookup font # Read the glyph from the active font.
+owned xp_native_dictionary_publish xp_font_record_text font_runtime # Observe the text through the renderer font cache.
+owned xp_native_dictionary_publish xp_font_registry_provider font_registry # Borrow the current scaled native provider.
+owned xp_native_dictionary_publish xp_font_registry_query font_registry # Resolve font metrics.
+owned xp_native_dictionary_publish xp_font_registry_source font_registry # Bind the glyph source.
+owned xp_native_dictionary_publish xp_font_scanning font_runtime # Validate the current glyph target.
+owned xp_native_dictionary_publish xp_font_screen_end font_runtime # Require complete SD pixels before admitting the popup scene.
+owned xp_native_dictionary_publish xp_font_screen_pin_resident font_runtime # Freeze action popup text with physical SD misses disabled.
+owned xp_native_dictionary_publish xp_i18n_get i18n # Prepare localized action popup text through the shared UI painter.
+owned xp_native_dictionary_publish xp_native_draw_pixels textm # Draw prepared label pixels.
+owned xp_native_dictionary_publish xp_native_resolve textm # Resolve a label font.
+owned xp_native_dictionary_publish xp_native_width textm # Measure the label.
+owned xp_native_dictionary_publish xp_sd_font_prewarm font_sd # Validate SD font glyphs before installing the source.
+owned xp_native_dictionary_publish xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
+owned xp_native_popup_band xp_book_bidi_should_shape textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_glyph_miss font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_lookup font # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_record_text font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_registry_source font_registry # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_scanning font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_screen_end font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_font_screen_pin_resident font_runtime # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_i18n_get i18n # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_native_draw_pixels textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_native_resolve textm # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_sd_font_prewarm font_sd # Draw the retained popup text and its underlay synchronously.
+owned xp_native_popup_band xp_ui_replay_band ui # Draw the retained popup text and its underlay synchronously.
+owned xp_settings_shell_theme_reload xp_font_screen_end font_runtime # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_font_screen_pin_resident font_runtime # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_i18n_get i18n # Theme popup methods use the same source painter.
+owned xp_settings_shell_theme_reload xp_ui_replay_band ui # Theme popup methods use the same source painter.
+import xp_native_home_band_handoff # End the Home visit after taking the last screen's book paths and navigation state.
+callback xp_native_home_band_handoff # Home exposes its fallible snapshot synchronously under the activity render lock.
+owned xp_native_home_band_handoff xp_app_home_navigation_take home # Move the outgoing Home book paths out of the retiring owner.
+owned xp_native_home_band_handoff xp_app_home_navigation_drop home # Release the Home navigation inputs at the replacement presentation.
+owned xp_native_home_band_handoff xp_app_home_navigation_replay home # Rebuild the former Home list for a transition popup.
+owned xp_native_home_band_handoff xp_app_home_band_replay home # Freeze the rebuilt commands and their current on-card resources for this update.
+owned xp_native_popup_band xp_font_cache_release font_runtime # Release optional SD glyph caches before retrying a refused list reconstruction.
+owned xp_settings_shell_theme_reload xp_font_cache_release font_runtime # Release optional glyphs when replaying a transition popup during a theme change.
+owned EPUB.end_close xp_book_bidi_should_shape textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_display_execute display # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_display_execute_source display # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_glyph_miss font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_lookup font # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_record_text font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_provider font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_query font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_registry_source font_registry # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_scanning font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_end font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_load_pixels font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_pin_resident font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_font_screen_scan_pixels font_runtime # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_i18n_get i18n # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_draw_pixels textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_resolve textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_native_width textm # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_sd_font_prewarm font_sd # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_list_init ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_list_view ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_reader_theme_compose ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_render ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+owned EPUB.end_close xp_ui_replay_band ui # The outgoing end menu supplies its list reconstruction callback for the next presentation.
+
+import xp_native_finish_navigation_loading # Release the temporary Files row names at destination completion or refusal.
+import xp_native_book_index_complete # Mark the stock white working canvas after indexing. No arguments or callbacks.
+import xp_native_restore_navigation # Synchronously repaint the retained list origin after a refusal. No arguments or callbacks.
+physical xp_native_restore_navigation xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Present the previous navigation screen through its synchronous band update.
+owned xp_native_restore_navigation xp_font_scanning font_runtime # Check that the physical row target is ready before recovery.
+owned xp_native_restore_navigation xp_book_bidi_should_shape textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_glyph_miss font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_lookup font # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_record_text font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_provider font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_query font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_registry_source font_registry # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_end font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_load_pixels font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_pin_resident font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_font_screen_scan_pixels font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_i18n_get i18n # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_draw_pixels textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_resolve textm # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_native_width font_runtime # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_sd_font_prewarm font_sd # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_boot_view ui # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_render ui # Rebuild the boot splash if it was the origin of the failed book open.
+owned xp_native_restore_navigation xp_ui_replay_band ui # Rebuild the boot splash if it was the origin of the failed book open.
+
+import xp_native_home_restore_cover_underlay # Repaint the committed Home selection after thumbnail generation runs out of memory.
+owned xp_native_home_restore_cover_underlay xp_app_home_band_replay home # Rebuild the Home scene without its thumbnail progress message.
+owned xp_native_home_restore_cover_underlay xp_font_scanning font_runtime # Check the physical row target before sending recovery bands.
+physical xp_native_home_restore_cover_underlay xp_display_abort xp_display_capabilities xp_display_drop xp_display_execute xp_display_execute_source xp_display_init_v2 xp_hal_display_refresh xp_hal_wake_reason # Send the restored selection using the stock synchronous Home update.
+import xp_native_reader_list_handoff # Adopt the departing menu or chapter selection only while its completed source is current.
+owned xp_native_reader_list_handoff xp_app_reader_list_navigation_drop RUNTIME-READER # Release the navigation operands when the replacement completes.
+owned xp_native_reader_list_handoff xp_app_reader_list_navigation_rows RUNTIME-READER # Rebuild the outgoing menu or chapter list with its recorded header for Indexing.
+import xp_native_wifi_forget # Clear the UC8253 Wi-Fi source before Rust reuses its hit storage or exits. No loan survives this call.
+owned xp_native_simple_band_prepare xp_wifi_capture_text ui # The Wi-Fi owner snapshots its presented SSID, address, result count and translated error.
+owned xp_native_simple_band_prepare xp_wifi_presented_commands ui # Borrow the Wi-Fi visit's existing scene under the render lock, including after command storage grows.
+owned xp_native_simple_band_prepare xp_wifi_presented_labels ui # Resolve the last displayed Wi-Fi labels while the owner is live. Sleep copies strings before teardown.
+owned Legacy.create xp_ui_updates_keeps_frame ui # The update model preserves the completed X3 presentation when the progress bucket has not changed.
+
+# The shared mask walker reaches this painter only for QR modules owned by a File Transfer sleep operation.
+owned EPUB.child_definition_selection_child xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned EPUB.child_selection xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned EPUB.child_sync xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned EPUB.child_text_settings xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned EPUB.end_close xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned EPUB.end_paint xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned Legacy.create xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned Runtime.console_service xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_dictionary_publish xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_home_band_prepare xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_home_band_replay xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_keyboard_rows xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_popup_band xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_reader_source xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_restore_navigation xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_simple_band_prepare xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_native_toolbar_prepare xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+owned xp_settings_shell_theme_reload xp_assets_qr_band qr # Paint the captured QR module bits into the sleep band.
+
+import xp_native_join_network_handoff # Freeze the completed transfer selector viewport under the render lock before its visit is destroyed.
+owned xp_native_join_network_handoff xp_app_event app # The temporary native row adapter references Activity's event vtable. Rebuilding only calls its layout and resource methods.
+owned xp_native_join_network_handoff xp_assets_qr_band qr # The shared patch walker includes the QR painter. The mode selector supplies icon and text patches.
+owned xp_native_join_network_handoff xp_book_bidi_should_shape textm # Shape translated selector labels during reconstruction.
+owned xp_native_join_network_handoff xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_join_network_handoff xp_display_execute_source display # The shared presenter references source transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_join_network_handoff xp_font_glyph_miss font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_lookup font # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_record_text font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_registry_provider font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_registry_query font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_registry_source font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_scanning font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_screen_end font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_screen_load_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_screen_pin_resident font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_font_screen_scan_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_hal_clock_format clock # Format the previously sampled header.
+owned xp_native_join_network_handoff xp_hal_clock_read clock # The common header path reuses the saved header readings.
+owned xp_native_join_network_handoff xp_hal_power_battery power # The shared header supports the saved battery sample.
+owned xp_native_join_network_handoff xp_i18n_get i18n # Resolve the static selector labels in the active language.
+owned xp_native_join_network_handoff xp_join_network_commands network_modes # Rebuild the saved viewport with the same Rust mode list builder as the original draw.
+owned xp_native_join_network_handoff xp_native_draw_pixels textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_native_resolve textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_native_width textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_join_network_handoff xp_sd_font_prewarm font_sd # Prepare fonts for the saved selector.
+owned xp_native_join_network_handoff xp_ui_render ui # Validate the reconstructed selector scene.
+owned xp_native_join_network_handoff xp_ui_replay_band ui # Repaint the selector into a private band.
+owned xp_native_join_network_handoff xp_ui_status_draw ui # Paint the sampled selector header.
+owned xp_native_join_network_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
+owned xp_native_join_network_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
+owned xp_native_join_network_handoff xp_ui_status_ink ui # Paint the sampled selector header.
+
+import xp_native_wifi_handoff # Transfer the displayed Wi-Fi operands before Settings restarts. No callbacks are passed.
+owned xp_native_wifi_handoff xp_app_event app # The temporary native row adapter references Activity's event vtable. Rebuilding only calls its layout and resource methods.
+owned xp_native_wifi_handoff xp_assets_qr_band qr # The shared patch walker includes the QR painter. The Wi-Fi selector supplies icon and text patches.
+owned xp_native_wifi_handoff xp_assets_qr_bitmap qr # The shared widget binding includes QR rendering. The Wi-Fi selector draws names and status text.
+owned xp_native_wifi_handoff xp_assets_qr_draw qr # The shared widget binding includes the QR branch.
+owned xp_native_wifi_handoff xp_assets_qr_plan qr # The shared widget binding includes QR layout.
+owned xp_native_wifi_handoff xp_book_bidi_should_shape textm # Shape translated selector labels during reconstruction.
+owned xp_native_wifi_handoff xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_wifi_handoff xp_display_execute_source display # The shared presenter references source transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_wifi_handoff xp_font_glyph_miss font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_lookup font # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_record_text font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_provider font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_query font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_registry_source font_registry # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_scanning font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_end font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_load_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_pin_resident font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_font_screen_scan_pixels font_runtime # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_hal_clock_format clock # Format the previously sampled header.
+owned xp_native_wifi_handoff xp_hal_clock_read clock # The common header path reuses the saved header readings.
+owned xp_native_wifi_handoff xp_hal_power_battery power # The shared header supports the saved battery sample.
+owned xp_native_wifi_handoff xp_i18n_get i18n # Resolve the static selector labels in the active language.
+owned xp_native_wifi_handoff xp_native_draw_pixels textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_native_resolve textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_native_width textm # Resolve glyphs for the rebuilt selector.
+owned xp_native_wifi_handoff xp_sd_font_prewarm font_sd # Prepare fonts for the saved selector.
+owned xp_native_wifi_handoff xp_ui_render ui # Validate the reconstructed selector scene.
+owned xp_native_wifi_handoff xp_ui_replay_band ui # Repaint the selector into a private band.
+owned xp_native_wifi_handoff xp_ui_status_draw ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_ui_status_ink ui # Paint the sampled selector header.
+owned xp_native_wifi_handoff xp_wifi_presented_commands ui # The live presenter borrows the original visit commands. The outgoing view builds a temporary scene.
+owned xp_native_wifi_handoff xp_wifi_presented_labels ui # Resolve the saved network labels for the displayed frame.
+owned xp_native_wifi_handoff xp_wifi_rebuild_origin ui # Rebuild the Wi-Fi view without entering the radio activity.
+owned xp_native_wifi_handoff xp_wifi_release_origin ui # Release the saved viewport at replacement.
+owned xp_native_wifi_handoff xp_wifi_release_restored ui # Release the temporary view after freezing its resources.
+owned xp_native_wifi_handoff xp_wifi_take_origin ui # Take the last displayed state and visible row labels under the render lock.
+
+owned xp_native_dialog_begin xp_assets_qr_band qr # The shared patch walker includes the QR painter. The mode dialog supplies icon and text patches.
+owned xp_native_dialog_begin xp_book_bidi_should_shape textm # Shape translated dialog labels during reconstruction.
+owned xp_native_dialog_begin xp_display_execute display # The shared presenter references display transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_dialog_begin xp_display_execute_source display # The shared presenter references source transport. Only the popup consumer installs the reconstructed rows.
+owned xp_native_dialog_begin xp_font_glyph_miss font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_lookup font # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_record_text font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_provider font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_query font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_registry_source font_registry # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_scanning font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_end font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_load_pixels font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_pin_resident font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_font_screen_scan_pixels font_runtime # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_i18n_get i18n # Resolve the confirmation labels in the active language.
+owned xp_native_dialog_begin xp_native_draw_pixels textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_native_resolve textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_native_width textm # Resolve glyphs for the rebuilt dialog.
+owned xp_native_dialog_begin xp_sd_font_prewarm font_sd # Prepare fonts for the saved dialog.
+owned xp_native_dialog_begin xp_ui_render ui # Validate the reconstructed dialog scene.
+owned xp_native_dialog_begin xp_ui_replay_band ui # Repaint the dialog into a private band.
+owned xp_native_dialog_begin xp_ui_utility_view ui # Rebuild the completed confirmation from its text and selected button.
+
+# Operation-scoped plain popup layout and band painting on UC8253.
+owned EPUB.child_definition_selection_child xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_definition_selection_child xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_definition_selection_child xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_selection xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_selection xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_selection xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_sync xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_sync xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_sync xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.child_text_settings xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.child_text_settings xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.child_text_settings xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.end_close xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.end_close xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.end_close xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned EPUB.end_paint xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned EPUB.end_paint xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned EPUB.end_paint xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned Legacy.create xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned Legacy.create xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned Legacy.create xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned Runtime.console_service xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned Runtime.console_service xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned Runtime.console_service xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_dialog_begin xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_dialog_begin xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_dialog_begin xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_dictionary_publish xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_dictionary_publish xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_dictionary_publish xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_dictionary_publish xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_home_band_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_home_band_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_home_band_replay xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_home_band_replay xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_home_band_replay xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_join_network_handoff xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_join_network_handoff xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_join_network_handoff xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_keyboard_rows xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_keyboard_rows xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_popup_band xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_popup_band xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_popup_band xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_popup_band xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_reader_source xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_reader_source xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_reader_source xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_reader_source xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+owned xp_native_restore_navigation xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_restore_navigation xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_restore_navigation xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_simple_band_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_simple_band_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_simple_band_prepare xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_toolbar_prepare xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_toolbar_prepare xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_toolbar_prepare xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_native_wifi_handoff xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_native_wifi_handoff xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_native_wifi_handoff xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_settings_shell_theme_reload xp_glyph_draw glyph # Paint a prepared built-in popup glyph into the borrowed band.
+owned xp_settings_shell_theme_reload xp_glyph_intersects_strip glyph # Cull a prepared popup glyph against the current band.
+owned xp_settings_shell_theme_reload xp_native_draw textm # Resolve built-in popup placements while the font registry is pinned.
+owned xp_settings_shell_theme_reload xp_ui_render ui # Paint the two logical popup boxes into the borrowed band.
+
+import xp_native_uc8179_resident_bands ssd1677-resident # UC8179 reads physical rows in reverse.
+import xp_native_x4_resident_bands ssd1677-resident # HAL reads only the detected board and controller to select native row geometry.
+owned Legacy.create xp_json_document json # The font settings activity validates the ab03492a downloaded manifest before applying it.
+owned Legacy.create xp_json_member json # The ab03492a font manifest projection selects the last matching field from its file view.
+owned Legacy.create xp_json_element json # Font settings iterates ab03492a manifest arrays without retaining their JSON tree.
+owned Legacy.create xp_json_cstring json # The ab03492a font catalog copies decoded display bytes into its final arena.
+owned Legacy.create xp_json_text_equal json # Font settings compares ab03492a script tags without allocating temporary strings.
+owned Legacy.create xp_json_u32 json # Font settings checks ab03492a version, size and CRC integer fields.
+owned EPUB.child_sync xp_clipping_json_ack json # Clipping sync validates version and upload acknowledgement before advancing.
+owned EPUB.child_sync xp_clipping_json_page json # The sync owner validates a complete page before applying its retained clipping.
+owned EPUB.child_sync xp_clipping_json_upload json # The existing request buffer receives one record or tombstone.
+owned EPUB.child_sync xp_json_slice_count json # Count retained config fields or list rows before reserving their output.
+owned EPUB.child_sync xp_json_slice_document json # Validate a complete plugin manifest or configuration before reading it.
+owned EPUB.child_sync xp_json_slice_integer json # Apply the existing numeric conversion to an event or catalog field.
+owned EPUB.child_sync xp_json_slice_member json # Select a field from the validated plugin input.
+owned EPUB.child_sync xp_json_slice_pair json # Read config and event variables in the original key order.
+owned EPUB.child_sync xp_json_slice_text json # Copy decoded plugin text into the native output owner.
+owned EPUB.child_sync xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
+owned EPUB.child_sync xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned Legacy.create xp_json_slice_count json # Count retained config fields or list rows before reserving their output.
+owned Legacy.create xp_json_slice_document json # Validate a complete plugin manifest or configuration before reading it.
+owned Legacy.create xp_json_slice_integer json # Apply the existing numeric conversion to an event or catalog field.
+owned Legacy.create xp_json_slice_member json # Select a field from the validated plugin input.
+owned Legacy.create xp_json_slice_next json # The catalog reads array elements directly from the manifest.
+owned Legacy.create xp_json_slice_pair json # Read config and event variables in the original key order.
+owned Legacy.create xp_json_slice_text json # Copy decoded plugin text into the native output owner.
+owned Legacy.create xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
+owned Legacy.create xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned Runtime.sleep_enter xp_json_slice_count json # Count retained config fields or list rows before reserving their output.
+owned Runtime.sleep_enter xp_json_slice_document json # Validate a complete plugin manifest or configuration before reading it.
+owned Runtime.sleep_enter xp_json_slice_integer json # Apply the existing numeric conversion to an event or catalog field.
+owned Runtime.sleep_enter xp_json_slice_member json # Select a field from the validated plugin input.
+owned Runtime.sleep_enter xp_json_slice_pair json # Read config and event variables in the original key order.
+owned Runtime.sleep_enter xp_json_slice_text json # Copy decoded plugin text into the native output owner.
+owned Runtime.sleep_enter xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
+owned Runtime.sleep_enter xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned WiFi.plugin_drain xp_json_slice_count json # Count retained config fields or list rows before reserving their output.
+owned WiFi.plugin_drain xp_json_slice_document json # Validate a complete plugin manifest or configuration before reading it.
+owned WiFi.plugin_drain xp_json_slice_integer json # Apply the existing numeric conversion to an event or catalog field.
+owned WiFi.plugin_drain xp_json_slice_member json # Select a field from the validated plugin input.
+owned WiFi.plugin_drain xp_json_slice_pair json # Read config and event variables in the original key order.
+owned WiFi.plugin_drain xp_json_slice_text json # Copy decoded plugin text into the native output owner.
+owned WiFi.plugin_drain xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
+owned WiFi.plugin_drain xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned XP_WIFI_PHYSICAL xp_json_slice_count json # Count retained config fields or list rows before reserving their output.
+owned XP_WIFI_PHYSICAL xp_json_slice_document json # Validate a complete plugin manifest or configuration before reading it.
+owned XP_WIFI_PHYSICAL xp_json_slice_integer json # Apply the existing numeric conversion to an event or catalog field.
+owned XP_WIFI_PHYSICAL xp_json_slice_member json # Select a field from the validated plugin input.
+owned XP_WIFI_PHYSICAL xp_json_slice_pair json # Read config and event variables in the original key order.
+owned XP_WIFI_PHYSICAL xp_json_slice_text json # Copy decoded plugin text into the native output owner.
+owned XP_WIFI_PHYSICAL xp_plugin_saved_document json # Validate a token or outbox line including its released string encodings.
+owned XP_WIFI_PHYSICAL xp_plugin_sidecar_document json # Read per-book metadata including the documented zero-padded ID.
+owned Legacy.create xp_json_license_document json # Validate the raw license embedded in the new unlock request.
+owned Legacy.create xp_json_write_string json # Quote device and user identifiers in the OPDS unlock request.
+owned App.recent_update xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned App.recent_update xp_store_output json # Initialize the store writer with the native append sink.
+owned App.recent_update xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.child_text_settings xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.child_text_settings xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.child_text_settings xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.child_text_settings xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.fonts_ensure_loaded xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.fonts_ensure_loaded xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.fonts_ensure_loaded xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.fonts_ensure_loaded xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned EPUB.settings_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned EPUB.settings_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned EPUB.settings_save xp_store_output json # Initialize the store writer with the native append sink.
+owned EPUB.settings_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Legacy.create xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned Legacy.create xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Legacy.create xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned Legacy.create xp_store_output json # Initialize the store writer with the native append sink.
+owned Legacy.create xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Runtime.settings_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned Runtime.settings_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Runtime.settings_save xp_store_output json # Initialize the store writer with the native append sink.
+owned Runtime.settings_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned Runtime.sleep_enter xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned Runtime.sleep_enter xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned Runtime.sleep_enter xp_store_output json # Initialize the store writer with the native append sink.
+owned Runtime.sleep_enter xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.clock_mark_and_save xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned WiFi.clock_mark_and_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.clock_mark_and_save xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.clock_mark_and_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_last xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_last xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_last xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_load xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_load xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned WiFi.store_load xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_load xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_remove xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_remove xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_remove xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned WiFi.store_save xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned WiFi.store_save xp_store_output json # Initialize the store writer with the native append sink.
+owned WiFi.store_save xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned XP_WIFI_PHYSICAL xp_store_ble_write json # Emit the bounded BLE settings fields inside the settings root.
+owned XP_WIFI_PHYSICAL xp_store_input json # Validate the saved document in the shared persistence adapter.
+owned XP_WIFI_PHYSICAL xp_store_input_close json # Release the decoded string scratch after applying the store.
+owned XP_WIFI_PHYSICAL xp_store_output json # Initialize the store writer with the native append sink.
+owned XP_WIFI_PHYSICAL xp_store_output_finish json # Close the JSON root and verify the output before saving.
+owned App.icon_draw xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned App.icon_draw xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned App.polygon_draw xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned App.polygon_draw xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned App.rounded_mask xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.end_close xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned EPUB.end_close xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned EPUB.end_close xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned EPUB.end_close xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned EPUB.end_close xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned EPUB.end_close xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned EPUB.end_close xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.end_close xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned EPUB.end_close xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned EPUB.paint_pixel xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned EPUB.render_physical_operation xp_ui_plan_clear ui_plan # The renderer records a native plane clear in painter order.
+owned Runtime.console_service xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_definition_band_battery xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_battery xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_battery xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_definition_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_definition_band_title xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_definition_band_title xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_definition_band_title xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_dialog_begin xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_dialog_begin xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_dialog_begin xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_dialog_begin xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_dialog_begin xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_dialog_begin xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_dialog_begin xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_dialog_begin xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_dialog_begin xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_dictionary_publish xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_dictionary_publish xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_dictionary_publish xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_dictionary_publish xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_dictionary_publish xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_dictionary_publish xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_dictionary_publish xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_dictionary_publish xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_dictionary_publish xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_home_band_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_home_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_home_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_home_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_home_band_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_replay xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_home_band_replay xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_home_band_replay xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_home_band_replay xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_home_band_replay xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_home_band_replay xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_home_band_replay xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_home_band_replay xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_home_band_replay xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_join_network_handoff xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_join_network_handoff xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_join_network_handoff xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_join_network_handoff xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_join_network_handoff xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_join_network_handoff xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_join_network_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_join_network_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_join_network_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_keyboard_rows xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_keyboard_rows xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_keyboard_rows xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_keyboard_rows xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_keyboard_rows xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_keyboard_rows xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_popup_band xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_popup_band xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_popup_band xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_popup_band xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_popup_band xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_popup_band xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_popup_band xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_popup_band xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_popup_band xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_reader_source xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_reader_source xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_reader_source xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_reader_source xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_reader_source xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_reader_source xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_reader_source xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_reader_source xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_reader_source xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_restore_navigation xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_restore_navigation xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_restore_navigation xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_restore_navigation xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_restore_navigation xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_restore_navigation xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_restore_navigation xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_restore_navigation xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_restore_navigation xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_simple_band_prepare xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_simple_band_prepare xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_simple_band_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_simple_band_prepare xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_simple_band_prepare xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_simple_band_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_simple_band_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_simple_band_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_simple_band_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_simple_band_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_toolbar_prepare xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_toolbar_prepare xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_toolbar_prepare xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_toolbar_prepare xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_toolbar_prepare xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_toolbar_prepare xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_toolbar_prepare xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_toolbar_prepare xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_toolbar_prepare xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned xp_native_toolbar_release xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_wifi_handoff xp_ui_plan_bytes ui_plan # The presenter charges nested plan metadata to the composite.
+owned xp_native_wifi_handoff xp_ui_plan_create ui_plan # The presenter creates its fallible operation before installation.
+owned xp_native_wifi_handoff xp_ui_plan_drop ui_plan # The transfer owner releases the completed or refused operation.
+owned xp_native_wifi_handoff xp_ui_plan_image ui_plan # The bitmap target records immutable source coverage before upload.
+owned xp_native_wifi_handoff xp_ui_plan_ready ui_plan # The presenter checks for refusal before installing the source.
+owned xp_native_wifi_handoff xp_ui_plan_replay ui_plan # The presentation paints its immutable records into the supplied strip.
+owned xp_native_wifi_handoff xp_ui_plan_shape ui_plan # The bound renderer records geometry in the active presentation.
+owned xp_native_wifi_handoff xp_ui_plan_text ui_plan # The font owner resolves packed placements into the active presentation.
+owned xp_native_wifi_handoff xp_ui_plan_triangle ui_plan # The SDK polygon target records the three vertices for band replay.
+owned EPUB.end_close xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned EPUB.end_close xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_dialog_begin xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_dialog_begin xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_dictionary_publish xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_home_band_prepare xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
+owned xp_native_home_band_prepare xp_app_home_sleep_operand home # Home lends the same model operand for the live and reconstructed screen.
+owned xp_native_home_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_home_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_home_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_home_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_home_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_home_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_home_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_home_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_home_band_prepare xp_ui_plan_bytes ui_plan # The presenter charges the active parent against composite admission.
+owned xp_native_home_band_prepare xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
+owned xp_native_home_band_prepare xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
+owned xp_native_home_band_prepare xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
+owned xp_native_home_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_home_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_home_band_replay xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
+owned xp_native_home_band_replay xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_home_band_replay xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_home_band_replay xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_home_band_replay xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_home_band_replay xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_home_band_replay xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_home_band_replay xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_home_band_replay xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_home_band_replay xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_home_band_replay xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_join_network_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_join_network_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_join_network_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_join_network_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_join_network_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_join_network_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_join_network_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_join_network_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_join_network_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_join_network_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_keyboard_rows xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_keyboard_rows xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_keyboard_rows xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_keyboard_rows xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_keyboard_rows xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_keyboard_rows xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_keyboard_rows xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_keyboard_rows xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_keyboard_rows xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
+owned xp_native_keyboard_rows xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
+owned xp_native_keyboard_rows xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
+owned xp_native_keyboard_rows xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_keyboard_rows xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_popup_band xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_reader_source xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_restore_navigation xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_restore_navigation xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_simple_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_simple_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_simple_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_simple_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_simple_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_simple_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_simple_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_simple_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_simple_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_simple_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_toolbar_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_toolbar_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_toolbar_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_toolbar_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_toolbar_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_toolbar_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_toolbar_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_toolbar_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_toolbar_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_toolbar_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_wifi_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
+owned xp_native_wifi_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
+owned xp_native_wifi_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
+owned xp_native_wifi_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
+owned xp_native_wifi_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
+owned xp_native_wifi_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
+owned xp_native_wifi_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
+owned xp_native_wifi_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
+owned xp_native_wifi_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
+owned xp_native_wifi_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
+owned xp_native_reader_source xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.
+owned xp_native_reader_source xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
+owned xp_native_reader_source xp_epub_toolbar_popup RUNTIME-READER # Check the identity of the reader-owned picker before recording its saved selection.
+owned xp_native_reader_source xp_epub_toolbar_visit_title RUNTIME-READER # Borrow an oversized chapter title for synchronous detached preparation.
+owned xp_native_reader_source xp_font_screen_load_pixels font_runtime # Stage missing toolbar glyphs before installation.
+owned xp_native_reader_source xp_font_screen_scan_pixels font_runtime # Scan the active toolbar text before recording it.
+owned xp_native_reader_source xp_ui_plan_clear ui_plan # Record a plane clear in toolbar scene order.
+owned xp_native_reader_source xp_ui_plan_scene ui_plan # Traverse the toolbar scene into the current operation.
+owned xp_native_toolbar_prepare xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.
+owned xp_native_toolbar_prepare xp_epub_toolbar_font_identity RUNTIME-READER # Match the registered faces used by the committed toolbar.
+owned xp_native_toolbar_prepare xp_epub_toolbar_visit_title RUNTIME-READER # Borrow an oversized chapter title for synchronous detached preparation.
+owned xp_native_toolbar_prepare xp_ui_plan_clear ui_plan # Record a plane clear in toolbar scene order.
+owned xp_native_toolbar_prepare xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.
+owned xp_native_reader_source xp_epub_toolbar_image_state RUNTIME-READER # Match committed illustration placeholders before detached toolbar replay.
+owned EPUB.child_text_settings xp_ui_plan_page_source ui_plan # The child constructor references the render vtable. A later Text Settings render freezes the preview page.
+owned Legacy.create xp_ui_plan_page_source ui_plan # Creating an OPDS activity references its vtable. Only a later Details render freezes the HTML page.
+import freeink_x3_reverse_columns # X3 transfer copies the requested columns of each borrowed native row before return.
+# Recorded presentations hand their immutable drawing operands to the visit-owned column history.
+owned EPUB.child_sync xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.child_text_settings xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.end_close xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned EPUB.end_paint xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned Legacy.create xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_dialog_begin xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_home_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_home_band_replay xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_join_network_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_popup_band xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_restore_navigation xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_simple_band_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_toolbar_prepare xp_app_column_damage app # Resolve the damage window while holding the render lock.
+owned xp_native_wifi_handoff xp_app_column_damage app # Resolve the damage window while holding the render lock.

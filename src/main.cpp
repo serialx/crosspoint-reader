@@ -31,6 +31,8 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
+#include <iterator>
+#include <optional>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -44,8 +46,11 @@
 #include "WifiCredentialStore.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepFrame.h"
+#include "activities/reader/ReaderSleepPage.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/ResidentImageFrame.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -53,6 +58,7 @@
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
+#include "util/SerialScreenshot.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
 
@@ -268,8 +274,7 @@ void log(const bool error, const char* format, va_list args) {
 const bleturner::Host host{heap, yieldForRadio, fileTransferActive, holdFullSpeed, log, nullptr};
 }  // namespace pageturner
 
-constexpr char SLEEP_FRAME_FILE[] = "/.crosspoint/sleep_frame.bin";
-
+#if !FREEINK_BAND_ONLY
 static void saveSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
@@ -277,9 +282,55 @@ static void saveSleepFrameBuffer() {
   file.close();
 }
 
+#endif
+
 static bool loadSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath()) {
+    // SD shares the panel clock. Read both planes' complete source before selecting the panel.
+    auto pixels = makeUniqueNoThrow<uint8_t[]>(display.getBufferSize());
+    bool read = pixels != nullptr;
+    for (int y = 0; read && y < residentpanel::height(); y += DetachedRows::bandHeight) {
+      const int count = std::min(DetachedRows::bandHeight, residentpanel::height() - y) * residentpanel::stride();
+      read = file.read(pixels.get() + y * residentpanel::stride(), count) == count;
+    }
+    file.close();
+    Storage.remove(SLEEP_FRAME_FILE);
+    if (!read) return false;
+    ResidentImageFrame frame(
+        renderer,
+        [](void* raw, const XpGlyphTarget& strip, uint8_t) {
+          memcpy(strip.buffer, static_cast<const uint8_t*>(raw) + strip.originY * strip.stride, strip.bufferLen);
+          return true;
+        },
+        pixels.get());
+    if (!frame.install()) return false;
+    display.cleanupGrayscaleBuffers(pixels.get());
+    renderer.publishPresentation(nullptr);
+    return true;
+  }
+#endif
+#if FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3
+#if !FREEINK_BAND_ONLY
+  if (BoardConfig::usesX4BandPath())
+#endif
+  {
+    // The C3 X4 retains the glass on wake and does not seed the controller RAM here.
+    uint8_t chunk[128];
+    size_t left = display.getBufferSize();
+    while (left) {
+      const auto count = std::min(left, sizeof(chunk));
+      if (file.read(chunk, count) != count) break;
+      left -= count;
+    }
+    file.close();
+    Storage.remove(SLEEP_FRAME_FILE);
+    return left == 0;
+  }
+#endif
+#if !FREEINK_BAND_ONLY
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
   file.close();
@@ -289,6 +340,9 @@ static bool loadSleepFrameBuffer() {
   }
   Storage.remove(SLEEP_FRAME_FILE);
   return true;
+#elif !(FREEINK_DEVICE_X4 && CONFIG_IDF_TARGET_ESP32C3)
+  return false;
+#endif
 }
 
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
@@ -311,18 +365,17 @@ static bool loadSleepFrameBuffer() {
   // reader.exit only fires later, inside goToSleep() — after this drain. Carry
   // the book and progress on sleep.enter itself so a sync handler bound to it
   // pushes current progress on THIS connection, not the next one.
-  pluginevents::Var vars[3];
-  size_t varCount = 0;
-  char percent[8], endPercent[8];
   const ScreenshotInfo info = activityManager.getScreenshotInfo();
   if (info.readerType != ScreenshotInfo::ReaderType::None && !APP_STATE.openEpubPath.empty()) {
+    char percent[8], endPercent[8];
     snprintf(percent, sizeof(percent), "%d", info.progressPercent);
-    vars[varCount++] = {"book", APP_STATE.openEpubPath.c_str()};
-    vars[varCount++] = {"percent", percent};
     snprintf(endPercent, sizeof(endPercent), "%d", info.endProgressPercent);
-    vars[varCount++] = {"end_percent", endPercent};
+    const pluginevents::Var vars[] = {
+        {"book", APP_STATE.openEpubPath.c_str()}, {"percent", percent}, {"end_percent", endPercent}};
+    pluginevents::emit(pluginevents::Event::SleepEnter, vars, std::size(vars));
+  } else {
+    pluginevents::emit(pluginevents::Event::SleepEnter, nullptr, 0);
   }
-  pluginevents::emit(pluginevents::Event::SleepEnter, vars, varCount);
   if (!allowNetwork) return;
   if (WiFi.status() == WL_CONNECTED) {
     pluginevents::drain(&renderer);
@@ -402,6 +455,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   deepSleepInProgress = true;
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
+  beginReaderSleepPage();
   deliverSleepPluginEvents(bluetoothStopped);
 
   const bool isQuickResumeSleep =
@@ -415,9 +469,15 @@ void enterDeepSleep(bool fromTimeout = false) {
   APP_STATE.saveToFile();
 
   activityManager.goToSleep(fromTimeout);
+  endReaderSleepPage();
 
   if (isQuickResumeSleep) {
-    saveSleepFrameBuffer();
+#if !FREEINK_BAND_ONLY
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (!display.usesBandPath())
+#endif
+      saveSleepFrameBuffer();
+#endif
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
     Storage.remove(SLEEP_FRAME_FILE);
@@ -528,6 +588,41 @@ void mappedSnapshot(uint8_t physical, uint8_t fullButtons, uint8_t consumeReleas
   snapshot->cpu_hold = pageturner::holdsCpu.load();
 }
 
+uint8_t serviceConsole(uint8_t pending) {
+  if (!pending) {
+    if (logSerial.available() <= 0) return 0;
+    String line = logSerial.readStringUntil('\n');
+    if (!line.startsWith("CMD:")) return 0;
+    String command = line.substring(4);
+    command.trim();
+    if (command != "SCREENSHOT") return 0;
+  }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    // Redrawing the source after the idle drop to 10 MHz takes over ten seconds. Take the
+    // power lock under the render lock: the render task holds both locks together.
+    std::optional<HalPowerManager::Lock> powerLock;
+    return static_cast<uint8_t>(writeSerialScreenshot<RenderLock>(
+        display, logSerial,
+        [&powerLock](DetachedRows& rows) {
+          powerLock.emplace();
+          auto* source = renderer.displayedSource();
+          return source && source->captureDetachedRows(rows);
+        },
+        [] { LOG_INF("FBF", "Serial screenshot source ready"); }, static_cast<SerialScreenshotState>(pending)));
+  }
+#endif
+  // Buffered controllers expose the live pixels, including concurrent draws.
+  if (const auto* pixels = display.getFrameBuffer()) {
+    const auto size = display.getBufferSize();
+    writeScreenshotHeader(display, logSerial, size);
+    writeScreenshotTrailer(logSerial, writeScreenshotChunks(logSerial, pixels, size, 0));
+  } else {
+    logSerial.printf("SCREENSHOT_ERROR:source unavailable\n");
+  }
+  return 0;
+}
+
 const XpAppRuntime& appRuntime() {
   static const XpAppRuntime runtime{
       .input_mapped_query = mappedSnapshot,
@@ -580,7 +675,13 @@ const XpAppRuntime& appRuntime() {
           },
       .display_geometry = []() -> XpAppDisplayGeometry {
         return {renderer.getScreenWidth(), renderer.getScreenHeight(), renderer.getOrientation(),
-                static_cast<uint8_t>(renderer.hasFrameBuffer())};
+                static_cast<uint8_t>(renderer.hasFrameBuffer()),
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+                static_cast<uint8_t>(display.usesBandPath())
+#else
+                0
+#endif
+        };
       },
       .header_back_clear = [] { HeaderBackTapTarget::clear(); },
       .now_ms = []() -> uint32_t { return millis(); },
@@ -594,29 +695,16 @@ const XpAppRuntime& appRuntime() {
       .memory_diagnostic =
           [] {
             if (!(Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF)) return;
-            const auto heap = HalMemory::getInternalHeap();
+            [[maybe_unused]] const auto heap = HalMemory::getInternalHeap();
             LOG_INF("MEM", "Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
                     heap.freeBytes, heap.totalBytes, heap.minFreeBytes, heap.largestBlockBytes);
 #ifdef BOARD_HAS_PSRAM
-            const auto psram = HalMemory::getPsramHeap();
+            [[maybe_unused]] const auto psram = HalMemory::getPsramHeap();
             LOG_INF("MEM", "PSRAM: Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
                     psram.freeBytes, psram.totalBytes, psram.minFreeBytes, psram.largestBlockBytes);
 #endif
           },
-      .console_service =
-          [] {
-            if (logSerial.available() <= 0) return;
-            String line = logSerial.readStringUntil('\n');
-            if (!line.startsWith("CMD:")) return;
-            String command = line.substring(4);
-            command.trim();
-            if (command == "SCREENSHOT") {
-              const uint32_t size = display.getBufferSize();
-              logSerial.printf("SCREENSHOT_START:%d\n", size);
-              logSerial.write(display.getFrameBuffer(), size);
-              logSerial.printf("SCREENSHOT_END\n");
-            }
-          },
+      .console_service = serviceConsole,
       .screenshot = [] { ScreenshotUtil::takeScreenshot(renderer); },
       .touch_feedback = [](uint8_t longPress) { haptic_feedback::touchAction(longPress != 0); },
       .frontlight_present = []() -> uint8_t { return Frontlight.present(); },
@@ -751,7 +839,7 @@ void setup() {
   HalSystem::begin();
   constexpr char RUST_CHECK[] = "123456789";
   const auto* rustCheck = reinterpret_cast<const uint8_t*>(RUST_CHECK);
-  const bool rustOk =
+  [[maybe_unused]] const bool rustOk =
       xp_fnv1a64(rustCheck, sizeof(RUST_CHECK) - 1) == ZipFile::fnvHash64(RUST_CHECK, sizeof(RUST_CHECK) - 1) &&
       xp_crc32(rustCheck, sizeof(RUST_CHECK) - 1) == mz_crc32(0, rustCheck, sizeof(RUST_CHECK) - 1);
   LOG_INF("RUST", "ABI version %lu; self-check %s", static_cast<unsigned long>(xp_abi_version()),
@@ -916,7 +1004,7 @@ void setup() {
       break;
   }
 
-  LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+  LOG_DBG("MAIN", "Starting CrossPoint version %s", CROSSPOINT_VERSION);
   applySlideSwitchAtWake();
 
   // Resolve the single boot-presentation decision. Skipping the splash also
@@ -944,17 +1032,20 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
-      if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer()) {
-        if (gpio.deviceIsX3()) {
-          // begin() clears the X3 controller RAM, so restore the saved frame as
-          // the baseline for the first reader paint without refreshing the panel.
+      needsWakeRefresh = !Storage.exists(SLEEP_FRAME_FILE) || !loadSleepFrameBuffer();
+#if !FREEINK_BAND_ONLY || (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+      if (!needsWakeRefresh && gpio.deviceIsX3()) {
+        // begin() clears the X3 controller RAM, so restore the saved frame as
+        // the baseline for the first reader paint without refreshing the panel.
+#if !FREEINK_BAND_ONLY
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        if (!display.usesBandPath())
+#endif
           renderer.cleanupGrayscaleWithFrameBuffer();
-          allowFastInitialReaderRefresh = true;
-        }
-      } else {
-        // Clean the retained sleep image as part of the first Home paint.
-        needsWakeRefresh = true;
+#endif
+        allowFastInitialReaderRefresh = true;
       }
+#endif
       break;
     case BootResume::Splash:
       activityManager.goToBoot();

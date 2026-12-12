@@ -1,5 +1,6 @@
-#include "LyraTheme.h"
-
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+#include <PreparedScreenText.h>
+#endif
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
@@ -11,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "LyraTheme.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "components/icons/blocks.h"
@@ -38,23 +40,7 @@ constexpr int mainMenuColumns = 2;
 }  // namespace
 
 void LyraTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const {
-  const bool charging = gpio.isUsbConnected();
-
-  if (charging) {
-    // Solid fill when charging so lightning bolt is visible
-    renderer.fillRect(rect.x + 2, rect.y + 2, rect.width - 5, rect.height - 4);
-    drawBatteryLightningBolt(renderer, rect.x + 4, rect.y + 2);
-  } else {
-    if (percentage > 10) {
-      renderer.fillRect(rect.x + 2, rect.y + 2, 3, rect.height - 4);
-    }
-    if (percentage > 40) {
-      renderer.fillRect(rect.x + 6, rect.y + 2, 3, rect.height - 4);
-    }
-    if (percentage > 70) {
-      renderer.fillRect(rect.x + 10, rect.y + 2, 3, rect.height - 4);
-    }
-  }
+  paintBatteryFill(renderer, rect, percentage, gpio.isUsbConnected(), 1);
 }
 
 void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {
@@ -69,7 +55,14 @@ void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char
     labelWidth = std::max(0, contentWidth - rightLabelWidth - hPaddingInSelection);
   }
 
-  if (labelWidth > 0) {
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  const bool prepared =
+      labelWidth > 0 && PreparedScreenText::native(renderer, UI_10_FONT_ID, label, labelWidth,
+                                                   {rect.x + LyraMetrics::values.contentSidePadding, rect.y + 6, 0, 0});
+#else
+  constexpr bool prepared = false;
+#endif
+  if (labelWidth > 0 && !prepared) {
     auto truncatedLabel = renderer.truncatedText(UI_10_FONT_ID, label, labelWidth, EpdFontFamily::REGULAR);
     renderer.drawText(UI_10_FONT_ID, rect.x + LyraMetrics::values.contentSidePadding, rect.y + 6,
                       truncatedLabel.c_str(), true, EpdFontFamily::REGULAR);
@@ -128,6 +121,11 @@ void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
     return;
   }
 
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  const bool placeLabels = !PreparedScreenText::replaying(renderer);
+#else
+  constexpr bool placeLabels = true;
+#endif
   const int screenWidth = renderer.getScreenWidth();
   constexpr int buttonWidth = LyraMetrics::values.sideButtonHintsWidth;  // Width on screen (height when rotated)
   constexpr int buttonHeight = 78;                                       // Height on screen (width when rotated)
@@ -140,7 +138,7 @@ void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
     if (topBtn != nullptr && topBtn[0] != '\0') {
       renderer.drawRoundedRect(buttonMargin, x3ButtonY, buttonWidth, buttonHeight, 1, cornerRadius, false, true, false,
                                true, true);
-      const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, topBtn);
+      const int textWidth = placeLabels ? renderer.getTextWidth(SMALL_FONT_ID, topBtn) : 0;
       renderer.drawTextRotated90CW(SMALL_FONT_ID, buttonMargin, x3ButtonY + (buttonHeight + textWidth) / 2, topBtn);
     }
 
@@ -148,7 +146,7 @@ void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
       const int rightX = screenWidth - buttonWidth;
       renderer.drawRoundedRect(rightX, x3ButtonY, buttonWidth, buttonHeight, 1, cornerRadius, true, false, true, false,
                                true);
-      const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, bottomBtn);
+      const int textWidth = placeLabels ? renderer.getTextWidth(SMALL_FONT_ID, bottomBtn) : 0;
       renderer.drawTextRotated90CW(SMALL_FONT_ID, rightX, x3ButtonY + (buttonHeight + textWidth) / 2, bottomBtn);
     }
   } else {
@@ -169,7 +167,7 @@ void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* top
     for (int i = 0; i < 2; i++) {
       if (labels[i] != nullptr && labels[i][0] != '\0') {
         const int y = topHintButtonY + (i * buttonHeight) + 5;
-        const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
+        const int textWidth = placeLabels ? renderer.getTextWidth(SMALL_FONT_ID, labels[i]) : 0;
         renderer.drawTextRotated90CW(SMALL_FONT_ID, x, y + (buttonHeight + textWidth) / 2, labels[i]);
       }
     }

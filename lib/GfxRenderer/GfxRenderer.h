@@ -5,6 +5,11 @@
 #include <EpdFontFamily.h>
 #include <FontTableGeneration.h>
 #include <HalDisplay.h>
+#if (defined(XP_FBF_COMPARE) && XP_FBF_COMPARE) || (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
+#define XP_UI_PREPARED_TEXT 1
+#else
+#define XP_UI_PREPARED_TEXT 0
+#endif
 #include <xp_ffi.h>
 
 namespace BidiUtils {
@@ -16,6 +21,7 @@ enum class BidiBaseDir : signed char { AUTO = -1, LTR = 0, RTL = 1 };
 }  // namespace BidiUtils
 
 class FontCacheManager;
+class PreparedScreenText;
 class SdCardFont;
 class TtfEpdFont;
 
@@ -35,10 +41,24 @@ class TtfEpdFont;
 // 0 = transparent, 1-16 = gray levels (white to black)
 enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 0x0A, Black = 0x10 };
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <PresentationSource.h>
+#endif
+
+class ReaderPageRegistry;
+
 class GfxRenderer {
+  friend class PreparedUiLabel;
   friend uint8_t xp_native_sd_font_load(void*, int32_t);
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
+  friend class PreparedScreenText;
+  mutable PreparedScreenText* preparedText = nullptr;
+#endif
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  class RecordScope;
+#endif
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
 
   // Logical screen orientation from the perspective of callers
@@ -53,17 +73,42 @@ class GfxRenderer {
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;  // 8KB chunks to allow for non-contiguous memory
 
   HalDisplay& display;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  RenderMode renderMode : 8;
+  Orientation orientation : 8;
+  mutable bool absoluteGrayPlanes = false;
+  bool fadingFix = false;
+  mutable bool promotedRefreshPending_ = false;
+  mutable bool _stripActive = false;
+#if FREEINK_UC8253_RESIDENT_ONLY
+  bool buildOwnsDisplay = false;
+#endif
+  mutable const PresentationSource* lastSource = nullptr;
+  mutable OwnedPresentation* navigationOrigin_ = nullptr;
+#else
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
   Orientation orientation;
-  bool fadingFix;
+  bool fadingFix = false;
+#endif
+#if FREEINK_BAND_ONLY
+  static constexpr uint8_t* frameBuffer = nullptr;
+#else
   uint8_t* frameBuffer = nullptr;
+#endif
   uint32_t frameBufferLoans = 0;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
   uint16_t panelHeight = HalDisplay::DISPLAY_HEIGHT;
   uint16_t panelWidthBytes = HalDisplay::DISPLAY_WIDTH_BYTES;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  friend class ReaderPageRegistry;
+  ReaderPageRegistry* readerPageRegistry = nullptr;
+#else
   uint32_t frameBufferSize = HalDisplay::BUFFER_SIZE;
+#endif
+#if !FREEINK_BAND_ONLY
   std::vector<uint8_t*> bwBufferChunks;
+#endif
   FontRegistry fontMap;
 #ifdef XP_APP_TEST
   // Native oracle faces are separate from the shipping Rust SD owner.
@@ -82,7 +127,11 @@ class GfxRenderer {
 
   // One-shot refresh promotion (see promoteNextRefresh). Mutable because
   // the display entry points are const but must consume the flag.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  mutable PresentationSource directSource{};
+#else
   mutable bool promotedRefreshPending_ = false;
+#endif
   mutable HalDisplay::RefreshMode promotedRefresh_ = HalDisplay::FAST_REFRESH;
   // Swap in (and clear) the promoted mode, if one is pending.
   HalDisplay::RefreshMode applyPromotedRefresh(HalDisplay::RefreshMode refreshMode) const;
@@ -94,10 +143,30 @@ class GfxRenderer {
   // planes render band-by-band straight to the controller without destroying
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  union {
+    mutable uint8_t* _stripBuf = nullptr;
+    mutable const RecordScope* recorder_;
+  };
+  bool recordBitmap1Bit(const Bitmap&, int x, int y, int maxWidth, int maxHeight) const;
+  bool recordBitmap(const Bitmap&, int x, int y, int maxWidth, int maxHeight, float cropX, float cropY,
+                    bool whiteAsTransparent) const;
+  bool stageBitmap(const Bitmap&, int x, int y, int maxWidth, int maxHeight, float cropX, float cropY,
+                   bool whiteAsTransparent, bool oneBit) const;
+  void recordShape(uint8_t kind, int x, int y, int w, int h, Color ink, int width = 0, int radius = 0,
+                   uint8_t corners = 15) const;
+
+  // Panel dimensions are uint16_t. Packing the band bounds leaves room for the scoped text owner.
+  mutable uint16_t _stripY0 = 0;
+  mutable uint16_t _stripRows = 0;
+#else
   mutable uint8_t* _stripBuf = nullptr;
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
+#endif
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
   mutable bool _stripActive = false;
+#endif
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -155,6 +224,12 @@ class GfxRenderer {
   void glyphSource(const EpdFontData* font, XpGlyphSource& source) const;
   void drawGlyphRun(int fontId, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                     BidiUtils::BidiBaseDir baseDir, int8_t tracking, bool rotated) const;
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
+  int glyphBaseline(int fontId, int resolvedFontId, bool rotated) const;
+  void drawPositionedGlyphRun(int resolvedFontId, bool fallback, int x, int baselineY, const char* text, bool black,
+                              EpdFontFamily::Style style, BidiUtils::BidiBaseDir baseDir, int8_t tracking,
+                              bool rotated) const;
+#endif
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
 
   // Batch-load `text`'s glyphs into an SD-card font's resident mini tables
@@ -181,8 +256,51 @@ class GfxRenderer {
   void fillRectImpl(int x, int y, int width, int height) const;
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  const PresentationSource* presentationSource() const {
+    if (auto* overlay = OwnedPresentation::from(lastSource)) return overlay->root();
+    return displayedSource();
+  }
+  const PresentationSource* displayedSource() const { return lastSource; }
+  // A working-canvas clear can precede a failed first reader page.
+  const PresentationSource* navigationOrigin() const { return navigationOrigin_; }
+  void publishPresentation(const PresentationSource* source) const {
+    if (lastSource == source) return;
+    auto* next = OwnedPresentation::from(source);
+    if (next) next->retain();
+    if (navigationOrigin_ && source && source != navigationOrigin_ && !(next && next->isOverlay())) {
+      navigationOrigin_->release();
+      navigationOrigin_ = nullptr;
+    }
+    if (auto* old = OwnedPresentation::from(lastSource)) old->release();
+    lastSource = source;
+  }
+  void publishPresentation(void* owner, PresentationSource::Replay replay) const {
+    directSource = {owner, replay};
+    publishPresentation(&directSource);
+  }
+  // The sleep transition lends its detached rows only through activity teardown.
+  void endSleepUnderlay(const DetachedRows& rows) const {
+    if (directSource.owner == &rows) directSource.owner = nullptr;
+  }
+  void forgetDirectPresentation(const void* owner) const {
+    if (directSource.owner == owner) forgetPresentation(&directSource);
+  }
+  void handoffPresentation(OwnedPresentation* next) const {
+    auto* current = OwnedPresentation::from(lastSource);
+    if (current && current->isOverlay())
+      current->replaceUnderlay(next);
+    else
+      publishPresentation(next);
+    if (navigationOrigin_) navigationOrigin_->release();
+    navigationOrigin_ = next;  // Transfer the caller's reference through the first complete replacement.
+  }
+  void forgetPresentation(const PresentationSource* source) const {
+    if (presentationSource() == source) publishPresentation(nullptr);
+  }
+#endif
   explicit GfxRenderer(HalDisplay& halDisplay)
-      : display(halDisplay), renderMode(BW), orientation(Portrait), fadingFix(false), fontMap(this) {}
+      : display(halDisplay), renderMode(BW), orientation(Portrait), fontMap(this) {}
   ~GfxRenderer() { freeBwBufferChunks(); }
 
   // Setup
@@ -190,6 +308,10 @@ class GfxRenderer {
   // Borrows the current framebuffer/strip target and Rust font owner for a synchronous paint.
   void pageTarget(XpPageTarget& out, bool includeScanning = true) const;
   bool drawUiScene(const XpUiScene& scene, const XpUiPaint* resources = nullptr) const;
+#if defined(XP_FBF_COMPARE) && XP_FBF_COMPARE
+  static constexpr int comparisonBandRows = 17;
+  bool compareUiBands(const XpUiScene& scene, const XpUiPaint* resources, PreparedScreenText& text) const;
+#endif
   XpUiPaint uiPaint() const;
   // Shared text/resource services follow this target for the whole synchronous call.
   bool drawUiScene(const XpUiScene& scene, const XpGlyphTarget& target, const XpUiPaint* resources) const;
@@ -361,6 +483,57 @@ class GfxRenderer {
 #endif
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool recordingPlan() const { return _stripRows == UINT16_MAX; }
+  bool recordUiImage(const XpPlanImage& image) const;
+  // A recording and a transfer strip are mutually exclusive render targets.
+  class RecordScope {
+    friend class GfxRenderer;
+    const GfxRenderer& renderer;
+    XpUiPlan& plan;
+    const XpUiRecorder* resources;
+    PreparedScreenText* previousText;
+    bool scene(const XpUiScene&) const;
+
+   public:
+    RecordScope(const GfxRenderer& renderer, XpUiPlan& plan, const XpUiRecorder* resources = nullptr)
+        : renderer(renderer), plan(plan), resources(resources), previousText(renderer.preparedText) {
+      assert(!renderer._stripActive && !renderer.recordingPlan());
+      renderer.preparedText = nullptr;
+      renderer.recorder_ = this;
+      renderer._stripRows = UINT16_MAX;
+    }
+    RecordScope(const RecordScope&) = delete;
+    ~RecordScope() {
+      renderer.preparedText = previousText;
+      renderer._stripBuf = nullptr;
+      renderer._stripRows = 0;
+    }
+  };
+  XpUiPlan* currentPlan() const { return recordingPlan() ? &recorder_->plan : nullptr; }
+  // Inclusive physical pixel bounds of a clipped, logical resource rectangle.
+  bool physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const;
+  // Bind a private raster target during admission without starting a panel operation.
+  class PreparedPlane {
+    GfxRenderer& owner;
+    RenderMode previous;
+    bool absolute;
+
+   public:
+    PreparedPlane(GfxRenderer& r, uint8_t* buffer, int y, int rows, RenderMode mode, bool gray)
+        : owner(r), previous(r.renderMode), absolute(r.absoluteGrayPlanes) {
+      assert(!r._stripActive && !r.recordingPlan());
+      r.beginStripTarget(buffer, y, rows);
+      r.renderMode = mode;
+      r.absoluteGrayPlanes = gray;
+    }
+    ~PreparedPlane() {
+      owner.endStripTarget();
+      owner.renderMode = previous;
+      owner.absoluteGrayPlanes = absolute;
+    }
+  };
+#endif
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
   // screen coords and returns false only when a strip is active AND the box's
@@ -523,7 +696,17 @@ class GfxRenderer {
   // redraw the full screen; it cannot fail (no allocation involved).
   void releaseFrameBufferForBuild();
   bool restoreFrameBufferAfterBuild();
+#if FREEINK_BAND_ONLY
+  static constexpr bool hasFrameBuffer() { return false; }
+#else
   bool hasFrameBuffer() const { return frameBuffer != nullptr; }
+#endif
+  bool canDrawReaderUi() const {
+#if FREEINK_UC8253_RESIDENT_ONLY
+    if (display.usesBandPath()) return !buildOwnsDisplay;
+#endif
+    return hasFrameBuffer();
+  }
   // Bumped by every loan. A loan returns the buffer white, so a caller that ran code which may lend
   // (e.g. a background chapter-build step) compares this to know the page it drew is gone.
   uint32_t frameBufferLoanCount() const { return frameBufferLoans; }

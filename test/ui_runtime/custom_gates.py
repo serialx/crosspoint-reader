@@ -23,7 +23,7 @@ struct CatalogUiActivity:RustActivityAdapter {
  using RustActivityAdapter::RustActivityAdapter;
  struct ResourceLock{ResourceLock(CatalogUiActivity&){}};
  Publication publication;XpUiCatalogState ui{},paintState{};XpUiListState next{};
- XpUiCatalogHits publishedHits{},nextHits{};int consumedScroll=0;
+ XpUiCatalogHits publishedHits{},nextHits{};
  bool buildOk=true,touchActivated=false;unsigned activations=0,backs=0,failures=0;
  Publication* rustPublication()override{return &publication;}
  bool buildCatalogScene(XpUiScene& s){paintState=ui;next=ui.list;s={};nextHits={};

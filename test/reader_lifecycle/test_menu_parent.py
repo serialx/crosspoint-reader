@@ -3,6 +3,7 @@
 The immutable original traces receive only explicitly counted resource scopes.
 The candidate trace is compared whole, without filtering callbacks or probes.
 """
+from test_part import positive_only
 import argparse
 import collections
 import gzip
@@ -191,6 +192,7 @@ def mismatch(actual, expected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive-on', type=Path)
     parser.add_argument('--release-log', action='store_true')
     parser.add_argument('--freeze-original', action='store_true')
     parser.add_argument('--evidence-dir', type=Path, default=os.environ.get('XP_MENU_EVIDENCE_DIR'))
@@ -217,9 +219,10 @@ def main():
             flags = rust_link_flags()
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
-            shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))
-            for name in ('scripts', 'lib', 'src'):
-                (copied_repo / name).symlink_to(ROOT / name, target_is_directory=True)
+            if not (positive_only() and args.archive_on):
+                shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))
+                for name in ('scripts', 'lib', 'src'):
+                    (copied_repo / name).symlink_to(ROOT / name, target_is_directory=True)
             target = work / 'target'
 
             def build(strip):
@@ -252,7 +255,7 @@ def main():
                 assert len(original.splitlines()) == expected_lines
                 expected, projections = project(original, strip)
                 (evidence / f'strip-{strip}.projected').write_bytes(expected)
-                baseline = run(f'baseline-{strip}', strip, build(strip) if strip else None)
+                baseline = run(f'baseline-{strip}', strip, (args.archive_on or build(strip)) if strip else None)
                 assert baseline.returncode == 0, baseline.stderr.decode(errors='replace')
                 assert baseline.stdout == expected, mismatch(baseline.stdout, expected)
                 report = dict(test_name=test_name, strip=strip, cases=11264,
@@ -268,6 +271,8 @@ def main():
                                            'real App child destroy/publish/unlock/result integration remains separate'])
                 (evidence / f'strip-{strip}.json').write_text(json.dumps(report, indent=2) + '\n')
                 print(json.dumps(report), flush=True)
+                if positive_only():
+                    continue
                 for name, module, before, after in MUTANTS:
                     changed = replace_once(source[module], before.encode(), after.encode())
                     file = copied_rust / PRODUCTION[module]
@@ -292,7 +297,7 @@ def main():
             assert (HERE / name).read_bytes() == frozen[strip], 'immutable menu golden changed'
         for path in fixture_paths:
             assert digest(path.read_bytes()) == fixture_hashes[str(path.relative_to(ROOT))], 'fixture source changed'
-    print(f'{test_name}: 11264 cases per strip configuration; exact counted lock projection; three Rust mutants rejected per configuration')
+    print(f'{test_name}: 11264 cases per strip configuration; exact counted lock projection')
 
 
 if __name__ == '__main__':

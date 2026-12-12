@@ -30,7 +30,7 @@ if not (a.json_include/'ArduinoJson.h').is_file():
 a.build.mkdir(parents=True, exist_ok=True)
 cmd = ['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-O2', '-I'+str(HERE/'stubs'), '-I'+str(a.source/'src'), '-I'+str(ROOT/'src'), '-I'+str(ROOT/'rust/crates/xp-ffi/include'), '-I'+str(a.json_include), str(HERE/('contract.cpp' if a.contract else 'token_paths.cpp' if a.token_paths else 'oracle.cpp'))]
 if a.token_paths:
-    cmd.append('-finstrument-functions')
+    cmd += ['-finstrument-functions', '-DXP_FFI_HOST_FAULT_INJECTION']
 if a.token_lifetime:
     cmd += ['-DPLUGIN_TOKEN_LIFETIME', str(HERE/'allocation_probe.cpp')]
 if a.asan:
@@ -86,6 +86,14 @@ elif a.record:
     golden.write_bytes(gzip.compress(actual,mtime=0))
 else:
     expected = gzip.decompress(golden.read_bytes())
+    if a.json_faults:
+        # Each removed DOM fault has the original fault-free transcript for that case.
+        # Keep the old allocator-fault golden available for the differential.
+        normal = gzip.decompress((HERE/'golden.txt.gz').read_bytes())
+        pattern = rb'^CASE (\d+) FAULT 0\n(.*?)(?=^CASE |\Z)'
+        baseline = {int(i): body for i,body in re.findall(pattern, normal, re.M | re.S)}
+        expected = b''.join(f"CASE {i} FAULT {fault}\n".encode() + baseline[i] for i, fault in cases)
+        assert all(b'json_attempts=0 ' in row for row in metrics)
     if expected != actual:
         print(''.join(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True)))[:16000])
         raise SystemExit('plugin oracle differs')

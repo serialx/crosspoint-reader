@@ -206,6 +206,7 @@ impl DefinitionOwner {
 }
 impl Drop for DefinitionOwner {
     fn drop(&mut self) {
+        self.forget_source();
         // Destroy native interior pointers before StableOwner reconstructs and retags the Box.
         if unsafe { *self.initialized.get() } {
             unsafe {
@@ -216,6 +217,20 @@ impl Drop for DefinitionOwner {
     }
 }
 impl DefinitionSession {
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            super::super::render::xp_native_reader_source(
+                ptr::addr_of_mut!((*self.frame.get()).commands).cast(),
+                0,
+            );
+        }
+    }
     pub(super) unsafe fn body(&self) -> xp_ui::scene::Rect {
         unsafe { self.physical.body() }
     }

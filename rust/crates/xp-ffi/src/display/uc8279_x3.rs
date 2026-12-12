@@ -5,10 +5,9 @@ use xp_display::ultrachip::x3::Uc8279X3;
 #[repr(C)]
 struct State {
     header: Header,
-    synced_home: u32,
     panel: Uc8279X3,
 }
-const _: () = assert!(size_of::<State>() <= 20);
+const _: () = assert!(size_of::<State>() <= 24);
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 #[inline(always)]
 pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
@@ -27,7 +26,6 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             }
             storage.cast::<State>().write(State {
                 header: Header::new(UC8279_X3),
-                synced_home: 0,
                 panel: Uc8279X3::new(792, 528),
             });
             OK
@@ -46,10 +44,10 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             result,
         } => {
             let state = storage.cast::<State>();
-            if r.operation != OP_QUERY {
-                (*state).synced_home = 0;
-            }
             let p = &mut (*state).panel;
+            if let Err(error) = p.interrupt(bus, r.operation) {
+                return error;
+            }
             let value = match execute(p, bus, r, None) {
                 Ok(value) => value,
                 Err(error) => return error,
@@ -158,11 +156,23 @@ pub(super) unsafe fn execute_source(
     source: &mut DisplaySource,
     home: Option<xp_display::HomeUpdate>,
 ) -> Result<u32, u32> {
-    let state = storage.cast::<State>();
-    let previous = core::mem::take(&mut (*state).synced_home);
+    let panel = &mut (*storage.cast::<State>()).panel;
     if source.width != 792 || source.rows != 80 || request.flags & FLAG_RESIDENT_SOURCE == 0 {
+        panel.interrupt(bus, request.operation)?;
         return Err(INVALID);
     }
+    if let Some(h) = home.filter(|h| {
+        h.current != 0
+            && request.flags & FLAG_TURN_OFF == 0
+            && match request.operation {
+                OP_DISPLAY | OP_DISPLAY_START => request.mode <= 2,
+                OP_DISPLAY_FINISH | OP_GRAY_CLEANUP => true,
+                _ => false,
+            }
+    }) {
+        return panel.update_source(bus, source, request.operation, request.mode, h);
+    }
+    panel.interrupt(bus, request.operation)?;
     if !matches!(
         request.operation,
         OP_DISPLAY
@@ -177,17 +187,5 @@ pub(super) unsafe fn execute_source(
     ) {
         return Err(UNSUPPORTED);
     }
-    if let Some(h) = home.filter(|h| {
-        h.current != 0
-            && request.operation == OP_DISPLAY
-            && request.mode <= 2
-            && request.flags & FLAG_TURN_OFF == 0
-    }) {
-        (*state)
-            .panel
-            .display_home(bus, source, request.mode, false, Some((h, previous)))?;
-        (*state).synced_home = h.current;
-        return Ok(RESULT_COMMITTED);
-    }
-    execute(&mut (*state).panel, bus, request, Some(source))
+    execute(panel, bus, request, Some(source))
 }

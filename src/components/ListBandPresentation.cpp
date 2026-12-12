@@ -761,8 +761,7 @@ bool ListBandPresentation::collect(XpUiPaint bindings, bool allowOutputInversion
       target.stride != residentpanel::stride() || target.strip || target.scanning || target.plane != GfxRenderer::BW)
     return false;
 #ifndef XP_HOME_BAND_TEST
-  if (preferListPlan &&
-      (display.getController() == HalDisplay::Controller::UC8253 || (homePlan && BoardConfig::usesUc8279dBandPath()))) {
+  if (preferListPlan && usesRecordedPainter()) {
     if (!scratch) scratch = makeUniqueNoThrow<uint8_t[]>(residentpanel::bandBytes());
     resources = bindings;
     complete = scratch != nullptr;
@@ -820,6 +819,10 @@ const XpUiCommand* ListBandPresentation::collectedResource(uint32_t handle) cons
 }
 
 #ifndef XP_HOME_BAND_TEST
+bool ListBandPresentation::usesRecordedPainter() {
+  return display.getController() == HalDisplay::Controller::UC8253 || BoardConfig::usesUc8279dBandPath();
+}
+
 bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
   const auto used = planBytes();
   if (!freeze || used >= 24 * 1024) return false;
@@ -880,12 +883,13 @@ bool ListBandPresentation::freezeResources(Freeze capture, void* owner, bool* mi
 #ifndef XP_HOME_BAND_TEST
   if (preferListPlan && complete && !commands) {
     if (recordList(capture, owner)) return true;
-    if (nativePageRefused) return false;
+    if (nativePageRefused && !BoardConfig::usesUc8279dBandPath()) return false;
     listPlan.reset();
     statusLayers.reset();
     preferListPlan = false;
     cursor = 0;
     LOG_INF("FBF", "List plan fallback");
+    if (original && !ownedCommands && BoardConfig::usesUc8279dBandPath() && !ownScene()) return false;
     if (!collect(resources, true)) return false;
   }
 #endif
@@ -1273,17 +1277,19 @@ bool ListBandPresentation::captureLegacyPopup(const Popup& popup, unsigned index
   return xp_font_screen_end(fonts) && ready;
 }
 
-bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, [[maybe_unused]] uint8_t* sharedStrip) {
-  if (display.getController() != HalDisplay::Controller::UC8253) return captureLegacyPopup(popup, index, sharedStrip);
+bool ListBandPresentation::capturePopup(const Popup& popup, unsigned index, uint8_t* sharedStrip, const Popup* first) {
+  if (!usesRecordedPainter()) return captureLegacyPopup(popup, index, sharedStrip);
 
   if (popupMasks) return captureLegacyPopup(popup, index, sharedStrip);
   if (recordPopups(&popup, 1, index)) return true;
-  if (!listPlan || (index && !original)) return false;
+  if (!listPlan && !BoardConfig::usesUc8279dBandPath()) return false;
+  if (!first && original) first = original->popups;
+  if (index && !first) return false;
   // A large admitted list can leave too little space for the picker above it.
   popupPlans.reset();
   planCapacity = 0;
   for (unsigned i = 0; i < index; ++i) {
-    if (!captureLegacyPopup(original->popups[i], i, sharedStrip)) return false;
+    if (!captureLegacyPopup(first[i], i, sharedStrip)) return false;
   }
   LOG_INF("FBF", "List popup plan fallback");
   return captureLegacyPopup(popup, index, sharedStrip);
@@ -1366,13 +1372,13 @@ void ListBandPresentation::paintImmediateMessages(const XpGlyphTarget& band) {
 bool ListBandPresentation::prepareMessages(const Popup* messages, unsigned length, bool immediate,
                                            uint8_t* sharedStrip) {
   checkedPopups = UINT_MAX;
-  bool ready;
-  if (display.getController() != HalDisplay::Controller::UC8253) {
+  bool ready = usesRecordedPainter() && recordPopups(messages, length, 0);
+  if (!ready && display.getController() != HalDisplay::Controller::UC8253) {
+    popupPlans.reset();
+    planCapacity = 0;
     popupMasks = makeUniqueNoThrow<Leaf[]>(length);
     ready = popupMasks != nullptr;
     for (unsigned i = 0; ready && i < length; ++i) ready = captureLegacyPopup(messages[i], i, sharedStrip);
-  } else {
-    ready = recordPopups(messages, length, 0);
   }
   if (!ready) {
     const auto style = UITheme::getInstance().getMetrics().popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
@@ -1508,12 +1514,15 @@ PresentationSource* ListBandPresentation::publishRecord() {
 }
 
 bool ListBandPresentation::reproducesOriginal() {
-  if (!original || original->planned != static_cast<bool>(listPlan)) return false;
+  if (!original || (!BoardConfig::usesUc8279dBandPath() && original->planned != static_cast<bool>(listPlan)))
+    return false;
   return !statusLayers && checkPixels(original->pixelDigest);
 }
 
 bool ListBandPresentation::operationSignature(uint32_t& value) const {
-  if (!listPlan || raster || immediateMessages || (popupCount && !popupPlans)) return false;
+  // UC8279d can reopen a recorded list using legacy leaves after a plan refusal.
+  if (BoardConfig::usesUc8279dBandPath() || !listPlan || raster || immediateMessages || (popupCount && !popupPlans))
+    return false;
   value = xp_ui_plan_signature(listPlan.get(), 2166136261u ^ static_cast<uint32_t>(invert));
   for (unsigned i = 0; i < popupCount; ++i) {
     if (!popupPlans[i]) return false;

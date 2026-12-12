@@ -1,6 +1,17 @@
 use xp_core::book::{self, Services};
 
 #[no_mangle]
+pub unsafe extern "C" fn xp_book_epub_key(
+    hash: u64,
+    output: *mut [u8; book::cache_key::MAX_LEN],
+) -> usize {
+    let Some(out) = output.as_mut() else { return 0 };
+    let len = book::cache_key::key(hash, false, out).len();
+    out.copy_within(book::cache_key::MAX_LEN - len.., 0);
+    len
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn xp_book_load(
     services: *const Services,
     build_if_missing: u8,

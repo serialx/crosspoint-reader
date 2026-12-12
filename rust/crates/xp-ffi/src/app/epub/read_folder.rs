@@ -89,12 +89,12 @@ impl EpubSession {
         // keeps allocation failure out of the sidecar rollback sequence.
         let mut from = Text::default();
         let mut to = Text::default();
-        let mut cache = Text::default();
+        let hash = unsafe { (self.leaves.native_path_hash)(destination.wire()) };
+        let Some(cache) = super::session_book::make_cache_path(hash) else {
+            return;
+        };
         if from.assign_parts(&[source.bytes(), b".rights"]).is_err()
             || to.assign_parts(&[destination.bytes(), b".rights"]).is_err()
-            || cache
-                .assign_parts(&[b"/.crosspoint/epub_", b"18446744073709551615"])
-                .is_err()
         {
             return;
         }
@@ -156,11 +156,6 @@ impl EpubSession {
             }
             return;
         }
-        let hash = unsafe { (self.leaves.native_path_hash)(destination.wire()) };
-        let mut number = [0; 20];
-        cache
-            .assign_parts(&[b"/.crosspoint/epub_", decimal(hash, &mut number)])
-            .expect("reserved cache path");
         let mut moved = false;
         if !old_cache.is_empty() && unsafe { (self.resources.path_exists)(old_cache.wire()) } != 0 {
             moved = unsafe { (self.leaves.path_rename)(old_cache.wire(), cache.wire()) } != 0;

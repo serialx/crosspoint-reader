@@ -8,6 +8,9 @@
 extern "C" {
 #endif
 
+#define XP_BOOK_CACHE_KEY_MAX 26
+size_t xp_book_epub_key(uint64_t hash, uint8_t output[XP_BOOK_CACHE_KEY_MAX]);
+
 // Synchronous EPUB orchestration. The context and callbacks live through the call;
 // callbacks may enter other Rust modules but must not reenter this book operation.
 // The C++ facade retains HAL handles, package/cache adapters and return strings.

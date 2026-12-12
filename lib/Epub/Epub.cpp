@@ -24,9 +24,14 @@
 
 #include "Epub/parsers/PackageParser.h"
 
-Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
+std::string Epub::makeCachePath(const std::string& path, const std::string& cacheDir) {
+  uint8_t key[XP_BOOK_CACHE_KEY_MAX]{};
+  const auto length = xp_book_epub_key(std::hash<std::string>{}(path), key);
+  return std::string(cacheDir).append(reinterpret_cast<const char*>(key), length);
 }
+
+Epub::Epub(std::string filepath, const std::string& cacheDir)
+    : filepath(std::move(filepath)), cachePath(makeCachePath(this->filepath, cacheDir)) {}
 
 namespace {
 XpBookBorrow borrow(std::string_view text) { return {reinterpret_cast<const uint8_t*>(text.data()), text.size()}; }

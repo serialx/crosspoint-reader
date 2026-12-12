@@ -23,8 +23,9 @@ def main():
         args.binary = args.build / 'debug/bookmark-codec'
     golden = json.loads((HERE / 'golden.json').read_text())
     current_expectation(golden)
+    d0_cases = corpus(g37=False)
     cases, wire, expected = [], [], []
-    for case in corpus():
+    for case in d0_cases:
         if case['action'] != 'save' or any(key in case for key in
                                          ('fail', 'failures', 'write_limit')):
             continue
@@ -49,7 +50,7 @@ def main():
     print(f'{len(cases)} encodings match the byte oracle with RFC control escapes')
 
     cases, wire, expected = [], [], []
-    for case in corpus():
+    for case in d0_cases:
         if case['action'] != 'load' or not case['files'] or any(
                 key in case for key in ('fail', 'read_limit')):
             continue

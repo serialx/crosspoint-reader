@@ -33,7 +33,7 @@ const _: () = assert!(core::mem::size_of::<Position>() == 6);
 impl Bitmap {
     #[inline(never)]
     /// Bitmap coverage must remain readable for its complete packed extent.
-    pub(crate) unsafe fn draw(&self, surface: &mut Surface<'_>, p: &Position) {
+    pub(crate) unsafe fn draw(&self, surface: &mut Surface<'_>, p: &Position, scale: i32) {
         let (x, y) = (i32::from(p.left), i32::from(p.top));
         let (w, h) = (i32::from(self.width), i32::from(self.height));
         match self.kind {
@@ -51,7 +51,7 @@ impl Bitmap {
             (usize::from(self.width) * usize::from(self.height) * if self.two_bit { 2 } else { 1 })
                 .div_ceil(8);
         let bits = slice::from_raw_parts(self.bits, len);
-        if self.kind == PaintKind::Bitmap {
+        if self.kind == PaintKind::Bitmap && scale == 0 {
             surface.draw_placed_bitmap::<true>(
                 bits,
                 p.left,
@@ -86,8 +86,12 @@ impl Bitmap {
                 ascender: 0,
                 scale_num: num,
                 scale_den: den,
-                scale256: 256,
-                kind: Kind::Coverage as u8,
+                scale256: scale,
+                kind: if scale == 0 {
+                    Kind::Coverage
+                } else {
+                    Kind::Bilinear
+                } as u8,
                 two_bit: self.two_bit.into(),
                 state: 1,
                 solid: 0,

@@ -236,8 +236,6 @@ mod tests {
                 4,
                 false,
                 false,
-                true,
-                false,
             )
         };
         assert!(FILES.with(|files| files.borrow().is_empty()));
@@ -267,21 +265,7 @@ mod tests {
             let mut pixels = [0x5a; 8];
             let target = target(&mut pixels, plane);
             OPERATIONS.with(|value| value.set(0));
-            unsafe {
-                images::paint(
-                    &target,
-                    b"image.jpg",
-                    b"source\0",
-                    0,
-                    0,
-                    4,
-                    4,
-                    false,
-                    true,
-                    true,
-                    false,
-                )
-            };
+            unsafe { images::paint(&target, b"image.jpg", b"source\0", 0, 0, 4, 4, false, true) };
             assert_eq!(pixels, [0x5a; 8]);
             assert_eq!(OPERATIONS.with(Cell::get), 0);
         }

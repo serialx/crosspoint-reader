@@ -21,61 +21,6 @@ pub(crate) struct Placement<'a> {
 }
 
 impl<'a> Placement<'a> {
-    pub(crate) fn cached_fingerprint(&self) -> Result<u32, LoadError> {
-        let mut receipt = MonoReceipt {
-            dither: false,
-            hash: 2166136261,
-        };
-        if !self.on_screen {
-            receipt.dimensions(0, 0, 0);
-            return Ok(receipt.hash);
-        }
-        self.with_cache(|io, w, h| {
-            let stride = w.div_ceil(4);
-            let mut row = [0; 198];
-            let row = row.get_mut(..stride).ok_or(LoadError::Unavailable)?;
-            receipt.dimensions(w, h as i32, stride);
-            for _ in 0..h {
-                if io.read(row) != stride {
-                    return Err(LoadError::Unavailable);
-                }
-                receipt.include(row);
-            }
-            Ok(receipt.hash)
-        })
-    }
-
-    fn with_cache<T>(
-        &self,
-        use_cache: impl FnOnce(&mut Physical<'_>, usize, usize) -> Result<T, LoadError>,
-    ) -> Result<T, LoadError> {
-        let name = cache_path(self.path).ok_or(LoadError::Allocation)?;
-        let mut file = core::pin::pin!(File {
-            storage: FileStorage {
-                words: [MaybeUninit::uninit(); if size_of::<usize>() == 4 { 3 } else { 8 }]
-            },
-            pinned: PhantomPinned,
-        });
-        let mut io = Physical {
-            target: None,
-            image: probe_image(&name),
-            file: file.as_mut(),
-            cache: name.as_ptr(),
-            initialized: false,
-            shortage: false,
-            retry_shortage: true,
-            dither_images: false,
-            write_cache: false,
-        };
-        io.scalar(FileOp::Init, 0);
-        io.initialized = true;
-        if !io.open_cache(&name) {
-            return Err(LoadError::Unavailable);
-        }
-        let (w, h) =
-            State::header(&mut io, self.width, self.height).ok_or(LoadError::Unavailable)?;
-        use_cache(&mut io, w, h)
-    }
     #[inline(never)]
     pub(crate) fn read_page(arena: &'a [u8], left: i32, top: i32) -> Result<Vec<Self>, LoadError> {
         let page = xp_core::page::Page::open(arena).map_err(|_| LoadError::Unavailable)?;
@@ -219,6 +164,9 @@ pub(crate) struct ResidentImage {
     pub(crate) bottom: i32,
 }
 
+// The longest C3 row is 800 pixels on X4 in landscape.
+const MAX_ROW_BYTES: usize = 800 / 4;
+
 impl ResidentImage {
     pub(crate) fn load_overlay(
         placements: &[Placement<'_>],
@@ -284,21 +232,13 @@ impl ResidentImage {
         placements: &[Placement<'_>],
         max_bytes: usize,
     ) -> Result<Vec<Self>, LoadError> {
-        Self::load_images(placements, max_bytes, None)
-    }
-
-    fn load_images(
-        placements: &[Placement<'_>],
-        max_bytes: usize,
-        mut mono: Option<&mut MonoReceipt>,
-    ) -> Result<Vec<Self>, LoadError> {
         let mut images = Vec::new();
         images
             .try_reserve_exact(placements.len())
             .map_err(|_| LoadError::Allocation)?;
         let mut remaining = max_bytes;
         for p in placements {
-            let image = Self::load(p, remaining, mono.as_deref_mut())?;
+            let image = Self::load(p, remaining, None)?;
             remaining -= image.payload_bytes();
             images.push(image);
         }
@@ -384,7 +324,7 @@ impl ResidentImage {
         }
         let (w, h) = State::header(&mut io, width, height).ok_or(LoadError::Unavailable)?;
         let stride = w.div_ceil(4);
-        if stride > 198 || h > 793 || stride * h > remaining {
+        if stride > MAX_ROW_BYTES || stride * h > remaining {
             return Err(LoadError::Unavailable);
         }
         // Keep rows whole, and fit the observed 14,324-byte largest JPEG free block.
@@ -529,7 +469,7 @@ impl MonoReceipt {
         first: i32,
         width: usize,
     ) -> Result<(), LoadError> {
-        let mut row = [0; 198];
+        let mut row = [0; MAX_ROW_BYTES];
         let source = &mut row[..width.div_ceil(4)];
         for (index, output) in dest.chunks_exact_mut(width.div_ceil(8)).enumerate() {
             if io.read(source) != source.len() {

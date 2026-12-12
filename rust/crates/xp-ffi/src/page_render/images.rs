@@ -454,15 +454,13 @@ pub(super) unsafe fn paint(
     height: i32,
     placeholders: bool,
     dither_images: bool,
-    write_cache: bool,
-    retry_shortage: bool,
-) -> bool {
+) {
     if dither_images && target.glyphs.plane != 0 {
-        return true;
+        return;
     }
     if placeholders {
         placeholder(target, x, y, width, height);
-        return true;
+        return;
     }
     let t = &target.glyphs;
     let mut file = core::pin::pin!(File {
@@ -487,9 +485,9 @@ pub(super) unsafe fn paint(
         cache: c"".as_ptr().cast(),
         initialized: false,
         shortage: false,
-        retry_shortage,
+        retry_shortage: false,
         dither_images,
-        write_cache,
+        write_cache: true,
     };
     physical.scalar(FileOp::Init, 0);
     physical.initialized = true;
@@ -509,13 +507,12 @@ pub(super) unsafe fn paint(
         intersects: t.intersects_strip(x, y, x + width - 1, y + height - 1),
     };
     match crate::assets::render_image(path, config, &mut physical) {
-        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") || retry_shortage => {
+        1 if target.glyphs.strip == 0 || cfg!(feature = "reader-strips") => {
             preserve_polarity(target, x, y, width, height)
         }
         2 => placeholder(target, x, y, width, height),
         _ => (),
     }
-    !(retry_shortage && physical.shortage)
 }
 
 // Host oracle enters the same Physical::decode implementation as the reader.
@@ -564,8 +561,6 @@ unsafe extern "C" fn xp_page_image_test_paint(target: &Target, image: &Image) {
         image.width,
         image.height,
         false,
-        false,
-        true,
         false,
     );
 }

@@ -22,6 +22,7 @@ struct Entry {
     font: u8,
 }
 const NONE: u16 = u16::MAX;
+const SCALE: u16 = NONE - 1;
 const CAPACITY: usize = 1024;
 const _: () = assert!(core::mem::size_of::<Entry>() == 12);
 
@@ -64,6 +65,7 @@ struct Index {
     descriptors: usize,
     count: usize,
     valid: Cell<bool>,
+    partial: Cell<bool>,
     records: Records,
     capacity_exceeded: bool,
     captured: u32,
@@ -83,6 +85,7 @@ impl GrayPlan {
                     descriptors: 0,
                     count: 0,
                     valid: Cell::new(false),
+                    partial: Cell::new(false),
                     records: Records::Buffered,
                     capacity_exceeded: false,
                     captured: 0,
@@ -97,8 +100,22 @@ impl GrayPlan {
     fn index_mut(&mut self) -> &mut Index {
         unsafe { &mut *self.storage.as_ptr().add(INDEX_OFFSET).cast::<Index>() }
     }
-    pub(super) fn invalidate(&self) {
-        self.index().valid.set(false)
+    // A frozen plan can skip a missing item. A buffered pass must fall back as a unit.
+    pub(super) fn reject_item(&self) {
+        let index = self.index();
+        if matches!(index.records, Records::Buffered | Records::NeedsPacked)
+            || index.capacity_exceeded
+        {
+            index.valid.set(false);
+        } else {
+            index.partial.set(true);
+        }
+    }
+    pub(crate) fn partial(&self) -> bool {
+        self.index().partial.get()
+    }
+    pub(super) fn buffered(&self) -> bool {
+        self.index().records == Records::Buffered
     }
     pub(crate) fn capacity_exceeded(&self) -> bool {
         self.index().capacity_exceeded
@@ -115,9 +132,28 @@ impl GrayPlan {
     }
 
     #[inline(never)]
-    pub(super) fn image(&mut self) {
+    pub(super) fn image(
+        &mut self,
+        page: page::Page<'_>,
+        index: u16,
+        target: &xp_core::glyph::GlyphTarget,
+        x: i32,
+        y: i32,
+    ) {
+        if !self.valid() {
+            return;
+        }
         if self.index().records != Records::Mixed {
-            self.invalidate();
+            // A text-only retry retains the image outline without allocating placements.
+            if self.use_packed() {
+                if let Ok((_, _, w, h)) = page.element(index).and_then(|e| e.image()) {
+                    let (w, h) = (i32::from(w), i32::from(h));
+                    self.rect(target, x, y, w, 1, false);
+                    self.rect(target, x, y + h - 1, w, 1, false);
+                    self.rect(target, x, y, 1, h, false);
+                    self.rect(target, x + w - 1, y, 1, h, false);
+                }
+            }
             return;
         }
         let count = self.index().count;
@@ -126,7 +162,7 @@ impl GrayPlan {
             > RECORD_BYTES
         {
             self.index_mut().capacity_exceeded = true;
-            self.invalidate();
+            self.reject_item();
             return;
         }
         // A sentinel partitions the packed glyph runs without borrowing image memory.
@@ -155,6 +191,7 @@ impl GrayPlan {
         index.count = 0;
         index.descriptors = 0;
         index.capacity_exceeded = false;
+        index.partial.set(false);
         index.body_bottom = 0;
         index.valid.set(false);
         true
@@ -177,7 +214,7 @@ impl GrayPlan {
             return;
         }
         if p.glyph.is_null() {
-            self.index().valid.set(false);
+            self.reject_item();
             return;
         }
         if p.scale_num != p.scale_den {
@@ -189,11 +226,11 @@ impl GrayPlan {
             return;
         }
         let Some(bits) = paint.source.resolve_record(p.glyph) else {
-            self.index().valid.set(false);
+            self.reject_item();
             return;
         };
         let (Ok(x), Ok(y)) = (i16::try_from(paint.x + p.x), i16::try_from(paint.y + p.y)) else {
-            self.index().valid.set(false);
+            self.reject_item();
             return;
         };
         let left = i32::from(x) + i32::from(glyph.left);
@@ -216,7 +253,7 @@ impl GrayPlan {
         }
         if self.index().records != Records::Buffered {
             let (Ok(left), Ok(top)) = (left.try_into(), top.try_into()) else {
-                self.invalidate();
+                self.reject_item();
                 return;
             };
             let format = if (*paint.source.font).is2_bit {
@@ -251,7 +288,7 @@ impl GrayPlan {
                 let n = self.index().count;
                 if n >= RECORD_BYTES / core::mem::size_of::<FrozenGlyph>() {
                     self.index_mut().capacity_exceeded = true;
-                    self.invalidate();
+                    self.reject_item();
                     return;
                 }
                 let i = strip as usize;
@@ -280,14 +317,14 @@ impl GrayPlan {
                 self.index().descriptors - 1
             }
             None => {
-                self.index().valid.set(false);
+                self.reject_item();
                 return;
             }
         };
         for strip in start / 80..(end + 79) / 80 {
             if self.index().count == CAPACITY {
                 self.index_mut().capacity_exceeded = true;
-                self.index().valid.set(false);
+                self.reject_item();
                 return;
             }
             let i = strip as usize;
@@ -319,8 +356,63 @@ impl GrayPlan {
         if self.index().records == Records::Linked {
             self.index_mut().records = Records::NeedsPacked;
         }
-        self.invalidate();
+        self.reject_item();
         false
+    }
+
+    // Keep the common six-byte position. A drop cap alone needs a scale prefix.
+    #[inline(never)]
+    pub(super) unsafe fn scaled(&mut self, paint: &GlyphPaint, glyph: *const c_void, scale: i32) {
+        if !self.use_packed() {
+            return;
+        }
+        if glyph.is_null() || !(1..=4096).contains(&scale) {
+            self.reject_item();
+            return;
+        }
+        let g = (*paint.source.font).decode(glyph);
+        let Some(bits) = paint.source.resolve_record(glyph) else {
+            self.reject_item();
+            return;
+        };
+        let x = paint.x + i32::from(g.left) * scale / 256;
+        let y = paint.y - i32::from(g.top) * scale / 256;
+        let (Ok(left), Ok(top)) = (x.try_into(), y.try_into()) else {
+            self.reject_item();
+            return;
+        };
+        self.index_mut().body_bottom = self
+            .body_bottom()
+            .max(y + (i32::from(g.height) * scale + 255) / 256);
+        let n = self.index().count;
+        if (n + 2) * size_of::<Position>() + (self.index().descriptors + 1) * size_of::<Bitmap>()
+            > RECORD_BYTES
+        {
+            self.index_mut().capacity_exceeded = true;
+            self.reject_item();
+            return;
+        }
+        self.storage
+            .as_ptr()
+            .cast::<Position>()
+            .add(n)
+            .write(Position {
+                left: scale as i16,
+                top: 0,
+                glyph: SCALE,
+            });
+        self.index_mut().count += 1;
+        self.add_packed(
+            left,
+            top,
+            Bitmap {
+                bits: bits.data,
+                width: g.width,
+                height: g.height,
+                two_bit: (*paint.source.font).is2_bit,
+                kind: PaintKind::Bitmap,
+            },
+        );
     }
 
     #[inline(never)]
@@ -332,7 +424,7 @@ impl GrayPlan {
             (1, 2) => PaintKind::Half,
             (3, 4) => PaintKind::SmallCaps,
             _ => {
-                self.invalidate();
+                self.reject_item();
                 return;
             }
         };
@@ -341,7 +433,7 @@ impl GrayPlan {
             return;
         }
         let Some(bits) = paint.source.resolve_record(p.glyph) else {
-            self.invalidate();
+            self.reject_item();
             return;
         };
         let n = i32::from(p.scale_num);
@@ -349,7 +441,7 @@ impl GrayPlan {
         let x = paint.x + p.x + i32::from(g.left) * n / d;
         let y = paint.y + p.y - i32::from(g.top) * n / d;
         let (Ok(left), Ok(top)) = (i16::try_from(x), i16::try_from(y)) else {
-            self.invalidate();
+            self.reject_item();
             return;
         };
         self.index_mut().body_bottom = self
@@ -451,7 +543,7 @@ impl GrayPlan {
             > RECORD_BYTES
         {
             self.index_mut().capacity_exceeded = true;
-            self.invalidate();
+            self.reject_item();
             return;
         }
         if id == descriptors {
@@ -473,7 +565,18 @@ impl GrayPlan {
         surface: &mut Surface<'_>,
         positions: &[Position],
     ) {
-        for p in positions {
+        let mut positions = positions.iter();
+        while let Some(p) = positions.next() {
+            if p.glyph == SCALE {
+                if let Some(glyph) = positions.next() {
+                    (*self.bitmap(usize::from(glyph.glyph))).draw(
+                        surface,
+                        glyph,
+                        i32::from(p.left),
+                    );
+                }
+                continue;
+            }
             let bitmap = *self.bitmap(usize::from(p.glyph));
             let left = i32::from(p.left);
             let top = i32::from(p.top);
@@ -487,7 +590,7 @@ impl GrayPlan {
                 },
             );
             if end > t.origin_y && start < t.origin_y + t.rows {
-                bitmap.draw(surface, p);
+                bitmap.draw(surface, p, 0);
             }
         }
     }
@@ -521,7 +624,7 @@ impl GrayPlan {
             self.replay_packed(t, &mut surface, run);
             images += 1;
         }
-        images == count + 1
+        images == count + 1 || index.capacity_exceeded
     }
 
     #[inline(never)]
@@ -652,12 +755,13 @@ impl OwnedGlyphs {
         };
         prepare(&mut layout, arena, font, left, top);
         if !layout.current(owner)
-            || layout
-                .positions()
-                .iter()
-                .filter(|p| p.glyph == NONE)
-                .count()
-                != images
+            || !layout.capacity_exceeded()
+                && layout
+                    .positions()
+                    .iter()
+                    .filter(|p| p.glyph == NONE)
+                    .count()
+                    != images
         {
             return None;
         }
@@ -741,8 +845,7 @@ pub(crate) unsafe fn snapshot() -> Option<direct::Target> {
     (t.glyphs.valid() && !t.fonts.is_null()).then_some(t)
 }
 
-// Speculative layout may read resident tables only. A dynamic lookup abandons
-// the plan; the ordinary draw performs the lookup with its original lifetime.
+// Recording may only borrow glyphs resident for the whole presentation.
 struct Resident<'a> {
     provider: &'a Provider,
     missed: Cell<bool>,
@@ -796,17 +899,26 @@ pub(crate) unsafe fn prepare(plan: &mut GrayPlan, arena: &[u8], font: i32, x: i3
         coverage,
         kern,
         prewarm,
-        bidi_acquire: no_bidi_workspace,
+        bidi_acquire: if plan.buffered() {
+            no_bidi_workspace
+        } else {
+            normal.bidi_acquire
+        },
         diagnostic: None,
         ..normal
     };
     plan.index_mut().captured = (*normal.generation).load(Ordering::Relaxed);
     plan.index().valid.set(true);
     let status = direct::record_gray(arena, &target, &provider, plan, font, x, y);
+    if resident.missed.get() {
+        plan.reject_item();
+    }
+    // Packed writes publish only complete entries. Never replay across a font change.
+    let prefix = plan.capacity_exceeded()
+        && matches!(plan.index().records, Records::Mixed | Records::Packed);
     plan.index().valid.set(
-        plan.index().valid.get()
+        (plan.valid() || prefix)
             && status == 0
-            && !resident.missed.get()
             && plan.index().captured == (*normal.generation).load(Ordering::Relaxed),
     );
 }

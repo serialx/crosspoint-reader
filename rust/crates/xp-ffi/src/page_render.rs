@@ -61,6 +61,8 @@ struct Renderer<'a, R: Resources> {
     observer: Option<Observer>,
     #[cfg(feature = "display-uc8253")]
     gray: Option<&'a mut gray::GrayPlan>,
+    #[cfg(feature = "display-uc8253")]
+    page: page::Page<'a>,
     #[cfg(feature = "reader-strips")]
     plan: Option<&'a mut page_plan::Plan>,
     #[cfg(feature = "strip-spike")]
@@ -126,7 +128,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     fn font(&mut self, requested: i32, section: i32) -> i32 {
         #[cfg(feature = "display-uc8253")]
         if self.gray.is_some() && requested != section && !self.engine.exists(requested) {
-            self.gray.as_mut().unwrap().invalidate();
+            self.gray.as_mut().unwrap().reject_item();
             return section;
         }
         if requested == section
@@ -144,8 +146,10 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     fn advance(&self, t: Text<'_>, mode: MeasureMode) -> i32 {
         #[cfg(feature = "display-uc8253")]
         if let Some(plan) = self.gray.as_ref() {
-            if !plan.valid() || textm::native::needs_bidi_workspace(t.bytes, t.direction) {
-                plan.invalidate();
+            if !plan.valid()
+                || (plan.buffered() && textm::native::needs_bidi_workspace(t.bytes, t.direction))
+            {
+                plan.reject_item();
                 return 0;
             }
         }
@@ -163,9 +167,11 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
         #[cfg(feature = "display-uc8253")]
         if let Some(plan) = self.gray.as_mut() {
-            // A failed bidi workspace loan can change visual order on replay.
-            if !plan.valid() || textm::native::needs_bidi_workspace(t.bytes, t.direction) {
-                plan.invalidate();
+            // Frozen plans resolve visual order once, before the first strip.
+            if !plan.valid()
+                || (plan.buffered() && textm::native::needs_bidi_workspace(t.bytes, t.direction))
+            {
+                plan.reject_item();
                 return;
             }
         }
@@ -178,6 +184,11 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
         textm::native::with_visual(self.provider, t.bytes, t.direction, |visual| {
             if self.scanning() {
+                #[cfg(feature = "band-only")]
+                if textm::native::needs_bidi_workspace(t.bytes, t.direction) {
+                    // A missing character resolves to the font's replacement bitmap.
+                    self.record(font, t.style, "\u{fffd}".as_bytes());
+                }
                 self.record(font, t.style, visual);
                 return;
             }
@@ -185,7 +196,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                 if font != t.font && self.engine.is_sd(font) {
                     #[cfg(feature = "display-uc8253")]
                     if let Some(plan) = self.gray.as_mut() {
-                        plan.invalidate();
+                        plan.reject_item();
                         return;
                     }
                     self.services
@@ -194,7 +205,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                 if !self.select(font, t.style) {
                     #[cfg(feature = "display-uc8253")]
                     if let Some(plan) = self.gray.as_mut() {
-                        plan.invalidate();
+                        plan.reject_item();
                     }
                     return;
                 }
@@ -343,11 +354,6 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
     }
     fn scaled(&mut self, font: i32, text: &[u8], style: u8, scale: i32, mut x: i32, y: i32) {
-        #[cfg(feature = "display-uc8253")]
-        if let Some(plan) = self.gray.as_mut() {
-            plan.invalidate();
-            return;
-        }
         #[cfg(feature = "reader-strips")]
         self.record_command(page_plan::Command::scaled(font, text, style, scale, x, y));
         #[cfg(feature = "strip-spike")]
@@ -373,6 +379,15 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
             for cp in Codepoints(text) {
                 (*self.paint).x = x;
                 (*self.paint).y = y;
+                #[cfg(feature = "display-uc8253")]
+                if let Some(plan) = self.gray.as_mut() {
+                    let mut face = DrawingFace::new(self.slot, self.provider, font);
+                    if let Some(glyph) = face.glyph(cp, style) {
+                        plan.scaled(&*self.paint, face.glyph_pointer(cp), scale);
+                        x += textm::to_pixel(i32::from(glyph.advance).wrapping_mul(scale) / 256);
+                    }
+                    continue;
+                }
                 x += crate::textm::xp_native_draw_scaled_pixels(
                     self.provider,
                     font,
@@ -390,7 +405,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     fn image(&mut self, i: u16, x: i32, y: i32, placeholder: bool) {
         #[cfg(feature = "display-uc8253")]
         if let Some(plan) = self.gray.as_mut() {
-            plan.image();
+            plan.image(self.page, i, unsafe { &(*self.paint).target }, x, y);
             return;
         }
         #[cfg(feature = "reader-strips")]
@@ -448,6 +463,8 @@ unsafe fn render<R: Resources>(
         observer,
         #[cfg(feature = "display-uc8253")]
         gray,
+        #[cfg(feature = "display-uc8253")]
+        page,
         #[cfg(feature = "reader-strips")]
         plan: None,
         #[cfg(feature = "strip-spike")]

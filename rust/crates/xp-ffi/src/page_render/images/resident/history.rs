@@ -3,7 +3,6 @@ use super::*;
 
 pub(crate) enum Fingerprints {
     Empty,
-    One(u32),
     Several(Vec<u32>),
 }
 
@@ -14,7 +13,6 @@ impl Fingerprints {
     ) -> Result<Self, LoadError> {
         match count {
             0 => Ok(Self::Empty),
-            1 => Ok(Self::One(at(0)?)),
             _ => {
                 let mut values = Vec::new();
                 values
@@ -25,13 +23,6 @@ impl Fingerprints {
                 }
                 Ok(Self::Several(values))
             }
-        }
-    }
-
-    pub(crate) fn single(&self) -> u32 {
-        match self {
-            Self::One(value) => *value,
-            _ => 0,
         }
     }
 }

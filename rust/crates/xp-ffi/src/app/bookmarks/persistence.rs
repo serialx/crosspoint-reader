@@ -1,6 +1,6 @@
 use super::{alloc::vec::Vec, decode, encode, Error, Name, Record};
 
-pub const DIRECTORY: &[u8] = b"/.crosspoint/bookmarks/";
+pub use super::path::{path, DIRECTORY};
 
 // Each whole-file operation keeps the SDK transaction and its StorageLock in
 // the native HAL. The read span cannot escape its synchronous callback.
@@ -15,32 +15,6 @@ pub trait Storage {
 pub struct Prepared {
     bytes: Vec<u8>,
     count: usize,
-}
-
-pub fn path(book: &[u8]) -> Result<Vec<u8>, Error> {
-    let name = book.get(1..).unwrap_or_default();
-    let end = name
-        .iter()
-        .rposition(|byte| *byte == b'.')
-        .unwrap_or(name.len());
-    let length = DIRECTORY
-        .len()
-        .checked_add(end)
-        .and_then(|n| n.checked_add(5))
-        .ok_or(Error::Size)?;
-    let mut path = Vec::new();
-    path.try_reserve_exact(length)
-        .map_err(|_| Error::Allocation)?;
-    path.extend_from_slice(DIRECTORY);
-    for byte in &name[..end] {
-        path.push(if matches!(byte, b'/' | b'\\') {
-            b'_'
-        } else {
-            *byte
-        });
-    }
-    path.extend_from_slice(b".json");
-    Ok(path)
 }
 
 pub fn prepare<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Prepared, Error> {

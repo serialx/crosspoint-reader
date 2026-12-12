@@ -1427,6 +1427,7 @@ Legacy.create xp_book_zip_stream
 Legacy.create xp_chapter_create
 Legacy.create xp_clippings_p17_p18_delete_for_path
 Legacy.create xp_clippings_p17_p18_move_book
+Legacy.create xp_clippings_p17_p18_move_network_book
 Legacy.create xp_css_destroy
 Legacy.create xp_css_rule_count
 Legacy.create xp_dav_destination_offset

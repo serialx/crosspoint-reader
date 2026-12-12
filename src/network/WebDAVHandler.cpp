@@ -123,7 +123,7 @@ size_t operation(void* opaque, uint32_t op, size_t a, size_t b, const uint8_t* b
       clearBookCache(path);
       return 0;
     case XP_DAV_MOVE_BOOK:
-      return ClippingStoreFacade::moveBook(c.path, c.destination);
+      return ClippingStoreFacade::moveNetworkBook(c.path, c.destination);
     case XP_DAV_STREAM: {
       NetworkClient client = c.server.client();
       return Storage.readFileToStream(path, client);

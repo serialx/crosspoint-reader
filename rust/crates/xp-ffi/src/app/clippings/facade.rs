@@ -150,6 +150,13 @@ unsafe extern "C" fn xp_clippings_p17_p18_move_book(from: abi::Text, to: abi::Te
     storage(|store| store.move_book(from, to)).unwrap_or(false) as u8
 }
 #[no_mangle]
+unsafe extern "C" fn xp_clippings_p17_p18_move_network_book(from: abi::Text, to: abi::Text) -> u8 {
+    let (Some(from), Some(to)) = (unsafe { from.bytes() }, unsafe { to.bytes() }) else {
+        return 0;
+    };
+    storage(|store| store.move_network_book(from, to)).unwrap_or(false) as u8
+}
+#[no_mangle]
 unsafe extern "C" fn xp_clippings_p17_p18_delete_for_path(path: abi::Text, kind: abi::Text) -> u8 {
     let (Some(path), Some(kind)) = (unsafe { path.bytes() }, unsafe { kind.bytes() }) else {
         return 0;

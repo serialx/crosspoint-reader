@@ -363,7 +363,7 @@ const XpWebServices WebFileBridge::services = {
             case XP_WEB_REMOVE_BOOK:
               return removeBookFile(path);
             case XP_WEB_MOVE_BOOK:
-              if (!ClippingStoreFacade::moveBook(path, target)) return false;
+              if (!ClippingStoreFacade::moveNetworkBook(path, target)) return false;
               sleepImageChanged(target);
               return true;
             case XP_WEB_LIBRARY_BOOK:

@@ -1,11 +1,19 @@
 extern crate alloc;
 
+use super::super::bookmarks::persistence;
 use super::{
     append, copy,
     io::{File, Io, Mode},
     Result, Store,
 };
 use alloc::vec::Vec;
+use xp_core::book::{cache_key, residual::extension};
+
+#[derive(Clone, Copy)]
+enum State {
+    Clippings,
+    All,
+}
 
 const SUFFIXES: [&[u8]; 5] = [b"", b".bak", b".tmp", b".deleted", b".migrate.bak"];
 const DEPTH: usize = 32;
@@ -56,7 +64,56 @@ impl<I: Io, const B: usize> Store<I, B> {
         ok
     }
 
-    fn move_stores(&self, from: &[u8], to: &[u8], phase: Phase) -> Result<()> {
+    fn move_path(&self, old: &[u8], new: &[u8], phase: Phase) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        if matches!(phase, Phase::Check) {
+            if self.io.exists(new) {
+                return Err(());
+            }
+            return Ok(());
+        }
+        let (src, dst) = if matches!(phase, Phase::Rollback) {
+            (new, old)
+        } else {
+            (old, new)
+        };
+        if self.io.exists(src) && !self.io.rename(src, dst) {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn move_reading_state(&self, from: &[u8], to: &[u8], phase: Phase) -> Result<()> {
+        let xtc = extension(from, b".xtc") || extension(from, b".xtch");
+        if !xtc
+            && !extension(from, b".epub")
+            && !extension(from, b".txt")
+            && !extension(from, b".md")
+        {
+            return Ok(());
+        }
+        let cache = |book: &[u8]| {
+            let mut buf = [0; cache_key::MAX_LEN];
+            append(&[
+                b"/.crosspoint",
+                cache_key::key(self.io.path_hash(book), xtc, &mut buf),
+            ])
+        };
+        self.move_path(&cache(from)?, &cache(to)?, phase)?;
+        if !xtc {
+            let old = persistence::path(from).map_err(|_| ())?;
+            let new = persistence::path(to).map_err(|_| ())?;
+            self.move_path(&old, &new, phase)?;
+        }
+        Ok(())
+    }
+
+    fn move_stores(&self, from: &[u8], to: &[u8], phase: Phase, state: State) -> Result<()> {
+        if matches!(state, State::All) {
+            self.move_reading_state(from, to, phase)?;
+        }
         let source = self.store_path(from, b"epub")?;
         let target = self.store_path(to, b"epub")?;
         if source == target {
@@ -98,6 +155,7 @@ impl<I: Io, const B: usize> Store<I, B> {
         from: &[u8],
         to: &[u8],
         phase: Phase,
+        state: State,
         workspace: &mut Workspace<I::File>,
     ) -> Result<()> {
         for directory in &mut workspace.stack {
@@ -165,13 +223,21 @@ impl<I: Io, const B: usize> Store<I, B> {
                 };
                 depth += 1;
             } else {
-                self.move_stores(&old, &new, phase)?;
+                self.move_stores(&old, &new, phase, state)?;
             }
         }
         Ok(())
     }
 
     pub fn move_book(&self, from: &[u8], to: &[u8]) -> bool {
+        self.move_with_state(from, to, State::Clippings)
+    }
+
+    pub fn move_network_book(&self, from: &[u8], to: &[u8]) -> bool {
+        self.move_with_state(from, to, State::All)
+    }
+
+    fn move_with_state(&self, from: &[u8], to: &[u8], state: State) -> bool {
         if from == to {
             return true;
         }
@@ -212,8 +278,8 @@ impl<I: Io, const B: usize> Store<I, B> {
             None
         };
         let mut run = |phase| match &mut workspace {
-            Some(workspace) => self.move_tree(from, to, phase, workspace),
-            None => self.move_stores(from, to, phase),
+            Some(workspace) => self.move_tree(from, to, phase, state, workspace),
+            None => self.move_stores(from, to, phase, state),
         };
         if run(Phase::Check).is_err() {
             return false;

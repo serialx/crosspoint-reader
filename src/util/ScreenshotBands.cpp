@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "ScreenshotRows.h"
 #include "ScreenshotUtil.h"
 #include "components/ResidentImageFrame.h"
 
@@ -25,39 +26,18 @@ struct Capture {
   BandScreenshot result = BandScreenshot::Refused;
 };
 
-// File row r takes panel column lastX - r, and band row y lands in file column outEnd - 1 - y.
-// One 8x8 bit transpose per source byte. outEnd and rows must be multiples of 8.
-void rotate(const uint8_t* strip, int stride, int rows, int outEnd, int lastX, int count, uint8_t* rotated,
-            int fileStride) {
-  const int firstByte = (lastX - count + 1) / 8, lastByte = lastX / 8;
-  for (int y = 0; y < rows; y += 8) {
-    // Rows y..y+7 fill bits 0..7 of one file byte.
-    const int outByte = (outEnd - 8 - y) / 8;
-    for (int b = firstByte; b <= lastByte; ++b) {
-      uint64_t x = 0;
-      for (int k = 0; k < 8; ++k) x = x << 8 | strip[(y + 7 - k) * stride + b];
-      uint64_t t = (x ^ (x >> 7)) & 0x00AA00AA00AA00AAULL;
-      x ^= t ^ (t << 7);
-      t = (x ^ (x >> 14)) & 0x0000CCCC0000CCCCULL;
-      x ^= t ^ (t << 14);
-      t = (x ^ (x >> 28)) & 0x00000000F0F0F0F0ULL;
-      x ^= t ^ (t << 28);
-      for (int j = 0; j < 8; ++j) {
-        const int r = lastX - (b * 8 + j);
-        if (r >= 0 && r < count) rotated[r * fileStride + outByte] = static_cast<uint8_t>(x >> (56 - 8 * j));
-      }
-    }
-  }
-}
-
-BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
+BandScreenshot writeBmp(const char* filename, PresentationRows& source, GfxRenderer::Orientation orientation) {
   const int width = residentpanel::width(), height = residentpanel::height(), stride = residentpanel::stride();
-  const int fileStride = ((height + 31) / 32) * 4;
+  const bool portrait = orientation == GfxRenderer::Portrait || orientation == GfxRenderer::PortraitInverted;
+  const bool inverted = orientation == GfxRenderer::PortraitInverted;
+  const int fileWidth = portrait ? height : width;
+  const int fileHeight = portrait ? width : height;
+  const int fileStride = ((fileWidth + 31) / 32) * 4;
   // The band panels are 528 or 480 rows high, so whole bytes of file columns come from whole band rows.
   if (height % 8 != 0) return BandScreenshot::Refused;
   auto strip = makeUniqueNoThrow<uint8_t[]>(bandRows * stride);
   // Each file chunk repaints every band. A quarter-screen chunk (13 KB on X3) needs four passes, not 13.
-  int chunkRows = (width + 3) / 4;
+  int chunkRows = portrait ? (width + 3) / 4 : bandRows;
   auto rotated = makeUniqueNoThrow<uint8_t[]>(chunkRows * fileStride);
   if (!rotated) {
     chunkRows = fileRows;
@@ -67,17 +47,25 @@ BandScreenshot writeBmp(const char* filename, PresentationRows& source) {
   HalFile file;
   if (!ScreenshotUtil::openScreenshot(filename, file)) return BandScreenshot::Failed;
   BmpHeader header;
-  createBmpHeader(&header, height, width, BmpRowOrder::BottomUp);
+  createBmpHeader(&header, fileWidth, fileHeight, BmpRowOrder::BottomUp);
   bool written = file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) == sizeof(header);
   bool painted = true;
-  for (int firstFile = 0; written && painted && firstFile < width; firstFile += chunkRows) {
-    const int count = std::min(chunkRows, width - firstFile);
+  for (int firstFile = 0; written && painted && firstFile < fileHeight; firstFile += chunkRows) {
+    const int count = std::min(chunkRows, fileHeight - firstFile);
     memset(rotated.get(), 0, count * fileStride);
-    for (int first = 0; painted && first < height; first += bandRows) {
+    if (!portrait) {
+      const bool cw = orientation == GfxRenderer::LandscapeClockwise;
+      painted = source.paintRows(strip.get(), cw ? firstFile : height - firstFile - count, count);
+      if (!painted) break;
+      screenshot::landscape(strip.get(), stride, count, rotated.get(), fileStride, cw);
+    }
+    for (int first = 0; portrait && painted && first < height; first += bandRows) {
       const int rows = std::min(bandRows, height - first);
       painted = source.paintRows(strip.get(), first, rows);
       if (!painted) break;
-      rotate(strip.get(), stride, rows, height - first, width - 1 - firstFile, count, rotated.get(), fileStride);
+      screenshot::portrait(strip.get(), stride, rows, inverted ? first : height - first,
+                           inverted ? firstFile + count - 1 : width - 1 - firstFile, count, rotated.get(), fileStride,
+                           inverted);
     }
     if (written && painted)
       written = file.write(rotated.get(), count * fileStride) == static_cast<size_t>(count * fileStride);
@@ -108,7 +96,7 @@ struct Feedback {
 
 void capture(void* context, PresentationRows& source) {
   auto& c = *static_cast<Capture*>(context);
-  c.result = writeBmp(c.filename, source);
+  c.result = writeBmp(c.filename, source, c.renderer.getOrientation());
   if (c.result != BandScreenshot::NeedsFeedback) return;
   LOG_DBG("SCR", "Screenshot saved to %s", c.filename);
   auto& renderer = c.renderer;

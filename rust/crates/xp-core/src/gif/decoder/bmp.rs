@@ -2,6 +2,121 @@
 use super::alloc::vec::Vec;
 use super::{zeros, Diagnostic, Error, Info, Read, Result, Rows};
 
+/// Shared by screenshot, GIF, PNG and JPEG writers after dimensions are checked.
+pub fn bmp_header(width: u32, height: i32, bits: u8, output: &mut [u8; 70]) -> usize {
+    let colors = 1u32 << bits;
+    let len = 54 + colors * 4;
+    let size = (width * u32::from(bits)).div_ceil(32) * 4 * height.unsigned_abs();
+    output.fill(0);
+    output[..2].copy_from_slice(b"BM");
+    for (offset, value) in [
+        (2, len + size),
+        (10, len),
+        (14, 40),
+        (18, width),
+        (22, height as u32),
+        (34, size),
+        (38, 2835),
+        (42, 2835),
+        (46, colors),
+        (50, colors),
+    ] {
+        output[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    output[26] = 1;
+    output[28] = bits;
+    for i in 0..colors as usize {
+        output[54 + i * 4..57 + i * 4].fill((i as u32 * 255 / (colors - 1)) as u8);
+    }
+    len as usize
+}
+
+/// Pack one top-down BMP row with the converter's existing three Atkinson error rows.
+pub fn pack_row(
+    row: &mut [u8],
+    errors: &mut [i16],
+    error_row: &mut usize,
+    width: usize,
+    one_bit: bool,
+    panel: Option<[u8; 4]>,
+    pixel: impl Fn(usize) -> u8,
+) {
+    row.fill(0);
+    let stride = width + 4;
+    let r0 = *error_row * stride;
+    let r1 = ((*error_row + 1) % 3) * stride;
+    let r2 = ((*error_row + 2) % 3) * stride;
+    for x in 0..width {
+        let gray = pixel(x);
+        let adjusted = (i32::from(gray) + errors[r0 + x + 2] as i32).clamp(0, 255);
+        let (quantized, level) = if one_bit {
+            if adjusted < 128 {
+                (0, 0)
+            } else {
+                (1, 255)
+            }
+        } else if let Some(levels) = panel {
+            let mut i = 0;
+            while i < 3 && adjusted * 2 >= i32::from(levels[i]) + i32::from(levels[i + 1]) {
+                i += 1;
+            }
+            (i as u8, i32::from(levels[i]))
+        } else if adjusted < 30 {
+            (0, 15)
+        } else if adjusted < 55 {
+            (1, 35)
+        } else if adjusted < 150 {
+            (2, 90)
+        } else {
+            (3, 210)
+        };
+        let error = ((adjusted - level) >> 3) as i16;
+        for i in [
+            r0 + x + 3,
+            r0 + x + 4,
+            r1 + x + 1,
+            r1 + x + 2,
+            r1 + x + 3,
+            r2 + x + 2,
+        ] {
+            errors[i] += error;
+        }
+        if one_bit {
+            row[x / 8] |= quantized << (7 - x % 8);
+        } else {
+            row[x / 4] |= quantized << (6 - (x % 4) * 2);
+        }
+    }
+    errors[r0..r0 + stride].fill(0);
+    *error_row = (*error_row + 1) % 3;
+}
+
+#[test]
+fn panel_thresholds_and_residuals() {
+    for levels in [[0, 85, 170, 255], [0, 87, 168, 255]] {
+        for gray in 0..=255u8 {
+            let mut bytes = [0xff; 4];
+            let mut errors = [0; 15];
+            let mut index = 0;
+            pack_row(
+                &mut bytes,
+                &mut errors,
+                &mut index,
+                1,
+                false,
+                Some(levels),
+                |_| gray,
+            );
+            let level = levels
+                .windows(2)
+                .filter(|ab| 2 * i32::from(gray) >= i32::from(ab[0]) + i32::from(ab[1]))
+                .count();
+            assert_eq!(bytes, [(level as u8) << 6, 0, 0, 0]);
+            assert_eq!(errors[7], (i16::from(gray) - i16::from(levels[level])) >> 3);
+        }
+    }
+}
+
 pub trait Write {
     fn write(&mut self, bytes: &[u8]) -> bool;
 }
@@ -14,6 +129,7 @@ pub struct Config {
     pub one_bit: u8,
     pub crop: u8,
     pub original_thresholds: u8,
+    pub levels: [u8; 4],
 }
 
 pub struct Bmp<'a> {
@@ -95,26 +211,7 @@ impl<'a> Bmp<'a> {
             return Err(Error::Format);
         }
         let mut header = [0u8; 70];
-        header[..2].copy_from_slice(b"BM");
-        for (offset, value) in [
-            (2, (image_size + header_size) as u32),
-            (10, header_size as u32),
-            (14, 40),
-            (18, width as u32),
-            (22, (-(height as i32)) as u32),
-            (34, image_size as u32),
-            (38, 2835),
-            (42, 2835),
-            (46, colors as u32),
-            (50, colors as u32),
-        ] {
-            header[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        header[26] = 1;
-        header[28] = bits as u8;
-        for i in 0..colors {
-            header[54 + i * 4..57 + i * 4].fill((i * 255 / (colors - 1)) as u8);
-        }
+        bmp_header(width as u32, -(height as i32), bits as u8, &mut header);
         if !output.write(&header[..header_size]) {
             input.diagnostic(Diagnostic::BmpHeader, 0, 0, 0, 0);
             return Err(Error::Output);
@@ -159,62 +256,21 @@ impl<'a> Bmp<'a> {
         })
     }
     fn emit(&mut self, scaled: bool) -> bool {
-        self.packed.fill(0);
-        let row_size = self.width + 4;
-        let a = self.error_row * row_size;
-        let b = ((self.error_row + 1) % 3) * row_size;
-        let c = ((self.error_row + 2) % 3) * row_size;
-        for x in 0..self.width {
-            let gray = if scaled {
-                self.scaled[x]
-            } else {
-                self.gray[self.source_x + x]
-            };
-            let adjusted = (gray as i32 + self.errors[a + x + 2] as i32).clamp(0, 255);
-            let (quantized, value) = if self.config.one_bit != 0 {
-                if adjusted < 128 {
-                    (0, 0)
+        pack_row(
+            &mut self.packed,
+            &mut self.errors,
+            &mut self.error_row,
+            self.width,
+            self.config.one_bit != 0,
+            (self.config.original_thresholds != 0).then_some(self.config.levels),
+            |x| {
+                if scaled {
+                    self.scaled[x]
                 } else {
-                    (1, 255)
+                    self.gray[self.source_x + x]
                 }
-            } else if self.config.original_thresholds != 0 {
-                if adjusted < 43 {
-                    (0, 0)
-                } else if adjusted < 128 {
-                    (1, 85)
-                } else if adjusted < 213 {
-                    (2, 170)
-                } else {
-                    (3, 255)
-                }
-            } else if adjusted < 30 {
-                (0, 15)
-            } else if adjusted < 55 {
-                (1, 35)
-            } else if adjusted < 150 {
-                (2, 90)
-            } else {
-                (3, 210)
-            };
-            let error = ((adjusted - value) >> 3) as i16;
-            for index in [
-                a + x + 3,
-                a + x + 4,
-                b + x + 1,
-                b + x + 2,
-                b + x + 3,
-                c + x + 2,
-            ] {
-                self.errors[index] += error;
-            }
-            if self.config.one_bit != 0 {
-                self.packed[x / 8] |= quantized << (7 - x % 8);
-            } else {
-                self.packed[x / 4] |= quantized << (6 - (x % 4) * 2);
-            }
-        }
-        self.error_row = (self.error_row + 1) % 3;
-        self.errors[a..a + row_size].fill(0);
+            },
+        );
         self.output.write(&self.packed)
     }
     fn canvas_row(&mut self, y: usize) -> bool {
@@ -326,6 +382,7 @@ mod tests {
                         height: target_h,
                         crop: 1,
                         one_bit: 0,
+                        levels: [0, 85, 170, 255],
                         original_thresholds: 0,
                     },
                     &mut output,
@@ -355,6 +412,7 @@ mod tests {
                 height: 400,
                 crop: 0,
                 one_bit: 0,
+                levels: [0, 85, 170, 255],
                 original_thresholds: 0,
             },
             &mut output,
@@ -379,6 +437,7 @@ mod tests {
                     height,
                     crop: 1,
                     one_bit: 0,
+                    levels: [0, 85, 170, 255],
                     original_thresholds: 0
                 },
                 &mut output,

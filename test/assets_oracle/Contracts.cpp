@@ -1,6 +1,8 @@
 #include <QrUtils.h>
+#include <ScreenshotRows.h>
 #include <xp_ffi.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdlib>
@@ -58,7 +60,7 @@ void jpegPlatformBuffers() {
   auto run = [&]() {
     Sink sink;
     const XpAssetJpegServices services{
-        &sink, [](void* ctx, const uint8_t* bytes, size_t len) { Sink::write(ctx, bytes, len); }, [](void*) {},
+        &sink, [](void* ctx, const uint8_t* bytes, size_t len) { return Sink::write(ctx, bytes, len); }, [](void*) {},
         [](void*, uint32_t, int32_t, int32_t, int32_t, int32_t) {},
         [](void*, void* state, XpAssetJpegBlock block) {
           return block(state, 0, 0, 2048, 16, 2048, grayscale.data());
@@ -77,7 +79,39 @@ void jpegPlatformBuffers() {
     assert(run() && asset_platform_live() == 0);
   }
 }
+void compareScreenshotRows(int w, int h, int orientation, int chunk) {
+  std::vector<uint8_t> frame(w / 8 * h);
+  for (size_t i = 0; i < frame.size(); ++i) frame[i] = (i * 73 + (i >> 5) * 19) ^ 0xa5;
+  Sink buffered;
+  assert(xp_assets_screenshot(frame.data(), frame.size(), w, h, orientation, &buffered, Sink::write) == 0);
+  const bool portrait = orientation == 0 || orientation == 2;
+  const int stride = ((portrait ? h : w) + 31) / 32 * 4;
+  const int rows = portrait ? w : h;
+  std::vector<uint8_t> out(stride * rows);
+  for (int offset = 0; offset < rows; offset += chunk) {
+    const int count = std::min(chunk, rows - offset);
+    auto* dst = out.data() + offset * stride;
+    if (portrait) {
+      const bool inv = orientation == 2;
+      for (int first = 0; first < h; first += 80) {
+        screenshot::portrait(frame.data() + first * (w / 8), w / 8, std::min(80, h - first), inv ? first : h - first,
+                             inv ? offset + count - 1 : w - 1 - offset, count, dst, stride, inv);
+      }
+    } else {
+      const bool cw = orientation == 1;
+      screenshot::landscape(frame.data() + (cw ? offset : h - offset - count) * (w / 8), w / 8, count, dst, stride, cw);
+    }
+  }
+  assert(buffered.bytes.size() == 62 + out.size());
+  assert(std::equal(out.begin(), out.end(), buffered.bytes.begin() + 62));
+}
 int main() {
+  for (int orientation = 0; orientation < 4; ++orientation) {
+    for (int w : {792, 800}) {
+      compareScreenshotRows(w, w == 792 ? 528 : 480, orientation, orientation % 2 ? 80 : w / 4);
+      compareScreenshotRows(w, w == 792 ? 528 : 480, orientation, 64);
+    }
+  }
   jpegPlatformBuffers();
   qrScratchLifetime();
   std::string text = "https://crosspointreader.com";
@@ -115,18 +149,18 @@ int main() {
   std::array<uint8_t, 18> frame{};
   for (size_t i = 0; i < frame.size(); ++i) frame[i] = static_cast<uint8_t>(i * 19);
   Sink complete;
-  assert(xp_assets_screenshot(frame.data(), frame.size(), 16, 9, &complete, Sink::write) == 0);
+  assert(xp_assets_screenshot(frame.data(), frame.size(), 16, 9, 0, &complete, Sink::write) == 0);
   assert(complete.calls == 17 && complete.bytes.size() == 126);
   for (size_t failure = 0; failure < complete.calls; ++failure) {
     Sink sink;
     sink.fail = failure;
-    assert(xp_assets_screenshot(frame.data(), frame.size(), 16, 9, &sink, Sink::write) == 1);
+    assert(xp_assets_screenshot(frame.data(), frame.size(), 16, 9, 0, &sink, Sink::write) == 1);
     assert(sink.calls == failure + 1);
     const size_t prefix = failure == 0 ? 0 : 62 + (failure - 1) * 4;
     assert(sink.bytes.size() == prefix);
     if (prefix) assert(std::memcmp(sink.bytes.data(), complete.bytes.data(), prefix) == 0);
   }
   Sink invalid;
-  assert(xp_assets_screenshot(frame.data(), frame.size() - 1, 16, 9, &invalid, Sink::write) == 1);
+  assert(xp_assets_screenshot(frame.data(), frame.size() - 1, 16, 9, 0, &invalid, Sink::write) == 1);
   assert(invalid.calls == 0);
 }

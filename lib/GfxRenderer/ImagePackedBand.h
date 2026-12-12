@@ -73,7 +73,7 @@ inline void drawBand(RowAtLane rowAtLane, uint8_t valid, BandColumns columns, Ba
 
 }  // namespace detail
 
-inline void drawBand(const BandRows& rows, BandColumns columns, BandTarget target, WhitePixels whitePixels) {
+inline void drawBand(const uint8_t* const* rows, BandColumns columns, BandTarget target, WhitePixels whitePixels) {
   uint8_t valid = 0;
   for (int lane = 0; lane < 8; ++lane) {
     if (rows[lane]) valid |= 0x80u >> lane;

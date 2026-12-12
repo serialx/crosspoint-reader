@@ -297,7 +297,9 @@ typedef enum {
   XP_EPUB_RENDER_RESTORE_BW,
   XP_EPUB_RENDER_COPY_LSB,
   XP_EPUB_RENDER_COPY_MSB,
-  XP_EPUB_RENDER_COPY_STATUS
+  XP_EPUB_RENDER_COPY_STATUS,
+  XP_EPUB_RENDER_IDLE_A4,
+  XP_EPUB_RENDER_FULL_TONE
 } XpEpubPhysicalOperation;
 
 // No owner, allocation, Page, timestamp or logging commands cross this boundary.

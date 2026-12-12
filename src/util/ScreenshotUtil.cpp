@@ -87,7 +87,8 @@ void ScreenshotUtil::takeScreenshot(GfxRenderer& renderer) {
     LOG_ERR("SCR", "Framebuffer not available");
     return;
   }
-  bool saved = saveFramebufferAsBmp(filename, fb, renderer.getDisplayWidth(), renderer.getDisplayHeight());
+  bool saved = saveFramebufferAsBmp(filename, fb, renderer.getDisplayWidth(), renderer.getDisplayHeight(),
+                                    renderer.getOrientation());
   if (saved) {
     LOG_DBG("SCR", "Screenshot saved to %s", filename);
   } else {
@@ -133,7 +134,8 @@ bool ScreenshotUtil::openScreenshot(const char* filename, HalFile& file) {
   return true;
 }
 
-bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height) {
+bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* framebuffer, int width, int height,
+                                          GfxRenderer::Orientation orientation) {
   if (!framebuffer) {
     return false;
   }
@@ -142,12 +144,9 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
   if (!openScreenshot(filename, file)) return false;
 
   const uint32_t status = xp_assets_screenshot(framebuffer, static_cast<size_t>(width / 8) * height, width, height,
-                                               &file, [](void* context, const uint8_t* bytes, size_t len) {
+                                               orientation, &file, [](void* context, const uint8_t* bytes, size_t len) {
                                                  return static_cast<HalFile*>(context)->write(bytes, len) == len;
                                                });
-  if (status == 2) {
-    LOG_ERR("SCR", "Row size %u exceeds buffer capacity", static_cast<unsigned>((height + 31) / 32 * 4));
-  }
   file.close();
   if (status != 0) {
     Storage.remove(filename);

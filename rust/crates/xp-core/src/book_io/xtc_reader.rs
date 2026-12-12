@@ -34,6 +34,7 @@ enum Diagnostic {
     PagePayload = 24,
     BufferSmall = 25,
     PageRead = 26,
+    PageDepth = 27,
 }
 
 #[repr(C)]
@@ -185,6 +186,27 @@ unsafe fn first_page(state: &State, io: &Services) -> i32 {
     state.width.set(entry.width);
     state.height.set(entry.height);
     io.log(Diagnostic::TableValidated, 0, 0, 0);
+    // Some converters wrap XTH pages in XTC containers or vice versa.
+    let mut magic = [0; 4];
+    if entry.offset <= file_size.saturating_sub(4)
+        && io.seek(entry.offset)
+        && io.read(&mut magic) == 4
+    {
+        let depth = match &magic {
+            b"XTH\0" => 2,
+            b"XTG\0" => 1,
+            _ => return OK,
+        };
+        if depth != state.depth.get() {
+            io.log(
+                Diagnostic::PageDepth,
+                state.depth.get().into(),
+                depth.into(),
+                0,
+            );
+            state.depth.set(depth);
+        }
+    }
     OK
 }
 

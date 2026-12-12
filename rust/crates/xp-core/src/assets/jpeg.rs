@@ -16,10 +16,11 @@ pub struct Config {
     pub one_bit: bool,
     pub crop: bool,
     pub original_thresholds: bool,
+    pub levels: [u8; 4],
 }
 
 pub trait Output {
-    fn write(&mut self, bytes: &[u8]);
+    fn write(&mut self, bytes: &[u8]) -> bool;
     fn progress(&mut self);
     fn diagnostic(&mut self, event: u32, a: i32, b: i32, c: i32, d: i32);
 }
@@ -160,9 +161,8 @@ impl Converter {
         let smooth = progressive && scaling && sw <= width && sh <= height;
         let mut header = [0; 70];
         let len = super::bmp_header(w as u32, -h, bits as u8, &mut header);
-        // JPEG's Print contract writes header bytes individually and ignores short writes.
-        for byte in &header[..len] {
-            output.write(core::slice::from_ref(byte));
+        if !output.write(&header[..len]) {
+            return None;
         }
         let mut alloc = |len, event| {
             zeros::<u8>(len).or_else(|| {
@@ -212,76 +212,40 @@ impl Converter {
             errors,
         })
     }
-    fn write_row(&mut self, source: Option<usize>, output: &mut dyn Output) {
-        self.row.fill(0);
-        let stride = self.width + 4;
-        let r0 = self.row_index * stride;
-        let r1 = ((self.row_index + 1) % 3) * stride;
-        let r2 = ((self.row_index + 2) % 3) * stride;
-        for x in 0..self.width {
-            let gray = if let Some(start) = source {
-                if self.smooth {
-                    self.smooth_rows[start + x] as u32
+    fn write_row(&mut self, source: Option<usize>, output: &mut dyn Output) -> bool {
+        xp_gif::bmp::pack_row(
+            &mut self.row,
+            &mut self.errors,
+            &mut self.row_index,
+            self.width,
+            self.config.one_bit,
+            self.config
+                .original_thresholds
+                .then_some(self.config.levels),
+            |x| {
+                if let Some(start) = source {
+                    if self.smooth {
+                        self.smooth_rows[start + x]
+                    } else {
+                        self.mcu[start + x]
+                    }
                 } else {
-                    self.mcu[start + x] as u32
+                    self.accum[x].checked_div(self.counts[x]).unwrap_or(0) as u8
                 }
-            } else {
-                self.accum[x].checked_div(self.counts[x]).unwrap_or(0)
-            };
-            let adjusted = (gray as i32 + self.errors[r0 + x + 2] as i32).clamp(0, 255);
-            let (q, value) = if self.config.one_bit {
-                if adjusted < 128 {
-                    (0, 0)
-                } else {
-                    (1, 255)
-                }
-            } else if self.config.original_thresholds {
-                if adjusted < 43 {
-                    (0, 0)
-                } else if adjusted < 128 {
-                    (1, 85)
-                } else if adjusted < 213 {
-                    (2, 170)
-                } else {
-                    (3, 255)
-                }
-            } else if adjusted < 30 {
-                (0, 15)
-            } else if adjusted < 55 {
-                (1, 35)
-            } else if adjusted < 150 {
-                (2, 90)
-            } else {
-                (3, 210)
-            };
-            let error = ((adjusted - value) >> 3) as i16;
-            for i in [
-                r0 + x + 3,
-                r0 + x + 4,
-                r1 + x + 1,
-                r1 + x + 2,
-                r1 + x + 3,
-                r2 + x + 2,
-            ] {
-                self.errors[i] += error;
-            }
-            if self.config.one_bit {
-                self.row[x / 8] |= q << (7 - x % 8);
-            } else {
-                self.row[x / 4] |= q << (6 - (x % 4) * 2);
-            }
+            },
+        );
+        if !output.write(&self.row) {
+            return false;
         }
-        self.errors[r0..r0 + stride].fill(0);
-        self.row_index = (self.row_index + 1) % 3;
-        output.write(&self.row);
         self.out_y += 1;
         self.rows_since_yield += 1;
         if self.rows_since_yield == 8 {
             self.rows_since_yield = 0;
             output.progress();
         }
+        true
     }
-    fn smooth_row(&mut self, start: usize, y: usize, output: &mut dyn Output) {
+    fn smooth_row(&mut self, start: usize, y: usize, output: &mut dyn Output) -> bool {
         let sx = step(self.sw, self.width);
         // Previous/current rows alternate without allocating or moving them.
         let current = (y % 2) * self.width;
@@ -299,10 +263,12 @@ impl Converter {
             self.previous = Some(y);
             if self.sh <= 1 {
                 while self.out_y < self.height {
-                    self.write_row(Some(current), output);
+                    if !self.write_row(Some(current), output) {
+                        return false;
+                    }
                 }
             }
-            return;
+            return true;
         }
         while self.out_y < self.height {
             let fp = position(self.out_y, self.height, self.sh, step(self.sh, self.height));
@@ -320,9 +286,12 @@ impl Converter {
                     + u32::from(self.smooth_rows[row1 + x]) * f)
                     >> 16) as u8;
             }
-            self.write_row(Some(2 * self.width), output);
+            if !self.write_row(Some(2 * self.width), output) {
+                return false;
+            }
         }
         self.previous = Some(y);
+        true
     }
     pub fn block(&mut self, block: Block<'_>, output: &mut dyn Output) -> bool {
         let Block {
@@ -366,9 +335,13 @@ impl Converter {
         for sy in y..(y + height).min(self.sh) {
             let start = (sy - y) * self.sw;
             if self.smooth {
-                self.smooth_row(start, sy, output);
+                if !self.smooth_row(start, sy, output) {
+                    return false;
+                }
             } else if !self.scaling {
-                self.write_row(Some(start), output);
+                if !self.write_row(Some(start), output) {
+                    return false;
+                }
             } else {
                 for ox in 0..self.width {
                     let first = ((ox as u32 * self.sx) >> 16) as usize;
@@ -388,7 +361,9 @@ impl Converter {
                 }
                 let fp = ((sy + 1) << 16) as u32;
                 while fp >= self.next_y && self.out_y < self.height {
-                    self.write_row(None, output);
+                    if !self.write_row(None, output) {
+                        return false;
+                    }
                     self.next_y = (self.out_y as u32 + 1) * self.sy;
                     if fp < self.next_y {
                         self.accum.fill(0);
@@ -406,7 +381,9 @@ impl Converter {
                 return false;
             };
             while self.out_y < self.height {
-                self.write_row(Some((y % 2) * self.width), output);
+                if !self.write_row(Some((y % 2) * self.width), output) {
+                    return false;
+                }
             }
         }
         true

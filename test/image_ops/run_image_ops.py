@@ -61,3 +61,21 @@ with tempfile.TemporaryDirectory(prefix="crosspoint-image-ops-") as directory:
                 if assembly.strip():
                     raise RuntimeError(f"{mode}: {source} must be empty before assembly")
         print(f"PASS: {mode}", flush=True)
+
+    # Check the Rust-to-C++ boundary, including partial tiles and both portrait directions.
+    root = HERE.parents[1]
+    objects = []
+    for source in [root / "lib/GfxRenderer/ImagePackedWriter.cpp", SRC / "TilePlanes.cpp",
+                   SRC / "BayerDither.cpp", SRC / "Rgb24.cpp", HERE / "tile_planes_model.cpp",
+                   HERE / "image_ops_model.cpp", HERE / "rgb24_model.cpp"]:
+        obj = Path(directory) / (source.stem + ".o")
+        includes = [INCLUDE, root / "test/chapter_html_slim_parser/stubs", root / "lib/Memory",
+                    root / "rust/crates/xp-ffi/include"]
+        subprocess.run([*CXX, "-std=c++20", "-Os", "-DCONFIG_IDF_TARGET_ESP32S3=1",
+                        "-DXP_IMAGE_KERNEL_TEST", *("-I" + str(path) for path in includes),
+                        "-c", str(source), "-o", str(obj)], check=True)
+        objects.append("-Clink-arg=" + str(obj))
+    binary = Path(directory) / "bands"
+    subprocess.run(["rustc", "--edition=2021", "--cfg", 'feature="s3-images"', str(HERE / "bands.rs"), "-O",
+                    "-Clinker=" + CXX[0], *objects, "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)

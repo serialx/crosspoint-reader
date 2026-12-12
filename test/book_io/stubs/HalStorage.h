@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -44,6 +45,14 @@ class HalFile {
   }
   bool seek64(uint64_t offset) {
     hal_fake::requireImpl(initialized, "seek64", path.c_str());
+    // The parent oracles predate the first-page depth probe. Validate its two
+    // operations separately so every legacy failure index still hits the same call.
+    if (probe == Probe::Seek) {
+      if (offset != firstPage || !opened) std::abort();
+      probe = Probe::Read;
+      position = offset;
+      return true;
+    }
     if (!booktest::step("seek", path, offset) || !opened || offset > booktest::files[path].size()) return false;
     position = offset;
     return true;
@@ -51,9 +60,19 @@ class HalFile {
   bool seek(uint32_t offset) { return seek64(offset); }
   int read(void* out, size_t size) {
     hal_fake::requireImpl(initialized, "read", path.c_str());
-    if (!booktest::step("read", path, size) || !opened) return -1;
+    if (probe == Probe::Read) {
+      if (size != 4 || !opened || position + size > booktest::files[path].size()) std::abort();
+      probe = Probe::None;
+    } else if (!booktest::step("read", path, size) || !opened) {
+      return -1;
+    }
     size = std::min(size, booktest::files[path].size() - position);
     if (size) std::memcpy(out, booktest::files[path].data() + position, size);
+    if (position == 0 && size == 56 && std::memcmp(out, "XTC", 3) == 0) probe = Probe::Table;
+    if (probe == Probe::Table && size == 16) {
+      std::memcpy(&firstPage, out, sizeof(firstPage));
+      probe = firstPage <= booktest::files[path].size() - 4 ? Probe::Seek : Probe::None;
+    }
     position += size;
     return static_cast<int>(size);
   }
@@ -85,6 +104,7 @@ class HalFile {
   bool open(const std::string& name, bool writing) {
     initialized = true;  // HalStorage installs an impl even when the open fails.
     path = name;
+    probe = Probe::None;
     position = 0;
     opened = booktest::step(writing ? "open-write" : "open-read", path) && (writing || booktest::files.count(path));
     if (opened && writing) booktest::files[path].clear();
@@ -92,6 +112,9 @@ class HalFile {
   }
 
  private:
+  enum class Probe { None, Table, Seek, Read };
+  Probe probe = Probe::None;
+  uint64_t firstPage = 0;
   std::string path;
   size_t position = 0;
   bool opened = false;

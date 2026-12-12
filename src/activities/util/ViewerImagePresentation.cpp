@@ -164,7 +164,7 @@ bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, P
   for (int i = 0; i < bitmap.getHeight() - cropTop; ++i) {
     const int logicalY = bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i;
     const int destY = static_cast<int>(std::floor((logicalY - cropTop) * scale));
-    if (!oneBitFast && destY >= screenEnd) break;
+    if (!oneBitFast && bitmap.isTopDown() && destY >= screenEnd) break;
     if (firstRow >= 0 && (y + destY < firstRow || y + destY >= endRow)) continue;
     if (seekFirst) {
       if (!bitmap.seekUnditheredRow(i)) return false;
@@ -175,7 +175,7 @@ bool PlacedSleepBitmap::read(Bitmap& bitmap, bool includeWhite, void* context, P
       if (shortage) *shortage = result == BmpReaderError::OomRowBuffer || result == BmpReaderError::OomDitherer;
       return false;
     }
-    if (i < cropTop || destY < 0 || destY >= height) continue;
+    if (i < cropTop || destY < 0 || destY >= height || (!oneBitFast && destY >= screenEnd)) continue;
     int destX = 0;
     for (int sourceX = 0; sourceX < columns; ++sourceX) {
       destX += (advances[sourceX / 8] >> (sourceX % 8)) & 1;

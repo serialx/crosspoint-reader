@@ -9,6 +9,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <xp_ffi.h>
+
+#include "../GfxRenderer/BitmapHelpers.h"
 namespace {
 constexpr size_t MIN_FREE_HEAP = 52 * 1024;
 // Static file pointer for JPEGDEC open callback.
@@ -86,12 +88,8 @@ int draw(JPEGDRAW* row) {
   return self.block(self.state, row->x, row->y, row->iWidthUsed, row->iHeight, row->iWidth,
                     reinterpret_cast<const uint8_t*>(row->pPixels));
 }
-void write(void* raw, const uint8_t* bytes, size_t len) {
-  auto& out = static_cast<Context*>(raw)->output;
-  if (len == 1)
-    out.write(*bytes);
-  else
-    out.write(bytes, len);
+bool write(void* raw, const uint8_t* bytes, size_t len) {
+  return static_cast<Context*>(raw)->output.write(bytes, len) == len;
 }
 void progress(void*) { yieldToIdle(); }
 bool decode(void* raw, void* state, XpAssetJpegBlock block) {
@@ -181,7 +179,13 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& file, Print& outpu
   const ScopedCleanup cleanup{[&jpeg]() { jpeg->close(); }};
   Context context{*jpeg, output, jpeg->getWidth(), jpeg->getHeight(), width, height};
   const XpAssetJpegServices services{&context, write, progress, diagnostic, decode};
-  const XpAssetJpegConfig config{width, height, oneBit, crop, originalThresholds};
+  const XpAssetJpegConfig config{
+      width,
+      height,
+      oneBit,
+      crop,
+      originalThresholds,
+      {g_panelGrayLevels[0], g_panelGrayLevels[1], g_panelGrayLevels[2], g_panelGrayLevels[3]}};
   if (!xp_assets_jpeg_bmp(context.sourceWidth, context.sourceHeight, jpeg->getJPEGType() == JPEG_MODE_PROGRESSIVE,
                           &config, &services)) {
     if (outOfMemory) *outOfMemory = context.outOfMemory;
@@ -199,11 +203,13 @@ bool JpegToBmpConverter::jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, b
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
 }
 
+#ifndef ARDUINO
 // Convert with custom target size (for thumbnails, 2-bit)
 bool JpegToBmpConverter::jpegFileToBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                      int targetMaxHeight) {
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, false);
 }
+#endif
 
 // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,

@@ -1,4 +1,9 @@
 #include "GfxRenderer.h"
+
+#include "../ImageOps/include/ImageOpsConfig.h"
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "ImagePackedWriter.h"
+#endif
 #if XP_UI_PREPARED_TEXT
 #include "PreparedScreenText.h"
 #endif
@@ -1170,14 +1175,14 @@ void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, co
   // Rotate origin corner
   switch (orientation) {
     case Portrait:
-      rotatedY = rotatedY - height;
+      rotatedY -= height - 1;
       break;
     case PortraitInverted:
-      rotatedX = rotatedX - width;
+      rotatedX -= width - 1;
       break;
     case LandscapeClockwise:
-      rotatedY = rotatedY - height;
-      rotatedX = rotatedX - width;
+      rotatedY -= height - 1;
+      rotatedX -= width - 1;
       break;
     case LandscapeCounterClockwise:
       break;
@@ -1322,7 +1327,7 @@ bool GfxRenderer::stageBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, 
   if (!scratch) return false;
   for (int row = 0; row < height - skipY; ++row) {
     const int dy = y + mapped((bitmap.isTopDown() ? row : height - 1 - row) - skipY);
-    if (!oneBit && dy >= getScreenHeight()) break;
+    if (!oneBit && bitmap.isTopDown() && dy >= getScreenHeight()) break;
     if (bitmap.readNextRow(scratch.get(), scratch.get() + unpacked) != BmpReaderError::Ok) return false;
     if (!visible || row < skipY || dy < top || dy >= bottom) continue;
     for (int col = skipX; col < width - skipX; ++col) {
@@ -1347,6 +1352,50 @@ bool GfxRenderer::stageBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, 
   }
   return true;
 }
+#endif
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+namespace {
+imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width, int imageX, int first, int end,
+                                          bool monochrome, bool transparent, bool enabled) {
+  glyphBitmap::Target target{renderer.getWriteTarget(),  renderer.getDisplayWidth(), renderer.getDisplayWidthBytes(),
+                             renderer.getWriteOriginY(), renderer.getWriteRows(),    {}};
+  auto& frame = target.frame;
+  const auto orientation = renderer.getOrientation();
+  const int w = renderer.getDisplayWidth(), h = renderer.getDisplayHeight();
+  rotateCoordinates(orientation, imageX, 0, &frame.x, &frame.y, w, h);
+  int px, py;
+  rotateCoordinates(orientation, imageX + 1, 0, &px, &py, w, h);
+  frame.dxX = px - frame.x;
+  frame.dxY = py - frame.y;
+  rotateCoordinates(orientation, imageX, 1, &px, &py, w, h);
+  frame.dyX = px - frame.x;
+  frame.dyY = py - frame.y;
+  const auto clip = renderer.getClipRect();
+  first = std::max({first, -imageX, clip[0] - imageX});
+  end = std::min({end, renderer.getScreenWidth() - imageX, clip[0] + clip[2] - imageX});
+  const auto mode = renderer.getRenderMode();
+  auto plane = glyphBitmap::Plane::BW;
+  if (!monochrome) {
+    switch (mode) {
+      case GfxRenderer::BW:
+        break;
+      case GfxRenderer::GRAYSCALE_LSB:
+        plane = glyphBitmap::Plane::GrayLSB;
+        break;
+      case GfxRenderer::GRAYSCALE_MSB:
+        plane = glyphBitmap::Plane::GrayMSB;
+        break;
+      default:
+        enabled = false;
+        break;
+    }
+  }
+  return imagePacked::Writer(target, width, first, end, std::max(0, clip[1]),
+                             std::min(renderer.getScreenHeight(), clip[1] + clip[3]), plane,
+                             renderer.grayPlanesAreAbsolute(), transparent, enabled);
+}
+}  // namespace
 #endif
 
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
@@ -1404,6 +1453,11 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
+                                      false, whiteAsTransparent, canPack);
+#endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
     // Screen's (0, 0) is the top-left corner.
@@ -1412,9 +1466,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       screenY = std::floor(screenY * scale);
     }
     screenY += y;  // the offset should not be scaled
-    if (screenY >= getScreenHeight()) {
-      break;
-    }
+    if (bitmap.isTopDown() && screenY >= getScreenHeight()) break;
 
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
       LOG_ERR("GFX", "Failed to read row %d from bitmap", bmpY);
@@ -1422,7 +1474,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       return false;
     }
 
-    if (screenY < 0) {
+    if (screenY < 0 || screenY >= getScreenHeight()) {
       continue;
     }
 
@@ -1431,6 +1483,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = cropPixX; bmpX < bitmap.getWidth() - cropPixX; bmpX++) {
       int screenX = bmpX - cropPixX;
       if (isScaled) {
@@ -1460,6 +1515,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   const int sourceHeight = bitmap.getHeight() - cropPixY * 2;
   const int renderedWidth = isScaled ? static_cast<int>(std::floor((sourceWidth - 1) * scale)) + 1 : sourceWidth;
   const int renderedHeight = isScaled ? static_cast<int>(std::floor((sourceHeight - 1) * scale)) + 1 : sourceHeight;
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   preserveImagePolarity(x, y, renderedWidth, renderedHeight);
   return true;
 }
@@ -1493,6 +1551,10 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, canPack);
+#endif
   for (int bmpY = 0; bmpY < bitmap.getHeight(); bmpY++) {
     // Read rows sequentially using readNextRow
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
@@ -1511,6 +1573,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = 0; bmpX < bitmap.getWidth(); bmpX++) {
       int screenX = x + (isScaled ? static_cast<int>(std::floor(bmpX * scale)) : bmpX);
       if (screenX >= getScreenWidth()) {
@@ -1536,6 +1601,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       isScaled ? static_cast<int>(std::floor((bitmap.getWidth() - 1) * scale)) + 1 : bitmap.getWidth();
   const int renderedHeight =
       isScaled ? static_cast<int>(std::floor((bitmap.getHeight() - 1) * scale)) + 1 : bitmap.getHeight();
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   preserveImagePolarity(x, y, renderedWidth, renderedHeight);
   return true;
 }

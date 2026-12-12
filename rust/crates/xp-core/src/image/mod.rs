@@ -1,6 +1,8 @@
 //! Integer image processing; codecs and storage handles remain with the caller.
 extern crate alloc;
 use alloc::vec::Vec;
+#[cfg(feature = "s3-images")]
+pub(crate) mod accelerated;
 pub mod cache;
 pub mod frame;
 pub mod probe;
@@ -109,7 +111,10 @@ pub struct Pipeline {
     last_y: i32,
     next_y: i32,
     line: Vec<u8>,
+    #[cfg(not(feature = "s3-images"))]
     extra: Vec<u8>,
+    #[cfg(feature = "s3-images")]
+    levels: accelerated::Levels,
     cache: PixelCacheWriter,
     failed: bool,
 }
@@ -272,7 +277,10 @@ impl Pipeline {
             last_y: -1,
             next_y: 0,
             line: Vec::new(),
+            #[cfg(not(feature = "s3-images"))]
             extra: Vec::new(),
+            #[cfg(feature = "s3-images")]
+            levels: accelerated::Levels::default(),
             cache: PixelCacheWriter::default(),
             failed: false,
         })
@@ -294,6 +302,7 @@ impl Pipeline {
             return false;
         }
         self.line.resize(bytes, 0);
+        #[cfg(not(feature = "s3-images"))]
         if self.kind == Kind::Gif {
             if self.extra.try_reserve_exact(bytes).is_err() {
                 sink.image_diagnostic(
@@ -319,6 +328,16 @@ impl Pipeline {
     pub fn finish(&mut self, sink: &mut impl Sink) -> bool {
         if self.kind == Kind::Gif {
             self.gaps(self.src_height, sink);
+        }
+        #[cfg(feature = "s3-images")]
+        if self.levels.pending() {
+            let width = self
+                .plan
+                .width
+                .min(self.config.screen_width - self.config.x);
+            // SAFETY: Borrow the final target for this flush only.
+            let writer = unsafe { Writer::new(sink.target()) };
+            self.levels.flush(&writer, self.config.x, width);
         }
         if self.failed {
             self.cache.abort(sink);
@@ -388,6 +407,26 @@ impl Pipeline {
                 // Cache-only rows: the loop below would store only these cache levels.
                 self.cache_line(y, out_y, width);
                 continue;
+            }
+            #[cfg(feature = "s3-images")]
+            if self.config.dither != 0 && !preserve_alpha && packed.is_none() {
+                if let Some(row) = self.levels.row(&writer, self.config.x, out_y, width) {
+                    for gray in row.iter_mut() {
+                        *gray = line[sx as usize];
+                        error += self.visible_width;
+                        while error >= self.plan.width {
+                            error -= self.plan.width;
+                            sx += 1;
+                        }
+                    }
+                    accelerated::dither(row, self.config.x, out_y);
+                    if self.cache.active {
+                        for (x, &level) in row.iter().enumerate() {
+                            self.cache.pixel(x as i32, y, level);
+                        }
+                    }
+                    continue;
+                }
             }
             for x in 0..width {
                 let out_x = self.config.x + x;
@@ -563,7 +602,10 @@ impl Pipeline {
     }
     fn gaps(&mut self, until: i32, sink: &mut impl Sink) {
         while !self.failed && self.next_y < until && self.next_y < self.src_height {
+            #[cfg(not(feature = "s3-images"))]
             self.line.copy_from_slice(&self.extra);
+            #[cfg(feature = "s3-images")]
+            self.line.fill(255);
             let (first, end) = self.range(self.next_y);
             self.render_line(first, end, sink);
             self.next_y += 1;
@@ -583,7 +625,10 @@ impl Pipeline {
             return false;
         }
         if row.has_alpha || row.x != 0 || row.width != self.src_width {
+            #[cfg(not(feature = "s3-images"))]
             self.line.copy_from_slice(&self.extra);
+            #[cfg(feature = "s3-images")]
+            self.line.fill(255);
         }
         let first = row.x.max(0);
         let end = (row.x + row.width).min(self.src_width);
@@ -664,6 +709,12 @@ impl Pipeline {
         for y in y0..y1 {
             let oy = self.config.y + y;
             writer.begin_row(oy);
+            #[cfg(feature = "s3-images")]
+            let mut levels = if self.config.dither != 0 {
+                self.levels.row(&writer, self.config.x + x0, oy, x1 - x0)
+            } else {
+                None
+            };
             let sy = y.wrapping_mul(self.inv_y);
             let ly = if exact {
                 y - by
@@ -696,6 +747,11 @@ impl Pipeline {
                     };
                     gray
                 };
+                #[cfg(feature = "s3-images")]
+                if let Some(line) = levels.as_mut() {
+                    line[(x - x0) as usize] = gray;
+                    continue;
+                }
                 let value = if self.config.dither != 0 {
                     frame::dither(gray, ox, oy)
                 } else {
@@ -706,7 +762,18 @@ impl Pipeline {
                     self.cache.pixel(x, y, value);
                 }
             }
+            #[cfg(feature = "s3-images")]
+            if let Some(line) = levels {
+                accelerated::dither(line, self.config.x + x0, oy);
+                if self.cache.active {
+                    for (i, &level) in line.iter().enumerate() {
+                        self.cache.pixel(x0 + i as i32, y, level);
+                    }
+                }
+            }
         }
+        #[cfg(feature = "s3-images")]
+        self.levels.flush(&writer, self.config.x + x0, x1 - x0);
         true
     }
 
@@ -824,6 +891,10 @@ impl Pipeline {
 fn color_to_gray(line: &mut [u8], pixels: &[u8], transparent: Option<u32>) {
     let luma = |p: &[u8]| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8;
     if pixels.len() == line.len() * 3 {
+        #[cfg(feature = "s3-images")]
+        if transparent.is_none() {
+            return accelerated::rgb(pixels, line);
+        }
         for (gray, p) in line.iter_mut().zip(pixels.as_chunks::<3>().0) {
             let color = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
             *gray = if transparent == Some(color) {

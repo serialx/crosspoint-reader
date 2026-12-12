@@ -111,7 +111,7 @@ target_include_directories(image_block_allocations PRIVATE ${READER_HOST_INCLUDE
 target_include_directories(image_asset_failures PRIVATE ${READER_HOST_INCLUDES})
 
 add_executable(serial_screenshot_race SerialScreenshot.cpp)
-target_include_directories(serial_screenshot_race PRIVATE ${REPO_ROOT}/src/util ${REPO_ROOT}/lib/GfxRenderer)
+target_include_directories(serial_screenshot_race PRIVATE ${REPO_ROOT}/rust/crates/xp-ffi/include ${REPO_ROOT}/src/util ${REPO_ROOT}/lib/GfxRenderer)
 target_compile_options(serial_screenshot_race PRIVATE -UNDEBUG)
 find_package(Threads REQUIRED)
 target_link_libraries(serial_screenshot_race PRIVATE Threads::Threads)

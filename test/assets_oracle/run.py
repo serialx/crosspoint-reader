@@ -6,11 +6,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+
+def screenshot(w, h, orientation):
+    # Project panel pixels forward. The production implementation reads backward from the BMP.
+    width, height = (h, w) if orientation % 2 == 0 else (w, h)
+    stride = (width + 31) // 32 * 4
+    pixels = bytearray(stride * height)
+    for y in range(h):
+        for x in range(w):
+            i = (y * w + x) // 8
+            if ((i * 73 + (i >> 5) * 19) ^ 0xa5) & (128 >> (x % 8)):
+                col, row = [(h - 1 - y, w - 1 - x), (w - 1 - x, y), (y, x), (x, h - 1 - y)][orientation]
+                pixels[row * stride + col // 8] |= 128 >> (col % 8)
+    return struct.pack("<2s6I2H8I", b"BM", len(pixels)+62, 0, 62, 40, width, height,
+                       1, 1, 0, len(pixels), 2835, 2835, 2, 2, 0, 0xffffff) + pixels
 
 def main():
     parser = argparse.ArgumentParser()
@@ -19,6 +34,7 @@ def main():
     args = parser.parse_args()
     binary = args.binary.resolve()
     results = {}
+    checked_prefixes = set()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         with tarfile.open(HERE.parent / 'image_golden/corpus.tar.gz') as archive:
@@ -37,14 +53,32 @@ def main():
                                    env={**os.environ, 'IMAGE_DIAGNOSTIC_LOGS': '1'}, timeout=20)
             if value.returncode:
                 raise RuntimeError((key, value.returncode, value.stderr.decode(errors='replace')))
+            if key.startswith("screenshot/"):
+                _, w, h, orientation = key.split("/")
+                expected = screenshot(int(w), int(h), int(orientation))
+                if value.stdout != b"\x01" + expected:
+                    raise RuntimeError(f"{key} differs from the upstream BMP layout")
+                if int(orientation) != 0 or int(h) > 544:
+                    return
+                key = key.rsplit("/", 1)[0]
+            if key.startswith("jpeg/") and argv[-1] != 2**64-1:
+                if len(full) - 1 > argv[-1]:
+                    if value.stdout != b"\0" + full[1:1 + argv[-1]]:
+                        raise RuntimeError(f"{key} did not fail at the short write")
+                    checked_prefixes.add(key)
+                    return
             results[key] = {'bytes':len(value.stdout), 'sha256':hashlib.sha256(value.stdout).hexdigest(),
                             'logs':value.stderr.decode(errors='replace')}
+            return value.stdout
         for source in inputs:
             for variant in range(10):
                 for limit in [2**64-1, 0, 17, 70]:
-                    run(f'jpeg/{source.name}/{variant}/{limit}', 'jpeg', source, variant, limit)
+                    data = run(f'jpeg/{source.name}/{variant}/{limit}', 'jpeg', source, variant, limit)
+                    if limit == 2**64-1:
+                        full = data
         for w,h in [(792,528),(800,480),(768,552),(8,1),(16,9),(24,31)]:
-            run(f'screenshot/{w}/{h}', 'screenshot', root/'screenshot.bmp',w,h)
+            for orientation in range(4):
+                run(f'screenshot/{w}/{h}/{orientation}', 'screenshot', root/'screenshot.bmp',w,h,orientation)
         for i,text in enumerate(['', 'https://crosspointreader.com', 'WIFI:T:WPA;S:Reader;P:hello;;',
                                  '한글 UTF-8 日本語', *['x'*n for n in [114,115,395,396,1066,1067,2110,2111,2953,2954]],
                                  'x'*2952+'한글']):
@@ -59,6 +93,9 @@ def main():
     else:
         with gzip.open(golden,'rt') as stream:
             expected=json.load(stream)
+        expected.pop("screenshot/768/552", None)
+        for key in checked_prefixes:
+            expected.pop(key, None)
         errors=[key for key in sorted(expected.keys()|results.keys()) if expected.get(key)!=results.get(key)]
         if errors:
             for key in errors[:20]:

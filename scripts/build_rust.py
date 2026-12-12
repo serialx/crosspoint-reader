@@ -66,6 +66,17 @@ if compare:
     features.append("simple-band-compare")
 if mcu == "esp32c61" or any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
     features.append("vector-fonts")
+if mcu == "esp32s3":
+    # Sticky inherits BOARD_HAS_PSRAM from the board manifest.
+    board_flags = env.BoardConfig().get("build.extra_flags", [])
+    image_defines = env.ParseFlags(board_flags).get("CPPDEFINES", []) + defines
+    has_psram = any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in image_defines)
+    disabled = any(
+        isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "CROSSPOINT_ACCELERATED_IMAGES" and str(d[1]) == "0"
+        for d in image_defines
+    )
+    if has_psram and not disabled:
+        features.append("s3-images")
 command += ["--features", ",".join(features)]
 if mcu == "esp32s3":
     # Building the sysroot needs registry crates, even with only local dependencies.

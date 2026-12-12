@@ -35,7 +35,8 @@ enum class Diagnostic : uint32_t {
   PageMagic,
   PagePayload,
   BufferSmall,
-  PageRead
+  PageRead,
+  PageDepth
 };
 }  // namespace
 
@@ -190,6 +191,9 @@ void RustXtcParser::diagnostic(uint32_t event, [[maybe_unused]] uint32_t a, uint
       break;
     case Diagnostic::FirstEntry:
       LOG_DBG("XTC", "Failed to read first page table entry");
+      break;
+    case Diagnostic::PageDepth:
+      LOG_INF("XTC", "Container says %u-bit, pages are %u-bit: following the pages", a, b);
       break;
     case Diagnostic::TableValidated:
       LOG_DBG("XTC", "Page table validated: %u pages, default %dx%d", h.pageCount, value.state->width,

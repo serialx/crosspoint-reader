@@ -1,39 +1,14 @@
 //! Asset byte layouts and streaming JPEG post-processing. Platform codecs and I/O are borrowed.
 pub mod jpeg;
 
-fn bmp_header(width: u32, height: i32, bits: u8, output: &mut [u8; 70]) -> usize {
-    let colors = 1u32 << bits;
-    let len = 54 + colors * 4;
-    let size = (width * u32::from(bits)).div_ceil(32) * 4 * height.unsigned_abs();
-    output.fill(0);
-    output[..2].copy_from_slice(b"BM");
-    for (offset, value) in [
-        (2, len + size),
-        (10, len),
-        (14, 40),
-        (18, width),
-        (22, height as u32),
-        (34, size),
-        (38, 2835),
-        (42, 2835),
-        (46, colors),
-        (50, colors),
-    ] {
-        output[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    output[26] = 1;
-    output[28] = bits;
-    for i in 0..colors as usize {
-        output[54 + i * 4..57 + i * 4].fill((i as u32 * 255 / (colors - 1)) as u8);
-    }
-    len as usize
-}
+use xp_gif::bmp::bmp_header;
 
 /// The source is the panel-native 1bpp plane; rows are emitted in BMP bottom-up order.
 pub fn screenshot(
     frame: &[u8],
     width: usize,
     height: usize,
+    orientation: u8,
     write: &mut dyn FnMut(&[u8]) -> bool,
 ) -> u32 {
     if width == 0
@@ -50,32 +25,42 @@ pub fn screenshot(
     if frame.len() < bytes {
         return 1;
     }
-    let row_size = height.div_ceil(32) * 4;
+    let (w, h) = match orientation {
+        0 | 2 => (height, width),
+        1 | 3 => (width, height),
+        _ => return 1,
+    };
+    let row_size = w.div_ceil(32) * 4;
     if row_size
-        .checked_mul(width)
+        .checked_mul(h)
         .is_none_or(|size| size > u32::MAX as usize - 62)
     {
         return 1;
     }
     let mut header = [0; 70];
-    let len = bmp_header(height as u32, width as i32, 1, &mut header);
+    let len = bmp_header(w as u32, h as i32, 1, &mut header);
     if !write(&header[..len]) {
         return 1;
     }
-    if row_size > 68 {
-        return 2;
-    }
-    let mut row = [0; 68];
-    for y in 0..width {
-        row.fill(0);
-        let sx = width - 1 - y;
-        for x in 0..height {
-            let sy = height - 1 - x;
-            let bit = (frame[sy * (width / 8) + sx / 8] >> (7 - sx % 8)) & 1;
-            row[x / 8] |= bit << (7 - x % 8);
-        }
-        if !write(&row[..row_size]) {
-            return 1;
+    // Stream wide rows in chunks, including the final four-byte alignment padding.
+    let mut row = [0; 128];
+    for y in (0..h).rev() {
+        for start in (0..row_size).step_by(row.len()) {
+            let count = row.len().min(row_size - start);
+            row[..count].fill(0);
+            for x in start * 8..w.min((start + count) * 8) {
+                let (sx, sy) = match orientation {
+                    0 => (y, height - 1 - x),
+                    1 => (width - 1 - x, height - 1 - y),
+                    2 => (width - 1 - y, x),
+                    _ => (x, y),
+                };
+                let bit = (frame[sy * (width / 8) + sx / 8] >> (7 - sx % 8)) & 1;
+                row[x / 8 - start] |= bit << (7 - x % 8);
+            }
+            if !write(&row[..count]) {
+                return 1;
+            }
         }
     }
     0

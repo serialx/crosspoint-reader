@@ -1,3 +1,2 @@
 #pragma once
-
-inline void vTaskDelay(unsigned) {}
+#include <Arduino.h>

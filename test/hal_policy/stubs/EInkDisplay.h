@@ -14,6 +14,12 @@ struct EInkDisplay {
   enum GrayPlane { GRAY_PLANE_LSB, GRAY_PLANE_MSB };
   static constexpr uint16_t DISPLAY_WIDTH = 792, DISPLAY_HEIGHT = 528;
   EInkDisplay(int, int, int, int, int, int) {}
+  const char* getPanelName() const { return "UC8253"; }
+  void imageGrayLevels(uint8_t levels[4]) const {
+    for (int i = 0; i < 4; ++i) levels[i] = i * 85;
+  }
+  void setOverlayFullTone(bool full) { printf("full tone %d\n", full); }
+  void controllerIdle() { puts("controller idle"); }
   void setDisplayX3() { puts("display x3"); }
   void begin() { puts("display begin"); }
   void skipInitialResync() { puts("skip resync"); }

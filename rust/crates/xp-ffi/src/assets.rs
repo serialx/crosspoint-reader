@@ -10,14 +10,14 @@ type Block = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32, *const u
 #[derive(Clone, Copy)]
 pub struct JpegServices {
     context: *mut c_void,
-    write: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
     progress: unsafe extern "C" fn(*mut c_void),
     diagnostic: unsafe extern "C" fn(*mut c_void, u32, i32, i32, i32, i32),
     decode: unsafe extern "C" fn(*mut c_void, *mut c_void, Block) -> bool,
 }
 impl Output for JpegServices {
-    fn write(&mut self, bytes: &[u8]) {
-        unsafe { (self.write)(self.context, bytes.as_ptr(), bytes.len()) };
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        unsafe { (self.write)(self.context, bytes.as_ptr(), bytes.len()) }
     }
     fn progress(&mut self) {
         unsafe { (self.progress)(self.context) };
@@ -104,6 +104,7 @@ pub unsafe extern "C" fn xp_assets_screenshot(
     len: usize,
     width: u32,
     height: u32,
+    orientation: u8,
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
 ) -> u32 {
@@ -114,6 +115,7 @@ pub unsafe extern "C" fn xp_assets_screenshot(
         unsafe { slice::from_raw_parts(frame, len) },
         width as usize,
         height as usize,
+        orientation,
         &mut |bytes| unsafe { write(context, bytes.as_ptr(), bytes.len()) },
     )
 }

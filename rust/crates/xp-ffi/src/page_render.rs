@@ -89,6 +89,17 @@ impl<R: Resources> Renderer<'_, R> {
         // Flush only at codepoint boundaries; recordText observes the same order.
         let mut pos = 0;
         while let Some(cp) = xp_core::utf8::next(visual, &mut pos) {
+            #[cfg(feature = "band-only")]
+            let cp = if cp >= 0x80 {
+                let mapped = if style & textm::SMALL_CAPS != 0 {
+                    xp_core::text::small_caps_upper(cp)
+                } else {
+                    cp
+                };
+                self.engine.bitmap_codepoint(font, mapped, style)
+            } else {
+                cp
+            };
             let mut bytes = [0; 4];
             let count = xp_core::utf8::encode(cp, &mut bytes);
             if self.scan_len + count >= self.scan.len() {
@@ -184,11 +195,6 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
         textm::native::with_visual(self.provider, t.bytes, t.direction, |visual| {
             if self.scanning() {
-                #[cfg(feature = "band-only")]
-                if textm::native::needs_bidi_workspace(t.bytes, t.direction) {
-                    // A missing character resolves to the font's replacement bitmap.
-                    self.record(font, t.style, "\u{fffd}".as_bytes());
-                }
                 self.record(font, t.style, visual);
                 return;
             }
@@ -214,6 +220,8 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                 let mut face = DrawingFace::new(self.slot, self.provider, font);
                 #[cfg(feature = "display-uc8253")]
                 if let Some(plan) = self.gray.as_mut() {
+                    #[cfg(feature = "band-only")]
+                    face.use_resident_fallback(self.engine);
                     textm::draw::walk_glyphs(
                         &mut face,
                         Codepoints(visual),
@@ -382,6 +390,8 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
                 #[cfg(feature = "display-uc8253")]
                 if let Some(plan) = self.gray.as_mut() {
                     let mut face = DrawingFace::new(self.slot, self.provider, font);
+                    #[cfg(feature = "band-only")]
+                    face.use_resident_fallback(self.engine);
                     if let Some(glyph) = face.glyph(cp, style) {
                         plan.scaled(&*self.paint, face.glyph_pointer(cp), scale);
                         x += textm::to_pixel(i32::from(glyph.advance).wrapping_mul(scale) / 256);

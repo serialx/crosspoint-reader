@@ -167,6 +167,19 @@ impl Engine {
     pub fn face(&self, id: i32) -> Face<'_> {
         Face { engine: self, id }
     }
+    // Only substitute a known coverage gap. A covered glyph may still need loading.
+    pub fn bitmap_codepoint(&self, id: i32, cp: u32, style: u8) -> u32 {
+        self.loan(id, style, |font| match font {
+            Some(f) if f.has_codepoint(cp) == Some(false) => {
+                if cp == 0x02bb && f.has_codepoint(0x2018) == Some(true) {
+                    0x2018
+                } else {
+                    0xfffd
+                }
+            }
+            _ => cp,
+        })
+    }
     pub fn resolve(&self, id: i32, text: &[u8], style: u8) -> i32 {
         if text.is_empty() || text[0] == 0 {
             return id;
@@ -497,6 +510,7 @@ pub struct DrawingFace<'a> {
     slot: *const *const crate::font::raw::FontData,
     provider: &'a Provider,
     id: i32,
+    frozen: Option<&'a Engine>,
     glyph_cp: u32,
     glyph_ptr: *const core::ffi::c_void,
 }
@@ -513,9 +527,14 @@ impl<'a> DrawingFace<'a> {
             slot,
             provider,
             id,
+            frozen: None,
             glyph_cp: 0,
             glyph_ptr: core::ptr::null(),
         }
+    }
+    // Keep the original codepoint for placement and kerning. Only the bitmap changes.
+    pub fn use_resident_fallback(&mut self, engine: &'a Engine) {
+        self.frozen = Some(engine);
     }
     #[inline]
     fn loan<T>(&self, query: impl FnOnce(&Font<'_>) -> T) -> T {
@@ -530,9 +549,16 @@ impl FontFace for DrawingFace<'_> {
             core::ptr::null()
         }
     }
-    #[inline(always)]
+    #[inline(never)]
     fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
-        let (result, ptr) = self.loan(|font| font.glyph_with_pointer(cp));
+        let mut lookup = self.loan(|font| font.glyph_with_pointer(cp));
+        if let (GlyphResult::NotResident, Some(engine)) = (lookup.0, self.frozen) {
+            let replacement = engine.bitmap_codepoint(self.id, cp, style);
+            if replacement != cp {
+                lookup = self.loan(|font| font.glyph_with_pointer(replacement));
+            }
+        }
+        let (result, ptr) = lookup;
         self.glyph_cp = cp;
         self.glyph_ptr = ptr;
         match result {
@@ -653,23 +679,83 @@ mod tests {
     unsafe extern "C" fn release() {}
     unsafe extern "C" fn prewarm(_: *mut c_void, _: i32, _: *const u8, _: usize, _: u8) {}
 
+    fn provider(data: &mut FontData) -> Provider {
+        Provider {
+            context: ptr::from_mut(data).cast(),
+            generation: &GENERATION,
+            family,
+            glyph,
+            coverage,
+            kern,
+            bidi_acquire: no_bidi,
+            bidi_release: release,
+            prewarm,
+            diagnostic: None,
+        }
+    }
+
+    #[test]
+    fn frozen_sd_miss_keeps_the_original_key_and_borrows_the_replacement() {
+        use crate::font::raw::{Glyph as Record, Interval};
+        unsafe extern "C" fn miss(_: *mut c_void, _: u32) -> *const Record {
+            ptr::null()
+        }
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        let mut replacement: Record = unsafe { core::mem::zeroed() };
+        replacement.advance_x = 173;
+        let interval = Interval {
+            first: 0xfffd,
+            last: 0xfffd,
+            offset: 0,
+        };
+        data.intervals = &interval;
+        data.interval_count = 1;
+        data.glyph = &replacement;
+        data.glyph_miss_handler = Some(miss);
+        unsafe extern "C" fn sd_family(ctx: *mut c_void, id: i32, out: *mut Family) {
+            static COVERAGE: [Interval; 2] = [
+                Interval {
+                    first: 65,
+                    last: 65,
+                    offset: 0,
+                },
+                Interval {
+                    first: 0xfffd,
+                    last: 0xfffd,
+                    offset: 1,
+                },
+            ];
+            unsafe {
+                family(ctx, id, out);
+                for view in &mut (*out).styles {
+                    view.full_intervals = COVERAGE.as_ptr();
+                    view.coverage_count = 2;
+                }
+            }
+        }
+        let provider = Provider {
+            family: sd_family,
+            ..provider(&mut data)
+        };
+        let engine = unsafe { Engine::new(provider) };
+        let slot = ptr::from_ref(&data);
+        let mut face = unsafe { DrawingFace::new(&slot, &provider, 0) };
+        let cp = 0x5e9;
+        assert_eq!(face.glyph(cp, 0).unwrap().advance, cp as u16);
+        assert!(face.glyph_pointer(cp).is_null());
+        face.use_resident_fallback(&engine);
+        assert_eq!(face.glyph(cp, 0).unwrap().advance, 173);
+        assert_eq!(face.glyph_pointer(cp), ptr::from_ref(&replacement).cast());
+        assert!(face.glyph_pointer(0xfffd).is_null());
+        // A covered letter outside the current page cache still takes the miss path.
+        assert_eq!(face.glyph(65, 0).unwrap().advance, 65);
+        assert!(face.glyph_pointer(65).is_null());
+    }
+
     #[test]
     fn gap_equals_space_advance_for_every_family_shape() {
         let mut data: FontData = unsafe { core::mem::zeroed() };
-        let engine = unsafe {
-            Engine::new(Provider {
-                context: ptr::from_mut(&mut data).cast(),
-                generation: &GENERATION,
-                family,
-                glyph,
-                coverage,
-                kern,
-                bidi_acquire: no_bidi,
-                bidi_release: release,
-                prewarm,
-                diagnostic: None,
-            })
-        };
+        let engine = unsafe { Engine::new(provider(&mut data)) };
         for id in 0..64 {
             for style in 0..8 {
                 for (left, right) in [(0, 0), (65, 66), (0xac00, 33)] {

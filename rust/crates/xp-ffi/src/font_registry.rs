@@ -69,6 +69,8 @@ impl Owner {
     pub(crate) unsafe fn slot(owner: *const Self, id: i32, style: u8) -> *const *const FontData {
         (*owner).registry.slot(id, style)
     }
+    // Keep menu font lookups inline even when other renderers change LTO decisions.
+    #[cfg_attr(feature = "display-uc8253", inline(always))]
     pub(crate) unsafe fn data(owner: *const Self, id: i32, style: u8) -> *const FontData {
         let slot = Self::slot(owner, id, style);
         if slot.is_null() {

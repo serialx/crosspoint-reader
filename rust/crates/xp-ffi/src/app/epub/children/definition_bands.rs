@@ -443,14 +443,10 @@ unsafe fn present_page(
         popup::view(&layout, drawing.message.bytes()?, drawing, &mut arena).ok()?;
         notice = arena.finish(Refresh::Fast, 1).ok()?.commands;
     }
-    frame.freeze_overlay(
-        || {
-            drawing.paint(core::slice::from_ref(&page.footer))?;
-            drawing.paint(notice)
-        },
-        &scratch,
-        resources,
-    )?;
+    frame.popup = Overlay::prepare(|| {
+        drawing.paint(core::slice::from_ref(&page.footer))?;
+        drawing.paint(notice)
+    });
     let fonts = resources.font_owner.get().cast();
     let lease = FontReadLease::acquire(fonts)?;
     frame.prepare_page(resources, bytes, page.font, page.x, page.y)?;

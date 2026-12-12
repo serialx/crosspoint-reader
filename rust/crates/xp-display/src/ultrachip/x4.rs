@@ -196,21 +196,21 @@ impl X4 {
         }
     }
     fn psr1(&self) -> u8 {
-        if self.composer.is_some() {
+        if self.composer().is_some() {
             0x48
         } else {
             self.config.psr1
         }
     }
     fn pfs(&self) -> u8 {
-        if self.composer.is_some() {
+        if self.composer().is_some() {
             0
         } else {
             self.config.pfs
         }
     }
     fn pll(&self) -> u8 {
-        if self.composer.is_some() {
+        if self.composer().is_some() {
             9
         } else {
             self.config.pll
@@ -221,7 +221,7 @@ impl X4 {
         self.default_voltage = false;
     }
     pub fn measure(&mut self, bus: &mut impl Bus, memory: &mut impl Memory) -> Result<(), u32> {
-        if self.composer.is_none() {
+        if self.composer().is_none() {
             return Err(UNSUPPORTED);
         }
         self.begin(bus, memory, false);
@@ -230,7 +230,7 @@ impl X4 {
     }
     fn on(&mut self, bus: &mut impl Bus, tag: u32) {
         self.power(bus, tag);
-        if self.composer.is_some() && !self.default_voltage {
+        if self.composer().is_some() && !self.default_voltage {
             Self::bytes(bus, 0x82, &[self.vcom]);
             self.default_voltage = true;
         }
@@ -264,7 +264,7 @@ impl X4 {
         Self::bytes(bus, 0x65, &[0; 4]);
         Self::bytes(bus, 3, &[self.pfs()]);
         if self.is8179() {
-            if self.composer.is_some() {
+            if self.composer().is_some() {
                 Self::bytes(bus, 0x30, &[6]);
             }
             Self::bytes(bus, 6, &c.booster);
@@ -833,7 +833,7 @@ impl X4 {
         Ok(0)
     }
     pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut impl Image>) -> Result<(), u32> {
-        if self.page == Page::Staging {
+        if self.composer().is_some() && self.page == Page::Staging {
             return self.strip(bus, 0, data.map(|d| d.bytes()), 0, self.height);
         }
         let Some(data) = data else {
@@ -873,7 +873,7 @@ impl X4 {
         Ok(())
     }
     pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut impl Image>) -> Result<(), u32> {
-        if self.page == Page::Staging {
+        if self.composer().is_some() && self.page == Page::Staging {
             return self.strip(bus, 1, data.map(|d| d.bytes()), 0, self.height);
         }
         let Some(data) = data else {
@@ -937,7 +937,7 @@ impl X4 {
         factory: bool,
         data: Option<&mut impl Image>,
     ) -> Result<(), u32> {
-        if self.page == Page::Staging {
+        if self.composer().is_some() && self.page == Page::Staging {
             return self.display_text(bus, off);
         }
         if self.is8179() {

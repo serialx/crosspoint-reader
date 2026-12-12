@@ -35,6 +35,17 @@ pub(super) enum Page {
 }
 
 impl X4 {
+    // The C3 band build has no PSRAM composer. Make this constant across
+    // the FFI boundary so the text and packet uploads are removed at link time.
+    #[inline]
+    pub(super) fn composer(&self) -> Option<&'static TextComposer> {
+        if cfg!(all(feature = "ssd1677-resident", target_arch = "riscv32")) {
+            None
+        } else {
+            self.composer
+        }
+    }
+
     /// # Safety
     /// The SDK keeps this table and its context alive and exclusive to the panel.
     /// Planes cover 48000 initialized bytes until the next mutating callback.
@@ -46,21 +57,21 @@ impl X4 {
         self.reading = reading;
     }
     pub fn text_pending(&self) -> bool {
-        self.pending_text
+        self.composer().is_some() && self.pending_text
     }
     pub(super) fn text_enabled(&self) -> bool {
-        self.reading && self.page != Page::Disabled
+        self.composer().is_some() && self.reading && self.page != Page::Disabled
     }
     pub(super) fn reset_text(&mut self) {
         self.pending_text = false;
         self.restore_owed = false;
-        self.page = match self.composer {
+        self.page = match self.composer() {
             Some(c) if unsafe { (c.allocate)(c.ctx) } => Page::Empty,
             _ => Page::Disabled,
         };
     }
     pub(super) fn invalidate_text(&mut self) {
-        if let Some(c) = self.composer {
+        if let Some(c) = self.composer() {
             unsafe { (c.invalidate)(c.ctx) };
             if self.page != Page::Disabled {
                 self.page = Page::Empty;
@@ -71,7 +82,7 @@ impl X4 {
         if !core::mem::take(&mut self.restore_owed) || !fast || self.has(STATE_NEED_FULL) {
             return;
         }
-        if let Some(c) = self.composer {
+        if let Some(c) = self.composer() {
             Self::wait(bus, TAG_UC8179_GRAY_BASE_READY);
             let ink = unsafe { core::slice::from_raw_parts((c.ink)(c.ctx), self.size()) };
             self.buffered_plane(bus, 0x10, ink, None, true);
@@ -79,6 +90,9 @@ impl X4 {
         }
     }
     pub(super) fn mono_mode(&mut self, bus: &mut impl Bus, mode: u32) -> u32 {
+        if self.composer().is_none() {
+            return mode;
+        }
         let leaving = if self.is8179() {
             self.restore_owed
         } else {
@@ -98,7 +112,7 @@ impl X4 {
         data: Option<&mut impl Image>,
         fallback: u32,
     ) -> Result<(), u32> {
-        let Some(c) = self.composer else {
+        let Some(c) = self.composer() else {
             return Err(INVALID);
         };
         let Some(data) = data.filter(|d| !d.resident() && d.bytes().len() == self.size()) else {
@@ -127,7 +141,7 @@ impl X4 {
         y: u16,
         rows: u16,
     ) -> Result<(), u32> {
-        let Some(c) = self.composer else {
+        let Some(c) = self.composer() else {
             return Ok(());
         };
         if plane > 1 || data.is_some_and(|d| d.len() != usize::from(rows) * 100) {
@@ -153,7 +167,7 @@ impl X4 {
         Ok(())
     }
     pub(super) fn display_text(&mut self, bus: &mut impl Bus, off: bool) -> Result<(), u32> {
-        let Some(c) = self.composer else {
+        let Some(c) = self.composer() else {
             return Err(INVALID);
         };
         let mut s = Selectors::default();
@@ -214,9 +228,10 @@ impl X4 {
         Ok(())
     }
     pub fn finish_text(&mut self, bus: &mut impl Bus) {
-        if !core::mem::take(&mut self.pending_text) {
+        if !self.text_pending() {
             return;
         }
+        self.pending_text = false;
         bus.refresh_wait(self.tag(TAG_UC8179_DRF, TAG_UC8279_X4_DRF));
         if bus.busy_level() == 0 {
             self.invalidate_text();
@@ -232,7 +247,7 @@ impl X4 {
         if !self.is8179() || self.page != Page::Shown {
             self.finish_text(bus);
         }
-        let Some(c) = self.composer else {
+        let Some(c) = self.composer() else {
             return Ok(false);
         };
         match self.page {
@@ -260,6 +275,6 @@ impl X4 {
         if !matches!(self.variant, 2 | 3 | 0x67..=0x69) {
             return None;
         }
-        unsafe { self.composer?.image.as_ref() }
+        unsafe { self.composer()?.image.as_ref() }
     }
 }

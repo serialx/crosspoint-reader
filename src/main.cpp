@@ -68,6 +68,7 @@
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
+#include "util/PowerButtonInput.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SerialScreenshot.h"
 #include "util/SlideSwitch.h"
@@ -89,9 +90,6 @@ ActivityManager activityManager(renderer, mappedInputManager);
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap());
 static unsigned long allowSleepAt = 0;
-// A wake hold must never become an in-app power-button action.  Boot may continue
-// while the button is held; swallow the one release that ends that wake gesture.
-static bool wakePowerReleasePending = false;
 
 // Fonts
 EpdFont notosans14RegularFont(&notosans_14_regular);
@@ -144,6 +142,7 @@ constexpr uint32_t SILENT_REBOOT_TARGET_SETTINGS = 2;
 constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 3;
 constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_JOIN_NETWORK;
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
+constexpr uint32_t SILENT_REBOOT_SUPPRESS_POWER = 1U << 1;
 
 // How the device is coming back to life, resolved once at boot. Both resume
 // flows suppress the splash and leave the panel holding its pre-boot frame; a
@@ -171,6 +170,7 @@ static bool deepSleepInProgress = false;
 static void armSilentReboot(const uint32_t target) {
   silentRebootTarget = target;
   silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  if (mappedInputManager.suppressPowerAfterRestart()) silentRebootPayload |= SILENT_REBOOT_SUPPRESS_POWER;
   silentRebootMagic = SILENT_REBOOT_MAGIC;
 }
 
@@ -574,13 +574,20 @@ void mappedSnapshot(uint8_t physical, uint8_t fullButtons, uint8_t consumeReleas
     snapshot->home_key_long_pressed = gpio.wasHomeKeyLongPressed();
     snapshot->has_home_key = gpio.hasHomeKey();
   }
-  if (physical || homeKeys) snapshot->power_released = gpio.wasReleased(HalGPIO::BTN_POWER);
+  if (physical || homeKeys) {
+    snapshot->power_released = gpio.wasReleased(HalGPIO::BTN_POWER);
+    snapshot->power_held = gpio.isPressed(HalGPIO::BTN_POWER);
+    snapshot->physical_down = gpio.isPressed(HalGPIO::BTN_DOWN);
+    if (snapshot->power_held || snapshot->power_released) snapshot->power_held_ms = gpio.getPowerButtonHeldTime();
+  }
+  if (homeKeys) {
+    snapshot->power_physical = mappedInputManager.isPowerHeld();
+    snapshot->shared_confirm_release =
+        !CrossPointSettings::hasPowerDoubleClick() && gpio.wasReleased(HalGPIO::BTN_CONFIRM);
+  }
   if (physical) {
     if (!fullButtons && mappedInputManager.wasReleased(MappedInputManager::Button::Power, home))
       input.released |= XP_UI_POWER;
-    snapshot->power_held_ms = gpio.getPowerButtonHeldTime();
-    snapshot->power_held = gpio.isPressed(HalGPIO::BTN_POWER);
-    snapshot->physical_down = gpio.isPressed(HalGPIO::BTN_DOWN);
     snapshot->any_pressed = gpio.wasAnyPressed();
     snapshot->any_released = gpio.wasAnyReleased();
     snapshot->touch_activity = gpio.wasTouchActivity();
@@ -651,14 +658,7 @@ const XpAppRuntime& appRuntime() {
         }
         return {};
       },
-      .input_power_confirm =
-          [](uint8_t clicked) {
-#if FREEINK_CAP_TOUCH
-            mappedInputManager.setPowerConfirmClickFrame(clicked != 0);
-#else
-            (void)clicked;
-#endif
-          },
+      .input_power_suppressed = [](uint8_t suppressed) { mappedInputManager.setPowerSuppressed(suppressed != 0); },
       .input_remote_click = [](uint8_t button) -> uint8_t {
         return mappedInputManager.injectRemoteClick(static_cast<RemoteButton>(button));
       },
@@ -673,15 +673,15 @@ const XpAppRuntime& appRuntime() {
             settings->home_double = stored.homeButtonDoubleTapAction;
             settings->home_long = stored.homeButtonLongPressAction;
             settings->short_power = stored.shortPwrBtn;
-            settings->double_power_light = stored.doubleClickPwrLight;
+            settings->double_power = stored.doublePwrBtn;
             settings->slide_action = stored.slideSwitchAction;
             settings->tilt = stored.tiltPageTurn;
             settings->reader_orientation = stored.orientation;
-            settings->fading_fix = stored.fadingFix;
+            settings->fading_fix = CrossPointSettings::fadingFixSupported() && stored.fadingFix;
             settings->screen_inverted = stored.screenInverted;
             settings->touch_reader = stored.touchReaderControls;
             settings->frontlight_on = stored.frontlightOn;
-            settings->is_x4pro = BoardConfig::isX4Pro();
+            settings->can_double_power = CrossPointSettings::hasPowerDoubleClick();
             settings->is_papermono = FREEINK_DEVICE_PAPERMONO;
           },
       .display_geometry = []() -> XpAppDisplayGeometry {
@@ -736,6 +736,7 @@ const XpAppRuntime& appRuntime() {
           case XP_APP_BLE_RESTART_ARM:
             silentRebootTarget = SILENT_REBOOT_TARGET_READER;
             silentRebootPayload = lightOn ? SILENT_REBOOT_LIGHT_ON : 0;
+            if (mappedInputManager.suppressPowerAfterRestart()) silentRebootPayload |= SILENT_REBOOT_SUPPRESS_POWER;
             silentRebootMagic = SILENT_REBOOT_MAGIC;
             LOG_DBG("MAIN", "Silent restart (target=reader)");
             return 1;
@@ -864,6 +865,7 @@ void setup() {
   const bool isSilentReboot = (silentRebootMagic == SILENT_REBOOT_MAGIC);
   const uint32_t snapshotTarget =
       (isSilentReboot && silentRebootTarget <= SILENT_REBOOT_TARGET_MAX) ? silentRebootTarget : 0;
+  const bool suppressRestartPower = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_SUPPRESS_POWER) != 0;
   const bool silentRebootLightOn = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_LIGHT_ON) != 0;
   silentRebootMagic = 0;
   silentRebootTarget = 0;
@@ -888,9 +890,9 @@ void setup() {
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
-  // The Metalio boots after the button is released, so it skips the check.
-  const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                gpio.verifyPowerButtonWakeup();
+  constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
+  const bool wakeHoldVerified =
+      wakeupReason != HalGPIO::WakeupReason::PowerButton || gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -966,42 +968,32 @@ void setup() {
   trustedtime::init();
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
-  // Brightness and warmth are always restored. A normal wake starts with the
-  // light off unless Restore Light on Wake is enabled; silent maintenance
-  // reboots replay the live state captured at restart, so they neither go dark
-  // nor light up against the user's wake preference. A switch bound to the
-  // frontlight sets its initial state on normal wake.
-  const bool restoreLightOn = isSilentReboot ? silentRebootLightOn
-                              : slideSwitchOwnsLight()
-                                  ? gpio.isToggleSwitchOn()
-                                  : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
-  Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
-
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
-      // device; otherwise the button must still be held (ghost-wake debounce).
+      // device; otherwise the button must remain held for a long press.
       // Picco: plugging in USB pulses the wake line; power on, as stock does.
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
-        LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
+        LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
         Storage.prepareForDeepSleep();
         powerManager.startDeepSleep(gpio);
       }
-      wakePowerReleasePending = true;
       break;
     case HalGPIO::WakeupReason::AfterUSBPower:
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
       // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
       // (its button is behind the PMIC). Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
-      // USB-power cold boot and sleep. Sleeping any of these here would strand
-      // the device in a USB-replug boot loop (or sleep right after a flash).
+      // USB-power cold boot and sleep. The Waveshare 3.97 reads the same way (its
+      // USB detect is a PMIC register, and charge termination reads as "no USB").
+      // Sleeping any of these here would strand the device in a USB-replug boot
+      // loop (or sleep right after a flash).
       break;
 #else
       Storage.prepareForDeepSleep();
@@ -1013,6 +1005,22 @@ void setup() {
     case HalGPIO::WakeupReason::Other:
     default:
       break;
+  }
+
+  // Restore the light only after accepting the wake, so rejected wakes stay dark.
+  // Brightness and warmth are always restored. A normal wake starts with the
+  // light off unless Restore Light on Wake is enabled; silent maintenance
+  // reboots replay the live state captured at restart, so they neither go dark
+  // nor light up against the user's wake preference. A slide switch bound to
+  // the light decides it from its position instead.
+  const bool restoreLightOn = isSilentReboot ? silentRebootLightOn
+                              : slideSwitchOwnsLight()
+                                  ? gpio.isToggleSwitchOn()
+                                  : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
+  Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
+  // No light to toggle: drop the action so single clicks do not wait for a double click.
+  if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
+    SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
   }
 
   LOG_DBG("MAIN", "Starting CrossPoint version %s", CROSSPOINT_VERSION);
@@ -1066,6 +1074,8 @@ void setup() {
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
 
+  const bool isSharedBackPower = BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
+                                 BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED;
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
@@ -1089,7 +1099,8 @@ void setup() {
     // openEpubPath + lastSleepFromReader from a prior session.
     activityManager.goHome();
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
-             mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
+             (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
+             APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
     activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
@@ -1119,9 +1130,13 @@ void setup() {
     gpio.update();
   }
 
-  allowSleepAt = millis() + 2000;
+  const bool held = mappedInputManager.isPowerHeld();
+  const bool suppressHold = !isSilentReboot || suppressRestartPower;
+  mappedInputManager.setPowerSuppressed(held && suppressHold);
+  allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
   XpAppEvent bootInput{.kind = XP_APP_BOOT_INPUT_STATE};
-  bootInput.value.boot_input = {static_cast<uint32_t>(allowSleepAt), static_cast<uint8_t>(wakePowerReleasePending)};
+  bootInput.value.boot_input = {static_cast<uint32_t>(allowSleepAt), static_cast<uint8_t>(suppressHold),
+                                static_cast<uint8_t>(held)};
   xp_app_event(&bootInput);
 #ifdef CROSSPOINT_UI_ORACLE
   uiOracleEnter(renderer, mappedInputManager);  // Test-only activity fixtures.

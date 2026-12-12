@@ -297,6 +297,50 @@ fn frozen_cpp_widget_pixels() {
 }
 
 #[test]
+fn preview_hit_stops_at_viewport_without_adding_a_navigation_row() {
+    for touch in [false, true] {
+        let mut commands = [Command::default(); 32];
+        let mut hits = [Interaction::default(); 3];
+        let mut arena = Arena::new(&mut commands, &mut [], &mut hits).unwrap();
+        let style = crate::list::Style {
+            area: Rect {
+                x: 0,
+                y: 10,
+                w: 120,
+                h: 84,
+            },
+            screen: Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 120,
+            },
+            row_height: 32,
+            ..Default::default()
+        };
+        let next = crate::list::view_rows(
+            &mut arena,
+            crate::model::ListState::new(0),
+            style,
+            4,
+            1,
+            touch,
+            &mut crate::list::Labels,
+        )
+        .unwrap();
+        assert_eq!((next.drawn, next.visible), (2, 2));
+        let scene = arena.finish(Refresh::Fast, 1).unwrap();
+        assert_eq!(scene.interactions.len(), if touch { 3 } else { 2 });
+        if touch {
+            let hit = scene.interactions[2];
+            assert_eq!((hit.value, hit.inputs), (2, 1));
+            assert!(hit.rect.contains(10, 93));
+            assert!(!hit.rect.contains(10, 94));
+        }
+    }
+}
+
+#[test]
 fn frozen_cpp_list_geometry_and_origins() {
     extern crate std;
     use core::fmt::Write;

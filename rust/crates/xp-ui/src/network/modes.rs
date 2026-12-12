@@ -92,7 +92,7 @@ pub fn view(
     let mut content = Content::new(resources, count, l.small_font, padding as i16, 1, 0);
     content.capacity = 4;
     content.subtitle_lines = 2;
-    let next = list::view_rows(arena, state, style, count, 1, &mut content)?;
+    let next = list::view_rows(arena, state, style, count, 1, l.touch != 0, &mut content)?;
     arena.push(Command {
         kind: Kind::Page as u8,
         rect: screen,

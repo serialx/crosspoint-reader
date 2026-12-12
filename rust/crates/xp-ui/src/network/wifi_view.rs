@@ -544,7 +544,7 @@ fn view_at(
                     flash: s.flash_index,
                     active,
                 };
-                next = list::view_rows(a, next, style, s.count, 1, &mut rows)?;
+                next = list::view_rows(a, next, style, s.count, 1, b.touch != 0, &mut rows)?;
             }
             resource(
                 a,

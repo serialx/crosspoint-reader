@@ -297,7 +297,7 @@ pub fn view(
     if nav.selected < 0 && nav.follow != 0 {
         nav.top = 0;
     }
-    let next = list::view_rows(arena, nav, style, count, g, &mut content)?;
+    let next = list::view_rows(arena, nav, style, count, g, t.touch != 0, &mut content)?;
     resource(arena, t.screen, FOOTER, g)?;
     let mut result = s;
     result.tabs[usize::from(s.tab)] = next;

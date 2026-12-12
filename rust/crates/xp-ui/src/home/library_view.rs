@@ -162,7 +162,7 @@ pub fn view(
         rows.reveal_width = reveal_width;
         let mut row_nav = nav;
         row_nav.selected -= 1;
-        out.list = list::view_rows(a, row_nav, style, f.count, 1, &mut rows)?;
+        out.list = list::view_rows(a, row_nav, style, f.count, 1, theme.touch != 0, &mut rows)?;
         out.list.selected += 1;
     }
     let footer_y =

@@ -18,7 +18,7 @@ use xp_ui::scene::{Command, Kind, Rect};
 
 #[path = "ui_plan/signature.rs"]
 mod signature;
-#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+#[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
 pub(crate) use signature::plan_columns;
 #[cfg(test)]
 pub use signature::xp_ui_plan_signature;

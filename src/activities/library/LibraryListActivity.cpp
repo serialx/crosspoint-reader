@@ -1393,7 +1393,6 @@ bool librarySleepHeader(GfxRenderer& renderer, ListBandPresentation& frame, cons
   if (!chrome) return false;
   chrome->band = libraryHeaderProps(renderer, c, leaf.labels[0], sample, chrome->props);
   return frame.captureHeader(
-      chrome->props, chrome->band,
       [](void* raw, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
         auto& chrome = *static_cast<Chrome*>(raw);
         fui::InteractionBuffer<1> hits;
@@ -1489,8 +1488,6 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
   auto& self = *static_cast<LibraryListActivity*>(ctx);
   const auto h = c.resource;
   if (h == XP_UI_LIBRARY_HEADER) {
-    const HeaderSample initial{};
-    const auto* saved = presentation.savedHeader();
     const auto fonts = uiScaleSpec();
     PreparedGfxTarget target(self.renderer, fonts.smallFontId, fonts.bodyFontId, fonts.titleFontId, SMALL_FONT_ID);
     struct Header {
@@ -1498,9 +1495,8 @@ bool LibraryListActivity::freezeResource(void* ctx, ListBandPresentation& presen
       fui::Rect band;
       PreparedGfxTarget& target;
       bool first;
-    } header{self, self.prepareHeader(c, saved ? saved : &initial), target, !saved};
+    } header{self, self.prepareHeader(c, &presentation.headerSample()), target, !presentation.savedHeader()};
     return presentation.captureHeader(
-        self.headerScratch.props, header.band,
         [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
           auto& header = *static_cast<Header*>(p);
           header.owner.drawHeader(header.band, header.target.targetForPass(), header.first);

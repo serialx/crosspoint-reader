@@ -11,7 +11,6 @@
 #include <xp_ui_boot.h>
 #include <xp_ui_home.h>
 
-#include <bitset>
 #include <cassert>
 #include <fstream>
 #include <map>
@@ -170,8 +169,8 @@ struct Fixture {
       auto owner = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
       assert(owner);
       auto& frame = *owner;
+      assert(frame.prepare(bindings, freeze));
       const auto polls = gpio.samples;
-      assert(frame.prepare(bindings, freeze) && gpio.samples == polls);
       assert(frame.install() && display.source);
       attempts = screenHeap::endSource();
       assert(display.pixels == previous);
@@ -182,7 +181,7 @@ struct Fixture {
                        assert(frame.paintRows(dest, first, rows));
                        screenHeap::endBand();
                      });
-      assert(freezes == before && display.pixels == previous);
+      assert(freezes == before && display.pixels == previous && gpio.samples == polls);
     }
     assert(!display.source);
     if (!faults) return;
@@ -194,7 +193,7 @@ struct Fixture {
       if (owner) {
         assert(!owner->prepare(bindings, freeze) && !owner->install());
       }
-      assert(screenHeap::endSource() > denied && gpio.samples == polls);
+      assert(screenHeap::endSource() > denied && gpio.samples - polls <= 1);
       owner.reset();
       screenHeap::requireReleased();
       assert(!display.source && display.pixels == previous);
@@ -207,16 +206,18 @@ struct Fixture {
     display.refuseInstall = true;
     {
       ListBandPresentation frame(renderer, scene);
+      assert(frame.prepare(bindings, freeze));
       const auto polls = gpio.samples;
-      assert(frame.prepare(bindings, freeze) && !frame.install() && gpio.samples == polls);
+      assert(!frame.install() && gpio.samples == polls);
     }
     assert(!display.source && display.pixels == previous);
     display.refuseInstall = false;
     display.onInstall = [] { ++fontTableGeneration; };
     {
       ListBandPresentation frame(renderer, scene);
+      assert(frame.prepare(bindings, freeze));
       const auto polls = gpio.samples;
-      assert(frame.prepare(bindings, freeze) && !frame.install() && !display.source && gpio.samples == polls);
+      assert(!frame.install() && !display.source && gpio.samples == polls);
     }
     display.onInstall = nullptr;
     {
@@ -274,7 +275,39 @@ void committedHeader(Fixture& f) {
     }
   }
   setHeaderTheme(RoundedRaffMetrics::values);
-  // Each minute exercises the same retained alphabet that a committed RTC read uses.
+  // Move the RTC across a minute boundary between the two uploads.
+  SETTINGS.clockFormat = 0;
+  halClock.valid = true;
+  const auto bindings = f.bindings();
+  auto upload = [&](int minute) {
+    halClock.fixedMinute = minute;
+    assert(f.renderer.drawUiScene(scene, &bindings));
+    const auto expected = display.pixels;
+    halClock.reset();
+    powerManager.samples = gpio.samples = 0;
+    ListBandPresentation frame(f.renderer, scene);
+    assert(frame.prepare(bindings, Fixture::freeze) && frame.install());
+    auto& source = *display.source;
+    for (int pass = 0; pass < 2; ++pass) {
+      halClock.fixedMinute = minute + pass;
+      for (int first = residentpanel::first(); first >= 0; first -= source.rows) {
+        const int rows = std::min<int>(source.rows, display.DISPLAY_HEIGHT - first);
+        assert(source.paint(source.ctx, source.scratch, first, rows) == XP_DISPLAY_OK);
+        assert(!memcmp(source.scratch, expected.data() + first * display.DISPLAY_WIDTH_BYTES,
+                       rows * display.DISPLAY_WIDTH_BYTES));
+      }
+    }
+    assert(halClock.samples == 1 && powerManager.samples == 1 && gpio.samples == 1);
+    return expected;
+  };
+  const auto before = upload(599);
+  assert(upload(600) != before);
+  f.renderer.setClipRect(16, 0, 180, 36);
+  for (const char* title : {"A", "A changing title too long for this narrow header"}) {
+    f.testTitle = title;
+    f.compare(scene, false);
+  }
+  f.renderer.setClipRect(0, 0, f.renderer.getScreenWidth(), f.renderer.getScreenHeight());
   for (unsigned minute = 0; minute < 24 * 60; ++minute) {
     halClock.fixedMinute = minute;
     for (bool twelve : {false, true}) {

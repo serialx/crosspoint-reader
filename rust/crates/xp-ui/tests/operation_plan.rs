@@ -669,3 +669,65 @@ fn committed_sample_selects_the_same_header_on_every_replay() {
         xp_ui_plan_drop(plan);
     }
 }
+
+#[test]
+fn list_window_ignores_footer_run_splits_but_tracks_changed_header_ink() {
+    fn columns(header: u8, rows: usize) -> [u32; 99] {
+        let mut t = target(&mut [], 0, 528, 0);
+        t.width = 792;
+        t.height = 528;
+        t.stride = 99;
+        t.clip = Clip {
+            left: 0,
+            top: 0,
+            right: 528,
+            bottom: 792,
+        };
+        unsafe {
+            let plan = xp_ui_plan_create(792, 528, 24576);
+            assert!(!plan.is_null());
+            let draw = |x, y, bits| {
+                let d = Draw {
+                    glyph: Glyph {
+                        width: 1,
+                        height: 8,
+                        advance_x: 1,
+                        left: 0,
+                        top: 0,
+                        data_offset: 0,
+                        data_length: 1,
+                    },
+                    x,
+                    y,
+                    ascender: 8,
+                    scale_num: 1,
+                    scale_den: 1,
+                    scale256: 256,
+                    kind: 0,
+                    two_bit: 0,
+                    state: 1,
+                    solid: 0,
+                };
+                (*plan).glyph(&d, &[bits], false, &t).unwrap();
+            };
+            draw(0, 16, header);
+            for i in 0..rows {
+                draw(i as i32, 200, 0xff);
+            }
+            // With 339 body glyphs the last three-byte slot in a slab holds only the first footer glyph.
+            draw(0, 768, 0xff);
+            draw(1, 769, 0xfe);
+            let mut out = [0; 99];
+            assert!(plan_columns(&*plan, 1, &mut out));
+            xp_ui_plan_drop(plan);
+            out
+        }
+    }
+    let first = columns(0x80, 338);
+    let changed = |header| {
+        let next = columns(header, 339);
+        (0..99).filter(|&i| first[i] != next[i]).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(0x80), [25]);
+    assert_eq!(changed(0x40), [2, 25]);
+}

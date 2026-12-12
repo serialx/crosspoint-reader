@@ -458,18 +458,6 @@ owned xp_native_simple_band_prepare xp_hal_clock_format clock # Format the visib
 owned xp_native_simple_band_prepare xp_hal_clock_read clock # Capture the visible header clock.
 owned xp_native_simple_band_prepare xp_hal_power_battery power # Capture the visible header battery value.
 owned xp_native_simple_band_prepare xp_i18n_get i18n # Resolve the frozen screen title before transfer.
-owned xp_native_simple_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned xp_native_simple_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned xp_native_simple_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
-owned xp_native_simple_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
-owned Legacy.create xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned xp_native_home_band_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned Legacy.create xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned xp_native_home_band_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned Legacy.create xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
-owned xp_native_home_band_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
-owned Legacy.create xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
-owned xp_native_home_band_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
 owned xp_native_simple_band_prepare xp_assets_qr_plan qr # Size the compact QR module array before admission.
 owned xp_native_simple_band_prepare xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
 owned xp_native_simple_band_prepare xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
@@ -481,10 +469,6 @@ owned EPUB.child_sync xp_hal_clock_format clock # Format the visible header cloc
 owned EPUB.child_sync xp_hal_clock_read clock # Capture the visible header clock.
 owned EPUB.child_sync xp_hal_power_battery power # Capture the visible header battery value.
 owned EPUB.child_sync xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
-owned EPUB.child_sync xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
-owned EPUB.child_sync xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned EPUB.child_sync xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned EPUB.child_sync xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
 owned Legacy.create xp_ui_status_preview ui # Prepare the settings preview using the same status painter as the reader.
 owned Legacy.create xp_ui_status_preview_commit ui # Compose the header-independent preview after the two stock percentage reads.
 owned Legacy.create xp_ui_status_preview_paint ui # Composite frozen preview pixels on the active strip.
@@ -498,10 +482,6 @@ owned EPUB.child_text_settings xp_hal_clock_format clock # Format the visible he
 owned EPUB.child_text_settings xp_hal_clock_read clock # Capture the visible header clock.
 owned EPUB.child_text_settings xp_hal_power_battery power # Capture the visible header battery value.
 owned EPUB.child_text_settings xp_ui_replay_band ui # Repaint an immutable, already validated presentation into its native strip.
-owned EPUB.child_text_settings xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
-owned EPUB.child_text_settings xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned EPUB.child_text_settings xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned EPUB.child_text_settings xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
 owned Legacy.create xp_page_screen_text_ready page_render # Check the catalog preview's image and font dependencies before its scan.
 
 owned xp_native_definition_band_battery xp_book_bidi_should_shape DICTIONARY-RESULT # The shared header checks text shaping during capture.
@@ -609,10 +589,6 @@ owned xp_native_toolbar_prepare xp_epub_toolbar_text RUNTIME-READER # Resolve th
 owned xp_native_toolbar_prepare xp_hal_clock_format clock # Format the visible header clock.
 owned xp_native_toolbar_prepare xp_hal_clock_read clock # Capture the visible header clock.
 owned xp_native_toolbar_prepare xp_hal_power_battery power # Capture the visible header battery value.
-owned xp_native_toolbar_prepare xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
-owned xp_native_toolbar_prepare xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned xp_native_toolbar_prepare xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned xp_native_toolbar_prepare xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
 
 import xp_native_dialog_begin # Retire the completed dialog receipt before Rust overwrites its utility layout. The parent is borrowed while suspended.
 import xp_native_keyboard_rows # Bind the detached keyboard scene during sleep preparation.
@@ -637,10 +613,6 @@ owned xp_native_keyboard_rows xp_ui_replay_band ui # Repaint an immutable, alrea
 owned xp_native_keyboard_rows xp_hal_clock_format clock # Format the visible header clock.
 owned xp_native_keyboard_rows xp_hal_clock_read clock # Capture the visible header clock.
 owned xp_native_keyboard_rows xp_hal_power_battery power # Capture the visible header battery value.
-owned xp_native_keyboard_rows xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned xp_native_keyboard_rows xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned xp_native_keyboard_rows xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
-owned xp_native_keyboard_rows xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
 owned xp_native_keyboard_rows xp_assets_qr_plan qr # Size the compact QR module array before admission.
 owned xp_native_keyboard_rows xp_assets_qr_bitmap qr # Encode the frozen payload into owned module bits before pinning.
 owned xp_native_keyboard_rows xp_assets_qr_draw qr # Draw the already encoded module array into a panel strip.
@@ -688,10 +660,6 @@ owned xp_native_keyboard_rows xp_font_screen_scan_pixels font_runtime # Find SD 
 owned xp_native_keyboard_rows xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
 owned xp_native_toolbar_prepare xp_font_screen_scan_pixels font_runtime # Find SD glyphs before the overlay or header paints.
 owned xp_native_toolbar_prepare xp_font_screen_load_pixels font_runtime # Load missing glyphs after the preflight returns.
-owned xp_native_home_band_replay xp_ui_status_glyphs ui # Prepare the fixed flash alphabet for the battery and clock.
-owned xp_native_home_band_replay xp_ui_status_glyphs_drop ui # Release the prepared alphabet after the panel source detaches.
-owned xp_native_home_band_replay xp_ui_status_ink ui # Measure committed status text using only frozen glyphs.
-owned xp_native_home_band_replay xp_ui_status_draw ui # Draw the committed status text directly into the borrowed strip.
 owned xp_native_simple_band_prepare xp_epub_freeze_page RUNTIME-READER # Rebuild the page restored under the reader percent interval.
 owned xp_native_simple_band_prepare xp_epub_frozen_rows RUNTIME-READER # Paint the restored page into each percent interval band.
 owned xp_native_simple_band_prepare xp_epub_page_actions RUNTIME-READER # Recover the labels from the restored reader page.
@@ -710,10 +678,6 @@ owned EPUB.end_paint xp_ui_replay_band ui # Repaint an immutable, already valida
 owned EPUB.end_paint xp_hal_clock_format clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
 owned EPUB.end_paint xp_hal_clock_read clock # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
 owned EPUB.end_paint xp_hal_power_battery power # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
-owned EPUB.end_paint xp_ui_status_draw ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
-owned EPUB.end_paint xp_ui_status_glyphs ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
-owned EPUB.end_paint xp_ui_status_glyphs_drop ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
-owned EPUB.end_paint xp_ui_status_ink ui # Shared reader replay can describe a sensor header. End scenes contain only title, rows and hints.
 
 import xp_native_dictionary_publish # Register the completed child and its live capture callback in the guarded renderer.
 callback xp_native_dictionary_publish # Renderer consumers call the registered function under the render lock. Child exit invalidates the owner.
@@ -892,10 +856,6 @@ owned xp_native_join_network_handoff xp_native_width textm # Resolve glyphs for 
 owned xp_native_join_network_handoff xp_sd_font_prewarm font_sd # Prepare fonts for the saved selector.
 owned xp_native_join_network_handoff xp_ui_render ui # Validate the reconstructed selector scene.
 owned xp_native_join_network_handoff xp_ui_replay_band ui # Repaint the selector into a private band.
-owned xp_native_join_network_handoff xp_ui_status_draw ui # Paint the sampled selector header.
-owned xp_native_join_network_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
-owned xp_native_join_network_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
-owned xp_native_join_network_handoff xp_ui_status_ink ui # Paint the sampled selector header.
 
 import xp_native_wifi_handoff # Transfer the displayed Wi-Fi operands before Settings restarts. No callbacks are passed.
 owned xp_native_wifi_handoff xp_app_event app # The temporary native row adapter references Activity's event vtable. Rebuilding only calls its layout and resource methods.
@@ -927,10 +887,6 @@ owned xp_native_wifi_handoff xp_native_width textm # Resolve glyphs for the rebu
 owned xp_native_wifi_handoff xp_sd_font_prewarm font_sd # Prepare fonts for the saved selector.
 owned xp_native_wifi_handoff xp_ui_render ui # Validate the reconstructed selector scene.
 owned xp_native_wifi_handoff xp_ui_replay_band ui # Repaint the selector into a private band.
-owned xp_native_wifi_handoff xp_ui_status_draw ui # Paint the sampled selector header.
-owned xp_native_wifi_handoff xp_ui_status_glyphs ui # Paint the sampled selector header.
-owned xp_native_wifi_handoff xp_ui_status_glyphs_drop ui # Paint the sampled selector header.
-owned xp_native_wifi_handoff xp_ui_status_ink ui # Paint the sampled selector header.
 owned xp_native_wifi_handoff xp_wifi_presented_commands ui # The live presenter borrows the original visit commands. The outgoing view builds a temporary scene.
 owned xp_native_wifi_handoff xp_wifi_presented_labels ui # Resolve the saved network labels for the displayed frame.
 owned xp_native_wifi_handoff xp_wifi_rebuild_origin ui # Rebuild the Wi-Fi view without entering the radio activity.
@@ -1270,49 +1226,16 @@ owned xp_native_dialog_begin xp_ui_plan_signature ui_plan # The receipt owner ve
 owned xp_native_dictionary_publish xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
 owned xp_native_home_band_prepare xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
 owned xp_native_home_band_prepare xp_app_home_sleep_operand home # Home lends the same model operand for the live and reconstructed screen.
-owned xp_native_home_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_home_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_home_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_home_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_home_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_home_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_home_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_home_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_home_band_prepare xp_ui_plan_bytes ui_plan # The presenter charges the active parent against composite admission.
 owned xp_native_home_band_prepare xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
-owned xp_native_home_band_prepare xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
 owned xp_native_home_band_prepare xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
 owned xp_native_home_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_home_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
 owned xp_native_home_band_replay xp_app_home_record_art home # Home resolves its committed cover, icon or decoration into the presentation.
-owned xp_native_home_band_replay xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_home_band_replay xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_home_band_replay xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_home_band_replay xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_home_band_replay xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_home_band_replay xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_home_band_replay xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_home_band_replay xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_home_band_replay xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_home_band_replay xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
-owned xp_native_join_network_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_join_network_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_join_network_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_join_network_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_join_network_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_join_network_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_join_network_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_join_network_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_join_network_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_join_network_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
-owned xp_native_keyboard_rows xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_keyboard_rows xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_keyboard_rows xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_keyboard_rows xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_keyboard_rows xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_keyboard_rows xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_keyboard_rows xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_keyboard_rows xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_keyboard_rows xp_ui_plan_create ui_plan # The presenter creates its update-local operation plan.
 owned xp_native_keyboard_rows xp_ui_plan_image ui_plan # The SDK icon records its source coverage in painter order.
 owned xp_native_keyboard_rows xp_ui_plan_ready ui_plan # The resource owner checks admission before installation.
@@ -1322,34 +1245,10 @@ owned xp_native_popup_band xp_ui_plan_signature ui_plan # The receipt owner veri
 owned xp_native_reader_source xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
 owned xp_native_restore_navigation xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_restore_navigation xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
-owned xp_native_simple_band_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_simple_band_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_simple_band_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_simple_band_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_simple_band_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_simple_band_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_simple_band_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_simple_band_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_simple_band_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_simple_band_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
-owned xp_native_toolbar_prepare xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_toolbar_prepare xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_toolbar_prepare xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_toolbar_prepare xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_toolbar_prepare xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_toolbar_prepare xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_toolbar_prepare xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_toolbar_prepare xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_toolbar_prepare xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_toolbar_prepare xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
-owned xp_native_wifi_handoff xp_ui_header_begin ui_plan # Header preparation opens a title layout for a possible committed reserve.
-owned xp_native_wifi_handoff xp_ui_header_end ui_plan # The status owner closes its reserved layout alternative.
-owned xp_native_wifi_handoff xp_ui_header_finish ui_plan # The plan places sensor ink after the header content.
-owned xp_native_wifi_handoff xp_ui_header_image ui_plan # The header binds the SDK charging icon to the existing image slot.
-owned xp_native_wifi_handoff xp_ui_header_label ui_plan # The header binds prewarmed sensor glyphs to reserved placements.
-owned xp_native_wifi_handoff xp_ui_header_select ui_plan # The committed sensor sample selects the prepared title reserve.
-owned xp_native_wifi_handoff xp_ui_header_shape ui_plan # The SDK battery geometry fills fixed shape slots.
-owned xp_native_wifi_handoff xp_ui_header_slots ui_plan # The header owner reserves the worst-case sampled operands before installation.
 owned xp_native_wifi_handoff xp_ui_plan_scene ui_plan # The presenter records its scoped scene with the active resource bindings.
 owned xp_native_wifi_handoff xp_ui_plan_signature ui_plan # The receipt owner verifies the values of resolved operations.
 owned xp_native_reader_source xp_crc32 RUNTIME-READER # Verify the reopened chapter text against the committed toolbar title.

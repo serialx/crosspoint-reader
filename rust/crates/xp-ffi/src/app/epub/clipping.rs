@@ -127,9 +127,13 @@ impl ClipPage<'_, '_> {
 
     fn fill(&self, rect: Rect) {
         use super::render_resources::physical::Query as PhysicalQuery;
-        if self.owner.render_is_a4(self.access)
-            && self.owner.physical_query(self.access, PhysicalQuery::IsBw) == 0
-        {
+        // Only the A4 needs a separate highlight mask for each gray plane.
+        let mode = if self.owner.render_is_a4(self.access) {
+            self.owner.physical_query(self.access, PhysicalQuery::Mode)
+        } else {
+            0
+        };
+        if mode == 2 {
             let mut y = rect.y.wrapping_add(rect.y & 1);
             while y < rect.y.wrapping_add(rect.height) {
                 let mut x = rect.x.wrapping_add(rect.x & 1);
@@ -139,7 +143,7 @@ impl ClipPage<'_, '_> {
                 }
                 y = y.wrapping_add(2);
             }
-        } else {
+        } else if mode == 0 {
             unsafe { (self.owner.leaves.paint_dither)(rect.x, rect.y, rect.width, rect.height) };
         }
     }

@@ -2,14 +2,8 @@
 #include <span>
 #include <vector>
 
+#include "BoardConfig.h"
 #include "CrossPointSettings.h"
-namespace store_test {
-inline bool hasHome = false;
-inline bool readerLayout = false;
-}  // namespace store_test
-struct BoardConfig {
-  static bool hasHomeKey() { return store_test::hasHome; }
-};
 enum class SettingType { TOGGLE, ENUM, ACTION, VALUE, STRING };
 struct SettingInfo {
   const char* key;
@@ -30,6 +24,11 @@ void forEachBaseSetting(F& visit) {
   SettingInfo entries[] = {
       {"sleepScreen", &CrossPointSettings::sleepScreen, 0, 0, false, SettingType::ENUM, {}, 9},
       {"wordSpacing", &CrossPointSettings::wordSpacing, 0, 0, false, SettingType::VALUE, {50, 200}},
+      {"sideButtonFollowOrientation", &CrossPointSettings::sideButtonFollowOrientation},
+      {"showFileExtensions", &CrossPointSettings::showFileExtensions},
+      {"libraryRecentOpenedOnly", &CrossPointSettings::libraryRecentOpenedOnly},
+      {"vocabularyHistoryEnabled", &CrossPointSettings::vocabularyHistoryEnabled},
+      {"publisherFonts", &CrossPointSettings::publisherFonts, 0, 0, false, SettingType::ENUM, {}, 3},
       {"pluginsEnabled", &CrossPointSettings::pluginsEnabled},
       {"extraParagraphSpacing", &CrossPointSettings::extraParagraphSpacing},
       {"touchReaderControls", &CrossPointSettings::touchReaderControls},

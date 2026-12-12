@@ -129,6 +129,7 @@ pub mod store_field {
     pub const HEADER1_VALUE: u32 = 11;
     pub const EXTRACTED_PASSWORD: u32 = 12;
     pub const BASE_URL: u32 = 13;
+    pub const SYNC_ON_SLEEP: u32 = 14;
 }
 pub mod protocol_field {
     pub const USERNAME: u32 = 0;

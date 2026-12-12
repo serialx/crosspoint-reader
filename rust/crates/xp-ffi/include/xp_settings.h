@@ -198,6 +198,12 @@ typedef struct {
   uint8_t (*language_from_code)(const uint8_t*);
   bool has_home;
   uint8_t long_press_count, short_power_count;
+  uint8_t* double_power;
+  uint8_t double_default;
+  uint8_t* side_orientation;
+  bool horizontal_keys;
+  uint8_t* ui_font;
+  size_t ui_capacity;
 } XpStoreSettings;
 bool xp_settings_tail(const XpStoreSettings*, const XpStoreJsonOps*, bool save, bool familyWritten);
 void xp_setting_front(uint8_t* const*);

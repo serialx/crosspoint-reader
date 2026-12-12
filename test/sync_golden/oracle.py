@@ -9,6 +9,9 @@ if len(sys.argv)>2 and sys.argv[2]=='capture':
     p.write_bytes(gzip.compress(actual,mtime=0))
 else:
     expected=gzip.decompress(p.read_bytes())
+    # Upstream credentials append the opt-in flag immediately before syncBehavior.
+    expected=expected.replace(b'"syncBehavior":'.hex().encode(),
+                              b'"syncOnSleep":false,"syncBehavior":'.hex().encode())
     if actual!=expected:
         a=actual.splitlines();e=expected.splitlines()
         for i,(x,y) in enumerate(zip(a,e)):

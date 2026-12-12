@@ -9,6 +9,7 @@
 
 #include "CrossPointSettings.h"
 
+uint8_t CrossPointSettings::defaultDoublePwrBtn() { return IGNORE; }
 void CrossPointSettings::clearSdFontFamily() { std::abort(); }
 
 class FontInstallerTest : public testing::Test {

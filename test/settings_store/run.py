@@ -115,6 +115,15 @@ def main():
                 # The old JSON allocator tracked the released DOM, which is gone.
                 reference.pop('jsonAllocations', None)
                 reference.pop('jsonPeak', None)
+                if kind in ('settings', 'settings-home'):
+                    # Upstream adds these defaults and resaves absent side orientation.
+                    state = reference['state'].replace('"pluginsEnabled":',
+                        '"sideButtonFollowOrientation":0,"showFileExtensions":1,"libraryRecentOpenedOnly":0,'
+                        '"vocabularyHistoryEnabled":0,"publisherFonts":1,"pluginsEnabled":').replace(
+                        '"language":', '"doublePwrBtn":0,"language":')
+                    reference['state'] = state
+                    if reference['ok']:
+                        reference['file'] = state
                 if before is not None and not result.get('ok', True) and not reference.get('ok', True):
                     # Syntax errors can be detected earlier by the strict grammar.
                     def normalize(row):
@@ -125,6 +134,26 @@ def main():
                 if result != reference:
                     raise AssertionError(f'{kind} case {i}: {corpus()[kind][i]!r}\nexpected {expected[kind][i]}\nactual {result}')
     print(f'{sum(map(len, actual.values()))} cases passed', flush=True)
+    migrations = [
+        ({}, 0), ({'doubleClickPwrLight': 1}, 10), ({'doubleClickPwrLight': 0}, 0),
+        ({'doubleClickPwrLight': 1, 'doublePwrBtn': 5}, 5), ({'doublePwrBtn': 11}, 0),
+        ({'doublePwrBtn': 10, 'sideButtonFollowOrientation': 1, 'uiFontFamilyName': '가'*42,
+          'dictionaryName': '한'*42+'x', 'libraryRecentOpenedOnly': 1, 'showFileExtensions': 0,
+          'vocabularyHistoryEnabled': 1, 'publisherFonts': 2}, 10),
+    ]
+    rows = subprocess.check_output([str(args.build/'oracle'), 'settings'],
+        input=''.join(json.dumps(doc) + '\n' for doc, _ in migrations), text=True).splitlines()
+    assert len(rows) == len(migrations)
+    for row, (doc, expected) in zip(rows, migrations):
+        result = json.loads(row)
+        assert result['ok']
+        state = json.loads(result['state'])
+        assert state['doublePwrBtn'] == expected and 'doubleClickPwrLight' not in state
+        assert state['sideButtonFollowOrientation'] == doc.get('sideButtonFollowOrientation', 0)
+        for key, value in doc.items():
+            if key not in ('doubleClickPwrLight', 'doublePwrBtn'):
+                assert state[key] == value, key
+    print(f'{len(rows)} settings migration cases passed', flush=True)
     layout = [({}, 2), *[({'lineSpacing': n}, n + 1 if n < 6 else 2) for n in range(8)],
               ({'lineSpacing': 255}, 2), ({'lineSpacing': -1}, 2), ({'lineSpacing': '2'}, 2),
               ({'lineHeight': None, 'lineSpacing': 0}, 1),

@@ -987,6 +987,12 @@ pub struct Settings {
     has_home: bool,
     long_press_count: u8,
     short_power_count: u8,
+    double_power: *mut u8,
+    double_default: u8,
+    side_orientation: *mut u8,
+    horizontal_keys: bool,
+    ui_font: *mut u8,
+    ui_capacity: usize,
 }
 const FRONT_KEYS: [&core::ffi::CStr; 4] = [
     c"frontButtonBack",
@@ -1047,6 +1053,7 @@ pub unsafe extern "C" fn xp_settings_tail(
         json.root_put(c"fontSize", JsonWrite::Number, *s.font_size as u64);
         for (data, key) in [
             (s.sd_font, c"sdFontFamilyName"),
+            (s.ui_font, c"uiFontFamilyName"),
             (s.dictionary, c"dictionaryName"),
         ] {
             if *data != 0 {
@@ -1065,6 +1072,7 @@ pub unsafe extern "C" fn xp_settings_tail(
             *s.long_press as u64,
         );
         json.root_put(c"shortPwrBtn", JsonWrite::Number, *s.short_power as u64);
+        json.root_put(c"doublePwrBtn", JsonWrite::Number, *s.double_power as u64);
         (json.put)(
             json.ctx,
             &JsonPath::root(c"language"),
@@ -1125,7 +1133,34 @@ pub unsafe extern "C" fn xp_settings_tail(
             i as u8,
         );
     }
-    xp_setting_front(s.front.as_ptr());
+    if s.horizontal_keys {
+        xp_setting_front(s.front.as_ptr());
+    } else {
+        for (i, field) in s.front.iter().enumerate() {
+            **field = i as u8;
+        }
+    }
+    if json.root_num(c"sideButtonFollowOrientation", JsonQuery::Null, 0) != 0 {
+        *s.side_orientation = 0;
+        resave = true;
+    }
+    let legacy = if json.root_num(c"doubleClickPwrLight", JsonQuery::Null, 0) != 0 {
+        s.double_default
+    } else if json.root_num(c"doubleClickPwrLight", JsonQuery::U8, 1) != 0 {
+        10
+    } else {
+        0
+    };
+    *s.double_power = clamp(
+        json.root_num(c"doublePwrBtn", JsonQuery::U8, u64::from(legacy)) as u8,
+        s.short_power_count,
+        s.double_default,
+    );
+    copy_field(
+        s.ui_font,
+        s.ui_capacity,
+        json.root_text(c"uiFontFamilyName"),
+    );
     *s.font_size = json.root_num(c"fontSize", JsonQuery::U8, 14) as u8;
     if *s.font_size <= 3 {
         *s.font_size = 12 + *s.font_size * 2;

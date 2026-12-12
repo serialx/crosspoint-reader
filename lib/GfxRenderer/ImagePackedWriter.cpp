@@ -8,6 +8,49 @@
 
 #include "ImagePackedBand.h"
 
+#if defined(ARDUINO) || defined(XP_IMAGE_KERNEL_TEST)
+#include <xp_ffi.h>
+
+// The Rust pipeline lends validated portrait spans. No pointer survives the call.
+extern "C" void xp_image_dither_span(uint8_t* gray, size_t count, int x, int y) {
+  imageops::ditherBayer4LevelSpan(gray, gray, count, x, y);
+}
+
+extern "C" void xp_image_rgb_span(const uint8_t* rgb, uint8_t* gray, size_t count) {
+  imageops::rgb24ToGraySpan(rgb, gray, count);
+}
+
+extern "C" void xp_image_level_band(const XpImageTarget* target, int x, int byte, int width, const uint8_t* rows,
+                                    uint8_t valid) {
+  const int step = target->orientation == 0 ? -target->stride : target->stride;
+  const int y = (target->orientation == 0 ? target->height - 1 - x : x) - target->origin;
+  auto* first = target->data + y * target->stride + byte;
+  for (int column = 0; column < width; column += 8) {
+    alignas(16) uint8_t tile[64]{};
+    alignas(16) uint8_t planes[16];
+    const int count = std::min(8, width - column);
+    for (int lane = 0; lane < 8; ++lane) {
+      memcpy(tile + lane * 8, rows + lane * width + column, count);
+    }
+    imageops::levelTile8x8ToPlanes(tile, planes);
+    for (int c = 0; c < count; ++c) {
+      imagePlane::merge(first[(column + c) * step], planes[c], planes[8 + c], valid,
+                        static_cast<glyphBitmap::Plane>(target->mode), target->absolute != 0);
+    }
+  }
+}
+
+extern "C" void xp_image_packed_band(const XpImageTarget* target, int x, int byte, int width,
+                                     const uint8_t* const* rows) {
+  const int y = (target->orientation == 0 ? target->height - 1 - x : x) - target->origin;
+  const int step = target->orientation == 0 ? -target->stride : target->stride;
+  imagePacked::drawBand(rows, {width, 0, width},
+                        {target->data + y * target->stride + byte, step, static_cast<glyphBitmap::Plane>(target->mode),
+                         target->absolute != 0},
+                        imagePacked::WhitePixels::Draw);
+}
+#endif
+
 namespace imagePacked {
 Writer::Writer(const glyphBitmap::Target& target, int width, int first, int end, int top, int bottom,
                glyphBitmap::Plane plane, bool absolute, bool whiteAsTransparent, bool enabled)

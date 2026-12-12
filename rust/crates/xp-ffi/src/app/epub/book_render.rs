@@ -467,6 +467,11 @@ impl EpubSession {
                         {
                             self.show_build_popup(access);
                         }
+                        #[cfg(feature = "display-uc8279c-a4")]
+                        {
+                            use super::render_resources::physical::{Kind, Op, Physical};
+                            self.leaves.operation(&Op::new(Kind::IdleA4));
+                        }
                         if !self.book_build_more(access) {
                             self.book_log(1, b"Failed during incremental section build");
                             self.model(|state| state.build_popup = false);

@@ -48,6 +48,10 @@ pub(crate) enum Kind {
     CopyMsb,
     #[cfg_attr(not(feature = "reader-strips"), allow(dead_code))]
     CopyStatus,
+    #[cfg(feature = "display-uc8279c-a4")]
+    IdleA4 = 18,
+    #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
+    FullTone = 19,
 }
 
 #[repr(C)]

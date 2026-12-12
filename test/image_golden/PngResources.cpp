@@ -182,8 +182,8 @@ int main(int argc, char** argv) {
       reset(after);
       const bool ok = run();
       require(live == 0);
-      // Frame cache allocation is optional; every required allocation must fail cleanly.
-      require(!ok || (mode == 0 && after + 1 == count));
+      // The frame cache and its 4 KiB write stage are optional.
+      require(!ok || (mode == 0 && after + 2 >= count));
       if (!ok && std::getenv("VERIFY_DIAGNOSTICS") && context.diagnostics == 0) {
         std::fprintf(stderr, "Missing allocation diagnostic: mode=%d allocation=%zu/%zu\n", mode, after, count);
         require(false);

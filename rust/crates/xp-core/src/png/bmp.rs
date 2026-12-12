@@ -11,6 +11,7 @@ pub struct Config {
     pub one_bit: bool,
     pub crop: bool,
     pub original_thresholds: bool,
+    pub levels: [u8; 4],
 }
 
 pub trait Output {
@@ -106,95 +107,37 @@ impl Bmp {
     }
 
     fn header(&self, output: &mut impl Output) -> bool {
-        let colors = if self.config.one_bit { 2 } else { 4 };
-        let mut header = [0u8; 70];
-        let size = 54 + colors * 4;
-        let Some(image_size) = (self.row.len() as u32)
-            .checked_mul(self.height)
-            .filter(|n| *n <= u32::MAX - 70)
-        else {
+        if (self.row.len() as u64 * u64::from(self.height)) > u64::from(u32::MAX - 70) {
             return false;
-        };
-        header[..2].copy_from_slice(b"BM");
-        for (at, value) in [
-            (2, image_size + size as u32),
-            (10, size as u32),
-            (14, 40),
-            (18, self.width as u32),
-            (22, (-(self.height as i32)) as u32),
-            (34, image_size),
-            (38, 2835),
-            (42, 2835),
-            (46, colors as u32),
-            (50, colors as u32),
-        ] {
-            header[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
-        header[26] = 1;
-        header[28] = if self.config.one_bit { 1 } else { 2 };
-        for i in 0..colors {
-            header[54 + i * 4..57 + i * 4].fill((i * 255 / (colors - 1)) as u8);
-        }
+        let mut header = [0; 70];
+        let size = xp_gif::bmp::bmp_header(
+            self.width as u32,
+            -(self.height as i32),
+            if self.config.one_bit { 1 } else { 2 },
+            &mut header,
+        );
         output.write(&header[..size])
     }
 
     fn emit(&mut self, output: &mut impl Output) -> bool {
-        self.row.fill(0);
-        let stride = self.width + 4;
-        let r0 = self.error_row * stride;
-        let r1 = ((self.error_row + 1) % 3) * stride;
-        let r2 = ((self.error_row + 2) % 3) * stride;
-        for x in 0..self.width {
-            let gray = if self.scaling {
-                self.accum[x].checked_div(self.counts[x]).unwrap_or(0)
-            } else {
-                self.gray[x] as u32
-            };
-            let adjusted = (gray as i32 + self.errors[r0 + x + 2] as i32).clamp(0, 255);
-            let (quantized, level) = if self.config.one_bit {
-                if adjusted < 128 {
-                    (0, 0)
+        xp_gif::bmp::pack_row(
+            &mut self.row,
+            &mut self.errors,
+            &mut self.error_row,
+            self.width,
+            self.config.one_bit,
+            self.config
+                .original_thresholds
+                .then_some(self.config.levels),
+            |x| {
+                if self.scaling {
+                    self.accum[x].checked_div(self.counts[x]).unwrap_or(0) as u8
                 } else {
-                    (1, 255)
+                    self.gray[x]
                 }
-            } else if self.config.original_thresholds {
-                if adjusted < 43 {
-                    (0, 0)
-                } else if adjusted < 128 {
-                    (1, 85)
-                } else if adjusted < 213 {
-                    (2, 170)
-                } else {
-                    (3, 255)
-                }
-            } else if adjusted < 30 {
-                (0, 15)
-            } else if adjusted < 55 {
-                (1, 35)
-            } else if adjusted < 150 {
-                (2, 90)
-            } else {
-                (3, 210)
-            };
-            let error = ((adjusted - level) >> 3) as i16;
-            for i in [
-                r0 + x + 3,
-                r0 + x + 4,
-                r1 + x + 1,
-                r1 + x + 2,
-                r1 + x + 3,
-                r2 + x + 2,
-            ] {
-                self.errors[i] += error;
-            }
-            if self.config.one_bit {
-                self.row[x / 8] |= quantized << (7 - x % 8);
-            } else {
-                self.row[x / 4] |= quantized << (6 - (x % 4) * 2);
-            }
-        }
-        self.errors[r0..r0 + stride].fill(0);
-        self.error_row = (self.error_row + 1) % 3;
+            },
+        );
         self.y += 1;
         let ok = output.write(&self.row);
         if self.y.is_multiple_of(8) {
@@ -206,39 +149,58 @@ impl Bmp {
     fn row(&mut self, row: Row<'_>, entries: usize, output: &mut impl Output) -> bool {
         let depth = row.depth as usize;
         let rgb = |p: &[u8], step: usize| -> u8 {
-            ((p[0] as u32 * 25 + p[step] as u32 * 50 + p[step * 2] as u32 * 25) / 100) as u8
+            #[cfg(feature = "s3-images")]
+            {
+                ((p[0] as u32 * 77 + p[step] as u32 * 150 + p[step * 2] as u32 * 29) >> 8) as u8
+            }
+            #[cfg(not(feature = "s3-images"))]
+            {
+                ((p[0] as u32 * 25 + p[step] as u32 * 50 + p[step * 2] as u32 * 25) / 100) as u8
+            }
         };
-        for (x, gray) in self.gray.iter_mut().enumerate() {
-            let pixel = match row.pixel_type {
-                0 => {
-                    if depth >= 8 {
-                        row.pixels[x * (depth / 8)]
-                    } else {
+        #[cfg(feature = "s3-images")]
+        let vector = row.pixel_type == 2 && depth == 8;
+        #[cfg(not(feature = "s3-images"))]
+        let vector = false;
+        #[cfg(feature = "s3-images")]
+        if vector {
+            crate::image::accelerated::rgb(row.pixels, &mut self.gray);
+        }
+        if !vector {
+            for (x, gray) in self.gray.iter_mut().enumerate() {
+                let pixel = match row.pixel_type {
+                    0 => {
+                        if depth >= 8 {
+                            row.pixels[x * (depth / 8)]
+                        } else {
+                            let mask = (1 << depth) - 1;
+                            (((row.pixels[x * depth / 8] as usize
+                                >> (8 - depth - (x * depth % 8)))
+                                & mask)
+                                * 255
+                                / mask) as u8
+                        }
+                    }
+                    2 | 6 => {
+                        let step = depth / 8;
+                        let channels = if row.pixel_type == 2 { 3 } else { 4 };
+                        rgb(&row.pixels[x * channels * step..], step)
+                    }
+                    3 => {
                         let mask = (1 << depth) - 1;
-                        (((row.pixels[x * depth / 8] as usize >> (8 - depth - (x * depth % 8)))
-                            & mask)
-                            * 255
-                            / mask) as u8
+                        let mut index = (row.pixels[x * depth / 8] as usize
+                            >> (8 - depth - x * depth % 8))
+                            & mask;
+                        if index >= entries {
+                            index = 0;
+                        }
+                        rgb(&row.palette[index * 3..], 1)
                     }
-                }
-                2 | 6 => {
-                    let step = depth / 8;
-                    let channels = if row.pixel_type == 2 { 3 } else { 4 };
-                    rgb(&row.pixels[x * channels * step..], step)
-                }
-                3 => {
-                    let mask = (1 << depth) - 1;
-                    let mut index =
-                        (row.pixels[x * depth / 8] as usize >> (8 - depth - x * depth % 8)) & mask;
-                    if index >= entries {
-                        index = 0;
-                    }
-                    rgb(&row.palette[index * 3..], 1)
-                }
-                4 => row.pixels[x * 2 * (depth / 8)],
-                _ => return false,
-            };
-            *gray = pixel;
+                    4 => row.pixels[x * 2 * (depth / 8)],
+                    _ => return false,
+                };
+                *gray = pixel;
+            }
         }
         if !self.scaling {
             return self.emit(output);

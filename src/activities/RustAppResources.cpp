@@ -90,9 +90,9 @@ extern "C" bool xp_native_home_thumbnail_rows(void* object, int32_t top, int32_t
   for (int i = 0; i < bitmap.getHeight(); ++i) {
     const int y = top + (bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i);
     // Match drawBitmap's bottom-up clipping and drawBitmap1Bit's sequential scan.
-    if (y >= screenHeight && !bitmap.is1Bit()) break;
+    if (y >= screenHeight && bitmap.isTopDown() && !bitmap.is1Bit()) break;
     if (bitmap.readNextRow(row.get(), row.get() + packed) != BmpReaderError::Ok) return false;
-    consume(context, y, row.get());
+    if (y < screenHeight || bitmap.is1Bit()) consume(context, y, row.get());
   }
   return true;
 }

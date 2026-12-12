@@ -58,6 +58,11 @@ impl Writer {
         self.target.rows <= 0 || self.target.data.is_null()
     }
 
+    #[cfg(feature = "s3-images")]
+    pub(super) fn target(&self) -> &Target {
+        &self.target
+    }
+
     pub fn begin_row(&mut self, y: i32) {
         self.logical_y = y;
         self.row_x = self.x_base + y * self.xy;

@@ -61,7 +61,7 @@ class BitmapPackedRowTest : public ::testing::Test {
   HalFile file;
 
   void save(const std::vector<uint8_t>& bytes) {
-    file.close();
+    if (file.isOpen()) file.close();
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     out.close();
@@ -69,7 +69,7 @@ class BitmapPackedRowTest : public ::testing::Test {
   }
 
   void TearDown() override {
-    file.close();
+    if (file.isOpen()) file.close();
     std::filesystem::remove(path);
   }
 

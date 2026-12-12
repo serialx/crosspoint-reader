@@ -5,6 +5,8 @@
 #include <Logging.h>
 #include <Print.h>
 
+#include "../GfxRenderer/BitmapHelpers.h"
+
 namespace {
 struct ThumbnailInput : GifCommon::Source {
   bool outOfMemory = false;
@@ -44,7 +46,12 @@ bool GifToBmpConverter::gifFileToBmpStreamInternal(HalFile& file, Print& output,
   source.bmp = true;
   auto input = source.input();
   if (outOfMemory) input.diagnostic = ThumbnailInput::report;
-  const XpGifBmpConfig config{width, height, oneBit, crop, originalThresholds};
+  const XpGifBmpConfig config{width,
+                              height,
+                              oneBit,
+                              crop,
+                              originalThresholds,
+                              {g_panelGrayLevels[0], g_panelGrayLevels[1], g_panelGrayLevels[2], g_panelGrayLevels[3]}};
   Output stream{output};
   const XpGifOutput sink{&stream, writeBmp};
   if (xp_gif_bmp(&input, &config, &sink)) return true;

@@ -24,15 +24,16 @@ def main():
     gif = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gif)
     cases = {
-        5: 'ERR GIF GIF post-process failed: fixture.gif',
-        17: 'ERR GIF Failed to finalize pixel cache: fixture.px2',
+        # Two header writes, four flushes at 4 KiB boundaries, then four trailing bytes.
+        2: 'ERR GIF GIF post-process failed: fixture.gif',
+        6: 'ERR GIF Failed to finalize pixel cache: fixture.px2',
     }
     failures = []
     records = {}
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / 'gap.gif'
         data = bytearray(gif.SMALL)
-        struct.pack_into('<HH', data, 6, 32, 16)
+        struct.pack_into('<HH', data, 6, 512, 128)
         path.write_bytes(data)
         for failed_write, expected in cases.items():
             result = subprocess.run(

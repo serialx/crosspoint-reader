@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "BitmapHelpers.h"
+#include "RowWindow.h"
 
 #pragma pack(push, 1)
 struct BmpHeader {
@@ -82,6 +83,7 @@ class Bitmap {
   bool hasGreyscale() const { return bpp > 1; }
   int getRowBytes() const { return rowBytes; }
   uint16_t getBpp() const { return bpp; }
+  bool hasNativePalette() const { return nativePalette; }
   bool is1Bit() const { return bpp == 1; }
 
  private:
@@ -104,6 +106,8 @@ class Bitmap {
   // Dithering state (mutable for const methods)
   mutable int16_t* errorCurRow = nullptr;
   mutable int16_t* errorNextRow = nullptr;
+  mutable RowWindow rowWindow_;
+  mutable bool rowWindowFailed = false;
   mutable int prevRowY = -1;  // Track row progression for error propagation
 
   mutable AtkinsonDitherer* atkinsonDitherer = nullptr;

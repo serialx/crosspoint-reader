@@ -92,12 +92,12 @@ class PngToBmpTest : public ::testing::Test {
   HalFile file;
 
   void TearDown() override {
-    file.close();
+    if (file.isOpen()) file.close();
     std::filesystem::remove(path);
   }
 
   void openPng(const Bytes& png) {
-    file.close();
+    if (file.isOpen()) file.close();
     {
       std::ofstream stream(path, std::ios::binary);
       ASSERT_TRUE(stream.write(reinterpret_cast<const char*>(png.data()), png.size()));
@@ -198,6 +198,14 @@ TEST_F(PngToBmpTest, RejectsUnsupportedDepthBeforeWritingBmp) {
     EXPECT_FALSE(PngToBmpConverter::pngFileToBmpStream(file, output, false));
     EXPECT_TRUE(output.bytes.empty());
   }
+}
+
+TEST_F(PngToBmpTest, CoverIgnoresAdler32) {
+  const Bytes gray(WIDTH * HEIGHT, 149);
+  auto png = makePng(8, GRAY, scanlines(gray, 8));
+  // The IDAT trailer precedes its CRC and the 12-byte IEND chunk.
+  png[png.size() - 17] ^= 1;
+  expectSameBmp(png, gray);
 }
 
 TEST_F(PngToBmpTest, PropagatesSharedWriterHeaderAndRowFailures) {

@@ -81,8 +81,8 @@ unsafe fn file_read(p: *mut c_void, out: *mut u8, n: usize) -> i32 {
         &f.header[48..56]
     } else if f.at == f.table_at && n == 16 {
         &f.table[..]
-    } else if f.at == 128 && n == 22 {
-        &f.page[..]
+    } else if f.at == 128 && matches!(n, 4 | 22) {
+        &f.page[..n]
     } else {
         panic!("unexpected scripted read")
     };

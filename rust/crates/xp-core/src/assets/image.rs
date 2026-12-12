@@ -322,10 +322,37 @@ impl State {
         let range = visible_rows(&target, y, self.slot_height as usize);
         #[cfg(not(feature = "reader-strips"))]
         let range = 0..self.slot_height as usize;
+        #[cfg(feature = "s3-images")]
+        let mut replayed = range.start;
         for r in range {
             let start = r * stride;
             let chunk = start / CHUNK;
             let offset = start % CHUNK;
+            #[cfg(feature = "s3-images")]
+            {
+                if r < replayed {
+                    continue;
+                }
+                let n = ((CHUNK - offset) / stride).min(self.slot_height as usize - r);
+                if n > 0 {
+                    // The slot owns all n complete rows. Split rows still use the scalar copy.
+                    let rows = unsafe {
+                        slice::from_raw_parts(self.chunks[chunk].add(offset), n * stride)
+                    };
+                    if unsafe {
+                        crate::image::accelerated::replay(
+                            &target,
+                            x,
+                            y + r as i32,
+                            self.slot_width as usize,
+                            rows,
+                        )
+                    } {
+                        replayed = r + n;
+                        continue;
+                    }
+                }
+            }
             let bytes = if offset + stride <= CHUNK {
                 unsafe { slice::from_raw_parts(self.chunks[chunk].add(offset), stride) }
             } else {
@@ -520,6 +547,13 @@ impl State {
                 s.diagnostic(4, row as i32, 0);
                 s.close();
                 return false;
+            }
+            #[cfg(feature = "s3-images")]
+            if unsafe {
+                crate::image::accelerated::replay(&target, c.x, c.y + row as i32, w, batch)
+            } {
+                row += count;
+                continue;
             }
             for index in 0..count {
                 Self::packed(

@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
   const bool prepared = pipeline.prepare();
   xp_test_fail_allocation_after(SIZE_MAX);
   if (!prepared) return 0;
+  // Force per-row writes for the row-specific diagnostics.
+  if (failure == 1 || failure == 2) xp_test_fail_allocation_after(1);
   if (failure == 12) xp_test_fail_allocation_after(0);
   if (failure == 0) HalFileTest::failNextWrite = true;
   const bool started = pipeline.beginCache();

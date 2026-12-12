@@ -1,4 +1,5 @@
 #pragma once
+#include <Print.h>
 
 // Cover sizing swaps the panel dimensions; match the 129x2 PNG fixture.
 struct PngTestDisplay {

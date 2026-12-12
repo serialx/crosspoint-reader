@@ -69,7 +69,7 @@ class BitmapBgrRowTest : public ::testing::Test {
   HalFile file;
 
   void save(const std::vector<uint8_t>& bytes) {
-    file.close();
+    if (file.isOpen()) file.close();
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     out.close();
@@ -77,7 +77,7 @@ class BitmapBgrRowTest : public ::testing::Test {
   }
 
   void TearDown() override {
-    file.close();
+    if (file.isOpen()) file.close();
     std::filesystem::remove(path);
   }
 
@@ -172,7 +172,7 @@ TEST_F(BitmapBgrRowTest, FailuresLeaveOutputUntouched) {
     ASSERT_EQ(bitmap.rewindToData(), BmpReaderError::Ok);
     EXPECT_EQ(bitmap.readNextRow(packed.data(), raw.data()), BmpReaderError::ShortReadRow);
     EXPECT_EQ(packed, beforePacked);
-    file.close();
+    if (file.isOpen()) file.close();
     EXPECT_EQ(bitmap.readRowGray(0, gray.data(), raw.data()), BmpReaderError::SeekPixelDataFailed);
     EXPECT_EQ(gray, beforeGray);
   }

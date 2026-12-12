@@ -663,6 +663,15 @@ impl EpubSession {
                 }
             }
         }
+        #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
+        let full_tone = |enabled: bool| {
+            use super::render_resources::physical::{Kind, Op};
+            let mut op = Op::new(Kind::FullTone);
+            op.value = u32::from(enabled);
+            self.leaves.operation(&op);
+        };
+        #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
+        full_tone(context.has_images());
         let committed = renderer::run(
             self.page_resources(access),
             view.arena(),
@@ -672,6 +681,8 @@ impl EpubSession {
             geometry,
             strip_enabled,
         );
+        #[cfg(any(feature = "display-uc8279c-a4", feature = "display-ssd2677"))]
+        full_tone(false);
         #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
         if committed {
             if let Some(receipt) = context.receipt.get() {

@@ -525,7 +525,12 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
       props.titleText.align == fui::TextAlign::Left) {
     const fui::Rect clockInk =
         target.inkBounds(props.status.battery.text.font, props.status.clockText, props.status.battery.text);
-    const fui::Rect titleInk = target.inkBounds(props.titleText.font, title, props.titleText);
+    // GfxRendererTarget returns the line box for any non-ASCII label.
+    // Only vertical ink is needed here, so avoid measuring the hidden tail.
+    const auto* p = reinterpret_cast<const unsigned char*>(title);
+    while (*p && *p < 128) ++p;
+    const fui::Rect titleInk = *p ? fui::Rect{0, 0, 0, target.lineHeight(props.titleText.font)}
+                                  : target.inkBounds(props.titleText.font, title, props.titleText);
     const int clockTop = band.y + (props.status.stripHeight - clockInk.height) / 2;
     const int titleTop = band.y + (band.height - target.lineHeight(props.titleText.font)) / 2 + titleInk.y;
     // Reserve six pixels under the visible title before the cover tile starts.

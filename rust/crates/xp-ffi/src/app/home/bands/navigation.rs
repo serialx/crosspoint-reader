@@ -103,8 +103,13 @@ impl Navigation {
         }
         frame.paint.snapshot = self.state;
         let mut widths = self.widths;
-        let (count, redraw) =
-            home.prepare_scene(frame, identities, &mut widths, &mut Geometry::Unpublished)?;
+        let (count, redraw) = home.prepare_scene(
+            frame,
+            identities,
+            &mut widths,
+            &mut Geometry::Unpublished,
+            None,
+        )?;
         if !redraw {
             return None;
         }

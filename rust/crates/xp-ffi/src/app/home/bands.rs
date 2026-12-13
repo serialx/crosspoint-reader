@@ -4,6 +4,7 @@ use super::{
     SceneView,
 };
 use crate::app::column_damage::History;
+use crate::{font_registry::Owner, ui_plan::files};
 use core::{
     ffi::{c_char, c_void},
     ptr::{self, NonNull},
@@ -26,6 +27,7 @@ extern "C" {
         owner: *const c_void,
         receipt: *mut Command,
         history: *mut c_void,
+        cut: *mut Command,
     ) -> *mut c_void;
     fn xp_native_home_restore_cover_underlay(owner: *const c_void);
     fn xp_native_home_band_forget(owner: *const c_void);
@@ -35,6 +37,33 @@ extern "C" {
         resources: *const Paint,
     ) -> u8;
     fn xp_native_home_band_release(owner: *mut c_void);
+}
+
+pub(super) struct Metrics(*const Owner);
+
+impl Metrics {
+    pub(super) fn previous(&self, commands: &[Command]) -> Command {
+        let epoch =
+            unsafe { (*(*self.0).registry.generation).load(core::sync::atomic::Ordering::Acquire) };
+        commands
+            .first()
+            .filter(|c| c.generation != 0 && c.generation == epoch)
+            .copied()
+            .unwrap_or_default()
+    }
+    pub(super) fn begin(home: &Home) -> Option<Self> {
+        // The render lock covers menu fitting, recording and binding.
+        unsafe {
+            let owner = home.services.font_owner.get().cast();
+            files::xp_font_files_begin(owner).then(|| Self(owner))
+        }
+    }
+}
+
+impl Drop for Metrics {
+    fn drop(&mut self) {
+        unsafe { files::xp_font_files_cancel(self.0) }
+    }
 }
 
 struct Bindings {
@@ -77,6 +106,7 @@ pub(super) unsafe fn prepare(
     home: &Home,
     receipt: *mut Command,
     history: &mut History,
+    cut: *mut Command,
 ) -> Option<Presentation> {
     let mut bindings = Bindings {
         source: original.context,
@@ -89,6 +119,7 @@ pub(super) unsafe fn prepare(
             ptr::from_ref(home).cast(),
             receipt,
             ptr::from_mut(history).cast(),
+            cut,
         )
     })?;
     Some(Presentation { native })

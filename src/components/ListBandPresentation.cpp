@@ -397,6 +397,7 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
       const auto admission = xp_font_screen_load_pixels(fonts, true, ready && stable ? listPlan.get() : nullptr);
       if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
         if (admission == XP_FONT_SCREEN_DEGRADED && rowCuts) rowCuts->invalidate();
+        if (admission == XP_FONT_SCREEN_DEGRADED && homeTitle) *homeTitle = {};
         if (admission == XP_FONT_SCREEN_DEGRADED)
           LOG_ERR("FBF", "List used built-in glyphs for unavailable SD characters");
         fontGeneration = fontTableGeneration.load(std::memory_order_acquire);

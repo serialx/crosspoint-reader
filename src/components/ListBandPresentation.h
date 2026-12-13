@@ -92,6 +92,8 @@ class ListBandPresentation {
   static XpUiRect inside(XpUiRect clip, XpUiRect rect);
   bool qrModules(XpUiRect bounds, XpUiRect clip, const uint8_t* bits, size_t bytes, uint8_t modules);
   size_t planBytes() const;
+  XpUiPlan* recordingList() const { return listPlan.get(); }
+  XpUiCommand* homeTitle = nullptr;
 #ifndef XP_HOME_BAND_TEST
   bool nativePage(std::span<const uint8_t> data, int font, int x, int y, XpUiRect clip);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
@@ -126,7 +128,6 @@ class ListBandPresentation {
   bool prepareWhite();
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
-  XpUiPlan* recordingList() const { return listPlan.get(); }
   void record(Receipt& value, RowCuts* cuts = nullptr) {
     recording = &value;
     rowCuts = cuts;

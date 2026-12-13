@@ -130,6 +130,7 @@ extern "C" uint8_t xp_native_home_band_replay(void* raw, const XpUiScene* scene,
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return false;
   frame->replay(replay.receipt);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
   if (!frame->prepare(*resources, freezeHome, true)) return false;
   const bool samePlan = replay.signature && replay.signature == frame->homePlanSignature();
   if (!samePlan && !frame->reproducesOriginal()) return false;
@@ -240,13 +241,16 @@ void ListBandPresentation::homeWindow(void* history) {
 }
 
 extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiPaint* resources, void* owner,
-                                             XpUiCommand* receiptStorage, void* history) {
+                                             XpUiCommand* receiptStorage, void* history, XpUiCommand* cut) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
   static_assert(sizeof(HomeReceipt) <= 2 * sizeof(XpUiCommand) && alignof(HomeReceipt) <= alignof(XpUiCommand));
   auto* home = ::new (receiptStorage) HomeReceipt{{{owner, replayHome}, {}, 0, scene->command_count}, 0};
   frame->record(home->receipt);
+  frame->homeTitle = cut;
   if (!frame->prepare(*resources, freezeHome, true) || !frame->install()) return nullptr;
+  if (cut) cut->generation = fontTableGeneration.load(std::memory_order_acquire);
+  frame->homeTitle = nullptr;
   home->signature = frame->homePlanSignature();
   frame->homeWindow(history);
   return frame.release();

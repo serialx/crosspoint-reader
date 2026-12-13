@@ -33,9 +33,10 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   if (!title && GUI.homeThemeKind() == 3) return true;
   struct Chrome {
     GfxRenderer& renderer;
+    XpUiCommand* cut;
     PreparedHeader header{};
   };
-  auto chrome = makeUniqueNoThrow<Chrome>(renderer);
+  auto chrome = makeUniqueNoThrow<Chrome>(renderer, title ? homeTitle : nullptr);
   if (!chrome) return false;
   chrome->header.capture(renderer, Rect{c.rect.x, c.rect.y, c.rect.w, c.rect.h}, title, trailing, back,
                          frozen ? frozen : &headerSample());
@@ -43,7 +44,7 @@ bool ListBandPresentation::screenHeader(const XpUiCommand& c, XpUiRect clip, con
   auto* owned = chrome.release();
   auto paint = [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
     const auto& chrome = *static_cast<Chrome*>(p);
-    chrome.header.paint(chrome.renderer);
+    chrome.header.paint(chrome.renderer, chrome.cut);
   };
   auto release = [](void* p) { delete static_cast<Chrome*>(p); };
   return captureHeader(paint, owned, c, clip, release);

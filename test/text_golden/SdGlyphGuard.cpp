@@ -182,7 +182,8 @@ void finish() {
     expected.emplace(UI_12_FONT_ID, 0, 'H');
     assert(expected == admitted);
   }
-  if (!std::strcmp(screen, "Files dense") || !std::strcmp(screen, "Library")) {
+  if (!std::strcmp(screen, "Files dense") || !std::strcmp(screen, "Library") || !std::strcmp(screen, "Home") ||
+      !std::strcmp(screen, "Cover Grid")) {
     assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
     std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   }

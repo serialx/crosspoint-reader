@@ -56,14 +56,34 @@ fn text_resource(handle: u32) -> Text {
     }
 }
 fn main() {
+    let bands = std::env::args().nth(1).as_deref() == Some("--bands");
     for width in [480, 528, 792, 800] {
         for touch in [0, 1] {
             for books in [0, 1, 4, 7] {
                 for selected in [0, 2, 7, 10] {
                     for progress in [-1, 42, 100] {
                         for opds in [0, 1] {
-                            println!("grid {width} {touch} {books} {selected} {progress} {opds}");
-                            let height = if width > 600 { 480 } else { 792 };
+                            if bands {
+                                if !matches!(width, 528 | 792)
+                                    || touch != 0
+                                    || opds != 0
+                                    || selected != 0
+                                    || progress != 42
+                                {
+                                    continue;
+                                }
+                            } else {
+                                println!(
+                                    "grid {width} {touch} {books} {selected} {progress} {opds}"
+                                );
+                            }
+                            let height = if bands && width == 792 {
+                                528
+                            } else if width > 600 {
+                                480
+                            } else {
+                                792
+                            };
                             let screen = Rect {
                                 x: 0,
                                 y: 0,
@@ -100,8 +120,55 @@ fn main() {
                             let mut t = Texts { progress };
                             let mut commands = [Command::default(); 96];
                             let mut a = Arena::new(&mut commands, &mut [], &mut []).unwrap();
+                            if bands {
+                                a.push(Command {
+                                    kind: Kind::Clear as u8,
+                                    ..Command::default()
+                                })
+                                .unwrap();
+                            }
                             let g = view(&mut a, s, &l, &mut t).unwrap();
+                            if bands {
+                                a.push(Command {
+                                    kind: Kind::Page as u8,
+                                    resource: Resource::Footer.encode(),
+                                    generation: 1,
+                                    ..Command::default()
+                                })
+                                .unwrap();
+                            }
                             let scene = a.finish(Refresh::Fast, 1).unwrap();
+                            if bands {
+                                println!("scene {width} 4 {books} {}", scene.commands.len());
+                                for c in scene.commands {
+                                    let r = c.rect;
+                                    let label = match Resource::decode(c.resource) {
+                                        Some(Resource::Text(text)) => t.get(text),
+                                        _ => String::new(),
+                                    };
+                                    let font = if c.font == 0 { 8 } else { 10 };
+                                    println!(
+                                        "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} |{}",
+                                        c.kind,
+                                        r.x,
+                                        r.y,
+                                        r.w,
+                                        r.h,
+                                        c.resource,
+                                        c.generation,
+                                        font,
+                                        c.paint,
+                                        c.radius,
+                                        c.width,
+                                        c.style,
+                                        c.align,
+                                        c.max_lines,
+                                        c.corners,
+                                        label
+                                    );
+                                }
+                                continue;
+                            }
                             for c in scene.commands {
                                 let r = c.rect;
                                 match Kind::from_byte(c.kind).unwrap() {

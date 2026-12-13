@@ -29,7 +29,8 @@ typedef struct {
   uint8_t kind;
 } XpHomeSleepArt;
 uint8_t xp_app_home_sleep_operand(void*, const XpUiCommand*, XpAppHomeBandLeaf*, XpHomeSleepArt*);
-void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history);
+void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history,
+                                  XpUiCommand* cut);
 uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay, bool detached);
 uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
 void xp_native_home_band_handoff(const void* home, const void* widths);

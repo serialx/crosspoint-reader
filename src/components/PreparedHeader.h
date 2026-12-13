@@ -27,5 +27,5 @@ class PreparedHeader {
   }
   freeink::ui::HeaderProps& properties() { return props; }
   freeink::ui::Rect bounds() const { return band; }
-  void paint(const GfxRenderer& renderer) const;
+  void paint(const GfxRenderer& renderer, XpUiCommand* cut = nullptr) const;
 };

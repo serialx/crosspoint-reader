@@ -141,7 +141,8 @@ struct Fixture {
     sdGuard::begin(renderer, name, renderer.getScreenWidth());
     resetClock();
     if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense" ||
-        std::string_view(name) == "Library")
+        std::string_view(name) == "Library" || std::string_view(name) == "Home" ||
+        std::string_view(name) == "Cover Grid")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
     if (!frame.prepare(bindings(), capture)) {
@@ -415,7 +416,7 @@ void home(Fixture& f, const char* file, int w) {
     f.theme = theme;
     const ThemeMetrics* metrics[] = {&BaseMetrics::values, &LyraMetrics::values, &Lyra3CoversMetrics::values,
                                      &RoundedRaffMetrics::values};
-    setHeaderTheme(*metrics[theme]);
+    setHeaderTheme(theme == 4 ? BaseMetrics::values : *metrics[theme]);
     const XpUiScene scene{commands.data(), nullptr, nullptr, 1, static_cast<uint16_t>(count), 0, 0, XP_UI_FAST, 0};
     if (f.guard) {
       // home-view uses the point size as the font ID.
@@ -424,13 +425,13 @@ void home(Fixture& f, const char* file, int w) {
         if (c.font == 10) c.font = UI_10_FONT_ID;
         if (c.font == 12) c.font = UI_12_FONT_ID;
       }
-      f.check(scene, "Home");
+      f.check(scene, theme == 4 ? "Cover Grid" : "Home");
     } else {
       f.compare(scene, !theme && !books);
     }
     ++matched;
   }
-  assert(matched == 12);
+  assert(matched == (f.guard ? 16 : 12));
 }
 
 void lists(Fixture& f) {
@@ -506,6 +507,50 @@ void lists(Fixture& f) {
     f.compareInvertedList(scene);
   }
 }
+void homeTitleCuts(Fixture& f) {
+  setHeaderTheme(RoundedRaffMetrics::values);
+  XpUiCommand commands[2]{};
+  commands[0].kind = XP_UI_CLEAR;
+  auto& header = commands[1];
+  header.kind = XP_UI_BITMAP;
+  header.resource = 0x80000001u;
+  header.generation = 1;
+  header.rect = {0, 0, 350, 60};
+  const XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0};
+  XpUiCommand cut{};
+  auto record = [&](bool reuse) {
+    f.resetClock();
+    assert(xp_font_files_begin(f.renderer.getFontMap().raw()));
+    ListBandPresentation frame(f.renderer, scene);
+    if (reuse) frame.homeTitle = &cut;
+    assert(frame.prepare(f.bindings(), Fixture::freeze));
+    if (reuse) cut.generation = fontTableGeneration.load();
+    return xp_ui_plan_signature(frame.recordingList(), 1);
+  };
+  for (const char* title :
+       {"01 가나다라마바사아자차카타파하가나다라마바사아자차카타파하",
+        "02 officeofficeofficeofficeofficeofficeofficeoffice", "03 אבגדאבגדאבגדאבגדאבגדאבגדאבגדאבגדאבגדאבגדאבגד"}) {
+    f.testTitle = title;
+    cut = {};
+    header.rect.w = 350;
+    auto expected = record(false);
+    assert(expected == record(true) && cut.text_len);
+    sdGuard::forbidReads(true);
+    assert(expected == record(true));
+    sdGuard::forbidReads(false);
+    for (int i = 0; i < 4; ++i) {
+      cut.text_len = 1;
+      if (i == 0) ++cut.generation;
+      if (i == 1) ++cut.font;
+      if (i == 2) cut.style ^= 1;
+      if (i == 3) header.rect.w -= 60;
+      expected = record(false);
+      assert(expected == record(true));
+    }
+  }
+  f.testTitle = nullptr;
+}
+
 void rowCuts(GfxRenderer& renderer) {
   const auto* fonts = renderer.getFontMap().raw();
   for (const char* title :
@@ -737,6 +782,7 @@ void guardScreens(Fixture& f, const char* path) {
     if (orientation == GfxRenderer::Portrait) {
       dense(f);
       rowCuts(r);
+      homeTitleCuts(f);
     }
     setHeaderTheme(BaseMetrics::values);
     XpUiCommand header[2]{};

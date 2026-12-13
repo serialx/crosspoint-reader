@@ -208,6 +208,9 @@ impl Home {
         );
         // The render task cannot borrow these fields until complete_entry publishes readiness.
         let frame = unsafe { &mut *self.render.get() };
+        if let Some(clear) = frame.commands.first_mut() {
+            clear.generation = 0;
+        }
         if let Some(loaded) = loaded {
             state.books = loaded.identities.len() as u8;
             state.continuing = loaded.continuing;
@@ -305,6 +308,7 @@ impl Home {
         identities: &[Identity],
         widths: &mut view::Widths,
         prepared_geometry: &mut Geometry,
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))] mut fits: Option<&mut Command>,
     ) -> Option<(u16, bool)> {
         let snapshot = frame.paint.snapshot;
         let theme = self.theme();
@@ -353,6 +357,8 @@ impl Home {
                 }
             };
             let mut texts = Texts {
+                #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                fits: fits.as_deref_mut(),
                 identities,
                 prepared: &mut frame.paint.texts,
                 services: self.services,
@@ -424,8 +430,22 @@ impl Home {
         cache: &mut RenderCache,
     ) -> Option<xp_ui::home::AfterPaint> {
         let mut geometry = Geometry::Unpublished;
-        let (command_count, _redraw_cover) =
-            self.prepare_scene(frame, identities, &mut cache.widths, &mut geometry)?;
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let metrics = bands::Metrics::begin(self);
+        // The identities are immutable for one visit. Entry invalidates all fits.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let mut cut = metrics
+            .as_ref()
+            .filter(|_| !identities.is_empty())
+            .map(|m| m.previous(&frame.commands));
+        let (command_count, _redraw_cover) = self.prepare_scene(
+            frame,
+            identities,
+            &mut cache.widths,
+            &mut geometry,
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            cut.as_mut(),
+        )?;
         let snapshot = frame.paint.snapshot;
         if let Geometry::Grid(geometry) = geometry {
             let height = i32::from(geometry.thumb_height).max(1);
@@ -481,12 +501,26 @@ impl Home {
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         let band = if _redraw_cover {
             let receipt = self.receipt.get().cast();
-            let Some(band) =
-                (unsafe { bands::prepare(&scene, &resources, self, receipt, &mut frame.history) })
-            else {
+            let slot = cut
+                .as_mut()
+                .map_or(core::ptr::null_mut(), core::ptr::from_mut);
+            let Some(band) = (unsafe {
+                bands::prepare(&scene, &resources, self, receipt, &mut frame.history, slot)
+            }) else {
                 self.reject();
                 return None;
             };
+            if let Some(cut) = cut {
+                let clear = &mut frame.commands[0];
+                clear.resource = cut.resource;
+                clear.max_lines = cut.max_lines;
+                clear.align = cut.align;
+                clear.font = cut.font;
+                clear.style = cut.style;
+                clear.text_start = cut.text_start;
+                clear.text_len = cut.text_len;
+                clear.generation = cut.generation;
+            }
             Some(band)
         } else {
             None
@@ -734,6 +768,8 @@ impl PaintContext<'_> {
 
     fn text(&mut self, handle: TextResource) -> Option<abi::Text> {
         Texts {
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            fits: None,
             identities: self.identities,
             prepared: &mut self.state.texts,
             services: self.services,

@@ -5,7 +5,7 @@
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
 // SDK metrics and text layout remain authoritative. Preserve bitmap inputs before
 // GfxRendererTarget expands their scaling, polarity and element rotation into pixels.
-class RecordingUiTarget final : public freeink::ui::DrawTarget {
+class RecordingUiTarget : public freeink::ui::DrawTarget {
   using Rect = freeink::ui::Rect;
   using Paint = freeink::ui::Paint;
   using Point = freeink::ui::Point;
@@ -13,6 +13,9 @@ class RecordingUiTarget final : public freeink::ui::DrawTarget {
   using TextStyle = freeink::ui::TextStyle;
   freeink::ui::GfxRendererTarget& target;
   const GfxRenderer& renderer;
+
+ protected:
+  freeink::ui::GfxRendererTarget& native() { return target; }
 
  public:
   RecordingUiTarget(freeink::ui::GfxRendererTarget& target, const GfxRenderer& renderer)

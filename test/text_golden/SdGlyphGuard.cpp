@@ -177,7 +177,12 @@ void finish() {
                  style, cp, admitted.size());
     ++errors;
   }
-  if (!std::strcmp(screen, "Files dense")) {
+  if (!std::strcmp(screen, "Library cuts")) {
+    std::set<Key> expected(paint.begin(), paint.end());
+    expected.emplace(UI_12_FONT_ID, 0, 'H');
+    assert(expected == admitted);
+  }
+  if (!std::strcmp(screen, "Files dense") || !std::strcmp(screen, "Library")) {
     assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
     std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   }

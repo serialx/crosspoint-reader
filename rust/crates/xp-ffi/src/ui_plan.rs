@@ -797,6 +797,11 @@ pub extern "C" fn xp_ui_plan_ready(plan: &Plan) -> bool {
     !plan.failed
 }
 #[no_mangle]
+pub extern "C" fn xp_ui_plan_text_cursor(plan: &Plan) -> u32 {
+    // A run can extend in place. Its positions and the last operation both fit in the plan budget.
+    (u32::from(plan.last) << 16) | plan.positions.next as u32
+}
+#[no_mangle]
 pub unsafe extern "C" fn xp_ui_plan_bytes(plan: &Plan) -> usize {
     size_of::<Plan>() + 8 + plan.owned_overhead + usize::from(plan.arena.count) * (PAGE + 8)
 }

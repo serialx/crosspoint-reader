@@ -64,6 +64,8 @@ XpUiPlan* xp_ui_plan_create(uint16_t width, uint16_t height, size_t budget);
 void xp_ui_plan_drop(XpUiPlan*);
 void xp_ui_plan_clear(XpUiPlan*, uint8_t byte);
 bool xp_ui_plan_ready(const XpUiPlan*);
+// Compare before and after one text call to detect a fully clipped run.
+uint32_t xp_ui_plan_text_cursor(const XpUiPlan*);
 size_t xp_ui_plan_bytes(const XpUiPlan*);
 uint32_t xp_ui_plan_signature(const XpUiPlan*, uint32_t seed);
 bool xp_ui_plan_shape(XpUiPlan*, const XpUiCommand*, XpGlyphClip, uint8_t orientation);

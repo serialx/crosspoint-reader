@@ -178,6 +178,7 @@ enum ScanMode {
     CollectingScreen,
     ResidentScreen,
     FileMetrics,
+    MissingFilePixels,
     CheckingPixels,
     ScanningPixels,
     MissingPixels,
@@ -381,7 +382,21 @@ impl FontCacheOwner {
     }
 
     pub fn file_metrics(&self) -> bool {
-        unsafe { (*self.scan.get()).mode == ScanMode::FileMetrics }
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::FileMetrics | ScanMode::MissingFilePixels
+        )
+    }
+
+    // Keep declared metric dependencies when switching to the clipped pixel set.
+    pub fn bind_file_metrics(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        scan.mode = match scan.mode {
+            ScanMode::FileMetrics => ScanMode::ScanningPixels,
+            ScanMode::MissingFilePixels => ScanMode::MissingPixels,
+            _ => return false,
+        };
+        true
     }
 
     pub fn begin_pixel_check(&self) -> bool {
@@ -428,13 +443,14 @@ impl FontCacheOwner {
 
     pub fn reject_pixels(&self) {
         let scan = unsafe { &mut *self.scan.get() };
-        if matches!(
-            scan.mode,
-            ScanMode::ScanningPixels | ScanMode::MissingPixels
-        ) {
-            scan.mode = ScanMode::MissingPixels;
-        } else {
-            scan.warned = true;
+        match scan.mode {
+            ScanMode::FileMetrics | ScanMode::MissingFilePixels => {
+                scan.mode = ScanMode::MissingFilePixels
+            }
+            ScanMode::ScanningPixels | ScanMode::MissingPixels => {
+                scan.mode = ScanMode::MissingPixels
+            }
+            _ => scan.warned = true,
         }
     }
 
@@ -449,6 +465,7 @@ impl FontCacheOwner {
             unsafe { (*self.scan.get()).mode },
             ScanMode::ResidentScreen
                 | ScanMode::FileMetrics
+                | ScanMode::MissingFilePixels
                 | ScanMode::CheckingPixels
                 | ScanMode::ScanningPixels
                 | ScanMode::MissingPixels
@@ -473,6 +490,7 @@ impl FontCacheOwner {
             ScanMode::CollectingScreen
                 | ScanMode::ResidentScreen
                 | ScanMode::FileMetrics
+                | ScanMode::MissingFilePixels
                 | ScanMode::CheckingPixels
                 | ScanMode::ScanningPixels
                 | ScanMode::MissingPixels

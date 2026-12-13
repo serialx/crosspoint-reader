@@ -140,7 +140,8 @@ struct Fixture {
   void check(const XpUiScene& scene, const char* name, ListBandPresentation::Freeze capture = freeze) {
     sdGuard::begin(renderer, name, renderer.getScreenWidth());
     resetClock();
-    if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense")
+    if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense" ||
+        std::string_view(name) == "Library")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
     if (!frame.prepare(bindings(), capture)) {
@@ -505,6 +506,61 @@ void lists(Fixture& f) {
     f.compareInvertedList(scene);
   }
 }
+void rowCuts(GfxRenderer& renderer) {
+  const auto* fonts = renderer.getFontMap().raw();
+  for (const char* title :
+       {"01 가나다라마바사아자차카타파하가나다라마바사아자차카타파하", "02 officeofficeofficeofficeoffice",
+        "03 ÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁ", "04 אבגדאבגדאבגדאבגדאבגדאבגדאבגד"}) {
+    XpUiCommand commands[2]{};
+    commands[0].kind = XP_UI_CLEAR;
+    auto& label = commands[1];
+    label.kind = XP_UI_TEXT_HANDLE;
+    label.resource = label.generation = 1;
+    label.rect = {8, 10, 132, 58};
+    label.max_lines = 2;
+    label.font = UI_10_FONT_ID;
+    const XpUiRect clip{0, 0, 528, 792};
+    uint32_t expected = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+      if (pass < 2) sdGuard::begin(renderer, "Library cuts", 132);
+      RowCuts cuts;
+      if (pass == 2) {
+        cuts.read(commands, 2);
+        assert(cuts.height(1, label.font, 0, 132) == 48);
+        sdGuard::forbidReads(true);
+      }
+      assert(xp_font_files_begin(fonts));
+      assert(xp_font_screen_page_pixels(fonts, UI_12_FONT_ID, "H", 1));
+      auto* plan = xp_ui_plan_create(residentpanel::width(), residentpanel::height(), 24 * 1024);
+      assert(plan);
+      {
+        GfxRenderer::RecordScope record(renderer, *plan);
+        if (pass == 0) {
+          renderer.drawUiText(label, clip, title);
+        } else {
+          if (pass == 1) cuts.measured(1, label.font, 0, 132, 48);
+          assert(cuts.paint(renderer, label, clip, title));
+        }
+      }
+      assert(xp_font_screen_load_pixels(fonts, true, plan) == XP_FONT_SCREEN_BOUND);
+      const auto signature = xp_ui_plan_signature(plan, 1);
+      if (!pass) expected = signature;
+      assert(expected == signature);
+      xp_ui_plan_drop(plan);
+      if (pass == 1) cuts.save(commands, 2);
+      if (pass < 2) sdGuard::finish();
+      sdGuard::forbidReads(false);
+    }
+    for (int mismatch = 0; mismatch < 5; ++mismatch) {
+      RowCuts cuts;
+      cuts.read(commands, 2);
+      if (mismatch == 0) cuts.forget(1);
+      if (mismatch == 4) ++fontTableGeneration;
+      assert(!cuts.height(1, mismatch == 1 ? UI_12_FONT_ID : label.font, mismatch == 2, mismatch == 3 ? 133 : 132));
+    }
+  }
+}
+
 void dense(Fixture& f) {
   // Same 72-syllable names as ui_screens/pretendard.py.
   XpUiCommand commands[13]{};
@@ -678,7 +734,10 @@ void guardScreens(Fixture& f, const char* path) {
   for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise}) {
     r.setOrientation(orientation);
     r.setClipRect(0, 0, r.getScreenWidth(), r.getScreenHeight());
-    if (orientation == GfxRenderer::Portrait) dense(f);
+    if (orientation == GfxRenderer::Portrait) {
+      dense(f);
+      rowCuts(r);
+    }
     setHeaderTheme(BaseMetrics::values);
     XpUiCommand header[2]{};
     header[0].kind = XP_UI_CLEAR;

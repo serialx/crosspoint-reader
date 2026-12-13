@@ -594,10 +594,24 @@ void FileBrowserActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
-    const auto* fonts = renderer.getFontMap().raw();
-    const bool planning = mode == Mode::Books && xp_font_files_begin(fonts);
-    renderBandList(freezeResource, &frame.receipt, withPresentationRows);
-    if (planning) xp_font_files_cancel(fonts);
+    UiPlanMetrics metrics(mode == Mode::Books ? renderer.getFontMap().raw() : nullptr);
+    if (!metrics.active()) {
+      renderBandList(freezeResource, &frame.receipt, withPresentationRows);
+      return;
+    }
+    RowCuts cuts;
+    if (renderer.presentationSource() == &frame.receipt.source)
+      cuts.read(frame.commands.buffer().commands, frame.receipt.commands);
+    renderer.forgetPresentation(&frame.receipt.source);
+    XpUiScene scene{};
+    if (!buildRows(scene, &cuts)) {
+      rejectRustScene();
+      return;
+    }
+    if (tryBandList(scene, freezeResource, &frame.receipt, withPresentationRows, WindowScreen::List, &cuts))
+      cuts.save(frame.commands.buffer().commands, scene.command_count);
+    else
+      paintRustScene(scene);
     return;
   }
 #endif
@@ -811,14 +825,14 @@ const char* FileBrowserActivity::text(uint32_t h) {
   }
 }
 
-XpUiHomeRows FileBrowserActivity::rows() {
-  return {this,
+XpUiHomeRows FileBrowserActivity::rows(RowContext& context) {
+  return {&context,
           [](void* p, uint16_t first, uint16_t) -> uint8_t {
-            static_cast<FileBrowserActivity*>(p)->prewarmRowGlyphs(first);
+            static_cast<RowContext*>(p)->owner.prewarmRowGlyphs(first);
             return true;
           },
           [](void* p, uint16_t index, XpUiHomeRow* out) -> uint8_t {
-            auto& self = *static_cast<FileBrowserActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             if (index >= self.listCount()) return false;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
             if (self.rebuilding && !self.navigationRows->contains(index)) return false;
@@ -830,28 +844,46 @@ XpUiHomeRows FileBrowserActivity::rows() {
             return true;
           },
           [](void* p, uint32_t h, int32_t f, uint8_t b) -> int32_t {
-            auto& self = *static_cast<FileBrowserActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             const char* s = self.text(h);
             return s ? self.renderer.getTextWidth(f, s, static_cast<EpdFontFamily::Style>(b)) : -1;
           },
           [](void* p, uint32_t h, int32_t f, uint8_t b, uint8_t lines, int16_t width) -> int32_t {
-            auto& self = *static_cast<FileBrowserActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             const char* s = self.text(h);
             if (!s) return -1;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            auto* cuts = static_cast<RowContext*>(p)->cuts;
+            // loadFiles invalidates the source before changing any name.
+            // Directory decoration also depends on the theme.
+            if (cuts && self.entryName((h - 1) / 4).back() == '/') {
+              cuts->forget(h);
+              cuts = nullptr;
+            }
+            if (cuts && lines == 2) {
+              if (const int height = cuts->height(h, f, b, width)) return height;
+            }
+#endif
             fui::GfxRendererTarget target(self.renderer);
             target.setFont(0, f);
             fui::TextStyle style;
             style.bold = b;
             style.maxLines = lines;
-            return fui::measureWrappedText(target, s, style, width).height;
+            const int height = fui::measureWrappedText(target, s, style, width).height;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (cuts && lines == 2) cuts->measured(h, f, b, width, height);
+#endif
+            return height;
           },
-          [](void* p, int32_t f) -> int32_t { return static_cast<FileBrowserActivity*>(p)->renderer.getLineHeight(f); },
+          [](void* p, int32_t f) -> int32_t { return static_cast<RowContext*>(p)->owner.renderer.getLineHeight(f); },
           reinterpret_cast<const uint8_t*>(basepath.data()),
           static_cast<uint32_t>(basepath.size()),
           nullptr};
 }
 
-bool FileBrowserActivity::buildRustScene(XpUiScene& scene) {
+bool FileBrowserActivity::buildRustScene(XpUiScene& scene) { return buildRows(scene, nullptr); }
+
+bool FileBrowserActivity::buildRows(XpUiScene& scene, RowCuts* cuts) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ::new (&frame.hits) XpUiHomeListHits;
 #endif
@@ -871,7 +903,8 @@ bool FileBrowserActivity::buildRustScene(XpUiScene& scene) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (rebuilding) layout.replay_rows = navigationRows->visible;
 #endif
-  const auto resources = rows();
+  RowContext context{*this, cuts};
+  const auto resources = rows(context);
   const auto f = facts(frame.snapshot.list.selected);
   if (!frame.commands.ready() && !frame.commands.reserve(32)) return false;
   for (;;) {

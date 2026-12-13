@@ -192,7 +192,13 @@ class LibraryListActivity {
     f.count = f.books = filteredCount;
     return f;
   }
-  XpUiHomeRows rows() {
+  struct RowCuts;
+  struct RowContext {
+    LibraryListActivity& owner;
+    RowCuts* cuts;
+  };
+  bool buildRows(XpUiScene&, RowCuts*);
+  XpUiHomeRows rows(RowContext&) {
     XpUiHomeRows r{};
     r.context = this;
     r.window = [](void* p, uint16_t, uint16_t) -> uint8_t {

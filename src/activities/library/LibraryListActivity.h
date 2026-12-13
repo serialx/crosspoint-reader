@@ -17,6 +17,7 @@
 #include "components/UiAppHelpers.h"
 
 struct SleepListLeaf;
+class RowCuts;
 
 // Index handles and one bounded window of strings stay in the facade; Rust owns
 // navigation, grouping state, layout and the published touch geometry.
@@ -103,10 +104,15 @@ class LibraryListActivity final : public RustActivityAdapter {
   void cancelRejectedInput(const XpUiInput&) override;
   MappedInputManager::Labels footerLabels() const;
   XpUiPaint rustResources() override;
-  XpUiHomeRows rows();
+  struct RowContext {
+    LibraryListActivity& owner;
+    RowCuts* cuts;
+  };
+  XpUiHomeRows rows(RowContext& context);
+  bool buildRows(XpUiScene& scene, RowCuts* cuts);
   XpUiLibraryFacts facts(const XpUiLibraryState* model = nullptr) const;
   void event(uint8_t, int32_t value = 0, uint16_t count = 0);
-  void prepareRows(uint16_t first, uint16_t capacity);
+  void prepareRows(uint16_t first, uint16_t capacity, RowCuts* cuts);
   const char* text(uint32_t) const;
   freeink::ui::Rect prepareHeader(const XpUiCommand& command, const HeaderSample* sample = nullptr);
   void drawHeader(freeink::ui::Rect band, freeink::ui::DrawTarget& target, bool publish);

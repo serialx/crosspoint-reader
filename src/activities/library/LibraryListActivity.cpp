@@ -839,7 +839,24 @@ void LibraryListActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
-    renderBandList(freezeResource, &frame.receipt, withPresentationRows);
+    UiPlanMetrics metrics(renderer.getFontMap().raw());
+    if (!metrics.active()) {
+      renderBandList(freezeResource, &frame.receipt, withPresentationRows);
+      return;
+    }
+    RowCuts cuts;
+    if (renderer.presentationSource() == &frame.receipt.source)
+      cuts.read(frame.commands.buffer().commands, frame.receipt.commands);
+    renderer.forgetPresentation(&frame.receipt.source);
+    XpUiScene scene{};
+    if (!buildRows(scene, &cuts)) {
+      rejectRustScene();
+      return;
+    }
+    if (tryBandList(scene, freezeResource, &frame.receipt, withPresentationRows, WindowScreen::List, &cuts))
+      cuts.save(frame.commands.buffer().commands, scene.command_count);
+    else
+      paintRustScene(scene);
     return;
   }
 #endif
@@ -993,7 +1010,7 @@ void LibraryListActivity::applyRustEffect(const XpUiEffect& effect) {
   }
 }
 
-void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
+void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity, RowCuts* cuts) {
   const auto flags = xp_ui_library_flags(&frame.snapshot, bookRowCount(&frame.snapshot));
   const bool authorGrouped = flags & 16;
   const bool grouped = !(flags & 8);
@@ -1006,6 +1023,9 @@ void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
   windowStart = first;
   int headers = 0;
   uint32_t previousInitial = 0;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  std::string previous;
+#endif
   std::string rowFile;
   rowFile.reserve(128);
   for (int entry = first; entry < listCount(&frame.snapshot) && winItems.size() < capacity; ++entry) {
@@ -1013,6 +1033,10 @@ void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
     auto& title = winTitles[row];
     auto& author = winAuthors[row];
     WindowRow item;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    const bool compare = cuts && cuts->has(row * 4 + 1);
+    if (compare) previous.swap(title);
+#endif
     if (collapsed) {
       const int book = groupStarts[entry];
       if (authorGrouped) {
@@ -1021,7 +1045,12 @@ void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
       } else
         formatInitialHeading(titleInitialFor(book, &frame.snapshot), title);
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile, &frame.snapshot)) continue;
+      if (!rowTextFor(entry, title, author, &rowFile, &frame.snapshot)) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        if (compare) previous.swap(title);
+#endif
+        continue;
+      }
       uint32_t initial = 0;
       bool starts = false;
       if (authorGrouped)
@@ -1042,6 +1071,9 @@ void LibraryListActivity::prepareRows(uint16_t first, uint16_t capacity) {
       item.subtitle = !authorGrouped && !author.empty();
       if (!rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
     }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (compare && title != previous) cuts->forget(row * 4 + 1);
+#endif
     winItems.push_back(item);
   }
 }
@@ -1103,18 +1135,18 @@ const char* LibraryListActivity::text(uint32_t h) const {
   }
 }
 
-XpUiHomeRows LibraryListActivity::rows() {
-  return {this,
+XpUiHomeRows LibraryListActivity::rows(RowContext& context) {
+  return {&context,
           [](void* p, uint16_t first, uint16_t count) -> uint8_t {
-            auto& self = *static_cast<LibraryListActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
             if (self.replayWindow) return self.replayWindow->prepare(first, count);
 #endif
-            self.prepareRows(first, count);
+            self.prepareRows(first, count, static_cast<RowContext*>(p)->cuts);
             return true;
           },
           [](void* p, uint16_t entry, XpUiHomeRow* out) -> uint8_t {
-            auto& self = *static_cast<LibraryListActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             if (entry < self.windowStart || entry - self.windowStart >= self.windowCount()) return false;
             const size_t index = entry - self.windowStart;
             const auto& item = self.windowItem(index);
@@ -1129,33 +1161,45 @@ XpUiHomeRows LibraryListActivity::rows() {
             return true;
           },
           [](void* p, uint32_t h, int32_t f, uint8_t b) -> int32_t {
-            auto& self = *static_cast<LibraryListActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             const char* s = self.text(h);
             return s ? self.renderer.getTextWidth(f, s, static_cast<EpdFontFamily::Style>(b)) : -1;
           },
           [](void* p, uint32_t h, int32_t f, uint8_t b, uint8_t lines, int16_t width) -> int32_t {
-            auto& self = *static_cast<LibraryListActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             const char* s = self.text(h);
             if (!s) return -1;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            auto* cuts = static_cast<RowContext*>(p)->cuts;
+            if (cuts && lines == 2) {
+              if (const int height = cuts->height(h, f, b, width)) return height;
+            }
+#endif
             fui::GfxRendererTarget target(self.renderer);
             target.setFont(0, f);
             fui::TextStyle style;
             style.bold = b;
             style.maxLines = lines;
-            return fui::measureWrappedText(target, s, style, width).height;
+            const int height = fui::measureWrappedText(target, s, style, width).height;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (cuts && lines == 2) cuts->measured(h, f, b, width, height);
+#endif
+            return height;
           },
-          [](void* p, int32_t f) -> int32_t { return static_cast<LibraryListActivity*>(p)->renderer.getLineHeight(f); },
+          [](void* p, int32_t f) -> int32_t { return static_cast<RowContext*>(p)->owner.renderer.getLineHeight(f); },
           nullptr,
           0,
           [](void* p, int32_t selected, uint16_t count, uint8_t groups) -> uint8_t {
-            auto& self = *static_cast<LibraryListActivity*>(p);
+            auto& self = static_cast<RowContext*>(p)->owner;
             snprintf(self.frame.position, sizeof(self.frame.position),
                      groups ? tr(STR_LIBRARY_GROUP_POSITION) : tr(STR_LIBRARY_POSITION), selected, count);
             return true;
           }};
 }
 
-bool LibraryListActivity::buildRustScene(XpUiScene& scene) {
+bool LibraryListActivity::buildRustScene(XpUiScene& scene) { return buildRows(scene, nullptr); }
+
+bool LibraryListActivity::buildRows(XpUiScene& scene, RowCuts* cuts) {
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ::new (&frame.hits) XpUiHomeListHits;
 #endif
@@ -1197,7 +1241,8 @@ bool LibraryListActivity::buildRustScene(XpUiScene& scene) {
                     static_cast<int16_t>(content.width), static_cast<int16_t>(content.height)};
   layout.hints_height = m.buttonHintsHeight;
   layout.corner = bottomCornerClearance();
-  const auto resources = rows();
+  RowContext context{*this, cuts};
+  const auto resources = rows(context);
   const auto f = facts(&frame.snapshot);
   frame.headerCount = 0;
   if (!frame.commands.ready() && !frame.commands.reserve(48)) return false;
@@ -1447,6 +1492,7 @@ bool LibraryListActivity::withPresentationRows(void* owner, PresentationSource::
       captureSleepList(self.renderer, buffer.commands, buffer.command_capacity, self.frame.receipt, &self,
                        describeSleepLeaf, *serial))
     return true;
+  UiPlanMetrics metrics(self.renderer.getFontMap().raw());
   return self.replayList(self.frame.commands.buffer(), self.frame.receipt, freezeResource, use, context, serial);
 }
 

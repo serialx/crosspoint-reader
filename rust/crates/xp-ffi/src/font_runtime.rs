@@ -397,7 +397,17 @@ pub(crate) mod screen {
         let cache = &*(*owner).cache.get();
         for style in 0..4 {
             if styles & (1 << style) != 0 {
-                observe(owner, font, style, bytes);
+                if cache.file_metrics() && Owner::bitmap_ui(owner, font) {
+                    cache.record_ui(font, bytes, style, physical());
+                    if !crate::font_sd::control(owner)
+                        .face(font)
+                        .is_some_and(|face| face.contains_screen_pixels(style as usize, bytes))
+                    {
+                        cache.reject_pixels();
+                    }
+                } else {
+                    observe(owner, font, style, bytes);
+                }
             }
         }
         cache.pixels_valid()

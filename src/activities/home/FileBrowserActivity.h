@@ -10,6 +10,7 @@
 #include "components/OptionPopup.h"
 
 struct SleepListLeaf;
+class RowCuts;
 
 class FileBrowserActivity final : public RustActivityAdapter {
  public:
@@ -111,7 +112,12 @@ class FileBrowserActivity final : public RustActivityAdapter {
   void cancelRejectedInput(const XpUiInput&) override;
   MappedInputManager::Labels footerLabels() const;
   XpUiPaint rustResources() override;
-  XpUiHomeRows rows();
+  struct RowContext {
+    FileBrowserActivity& owner;
+    RowCuts* cuts;
+  };
+  XpUiHomeRows rows(RowContext& context);
+  bool buildRows(XpUiScene& scene, RowCuts* cuts);
   XpUiFileFacts facts(int selected) const;
   const char* text(uint32_t handle);
   void loaded(uint8_t reason, int selected = 0);

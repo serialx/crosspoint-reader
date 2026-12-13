@@ -61,8 +61,7 @@ unsafe fn release(_owner: *const Owner) {
 pub(crate) unsafe fn bind(owner: *const Owner, plan: &mut Plan, degraded: &mut bool) -> bool {
     let cache = &*(*owner).cache.get();
     *degraded = !screen::guard_sd_misses(owner, false);
-    cache.end_screen();
-    if !cache.begin_pixel_scan() {
+    if !cache.bind_file_metrics() {
         release(owner);
         return false;
     }

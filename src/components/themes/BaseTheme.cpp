@@ -426,6 +426,10 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
   if (font && font->data && font->data->advanceY > 0) {
     EpdGlyph decoded;
     if (const auto* capital = font->getGlyph('H', decoded)) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (font->data->glyphMissCtx && renderer.recordingPlan())
+        xp_font_screen_page_pixels(renderer.getFontMap().raw(), titleFontId, "H", 1);
+#endif
       const auto* face = font->data;
       // Align icons to the centre of a capital at the scaled line height.
       const int drop2 = 2 * (face->ascender - capital->top) + capital->height - face->advanceY;

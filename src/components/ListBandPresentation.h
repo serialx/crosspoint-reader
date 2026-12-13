@@ -22,6 +22,53 @@ struct Icon;
 }
 struct StatusPreviewSample;
 class SavedOptionDialog;
+// Only the existing command array survives publication. The working copy dies
+// before the render lock is released, including on scene or binding failure.
+class RowCuts {
+  struct Cut {
+    uint32_t handle;
+    int16_t width;
+    uint16_t first, second;
+    bool hidden;
+    uint8_t height;
+  };
+  static constexpr uint16_t ELLIPSIS = 0x8000;
+  // More rows use the ordinary layout. No entry outlives this update.
+  Cut rows[12];
+  unsigned count = 0;
+  int font = 0;
+  uint8_t style = 0;
+  XpUiRect hiddenRect{}, hiddenClip{};
+  uint32_t generation = fontTableGeneration.load(std::memory_order_acquire);
+  bool valid = true;
+  Cut* find(uint32_t handle);
+  static bool label(const XpUiCommand& c);
+
+ public:
+  void read(const XpUiCommand* commands, unsigned length);
+  bool has(uint32_t handle) { return find(handle) != nullptr; }
+  void forget(uint32_t handle);
+  void invalidate() { valid = false; }
+  int height(uint32_t handle, int id, uint8_t bold, int16_t width);
+  void measured(uint32_t handle, int id, uint8_t bold, int16_t width, int height);
+  bool paint(GfxRenderer& renderer, const XpUiCommand& c, XpUiRect clip, const char* value);
+  void save(XpUiCommand* commands, unsigned length) const;
+};
+
+// Start before row measurement. Binding consumes the scope, including on failure.
+class UiPlanMetrics {
+  const XpLoadedFonts* fonts;
+
+ public:
+  explicit UiPlanMetrics(const XpLoadedFonts* owner) : fonts(owner && xp_font_files_begin(owner) ? owner : nullptr) {}
+  bool active() const { return fonts != nullptr; }
+  ~UiPlanMetrics() {
+    if (fonts) xp_font_files_cancel(fonts);
+  }
+  UiPlanMetrics(const UiPlanMetrics&) = delete;
+  UiPlanMetrics& operator=(const UiPlanMetrics&) = delete;
+};
+
 class ListBandPresentation {
  public:
   using Paint = void (*)(void*, const XpGlyphTarget*, const XpUiCommand*, XpUiRect);
@@ -80,7 +127,10 @@ class ListBandPresentation {
   static bool showWhitePopup(GfxRenderer&, const PopupRequest&);
   bool prepareOverlay(Raster underlay, void* owner, XpUiPaint bindings, Release release = nullptr);
   XpUiPlan* recordingList() const { return listPlan.get(); }
-  void record(Receipt& value) { recording = &value; }
+  void record(Receipt& value, RowCuts* cuts = nullptr) {
+    recording = &value;
+    rowCuts = cuts;
+  }
   void replay(const Receipt& value, bool publish = true) {
     original = &value;
     publishPopup = publish;
@@ -132,6 +182,7 @@ class ListBandPresentation {
   struct Frozen;
   GfxRenderer& renderer;
   XpUiScene scene;
+  RowCuts* rowCuts = nullptr;
   XpGlyphTarget target{};
   XpDisplayHomeSource homeSource{};
   XpUiPaint resources{};

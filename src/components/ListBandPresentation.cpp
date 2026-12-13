@@ -96,9 +96,136 @@ XpUiRect ListBandPresentation::inside(XpUiRect clip, XpUiRect rect) {
           static_cast<int16_t>(bottom - top)};
 }
 
+bool RowCuts::label(const XpUiCommand& c) {
+  return c.kind == XP_UI_TEXT_HANDLE && c.max_lines == 2 && !c.align && c.style <= 1 && c.resource < 0x10000000u &&
+         c.resource % 4 == 1;
+}
+
+RowCuts::Cut* RowCuts::find(uint32_t handle) {
+  for (unsigned i = 0; i < count; ++i)
+    if (rows[i].handle == handle) return &rows[i];
+  return nullptr;
+}
+
+void RowCuts::read(const XpUiCommand* commands, unsigned length) {
+  if (!length || commands[0].kind != XP_UI_CLEAR ||
+      (commands[0].text_start | (uint32_t(commands[0].text_len) << 16)) != generation)
+    return;
+  XpUiRect clip{};
+  for (unsigned i = 1; i < length && count < std::size(rows); ++i) {
+    const auto& c = commands[i];
+    if (c.kind == XP_UI_CLIP) clip = c.rect;
+    if (c.kind == XP_UI_POP) clip = {};
+    if (!label(c) || !c.text_start || !c.width) continue;
+    if (count && (font != c.font || style != c.style)) continue;
+    font = c.font;
+    style = c.style;
+    const bool hidden = c.radius && clip.w;
+    if (hidden) {
+      hiddenRect = c.rect;
+      hiddenClip = clip;
+    }
+    rows[count++] = {c.resource, c.rect.w, c.text_start, c.text_len, hidden, c.width};
+  }
+}
+
+void RowCuts::forget(uint32_t handle) {
+  if (auto* cut = find(handle)) cut->handle = 0;
+}
+
+void RowCuts::measured(uint32_t handle, int id, uint8_t bold, int16_t width, int height) {
+  if (height <= 0 || height > UINT8_MAX || count == std::size(rows) || (count && (font != id || style != bold))) return;
+  font = id;
+  style = bold;
+  rows[count++] = {handle, width, 0, 0, false, uint8_t(height)};
+}
+
+int RowCuts::height(uint32_t handle, int id, uint8_t bold, int16_t width) {
+  auto* cut = find(handle);
+  if (!cut) return 0;
+  if (valid && font == id && style == bold && cut->width == width &&
+      generation == fontTableGeneration.load(std::memory_order_acquire))
+    return cut->height;
+  cut->handle = 0;
+  return 0;
+}
+
+// Only keep two-line wraps that can be reproduced as two exact source slices.
+// The normal wrapper remains authoritative for spaces, shaping and ellipsis.
+bool RowCuts::paint(GfxRenderer& renderer, const XpUiCommand& c, XpUiRect clip, const char* value) {
+  if (!valid || !label(c) || (count && (font != c.font || style != c.style))) return false;
+  auto* cut = find(c.resource);
+  const auto face = static_cast<EpdFontFamily::Style>(c.style);
+  const int line = renderer.getLineHeight(c.font);
+  if (!cut || !height(c.resource, c.font, c.style, c.rect.w)) return false;
+  if (!cut->first) {
+    if (cut->height != 2 * line || renderer.getTextWidth(c.font, value, face) <= c.rect.w) return false;
+    auto wrapped = renderer.wrappedText(c.font, value, c.rect.w, 2, face);
+    if (wrapped.size() != 2 || wrapped[0].empty()) return false;
+    const std::string_view text(value);
+    const auto first = wrapped[0].size();
+    if (first >= text.size() || first >= ELLIPSIS || text.substr(0, first) != wrapped[0]) return false;
+    const auto rest = text.substr(first + (text[first] == ' '));
+    std::string_view tail(wrapped[1]);
+    const bool ellipsis = rest != tail;
+    if (ellipsis) {
+      if (tail.size() < 3 || tail.substr(tail.size() - 3) != "…") return false;
+      tail.remove_suffix(3);
+    }
+    if (tail.size() >= ELLIPSIS || rest.substr(0, tail.size()) != tail) return false;
+    cut->first = uint16_t(first);
+    cut->second = uint16_t(tail.size() | (ellipsis ? ELLIPSIS : 0));
+  }
+  auto run = c;
+  run.max_lines = 0;
+  run.rect.y += std::max(0, (c.rect.h - 2 * line) / 2);
+  const std::string_view text(value);
+  if (cut->first >= text.size()) return false;
+  const size_t start = cut->first + (text[cut->first] == ' ');
+  char part[224];
+  const size_t second = cut->second & ~ELLIPSIS;
+  if (cut->first >= sizeof(part) || second + 3 >= sizeof(part) || start + second > text.size()) return false;
+  memcpy(part, value, cut->first);
+  part[cut->first] = 0;
+  renderer.drawUiText(run, clip, part);
+  if (cut->hidden && !memcmp(&c.rect, &hiddenRect, sizeof(c.rect)) && !memcmp(&clip, &hiddenClip, sizeof(clip)))
+    return true;
+  memcpy(part, value + start, second);
+  if (cut->second & ELLIPSIS)
+    memcpy(part + second, "…", 4);
+  else
+    part[second] = 0;
+  run.rect.y += line;
+  const auto before = xp_ui_plan_text_cursor(renderer.currentPlan());
+  renderer.drawUiText(run, clip, part);
+  cut->hidden = before == xp_ui_plan_text_cursor(renderer.currentPlan());
+  return true;
+}
+
+void RowCuts::save(XpUiCommand* commands, unsigned length) const {
+  if (!valid || !count || !length || commands[0].kind != XP_UI_CLEAR) return;
+  const auto current = fontTableGeneration.load(std::memory_order_acquire);
+  // Clear owns the generation. Handles have no arena text or stroke, so they
+  // carry the source cuts, measured height and clipped-line flag.
+  commands[0].text_start = uint16_t(current);
+  commands[0].text_len = uint16_t(current >> 16);
+  for (unsigned i = 1; i < length; ++i) {
+    auto& c = commands[i];
+    if (!label(c) || c.font != font || c.style != style) continue;
+    for (unsigned j = 0; j < count; ++j) {
+      const auto& cut = rows[j];
+      if (!cut.first || c.resource != cut.handle || c.rect.w != cut.width) continue;
+      c.text_start = cut.first;
+      c.text_len = cut.second;
+      c.radius = cut.hidden;
+      c.width = cut.height;
+    }
+  }
+}
+
 bool ListBandPresentation::text(const XpUiCommand& command, XpUiRect clip, const char* value) {
   if (!value) return false;
-  renderer.drawUiText(command, clip, value);
+  if (!rowCuts || !rowCuts->paint(renderer, command, clip, value)) renderer.drawUiText(command, clip, value);
   return xp_ui_plan_ready(listPlan.get());
 }
 
@@ -269,8 +396,9 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
       const bool stable = fontTableGeneration.load(std::memory_order_acquire) == fontGeneration;
       const auto admission = xp_font_screen_load_pixels(fonts, true, ready && stable ? listPlan.get() : nullptr);
       if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
+        if (admission == XP_FONT_SCREEN_DEGRADED && rowCuts) rowCuts->invalidate();
         if (admission == XP_FONT_SCREEN_DEGRADED)
-          LOG_ERR("FBF", "Files used built-in glyphs for unavailable SD characters");
+          LOG_ERR("FBF", "List used built-in glyphs for unavailable SD characters");
         fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
       }
       if (admission == XP_FONT_SCREEN_FAILED) return false;

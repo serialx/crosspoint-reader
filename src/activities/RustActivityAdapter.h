@@ -76,7 +76,8 @@ class RustActivityAdapter : public Activity {
                       DescribeSleepLeaf describe = nullptr);
   using WindowScreen = ListBandPresentation::WindowScreen;
   bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
-                   PresentationSource::Replay replay, WindowScreen screen = WindowScreen::None);
+                   PresentationSource::Replay replay, WindowScreen screen = WindowScreen::None,
+                   RowCuts* cuts = nullptr);
   bool replayList(const XpUiBuffer& buffer, const ListBandPresentation::Receipt& receipt,
                   ListBandPresentation::Freeze freeze, PresentationSource::Use use, void* context,
                   DetachedRows* serial);

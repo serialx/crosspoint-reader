@@ -45,7 +45,7 @@ class FacadeRoutes(unittest.TestCase):
             'void LibraryListActivity::applyRustEffect(',
             'void LibraryListActivity::openSearch()', 'bool LibraryListActivity::collapseGroups(',
             'void LibraryListActivity::expandGroup(', 'const char* LibraryListActivity::headerTitle()',
-            'bool LibraryListActivity::buildRustScene('])
+            'bool LibraryListActivity::buildRustScene(', 'bool LibraryListActivity::buildRows('])
         source += (HERE / 'facade_library_cases.cpp').read_text()
         run_cpp(source)
         run_cpp(source.replace('ResourceLock lock(*this);', 'RenderLock lock(*this);'), reject=True)

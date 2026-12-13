@@ -252,7 +252,8 @@ impl EpubSession {
         if !self.save_bookmarks() {
             self.loop_log_parts(1, &[b"Failed to save bookmarks"]);
         }
-        unsafe { (self.runtime.notify_render)() };
+        // Coalesce with the menu pop or notice before waking the render task.
+        self.request_update();
         true
     }
 }

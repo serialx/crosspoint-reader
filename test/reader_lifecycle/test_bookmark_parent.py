@@ -192,7 +192,11 @@ with tempfile.TemporaryDirectory(prefix='reader-bookmarks-') as directory:
         assert b'sanitize []\n' in actual and b'\ntext ' not in actual and b'\noffset ' not in actual
         assert b'save [/fixture.epub] 1\n' in actual
     else:
-        actual_lines, expected_lines = logical_trace(actual).splitlines(), logical_trace(original).splitlines()
+        # The standalone commit no longer wakes the render task. The app loop flushes the request.
+        wake = b'update 0 0\n'
+        assert original.count(wake) == 640 and wake not in actual
+        actual_lines = logical_trace(actual).splitlines()
+        expected_lines = logical_trace(original.replace(wake, b'')).splitlines()
         mismatch = next((i for i, (left, right) in enumerate(zip(actual_lines, expected_lines)) if left != right), min(len(actual_lines), len(expected_lines)))
         assert actual_lines == expected_lines, (
             TEST_NAME, mismatch, actual_lines[max(0, mismatch - 3):mismatch + 8],

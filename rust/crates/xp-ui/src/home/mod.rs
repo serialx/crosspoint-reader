@@ -61,7 +61,6 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterPaint {
     Idle,
-    Repaint,
     LoadCovers,
 }
 
@@ -88,14 +87,10 @@ impl HomeState {
         (keys, count)
     }
     pub fn painted(&mut self) -> AfterPaint {
+        self.first_render = true;
         if self.grid {
-            self.first_render = true;
             self.loaded();
             return AfterPaint::Idle;
-        }
-        if !self.first_render {
-            self.first_render = true;
-            return AfterPaint::Repaint;
         }
         if !self.covers_loaded && !self.loading {
             self.loading = true;

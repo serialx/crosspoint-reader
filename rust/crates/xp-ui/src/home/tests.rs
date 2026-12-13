@@ -6,15 +6,16 @@ use crate::{
 };
 
 #[test]
-fn grid_publishes_once_and_standard_home_defers_covers() {
+fn standard_home_checks_covers_after_first_paint_and_grid_is_done() {
     let mut grid = HomeState::new(3, true, false, false, true);
     assert_eq!(grid.painted(), AfterPaint::Idle);
     assert!(grid.first_render && grid.covers_loaded && !grid.loading);
     assert_eq!(grid.painted(), AfterPaint::Idle);
 
     let mut standard = HomeState::new(1, false, false, false, true);
-    assert_eq!(standard.painted(), AfterPaint::Repaint);
     assert_eq!(standard.painted(), AfterPaint::LoadCovers);
+    assert!(standard.first_render && standard.loading);
+    assert_eq!(standard.painted(), AfterPaint::Idle);
     standard.loaded();
     assert_eq!(standard.painted(), AfterPaint::Idle);
 }

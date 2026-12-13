@@ -515,11 +515,7 @@ impl Home {
             frame.paint.buffer_stored = false;
             frame.paint.cover_rendered = false;
         }
-        let after = self.model.with(|model| model.painted());
-        if after == xp_ui::home::AfterPaint::Repaint {
-            (self.request_update)();
-        }
-        Some(after)
+        Some(self.model.with(Model::painted))
     }
 
     #[inline(never)]

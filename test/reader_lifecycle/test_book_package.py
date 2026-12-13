@@ -13,8 +13,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import zipfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -49,7 +49,7 @@ def diagnostics(output, native):
                 generated_source_sha256=hashlib.sha256(source.encode()).hexdigest())
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = (HERE / 'book_package_oracle.cpp').read_text()
@@ -60,8 +60,6 @@ def main():
     fields = ('file_open_read', 'file_open_write', 'file_read', 'file_write', 'file_close', 'file_seek', 'file_size', 'path_remove', 'cache_lock', 'cache_unlock', 'scratch_claim', 'scratch_release')
     source = replace_once(source, '// ACTUAL_LEAVES', '\n'.join('  value.' + name + ' = ' + native_leaf(native, name) + ';' for name in fields))
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';' for name in ('buffer_allocate', 'buffer_release', 'path_exists')))
-    output = Path(os.environ.get('XP_BOOK_PACKAGE_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-package-'))
-    output.mkdir(parents=True, exist_ok=True)
     diagnostic_result = diagnostics(output, native)
     cpp = output / 'oracle.cpp'; cpp.write_text(source)
     binary = output / 'oracle'
@@ -116,4 +114,6 @@ def main():
     print(f'{len(results)} frozen package cases x 12 chunk/mode schedules: exact cache bytes and failure status; {len(excluded)} host-filesystem/ZIP-map cases separately excluded.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_PACKAGE_EVIDENCE_DIR', 'book-package-') as output:
+        main(output)

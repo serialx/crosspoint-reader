@@ -1,16 +1,12 @@
 """Complete TXT/Markdown/protection loads and the shared query cap."""
 import json
-import os
-from pathlib import Path
 import shutil
 import struct
-import tempfile
+from evidence_directory import evidence_directory
 from test_book_load import ROOT, QUERY_CAP, build, capture, healthy_load_trace, persisted_files, restore, values
 
 
-def main():
-    output = Path(os.environ.get('XP_BOOK_LOAD_ROUTES_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-load-routes-'))
-    output.mkdir(parents=True, exist_ok=True)
+def main(output):
     binary, command, _ = build(output)
     results = []
 
@@ -77,4 +73,6 @@ def main():
     print('52 alternate/source-failure native/Rust loads and one shared-cap comparison pass.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_LOAD_ROUTES_EVIDENCE_DIR', 'book-load-routes-') as output:
+        main(output)

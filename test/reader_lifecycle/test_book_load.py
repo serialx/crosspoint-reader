@@ -9,9 +9,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import zipfile
+from evidence_directory import evidence_directory
 from book_items_composition import compose
 from test_popup_resource import definition, replace_once
 ROOT = Path(__file__).resolve().parents[2]
@@ -244,13 +244,11 @@ def persisted_files(cache):
             for path in cache.rglob('*') if path.is_file()}
 
 
-def main():
+def main(output):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--success-only', action='store_true',
                         help='CTest success matrix; omit for the full physical-fault campaign')
     args = parser.parse_args()
-    output = Path(os.environ.get('XP_BOOK_LOAD_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-load-'))
-    output.mkdir(parents=True, exist_ok=True)
     binary, command, source = build(output)
     cases = []
     for path in sorted((ROOT / 'test/epubs').glob('*.epub')):
@@ -341,4 +339,6 @@ def main():
           f'{sum(row["physical_faults"] for row in results)} physical faults match complete query digests.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_LOAD_EVIDENCE_DIR', 'book-load-') as output:
+        main(output)

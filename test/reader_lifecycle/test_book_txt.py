@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     print(f'{len(cases)} paired native/Rust TXT metadata builds have exact status/cache files/cleanup')
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = (HERE / 'book_txt_stream.cpp').read_text()
@@ -164,8 +164,6 @@ def main():
     source = replace_once(source, '// ACTUAL_ALLOCATORS', '\n'.join(
         'value.' + field + ' = ' + native_leaf(app, field) + ';'
         for field in ('buffer_allocate', 'buffer_release')))
-    output = Path(os.environ.get('XP_BOOK_TXT_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-txt-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'adapter.cpp'
     cpp.write_text(source)
     binary = output / 'oracle'
@@ -214,4 +212,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_BOOK_TXT_EVIDENCE_DIR', 'book-txt-') as output:
+        main(output)

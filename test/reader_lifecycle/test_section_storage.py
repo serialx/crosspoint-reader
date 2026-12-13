@@ -4,16 +4,14 @@ import hashlib
 import json
 import os
 import subprocess
-import tempfile
+from evidence_directory import evidence_directory
 from book_section_composition import section_owner_source, section_command, section_fixture
 from test_popup_resource import definition, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def main():
+def main(output):
     source = section_owner_source(ROOT) + (ROOT / 'test/reader_lifecycle/section_storage_oracle.cpp').read_text()
-    output = Path(os.environ.get('XP_SECTION_STORAGE_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='section-storage-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp, binary = output / 'oracle.cpp', output / 'oracle'
     cpp.write_text(source)
     book, cache = section_fixture(output)
@@ -33,4 +31,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_SECTION_STORAGE_EVIDENCE_DIR', 'section-storage-') as output:
+        main(output)

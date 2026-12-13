@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     package = (ROOT / 'lib/Epub/Epub/PackagePlatform.cpp').read_text()
     template = (HERE / 'book_cache_fixture.h').read_text()
@@ -35,9 +35,6 @@ def main():
     oracle = replace_once(oracle, '#include <HalStorage.h>', '')
     oracle = replace_once(oracle, '#include "Epub/BookMetadataCache.h"', '')
     source += '\n' + oracle
-    configured = os.environ.get('XP_BOOK_CACHE_EVIDENCE_DIR')
-    output = Path(configured) if configured else Path(tempfile.mkdtemp(prefix='book-cache-owner-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'
     cpp.write_text(source)
     binary = output / 'oracle'
@@ -90,4 +87,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_BOOK_CACHE_EVIDENCE_DIR', 'book-cache-owner-') as output:
+        main(output)

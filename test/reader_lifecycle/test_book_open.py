@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     hal = (ROOT / 'lib/hal/HalStorage.cpp').read_text()
     sdk = (ROOT / 'freeink-sdk/libs/hardware/SDCardManager/src/SDCardManager.cpp').read_text()
@@ -29,8 +29,6 @@ def main():
     source = replace_once(source, '// ACTUAL_OPEN_LEAVES', '\n'.join(
         'value.' + field + ' = ' + native_leaf(native, field) + ';'
         for field in ('file_open_read', 'file_open_write', 'file_close')))
-    output = Path(os.environ.get('XP_BOOK_OPEN_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-open-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'
     cpp.write_text(source)
     binary = output / 'oracle'
@@ -58,4 +56,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_BOOK_OPEN_EVIDENCE_DIR', 'book-open-') as output:
+        main(output)

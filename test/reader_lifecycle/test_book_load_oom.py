@@ -1,16 +1,12 @@
 """Complete Rust load failures release file, crypto, INTERNAL and DEFAULT owners."""
 import json
-import os
-from pathlib import Path
 import re
 import shutil
-import tempfile
+from evidence_directory import evidence_directory
 from test_book_load import ROOT, build, capture, persisted_files, restore
 
 
-def main():
-    output = Path(os.environ.get('XP_BOOK_LOAD_OOM_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-load-oom-'))
-    output.mkdir(parents=True, exist_ok=True)
+def main(output):
     binary, command, _ = build(output, allocation_faults=True)
     results, baselines = [], []
     for name in ('cold', 'warm', 'protected-cold', 'protected-warm', 'key-error'):
@@ -44,4 +40,6 @@ def main():
     print(f'{len(results)} complete-load allocation-failure and lifetime checks pass.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_LOAD_OOM_EVIDENCE_DIR', 'book-load-oom-') as output:
+        main(output)

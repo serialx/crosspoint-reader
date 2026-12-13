@@ -1,11 +1,11 @@
 """Build through the actual reader Section and compare frozen CP2 cache bytes."""
+from evidence_directory import evidence_directory
 from test_part import positive_only
 from pathlib import Path
 import hashlib
 import json
 import os
 import subprocess
-import tempfile
 import struct
 import shutil
 import zipfile
@@ -27,10 +27,8 @@ def historical_section(data, partial):
     return bytes(out)
 
 
-def main():
+def main(output):
     source = section_owner_source(ROOT) + (ROOT / 'test/reader_lifecycle/section_driver_oracle.cpp').read_text()
-    output = Path(os.environ.get('XP_SECTION_DRIVER_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='section-driver-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp, binary = output / 'oracle.cpp', output / 'oracle'
     cpp.write_text(source)
     book, cache = section_fixture(output)
@@ -146,4 +144,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_SECTION_DRIVER_EVIDENCE_DIR', 'section-driver-') as output:
+        main(output)

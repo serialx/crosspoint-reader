@@ -6,9 +6,9 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
-import tempfile
 import unicodedata
 import zipfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -49,7 +49,7 @@ def expected(count, raw_size=None):
     return {'book.bin': header + lookup + spine + toc, 'spine.bin.tmp': bytes(temporary), 'toc.bin.tmp': bytes(toc)}
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = (HERE / 'book_writer_oracle.cpp').read_text()
@@ -60,8 +60,6 @@ def main():
     leaves = '\n'.join('  value.' + name + ' = ' + native_leaf(native, name) + ';' for name in fields)
     source = replace_once(source, '// ACTUAL_LEAVES', leaves)
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';' for name in ('buffer_allocate', 'buffer_release')))
-    output = Path(os.environ.get('XP_BOOK_WRITER_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-writer-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'; cpp.write_text(source)
     binary = output / 'oracle'
     command = [os.environ.get('CXX', 'c++'), '-std=c++20', '-O0', '-g', '-UNDEBUG',
@@ -100,4 +98,6 @@ def main():
     print('Exact book v10 and temporary bytes pass at 0/1/399/400/2053 spines, TXT/Markdown, native/Rust OOM and short-write cleanup.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_WRITER_EVIDENCE_DIR', 'book-writer-') as output:
+        main(output)

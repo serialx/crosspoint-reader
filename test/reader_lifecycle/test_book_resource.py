@@ -5,8 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +20,7 @@ LEAVES = ('file_open_read', 'file_read', 'file_close', 'file_seek', 'file_size',
           'cache_lock', 'cache_unlock')
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     package = (ROOT / 'lib/Epub/Epub/PackagePlatform.cpp').read_text()
     template = (HERE / 'book_resource_oracle.cpp').read_text()
@@ -33,9 +33,6 @@ def main():
     source = replace_once(source, '// ACTUAL_MUTEX_METHODS', mutex)
     leaves = '\n'.join('  value.' + name + ' = ' + native_leaf(native, name) + ';' for name in LEAVES)
     source = replace_once(source, '// ACTUAL_LEAVES', leaves)
-    configured = os.environ.get('XP_BOOK_RESOURCE_EVIDENCE_DIR')
-    output = Path(configured) if configured else Path(tempfile.mkdtemp(prefix='book-resource-'))
-    output.mkdir(parents=True, exist_ok=True)
     archive = rust_link_flags()
     rows = []
     cases = [('production', source, None),
@@ -81,4 +78,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_BOOK_RESOURCE_EVIDENCE_DIR', 'book-resource-') as output:
+        main(output)

@@ -107,11 +107,6 @@ bool syncExtensions(const std::string& path, const std::string& hash) {
 }
 }
 """
-    # The synthetic Smart advance in the original trace represents an exact
-    # primary document and two page positions mapped by local layout.
-    source=source.replace('  out.progress = "/body/', '  out.document = hash; out.progress = "/body/')
-    source=source.replace('  result.hasVisibleTextOffset = true;', '  result.hasResolvedSpineIndex = result.hasMappedPage = true; result.hasVisibleTextOffset = true;')
-    main=main.replace('  reenter=[&]', '  activity.localPosition.hasResolvedSpineIndex = activity.localPosition.hasMappedPage = true;\n  reenter=[&]')
     source+=main
     with tempfile.TemporaryDirectory() as directory:
         cpp=Path(directory)/'candidate.cpp';exe=Path(directory)/'candidate';cpp.write_text(source)

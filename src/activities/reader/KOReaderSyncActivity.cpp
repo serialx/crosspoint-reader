@@ -217,7 +217,6 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       returnToReader();
       return 0;
     case XP_KO_HASH_PRIMARY:
-      selectedAlternate = false;
       documentHash = calculateDocumentHashForMethod(epubPath, KOREADER_STORE.getMatchMethod());
       if (documentHash.empty()) return 0;
       LOG_DBG("KOSync", "Document hash (%s): %s", matchMethodName(KOREADER_STORE.getMatchMethod()),
@@ -245,7 +244,6 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       return result;
     }
     case XP_KO_ADOPT_ALTERNATE:
-      selectedAlternate = true;
       remoteProgress = std::move(scratch);
       return 0;
     case XP_KO_LOAD_BOOK:
@@ -270,7 +268,6 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
         const auto alternate = map(scratch);
         if (selectRemoteRecord(remotePosition, remoteProgress.percentage, alternate, scratch.percentage) ==
             RemoteRecordChoice::Alternate) {
-          selectedAlternate = true;
           remoteProgress = std::move(scratch);
           remotePosition = alternate;
           LOG_DBG("KOSync", "Selected alternate remote record after mapped-position comparison");
@@ -281,9 +278,8 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       return 0;
     }
     case XP_KO_COMPARE:
-      return static_cast<uint32_t>(smartComparison(localPosition, localProgress.percentage, remotePosition,
-                                                   remoteProgress.percentage,
-                                                   !selectedAlternate && remoteProgress.document == documentHash));
+      return static_cast<uint32_t>(
+          compareProgress(localPosition, localProgress.percentage, remotePosition, remoteProgress.percentage));
     case XP_KO_SAVE_PROGRESS: {
       assert(epub);
       std::optional<uint32_t> offset;

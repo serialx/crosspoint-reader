@@ -240,17 +240,14 @@ void ListBandPresentation::homeWindow(void* history) {
 }
 
 extern "C" void* xp_native_home_band_prepare(const XpUiScene* scene, const XpUiPaint* resources, void* owner,
-                                             XpUiCommand* unusedCommand, void* history) {
+                                             XpUiCommand* receiptStorage, void* history) {
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, *scene);
   if (!frame) return nullptr;
-  HomeReceipt* home = nullptr;
-  if (unusedCommand) {
-    static_assert(sizeof(HomeReceipt) <= 2 * sizeof(XpUiCommand) && alignof(HomeReceipt) <= alignof(XpUiCommand));
-    home = ::new (unusedCommand) HomeReceipt{{{owner, replayHome}, {}, 0, scene->command_count}, 0};
-    frame->record(home->receipt);
-  }
+  static_assert(sizeof(HomeReceipt) <= 2 * sizeof(XpUiCommand) && alignof(HomeReceipt) <= alignof(XpUiCommand));
+  auto* home = ::new (receiptStorage) HomeReceipt{{{owner, replayHome}, {}, 0, scene->command_count}, 0};
+  frame->record(home->receipt);
   if (!frame->prepare(*resources, freezeHome, true) || !frame->install()) return nullptr;
-  if (home) home->signature = frame->homePlanSignature();
+  home->signature = frame->homePlanSignature();
   frame->homeWindow(history);
   return frame.release();
 }

@@ -768,6 +768,7 @@ pub const INPUT_POLLED: u8 = 12;
 pub const RESET_HOME_INPUT: u8 = 13;
 pub const BOOT_INPUT_STATE: u8 = 14;
 pub const MEMORY_DEFAULT: u8 = 0;
+#[cfg(not(all(feature = "band-only", target_os = "none")))]
 pub const MEMORY_PSRAM_ONLY: u8 = 1;
 pub const BOOK_REFLOWABLE: u8 = 0;
 pub const BOOK_XTC: u8 = 1;

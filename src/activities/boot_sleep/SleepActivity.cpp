@@ -712,11 +712,11 @@ bool drawSleepPopupPreservingFrame(GfxRenderer& renderer) {
   return true;
 }
 
-void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
+void releaseSleepFontCaches(const GfxRenderer& renderer) {
   if (auto* fcm = renderer.getFontCacheManager()) {
     LOG_DBG("SLP", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
     fcm->releaseSdFontCaches();
-    LOG_DBG("SLP", "Free heap before sleep image decode: %d bytes", ESP.getFreeHeap());
+    LOG_DBG("SLP", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
 }
 
@@ -806,7 +806,6 @@ void SleepActivity::prepareForSleep() {
   previous.reset();
   if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Portrait);
   if (gpio.isUsbConnected()) display.refreshVcom();
-  if (plan.release_fonts) releaseSdFontCachesForDecode(renderer);
 }
 #endif
 
@@ -824,6 +823,8 @@ void SleepActivity::onEnter() {
     prepareSleepArtwork(plan, standby, previous, background);
     state.emplace<Drawing>(Drawing{plan});
     renderSleepRoute(plan.route, &background);
+    // A transparent overlay can rebuild the reader status from SD glyphs during transfer.
+    if (plan.release_fonts) releaseSleepFontCaches(renderer);
     if (standby.parked && drawing().plan.route == XP_UI_SLEEP_DEFAULT) {
       display.swapIdleResidentSource(standby.parked);
       renderer.displayBuffer(kSleepClean);
@@ -841,7 +842,7 @@ void SleepActivity::onEnter() {
       GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
     if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     if (gpio.isUsbConnected()) display.refreshVcom();
-    if (plan.release_fonts) releaseSdFontCachesForDecode(renderer);
+    if (plan.release_fonts) releaseSleepFontCaches(renderer);
   }
   state.emplace<Drawing>(Drawing{plan});
   renderSleepRoute(plan.route);

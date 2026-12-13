@@ -32,6 +32,7 @@ class RowCuts {
     uint16_t first, second;
     bool hidden;
     uint8_t height;
+    void wrap(GfxRenderer& renderer, const char* value, int font, uint8_t bold);
   };
   static constexpr uint16_t ELLIPSIS = 0x8000;
   // More rows use the ordinary layout. No entry outlives this update.
@@ -53,7 +54,6 @@ class RowCuts {
   void forget(uint32_t handle);
   void invalidate() { valid = false; }
   int height(uint32_t handle, int id, uint8_t bold, int16_t width);
-  void measured(uint32_t handle, int id, uint8_t bold, int16_t width, int height);
   bool paint(GfxRenderer& renderer, const XpUiCommand& c, XpUiRect clip, const char* value);
   void save(XpUiCommand* commands, unsigned length) const;
 };

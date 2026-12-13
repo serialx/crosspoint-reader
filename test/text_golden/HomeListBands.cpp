@@ -611,6 +611,7 @@ void rowCuts(GfxRenderer& renderer) {
       }
       assert(xp_font_files_begin(fonts));
       assert(xp_font_screen_page_pixels(fonts, UI_12_FONT_ID, "H", 1));
+      if (pass == 1) assert(RowCuts::measure(renderer, &cuts, 1, title, label.font, 0, 2, 132) == 48);
       auto* plan = xp_ui_plan_create(residentpanel::width(), residentpanel::height(), 24 * 1024);
       assert(plan);
       {
@@ -618,7 +619,6 @@ void rowCuts(GfxRenderer& renderer) {
         if (pass == 0) {
           renderer.drawUiText(label, clip, title);
         } else {
-          if (pass == 1) cuts.measured(1, label.font, 0, 132, 48);
           assert(cuts.paint(renderer, label, clip, title));
         }
       }

@@ -162,7 +162,14 @@ int RowCuts::measure(GfxRenderer& renderer, RowCuts* cuts, uint32_t handle, cons
   style.bold = bold;
   style.maxLines = lines;
   const int height = freeink::ui::measureWrappedText(target, text, style, width).height;
-  if (cuts) cuts->measured(handle, font, bold, width, height);
+  if (cuts && height > 0 && height <= UINT8_MAX && cuts->count < std::size(cuts->rows) &&
+      (!cuts->count || (cuts->font == font && cuts->style == bold))) {
+    cuts->font = font;
+    cuts->style = bold;
+    auto& cut = cuts->rows[cuts->count++];
+    cut = {handle, width, 0, 0, false, uint8_t(height)};
+    cut.wrap(renderer, text, font, bold);
+  }
   return height;
 }
 
@@ -203,11 +210,25 @@ void RowCuts::forget(uint32_t handle) {
   if (auto* cut = find(handle)) cut->handle = 0;
 }
 
-void RowCuts::measured(uint32_t handle, int id, uint8_t bold, int16_t width, int height) {
-  if (height <= 0 || height > UINT8_MAX || count == std::size(rows) || (count && (font != id || style != bold))) return;
-  font = id;
-  style = bold;
-  rows[count++] = {handle, width, 0, 0, false, uint8_t(height)};
+void RowCuts::Cut::wrap(GfxRenderer& renderer, const char* value, int font, uint8_t bold) {
+  // Resolve both slices while the current row's metrics are still in the SD table.
+  const auto face = static_cast<EpdFontFamily::Style>(bold);
+  if (height != 2 * renderer.getLineHeight(font) || renderer.getTextWidth(font, value, face) <= width) return;
+  auto wrapped = renderer.wrappedText(font, value, width, 2, face);
+  if (wrapped.size() != 2 || wrapped[0].empty()) return;
+  const std::string_view text(value);
+  const auto split = wrapped[0].size();
+  if (split >= text.size() || split >= ELLIPSIS || text.substr(0, split) != wrapped[0]) return;
+  const auto rest = text.substr(split + (text[split] == ' '));
+  std::string_view tail(wrapped[1]);
+  const bool ellipsis = rest != tail;
+  if (ellipsis) {
+    if (tail.size() < 3 || tail.substr(tail.size() - 3) != "…") return;
+    tail.remove_suffix(3);
+  }
+  if (tail.size() >= ELLIPSIS || rest.substr(0, tail.size()) != tail) return;
+  first = uint16_t(split);
+  second = uint16_t(tail.size() | (ellipsis ? ELLIPSIS : 0));
 }
 
 int RowCuts::height(uint32_t handle, int id, uint8_t bold, int16_t width) {
@@ -220,32 +241,11 @@ int RowCuts::height(uint32_t handle, int id, uint8_t bold, int16_t width) {
   return 0;
 }
 
-// Only keep two-line wraps that can be reproduced as two exact source slices.
-// The normal wrapper remains authoritative for spaces, shaping and ellipsis.
 bool RowCuts::paint(GfxRenderer& renderer, const XpUiCommand& c, XpUiRect clip, const char* value) {
   if (!valid || !label(c) || (count && (font != c.font || style != c.style))) return false;
   auto* cut = find(c.resource);
-  const auto face = static_cast<EpdFontFamily::Style>(c.style);
   const int line = renderer.getLineHeight(c.font);
-  if (!cut || !height(c.resource, c.font, c.style, c.rect.w)) return false;
-  if (!cut->first) {
-    if (cut->height != 2 * line || renderer.getTextWidth(c.font, value, face) <= c.rect.w) return false;
-    auto wrapped = renderer.wrappedText(c.font, value, c.rect.w, 2, face);
-    if (wrapped.size() != 2 || wrapped[0].empty()) return false;
-    const std::string_view text(value);
-    const auto first = wrapped[0].size();
-    if (first >= text.size() || first >= ELLIPSIS || text.substr(0, first) != wrapped[0]) return false;
-    const auto rest = text.substr(first + (text[first] == ' '));
-    std::string_view tail(wrapped[1]);
-    const bool ellipsis = rest != tail;
-    if (ellipsis) {
-      if (tail.size() < 3 || tail.substr(tail.size() - 3) != "…") return false;
-      tail.remove_suffix(3);
-    }
-    if (tail.size() >= ELLIPSIS || rest.substr(0, tail.size()) != tail) return false;
-    cut->first = uint16_t(first);
-    cut->second = uint16_t(tail.size() | (ellipsis ? ELLIPSIS : 0));
-  }
+  if (!cut || !cut->first || !height(c.resource, c.font, c.style, c.rect.w)) return false;
   auto run = c;
   run.max_lines = 0;
   run.rect.y += std::max(0, (c.rect.h - 2 * line) / 2);

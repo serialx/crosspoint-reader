@@ -456,16 +456,21 @@ int main() {
     s.comparison = comparison;
     runSync("smart", s);
   }
+  // These mappings lack resolved pages. Upstream still applies a percentage advance.
   s = {};
   s.smart = true;
+  s.comparison = static_cast<int>(ProgressComparison::RemoteAhead);
+  runSync("smart-percentage-ahead", s);
   s.primary = 6;
   runSync("smart-missing", s);
   s.secondary = 0;
-  runSync("alternate-only", s);
+  runSync("alternate-only-ahead", s);
   s.primary = 0;
-  runSync("both-primary", s);
+  runSync("both-primary-ahead", s);
   s.alternate = true;
-  runSync("both-alternate", s);
+  runSync("both-alternate-ahead", s);
+  s.comparison = static_cast<int>(ProgressComparison::Unknown);
+  runSync("both-alternate-unknown", s);
   s.sameHash = true;
   runSync("same-hash", s);
   s.sameHash = false;

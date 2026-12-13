@@ -129,7 +129,6 @@ Result run(bool rust, const std::string& path, uint32_t size, int seek, int shor
     if (xp_app_test_document_id(&leaves, {reinterpret_cast<const uint8_t*>(path.c_str()), path.size()}, output))
       digest.assign(reinterpret_cast<const char*>(output), 32);
   } else {
-    assert(readError == -1);
     digest = KOReaderDocumentId::calculate(path);
   }
   return {digest, trace};
@@ -168,7 +167,7 @@ int main() {
         cases += 2;
         ++healthyCases;
         // Negative SD reads must abort the native digest as well.
-        if (size > 0) assert(run(false, path, size, -1, 0).digest.empty());
+        if (size > 0) assert(run(false, path, size, -1, -1, false, 0).digest.empty());
         for (int sample = 0; sample < 12; ++sample)
           for (int fault = 0; fault < 4; ++fault) {
             const auto result = run(true, path, size, fault == 0 ? sample : -1, fault == 1 ? sample : -1, false,

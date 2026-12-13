@@ -26,6 +26,10 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+
+#include "components/ListBandPresentation.h"
+#endif
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/icons/blocks.h"
@@ -323,8 +327,17 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
                                                        TransferIcon, Settings2Icon, CoverIcon};
             if (icon < sizeof(icons) / sizeof(icons[0])) target->drawIcon(icons[icon], bounds.x, bounds.y, bounds.w);
           },
-      .text_draw = [](const XpUiCommand* command, XpUiRect clip,
-                      XpAppText value) { target->drawUiText(*command, clip, cstr(value)); },
+      .text_draw =
+          [](const XpUiCommand* command, XpUiRect clip, XpAppText value) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (command->kind == XP_UI_TEXT_HANDLE && command->max_lines == 1 && command->style <= 1) {
+              if (const auto line =
+                      UiPlanMetrics::fitTitle(*target, command->font, cstr(value), command->rect.w, command->style))
+                return target->drawUiText(*command, clip, line.get());
+            }
+#endif
+            target->drawUiText(*command, clip, cstr(value));
+          },
 #ifdef XP_APP_TEST
       .text_width = [](XpAppText value, int32_t font, uint8_t style) -> int32_t {
         return target->getTextWidth(font, cstr(value), static_cast<EpdFontFamily::Style>(style));

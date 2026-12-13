@@ -294,6 +294,7 @@ bool EndOfBookOptions::presentBands(XpUiScene scene, XpUiPaint paint, const XpUi
                  }};
   ListBandPresentation frame(renderer, scene);
   recordReaderList(frame, scene, args);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
   if (!frame.prepare(paint, freezeResource, true) || !frame.install()) {
     std::move(commands + 1, commands + count + 1, commands);
     return false;

@@ -1,6 +1,7 @@
 #include "SdGlyphGuard.h"
 
 #include <GfxRenderer.h>
+#include <Utf8.h>
 #include <fontIds.h>
 #include <xp_sd_physical.h>
 
@@ -151,6 +152,13 @@ void expectPaint(unsigned cp) {
   assert(std::any_of(paint.begin(), paint.end(), [&](const Key& k) { return std::get<2>(k) == cp; }));
 }
 
+void checkTitleEdge(const char* tail) {
+  std::set<Key> allowed(paint.begin(), paint.end());
+  auto* p = reinterpret_cast<const unsigned char*>(tail);
+  for (unsigned i = 0; i < 2 && *p; ++i) allowed.emplace(UI_12_FONT_ID, 0, utf8NextCodepoint(&p));
+  for (const auto& key : admitted) assert(allowed.count(key));
+}
+
 void failAfterReads(int count) {
   readsLeft = count;
   if (count >= 0) {
@@ -192,13 +200,19 @@ void finish() {
       !std::strcmp(screen, "Cover Grid") || !std::strcmp(screen, "File picker") || !std::strcmp(screen, "Settings") ||
       !std::strcmp(screen, "Settings section") || !std::strcmp(screen, "Chapter picker") ||
       !std::strcmp(screen, "Message popup") || !std::strcmp(screen, "Confirmation") ||
-      !std::strcmp(screen, "StartupMessage")) {
+      !std::strcmp(screen, "StartupMessage") || !std::strcmp(screen, "Bookmarks") ||
+      !std::strcmp(screen, "Clippings") || !std::strcmp(screen, "End of book")) {
     assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
     std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   }
-  if (!std::strcmp(screen, "Keyboard")) {
+  if (!std::strcmp(screen, "Keyboard") || !std::strcmp(screen, "Toolbar") || !std::strcmp(screen, "Reader menu") ||
+      !std::strcmp(screen, "Menu percent")) {
     std::set<Key> expected(paint.begin(), paint.end());
-    expected.emplace(SMALL_FONT_ID, 0, ' ');
+    const int font = !std::strcmp(screen, "Keyboard")  ? SMALL_FONT_ID
+                     : !std::strcmp(screen, "Toolbar") ? UI_12_FONT_ID
+                                                       : UI_10_FONT_ID;
+    expected.emplace(font, 0, ' ');
+    if (!std::strcmp(screen, "Menu percent")) expected.emplace(font, 1, ' ');
     assert(expected == admitted);
   }
   if (cases == 0) std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());

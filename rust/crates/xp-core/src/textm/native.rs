@@ -350,6 +350,27 @@ impl Engine {
             super::dimensions_stream(&mut self.face(resolved), Codepoints(visual), style).0
         })
     }
+    pub fn title_width(&self, id: i32, text: &[u8], style: u8, limit: i32) -> (i32, usize) {
+        // Only a logical prefix identifies the source characters at the cut.
+        if needs_bidi_workspace(text, -1) || !self.exists(id) || self.resolve(id, text, style) != id
+        {
+            return (self.width(id, text, style, -1), 0);
+        }
+        #[cfg(feature = "complex-shaping")]
+        if needs_shaping(text) {
+            return (self.width(id, text, style, -1), 0);
+        }
+        let mut remaining = Codepoints(&[]);
+        let width = super::dimensions_until(
+            &mut self.face(id),
+            Codepoints(text),
+            style,
+            limit,
+            Some(&mut remaining),
+        )
+        .0;
+        (width, text.len() - remaining.0.len())
+    }
     pub fn word_order(&self, text: &[u8], offsets: &[u16], rtl: bool, out: &mut [u16]) -> bool {
         unsafe {
             let work = (self.provider.bidi_acquire)();

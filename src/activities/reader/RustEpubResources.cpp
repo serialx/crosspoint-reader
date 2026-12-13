@@ -726,6 +726,8 @@ struct ToolbarPlan {
   bool record(const XpUiScene& scene, const XpUiRecorder& resources, const ReaderActionLabels* actions,
               const OptionPopup* dialog, int selection, size_t available) {
     const auto* fonts = renderer.getFontMap().raw();
+    UiPlanMetrics metrics(fonts);
+    metrics.measureSpace(UI_12_FONT_ID);
     for (unsigned attempt = 0; attempt < 2; ++attempt) {
       plan.reset();
       plan.reset(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), available));
@@ -751,7 +753,13 @@ struct ToolbarPlan {
         dialog->paintFrozenDialog(renderer, selection);
       }
       if (!attempt) {
-        const auto pixels = xp_font_screen_load_pixels(fonts, false, nullptr);
+        const bool stable = generation == fontTableGeneration.load(std::memory_order_acquire);
+        const auto pixels = xp_font_screen_load_pixels(fonts, XP_PIXELS_ONLY, ready && stable ? plan.get() : nullptr);
+        if (pixels == XP_FONT_SCREEN_BOUND || pixels == XP_FONT_SCREEN_DEGRADED) {
+          if (pixels == XP_FONT_SCREEN_DEGRADED)
+            LOG_ERR("FBF", "Toolbar used built-in glyphs for unavailable SD characters");
+          return xp_ui_plan_ready(plan.get());
+        }
         if (pixels == XP_FONT_SCREEN_RELOADED) continue;
         if (pixels != XP_FONT_SCREEN_RESIDENT) return false;
       } else if (!xp_font_screen_end(fonts)) {

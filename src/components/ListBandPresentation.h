@@ -65,6 +65,11 @@ class UiPlanMetrics {
  public:
   explicit UiPlanMetrics(const XpLoadedFonts* owner) : fonts(owner && xp_font_files_begin(owner) ? owner : nullptr) {}
   bool active() const { return fonts != nullptr; }
+  void measureSpace(int font, uint8_t styles = 1) const {
+    if (fonts) xp_font_screen_page_pixels(fonts, font, " ", styles);
+  }
+  static std::unique_ptr<char[]> fitTitle(const GfxRenderer& renderer, int font, const char* text, int width,
+                                          uint8_t style);
   ~UiPlanMetrics() {
     if (fonts) xp_font_files_cancel(fonts);
   }
@@ -176,7 +181,8 @@ class ListBandPresentation {
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
   const HeaderSample& headerSample();
   bool captureHeader(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
-  bool previewDigits = false;
+  enum class PopupUnderlay : uint8_t { Standard, StatusDigits, Bookmarks };
+  PopupUnderlay popupUnderlay = PopupUnderlay::Standard;
   void includeHeaderMetrics();
   bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);

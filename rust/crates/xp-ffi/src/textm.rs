@@ -284,6 +284,24 @@ pub unsafe extern "C" fn xp_native_width(
     Engine::new(*p).width(id, bytes(data, len), style, direction)
 }
 /// # Safety
+/// Same provider and text loans as xp_native_width. consumed is writable.
+#[no_mangle]
+pub unsafe extern "C" fn xp_native_title_width(
+    p: *const Provider,
+    id: i32,
+    data: *const u8,
+    len: usize,
+    style: u8,
+    limit: i32,
+    consumed: *mut usize,
+) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
+    let (width, end) = Engine::new(*p).title_width(id, bytes(data, len), style, limit);
+    consumed.write(end);
+    width
+}
+/// # Safety
 /// See xp_native_advance.
 #[no_mangle]
 pub unsafe extern "C" fn xp_native_resolve(

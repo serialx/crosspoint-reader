@@ -12,6 +12,14 @@ use core::{
     ptr::{self, NonNull},
 };
 
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenAccess {
+    Normal,
+    Resident,
+    Measure,
+}
+
 #[repr(C)]
 struct Face<'a> {
     parsed: MaybeUninit<ParsedFont<'a>>,
@@ -29,7 +37,7 @@ struct Face<'a> {
     generation: *const core::sync::atomic::AtomicU32,
     loaded: bool,
     corrupt_logged: u8,
-    screen_replay: bool,
+    screen_access: ScreenAccess,
     screen_missed: bool,
 }
 #[repr(C)]
@@ -255,12 +263,28 @@ impl<'a> FaceOwner<'a> {
     }
     /// During simple-screen replay an SD miss may only consult resident coverage.
     pub fn screen_replay(&self) -> bool {
-        unsafe { self.face.as_ref().screen_replay }
+        unsafe { self.face.as_ref().screen_access != ScreenAccess::Normal }
+    }
+    pub fn allow_metric_reads(&mut self) {
+        unsafe { self.face.as_mut().screen_access = ScreenAccess::Measure };
+    }
+    // A failed allocation must not retry for every character.
+    pub fn take_metric_request(&mut self) -> bool {
+        let face = unsafe { self.face.as_mut() };
+        if face.screen_access != ScreenAccess::Measure {
+            return false;
+        }
+        face.screen_access = ScreenAccess::Resident;
+        true
     }
     pub fn set_screen_replay(&mut self, active: bool) -> bool {
         let face = unsafe { self.face.as_mut() };
         let valid = !face.screen_missed;
-        face.screen_replay = active;
+        face.screen_access = if active {
+            ScreenAccess::Resident
+        } else {
+            ScreenAccess::Normal
+        };
         face.screen_missed = false;
         valid
     }

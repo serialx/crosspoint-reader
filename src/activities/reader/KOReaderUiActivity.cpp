@@ -251,6 +251,7 @@ bool KOReaderUiActivity::replay(void* p, PresentationSource::Use use, void* cont
                    ? static_cast<KOReaderSyncActivity*>(&self)
                    : nullptr;
   if (sync && !sync->restoreChapterLabel()) return false;
+  UiPlanMetrics metrics(repeat && rows ? nullptr : self.renderer.getFontMap().raw());
   const bool ready =
       repeat && rows ? captureSleepList(self.renderer, self.commands.get(), count, receipt, p, describe, *rows)
                      : self.replayList({self.commands.get(), nullptr, count, 0}, receipt, freeze, use, context, rows);
@@ -264,6 +265,7 @@ void KOReaderUiActivity::render(RenderLock&& lock) {
     return;
   }
   forgetListPresentation();
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
   XpUiScene scene{};
   if (!buildRustScene(scene)) {
     rejectRustScene();

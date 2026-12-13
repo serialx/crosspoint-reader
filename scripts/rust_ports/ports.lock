@@ -359,8 +359,10 @@ App.text_draw xp_font_registry_provider
 App.text_draw xp_font_registry_query
 App.text_draw xp_font_registry_source
 App.text_draw xp_font_scanning
+App.text_draw xp_font_screen_page_pixels
 App.text_draw xp_native_draw_pixels
 App.text_draw xp_native_resolve
+App.text_draw xp_native_title_width
 App.text_draw xp_native_width
 App.text_draw xp_sd_font_prewarm
 App.text_draw xp_ui_plan_shape
@@ -866,6 +868,7 @@ EPUB.child_sync xp_bookmark_sync
 EPUB.child_sync xp_font_files_begin
 EPUB.child_sync xp_font_files_cancel
 EPUB.child_sync xp_font_screen_page_pixels
+EPUB.child_sync xp_native_title_width
 EPUB.child_sync xp_session_ack
 EPUB.child_sync xp_session_cursor
 EPUB.child_sync xp_session_offset
@@ -960,6 +963,7 @@ EPUB.child_text_settings xp_i18n_get
 EPUB.child_text_settings xp_i18n_language_from_code
 EPUB.child_text_settings xp_native_draw_pixels
 EPUB.child_text_settings xp_native_resolve
+EPUB.child_text_settings xp_native_title_width
 EPUB.child_text_settings xp_native_width
 EPUB.child_text_settings xp_page_arena_size_diagnostic
 EPUB.child_text_settings xp_page_builder_finish
@@ -1181,6 +1185,7 @@ EPUB.end_paint xp_hal_wake_reason
 EPUB.end_paint xp_i18n_get
 EPUB.end_paint xp_native_draw_pixels
 EPUB.end_paint xp_native_resolve
+EPUB.end_paint xp_native_title_width
 EPUB.end_paint xp_native_width
 EPUB.end_paint xp_sd_font_prewarm
 EPUB.end_paint xp_ui_plan_bytes
@@ -1529,6 +1534,7 @@ Legacy.create xp_library_text
 Legacy.create xp_library_validate
 Legacy.create xp_native_draw_pixels
 Legacy.create xp_native_resolve
+Legacy.create xp_native_title_width
 Legacy.create xp_native_width
 Legacy.create xp_ota_boot_switch
 Legacy.create xp_ota_check
@@ -2601,6 +2607,7 @@ xp_native_home_band_prepare xp_hal_clock_read
 xp_native_home_band_prepare xp_hal_power_battery
 xp_native_home_band_prepare xp_native_draw_pixels
 xp_native_home_band_prepare xp_native_resolve
+xp_native_home_band_prepare xp_native_title_width
 xp_native_home_band_prepare xp_native_width
 xp_native_home_band_prepare xp_sd_font_prewarm
 xp_native_home_band_prepare xp_ui_plan_bytes
@@ -2643,6 +2650,7 @@ xp_native_home_band_replay xp_hal_power_battery
 xp_native_home_band_replay xp_i18n_get
 xp_native_home_band_replay xp_native_draw_pixels
 xp_native_home_band_replay xp_native_resolve
+xp_native_home_band_replay xp_native_title_width
 xp_native_home_band_replay xp_native_width
 xp_native_home_band_replay xp_sd_font_prewarm
 xp_native_home_band_replay xp_ui_plan_bytes
@@ -2693,6 +2701,7 @@ xp_native_join_network_handoff xp_i18n_get
 xp_native_join_network_handoff xp_join_network_commands
 xp_native_join_network_handoff xp_native_draw_pixels
 xp_native_join_network_handoff xp_native_resolve
+xp_native_join_network_handoff xp_native_title_width
 xp_native_join_network_handoff xp_native_width
 xp_native_join_network_handoff xp_sd_font_prewarm
 xp_native_join_network_handoff xp_ui_plan_bytes
@@ -2731,6 +2740,7 @@ xp_native_keyboard_rows xp_hal_clock_read
 xp_native_keyboard_rows xp_hal_power_battery
 xp_native_keyboard_rows xp_native_draw_pixels
 xp_native_keyboard_rows xp_native_resolve
+xp_native_keyboard_rows xp_native_title_width
 xp_native_keyboard_rows xp_native_width
 xp_native_keyboard_rows xp_sd_font_prewarm
 xp_native_keyboard_rows xp_ui_plan_bytes
@@ -2936,6 +2946,7 @@ xp_native_simple_band_prepare xp_keyboard_last_image
 xp_native_simple_band_prepare xp_keyboard_release_image
 xp_native_simple_band_prepare xp_native_draw_pixels
 xp_native_simple_band_prepare xp_native_resolve
+xp_native_simple_band_prepare xp_native_title_width
 xp_native_simple_band_prepare xp_native_width
 xp_native_simple_band_prepare xp_sd_font_prewarm
 xp_native_simple_band_prepare xp_ui_plan_bytes
@@ -2995,6 +3006,7 @@ xp_native_toolbar_prepare xp_hal_power_battery
 xp_native_toolbar_prepare xp_i18n_get
 xp_native_toolbar_prepare xp_native_draw_pixels
 xp_native_toolbar_prepare xp_native_resolve
+xp_native_toolbar_prepare xp_native_title_width
 xp_native_toolbar_prepare xp_native_width
 xp_native_toolbar_prepare xp_sd_font_prewarm
 xp_native_toolbar_prepare xp_ui_plan_bytes
@@ -3043,6 +3055,7 @@ xp_native_wifi_handoff xp_hal_power_battery
 xp_native_wifi_handoff xp_i18n_get
 xp_native_wifi_handoff xp_native_draw_pixels
 xp_native_wifi_handoff xp_native_resolve
+xp_native_wifi_handoff xp_native_title_width
 xp_native_wifi_handoff xp_native_width
 xp_native_wifi_handoff xp_sd_font_prewarm
 xp_native_wifi_handoff xp_ui_plan_bytes

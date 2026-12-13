@@ -339,10 +339,10 @@ struct SimpleBands {
   bool prepare(XpSimpleScreen screen) {
     const XpUiPaint bindings{this, nullptr, nullptr, valid, nullptr};
     const bool collect = screen == XP_SIMPLE_SETTINGS_ROOT || screen == XP_SIMPLE_KEYBOARD ||
-                         screen == XP_SIMPLE_DIALOG || screen == XP_SIMPLE_MESSAGE;
+                         screen == XP_SIMPLE_DIALOG || screen == XP_SIMPLE_MESSAGE || screen == XP_SIMPLE_PERCENT;
     UiPlanMetrics metrics(collect ? renderer.getFontMap().raw() : nullptr);
     // Keyboard tips measure spaces before recording the next frame.
-    if (metrics.active() && screen == XP_SIMPLE_KEYBOARD) frame.pageFontPixels(SMALL_FONT_ID, " ", 1);
+    if (screen == XP_SIMPLE_KEYBOARD) metrics.measureSpace(SMALL_FONT_ID);
     return frame.prepare(bindings, freeze, true);
   }
 };

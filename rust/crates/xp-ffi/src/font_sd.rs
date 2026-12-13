@@ -353,7 +353,7 @@ pub(crate) mod metrics {
 
     #[cfg(target_pointer_width = "32")]
     const _: () = assert!(core::mem::size_of::<Workspace>() <= 3240);
-    pub unsafe fn begin(face: &mut FaceOwner<'_>) {
+    unsafe fn begin(face: &mut FaceOwner<'_>) {
         let Some(space) = crate::app::stable_owner::allocate(|p: *mut Workspace| {
             FirstPageRecords::initialize(ptr::addr_of_mut!((*p).records), true);
             ptr::addr_of_mut!((*p).files).write(io::Files::new(Physical));
@@ -388,6 +388,9 @@ pub(crate) mod metrics {
     }
     pub unsafe fn glyph(face: &mut FaceOwner<'_>, style: usize, cp: u32) -> Option<*const Glyph> {
         let offset = face.metric_offset(style, cp)?;
+        if face.take_metric_request() {
+            begin(face);
+        }
         let w = &mut *face.file_records()?.cast::<Workspace>().as_ptr();
         if let Some(g) = w.records.metric(offset) {
             return Some(g);
@@ -426,10 +429,8 @@ unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
             return glyph;
         }
         #[cfg(feature = "display-uc8253")]
-        if face.file_records().is_some() {
-            if let Some(g) = metrics::glyph(&mut face, style, cp) {
-                return g;
-            }
+        if let Some(g) = metrics::glyph(&mut face, style, cp) {
+            return g;
         }
         face.note_screen_miss(style, cp);
         return ptr::null();

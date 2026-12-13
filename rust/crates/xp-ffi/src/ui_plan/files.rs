@@ -23,12 +23,12 @@ pub unsafe extern "C" fn xp_font_files_begin(owner: *const Owner) -> bool {
         {
             return false;
         }
+        screen::guard_sd_misses(owner, true);
         for e in ui {
             if let Some(face) = font_sd::control(owner).face(e.id) {
-                font_sd::metrics::begin(face);
+                face.allow_metric_reads();
             }
         }
-        screen::guard_sd_misses(owner, true);
         return true;
     }
     #[cfg(not(feature = "sd-font-catalog"))]
@@ -58,7 +58,12 @@ unsafe fn release(_owner: *const Owner) {
     }
 }
 
-pub(crate) unsafe fn bind(owner: *const Owner, plan: &mut Plan, degraded: &mut bool) -> bool {
+pub(crate) unsafe fn bind(
+    owner: *const Owner,
+    plan: &mut Plan,
+    keep_list: bool,
+    degraded: &mut bool,
+) -> bool {
     let cache = &*(*owner).cache.get();
     *degraded = !screen::guard_sd_misses(owner, false);
     if !cache.bind_file_metrics() {
@@ -86,7 +91,7 @@ pub(crate) unsafe fn bind(owner: *const Owner, plan: &mut Plan, degraded: &mut b
             font_sd::metrics::close(face);
         }
     }
-    let loaded = screen::load_pixels(owner, false);
+    let loaded = screen::load_pixels(owner, false, keep_list);
     release(owner);
     if matches!(loaded, screen::ScreenPixels::Failed) {
         return false;

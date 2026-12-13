@@ -107,8 +107,8 @@ bool freezeStatusPreview(GfxRenderer& renderer, ListBandPresentation& frame, con
                          const SleepListLeaf& leaf) {
   const auto& sample = *reinterpret_cast<const StatusPreviewSample*>(leaf.labels[0]);
   const auto& facts = sample.facts;
-  frame.previewDigits =
-      (facts.show_battery && facts.show_battery_percent) || (facts.clock_available && facts.clock_mode);
+  if ((facts.show_battery && facts.show_battery_percent) || (facts.clock_available && facts.clock_mode))
+    frame.popupUnderlay = ListBandPresentation::PopupUnderlay::StatusDigits;
   StatusPreview preview(nullptr, frame.recordingList());
   return frame.text(captionCommand(c, sample.captionX, sample.captionY), clip, tr(STR_PREVIEW)) &&
          preview.restore(renderer, sample);

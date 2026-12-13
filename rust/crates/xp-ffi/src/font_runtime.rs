@@ -423,22 +423,27 @@ pub(crate) mod screen {
     }
 
     /// # Safety
-    /// Widget loans have ended. Files lends its exclusive, stable plan or null
-    /// on capture failure. Other screens may need to record again after reload.
+    /// Widget loans have ended. Lend the stable plan or null on capture failure.
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_load_pixels(
         owner: *const Owner,
-        load_kerning: bool,
+        mode: u8,
         list: *mut c_void,
     ) -> ScreenPixels {
         #[cfg(feature = "display-uc8253")]
         if (*(*owner).cache.get()).file_metrics() {
+            const XP_PIXELS_OVER_LIST: u8 = 2;
             let mut degraded = false;
             let Some(plan) = list.cast::<crate::ui_plan::Plan>().as_mut() else {
                 crate::ui_plan::files::xp_font_files_cancel(owner);
                 return ScreenPixels::Failed;
             };
-            return if !crate::ui_plan::files::bind(owner, plan, &mut degraded) {
+            return if !crate::ui_plan::files::bind(
+                owner,
+                plan,
+                mode == XP_PIXELS_OVER_LIST,
+                &mut degraded,
+            ) {
                 ScreenPixels::Failed
             } else if degraded {
                 ScreenPixels::Degraded
@@ -447,9 +452,13 @@ pub(crate) mod screen {
             };
         }
         let _ = list;
-        load_pixels(owner, load_kerning)
+        load_pixels(owner, mode != 0, false)
     }
-    pub(crate) unsafe fn load_pixels(owner: *const Owner, load_kerning: bool) -> ScreenPixels {
+    pub(crate) unsafe fn load_pixels(
+        owner: *const Owner,
+        load_kerning: bool,
+        keep_list: bool,
+    ) -> ScreenPixels {
         let cache = &*(*owner).cache.get();
         let resident = guard_sd_misses(owner, false) && cache.pixels_valid();
         if resident {
@@ -460,10 +469,9 @@ pub(crate) mod screen {
             && cache.seal_screen(|id, mut request| {
                 #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
                 trace::admitted(id, &request);
-                // UI runs are self-contained. Like upstream ensureSdGlyphsResident,
-                // they do not need a kerning table or a union with the previous list.
+                // A popup move also reconstructs the list it covers.
                 let ui = Owner::bitmap_ui(owner, id);
-                request.accumulate = !ui;
+                request.accumulate = !ui || keep_list;
                 request.load_kern_lig = load_kerning && !ui;
                 crate::font_sd::prewarm(owner, id, request).is_some_and(|misses| misses >= 0 || ui)
             });

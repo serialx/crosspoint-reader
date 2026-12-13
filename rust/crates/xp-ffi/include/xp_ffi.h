@@ -1161,6 +1161,7 @@ void xp_native_draw(const XpNativeProvider*, int32_t, const uint8_t*, size_t, ui
                     const void* const* (*)(void*, const uint8_t*, size_t), void (*)(void*, const XpGlyphPlacement*));
 int32_t xp_native_advance(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int8_t, int32_t, uint8_t);
 int32_t xp_native_width(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int32_t);
+int32_t xp_native_title_width(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int32_t, size_t*);
 int32_t xp_native_resolve(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t);
 int32_t xp_native_space(const XpNativeProvider*, int32_t, uint8_t);
 int32_t xp_native_gap(const XpNativeProvider*, int32_t, uint32_t, uint32_t, uint8_t);

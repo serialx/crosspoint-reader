@@ -364,8 +364,18 @@ pub fn text_dimensions(face: &mut impl FontFace, visual: &[u32], style: u8) -> (
 }
 pub fn dimensions_stream(
     face: &mut impl FontFace,
-    mut visual: impl Iterator<Item = u32> + Clone,
+    visual: impl Iterator<Item = u32> + Clone,
     style: u8,
+) -> (i32, i32) {
+    dimensions_until(face, visual, style, i32::MAX, None)
+}
+#[inline(always)]
+fn dimensions_until<I: Iterator<Item = u32> + Clone>(
+    face: &mut impl FontFace,
+    mut visual: I,
+    style: u8,
+    limit: i32,
+    remaining: Option<&mut I>,
 ) -> (i32, i32) {
     let mut pending = Pending::default();
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (0i32, 0i32, 0i32, 0i32);
@@ -413,6 +423,13 @@ pub fn dimensions_stream(
         let gx = glyph_x.wrapping_add(i32::from(g.left) + position.dx);
         min_x = min_x.min(gx);
         max_x = max_x.max(gx.wrapping_add(i32::from(g.width)));
+        // Further ink can only expand these bounds.
+        if max_x.wrapping_sub(min_x) > limit {
+            if let Some(out) = remaining {
+                *out = visual;
+            }
+            break;
+        }
         min_y = min_y.min(-raise - position.dy + i32::from(g.top) - i32::from(g.height));
         max_y = max_y.max(-raise - position.dy + i32::from(g.top));
         if !mark {

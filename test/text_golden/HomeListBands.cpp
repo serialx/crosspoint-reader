@@ -145,9 +145,15 @@ struct Fixture {
         std::string_view(name) == "Cover Grid" || std::string_view(name) == "File picker" ||
         std::string_view(name) == "Font picker" || std::string_view(name) == "Chapter picker" ||
         std::string_view(name) == "Settings section" || std::string_view(name) == "Status picker" ||
-        std::string_view(name) == "Message popup")
+        std::string_view(name) == "Message popup" || std::string_view(name) == "Toolbar" ||
+        std::string_view(name) == "Reader menu" || std::string_view(name) == "Bookmarks" ||
+        std::string_view(name) == "Clippings" || std::string_view(name) == "End of book" ||
+        std::string_view(name) == "Menu percent")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
+    if (std::string_view(name) == "Toolbar") frame.pageFontPixels(UI_12_FONT_ID, " ", 1);
+    if (std::string_view(name) == "Reader menu") frame.pageFontPixels(UI_10_FONT_ID, " ", 1);
+    if (std::string_view(name) == "Menu percent") frame.pageFontPixels(UI_10_FONT_ID, " ", 3);
     if (!frame.prepare(bindings(), capture)) {
       std::fprintf(stderr, "%s: scan or pinned plan refused\n", name);
       std::abort();
@@ -554,6 +560,36 @@ void homeTitleCuts(Fixture& f) {
   f.testTitle = nullptr;
 }
 
+void titleWidths(GfxRenderer& renderer) {
+  const auto* fonts = renderer.getFontMap().raw();
+  for (const char* title :
+       {"01 가나다라마바사아자차카타파하가나다라마바사아자차카타파하", "02 officeofficeofficeofficeoffice",
+        "03 ÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁÁ", "04 אבגדאבגדאבגדאבגדאבגדאבגדאבגד"}) {
+    for (int width : {96, 132, 177}) {
+      sdGuard::begin(renderer, "Reader title", width);
+      assert(xp_font_files_begin(fonts));
+      auto* plan = xp_ui_plan_create(residentpanel::width(), residentpanel::height(), 24 * 1024);
+      assert(plan);
+      std::string fitted;
+      {
+        GfxRenderer::RecordScope record(renderer, *plan);
+        auto line = UiPlanMetrics::fitTitle(renderer, UI_12_FONT_ID, title, width, 0);
+        assert(line);
+        fitted = line.get();
+        renderer.drawText(UI_12_FONT_ID, 0, 25, line.get());
+      }
+      assert(xp_font_screen_load_pixels(fonts, XP_PIXELS_ONLY, plan) == XP_FONT_SCREEN_BOUND);
+      xp_ui_plan_drop(plan);
+      assert(fitted.size() >= 3);
+      sdGuard::checkTitleEdge(fitted == title ? "" : title + (fitted.size() - 3));
+      sdGuard::finish();
+      assert(xp_font_files_begin(fonts));
+      assert(fitted == renderer.truncatedText(UI_12_FONT_ID, title, width));
+      xp_font_files_cancel(fonts);
+    }
+  }
+}
+
 void rowCuts(GfxRenderer& renderer) {
   const auto* fonts = renderer.getFontMap().raw();
   for (const char* title :
@@ -783,6 +819,35 @@ void overlays(Fixture& f) {
          XP_UI_READER_VIEW_OK);
   f.check(scene, "Chapter picker");
 
+  theme.fixed_title_font = UI_12_FONT_ID;
+  theme.help_font = SMALL_FONT_ID;
+  theme.tab_height = 36;
+  for (auto kind : {XP_UI_READER_MENU, XP_UI_READER_BOOKMARKS, XP_UI_READER_CLIPPINGS, XP_UI_READER_END}) {
+    xp_ui_reader_list_init(&chapter, 0);
+    assert(xp_ui_reader_list_view(&chapter, kind, &theme, &rows, &buffer, &selected, &scene, &layout) ==
+           XP_UI_READER_VIEW_OK);
+    if (kind == XP_UI_READER_END) {
+      scene.commands = commands;
+      ++scene.command_count;
+    }
+    f.check(scene, kind == XP_UI_READER_MENU        ? "Reader menu"
+                   : kind == XP_UI_READER_BOOKMARKS ? "Bookmarks"
+                   : kind == XP_UI_READER_CLIPPINGS ? "Clippings"
+                                                    : "End of book");
+    if (kind == XP_UI_READER_MENU) {
+      assert(scene.command_count < 128);
+      auto& percent = commands[1 + scene.command_count++];
+      percent = {};
+      percent.kind = XP_UI_TEXT_HANDLE;
+      percent.resource = 0x40000001;
+      percent.font = UI_12_FONT_ID;
+      percent.rect = {24, 96, 100, 40};
+      percent.max_lines = percent.generation = 1;
+      f.labels[percent.resource] = "75%";
+      f.check(scene, "Menu percent");
+    }
+  }
+
   XpUiCommand section[3]{};
   section[0].kind = XP_UI_CLEAR;
   for (int i = 1; i <= 2; ++i) {
@@ -822,7 +887,7 @@ void overlays(Fixture& f) {
     return true;
   });
   f.check(scene, "Status picker", [](void* raw, ListBandPresentation& list, const XpUiCommand&, XpUiRect) {
-    list.previewDigits = true;
+    list.popupUnderlay = ListBandPresentation::PopupUnderlay::StatusDigits;
     list.includeHeaderMetrics();
     static_cast<Fixture*>(raw)->renderer.drawText(SMALL_FONT_ID, 8, 48, "Progress");
     return true;
@@ -860,6 +925,7 @@ void guardScreens(Fixture& f, const char* path) {
       rowCuts(r);
       homeTitleCuts(f);
       chapterCuts(f);
+      titleWidths(r);
     }
     setHeaderTheme(BaseMetrics::values);
     XpUiCommand header[2]{};

@@ -7,6 +7,7 @@
 
 #include "UIScale.h"
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+#include "ListBandPresentation.h"
 #include "RecordingUiTarget.h"
 #endif
 
@@ -41,11 +42,11 @@ namespace {
 class HomeHeaderTarget final : public RecordingUiTarget {
   const GfxRenderer& gfx;
   const char* title;
-  XpUiCommand& cut;
+  XpUiCommand* saved;
 
  public:
-  HomeHeaderTarget(fui::GfxRendererTarget& target, const GfxRenderer& gfx, const char* title, XpUiCommand& cut)
-      : RecordingUiTarget(target, gfx), gfx(gfx), title(title), cut(cut) {}
+  HomeHeaderTarget(fui::GfxRendererTarget& target, const GfxRenderer& gfx, const char* title, XpUiCommand* cut)
+      : RecordingUiTarget(target, gfx), gfx(gfx), title(title), saved(cut) {}
   void bitmap(fui::Rect r, fui::BitmapRef b, fui::BitmapMode mode, fui::Paint foreground,
               fui::Rotation rotation) override {
     native().bitmap(r, b, mode, foreground, rotation);
@@ -56,6 +57,11 @@ class HomeHeaderTarget final : public RecordingUiTarget {
       return RecordingUiTarget::text(r, value, style);
     const int font = uiScaleSpec().titleFontId;
     const auto face = style.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    if (!saved) {
+      const auto line = UiPlanMetrics::fitTitle(gfx, font, value, r.width, face);
+      return RecordingUiTarget::text(r, line ? line.get() : value, style);
+    }
+    auto& cut = *saved;
     const size_t n = cut.text_len;
     cut.max_lines = 0;
     cut.align = 0;
@@ -90,13 +96,13 @@ void PreparedHeader::paint(const GfxRenderer& renderer, XpUiCommand* cut) const 
   static constexpr fui::InputSnapshot input{};
   fui::InteractionBuffer<1> hits;
 #if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
-  if (cut) {
+  if (cut || (props.title && renderer.recordingPlan() && renderer.isSdCardFont(fonts.titleFontId))) {
     fui::GfxRendererTarget native(renderer);
     native.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
     native.setFont(fui::GfxRendererTarget::FONT_BODY, fonts.bodyFontId);
     native.setFont(fui::GfxRendererTarget::FONT_TITLE, fonts.titleFontId);
     native.setFont(fui::GfxRendererTarget::FONT_LABEL, SMALL_FONT_ID);
-    HomeHeaderTarget header(native, renderer, props.title, *cut);
+    HomeHeaderTarget header(native, renderer, props.title, cut);
     fui::Frame<1> homeFrame(header, device, input, hits);
     fui::header(homeFrame, band, props);
     return;

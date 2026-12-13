@@ -10,6 +10,7 @@
 #include "SleepListSource.h"
 #include "UITheme.h"
 #include "UiAppHelpers.h"
+#include "fontIds.h"
 
 extern GfxRenderer renderer;
 extern MappedInputManager mappedInputManager;
@@ -123,7 +124,11 @@ bool deliver(const Delivery& request, const XpUiScene& scene, Bindings& bindings
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
-  UiPlanMetrics metrics(bindings.record.kind == XP_UI_READER_CHAPTERS ? renderer.getFontMap().raw() : nullptr);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
+  if (bindings.record.kind == XP_UI_READER_MENU)
+    metrics.measureSpace(UI_10_FONT_ID, bindings.record.overlayCount ? 3 : 1);
+  if (bindings.record.kind == XP_UI_READER_BOOKMARKS)
+    frame->popupUnderlay = ListBandPresentation::PopupUnderlay::Bookmarks;
   frame->replay(receipt);
   const XpUiPaint paint{&bindings, nullptr, nullptr, [](void*, uint32_t, uint32_t g) -> uint8_t { return g == 1; },
                         nullptr};
@@ -201,9 +206,10 @@ void recordReaderList(ListBandPresentation& frame, const XpUiScene& scene, const
 
 bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, const XpUiPaint& paint,
                        const XpReaderListResources& args) {
-  UiPlanMetrics metrics(args.kind == XP_UI_READER_CHAPTERS ? renderer.getFontMap().raw() : nullptr);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
+  if (args.kind == XP_UI_READER_MENU) metrics.measureSpace(UI_10_FONT_ID, args.overlay_count ? 3 : 1);
   recordReaderList(frame, scene, args);
-  if (metrics.active()) frame.chapterCuts = args.cuts;
+  if (metrics.active() && args.kind == XP_UI_READER_CHAPTERS) frame.chapterCuts = args.cuts;
   struct Current {
     const XpReaderListResources& args;
     const XpUiPaint& paint;

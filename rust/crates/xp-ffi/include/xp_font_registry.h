@@ -85,7 +85,8 @@ enum {
   XP_FONT_SCREEN_DEGRADED
 };
 // Call outside widget paint. A reloaded resource needs a fresh capture.
-XpScreenPixels xp_font_screen_load_pixels(const XpLoadedFonts*, bool loadKerning, struct XpUiPlan* list);
+enum { XP_PIXELS_ONLY, XP_PIXELS_KERNING, XP_PIXELS_OVER_LIST };
+XpScreenPixels xp_font_screen_load_pixels(const XpLoadedFonts*, uint8_t mode, struct XpUiPlan* list);
 // Include a primary page font whose visual draw assumes the buffered paragraph already prewarmed it.
 bool xp_font_screen_page_pixels(const XpLoadedFonts*, int32_t font, const char* text, uint8_t styles);
 bool xp_font_screen_pin_resident(const XpLoadedFonts*);

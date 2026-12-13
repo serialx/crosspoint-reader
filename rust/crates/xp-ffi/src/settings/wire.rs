@@ -65,7 +65,29 @@ impl<'a> Cursor<'a> {
         Some(self.last)
     }
 }
+// Settings query dozens of root keys. Keep their opening quote offsets only
+// while loading, so each lookup parses just the matching value.
+fn settings_offsets(root: Value<'_>) -> Vec<u16> {
+    const LIMIT: usize = 96;
+    let mut offsets = Vec::new();
+    if root.kind != Kind::Object
+        || root.bytes.len() > u16::MAX as usize
+        || offsets.try_reserve_exact(LIMIT).is_err()
+    {
+        return offsets;
+    }
+    for (key, _) in root.members() {
+        // Escaped names require decoded comparison, including duplicate keys.
+        if offsets.len() == LIMIT || key.bytes.contains(&b'\\') {
+            return Vec::new();
+        }
+        offsets.push((key.bytes.as_ptr() as usize - root.bytes.as_ptr() as usize) as u16);
+    }
+    offsets
+}
+
 struct Input<'a> {
+    offsets: Vec<u16>,
     root: Value<'a>,
     rows: [Cursor<'a>; 2],
     text: Vec<u8>,
@@ -76,9 +98,28 @@ struct Input<'a> {
     field_value: Value<'a>,
 }
 impl<'a> Input<'a> {
+    fn member(&self, key: &[u8]) -> Value<'a> {
+        if self.offsets.is_empty() {
+            return self.root.member(key);
+        }
+        // Last duplicate wins, as in Value::member.
+        for &offset in self.offsets.iter().rev() {
+            let rest = &self.root.bytes[usize::from(offset) + 1..];
+            let Some(end) = rest.iter().position(|&b| b == b'"') else {
+                return self.root.member(key);
+            };
+            if &rest[..end] == key {
+                return self
+                    .root
+                    .take_value(&mut &rest[end + 1..])
+                    .unwrap_or_else(|| self.root.member(key));
+            }
+        }
+        Value::from_span(&[], Default::default())
+    }
     unsafe fn get(&mut self, p: &JsonPath) -> Option<Value<'a>> {
         if !p.static_keys || self.root_key != p.key {
-            self.root_value = self.root.member(key(p.key));
+            self.root_value = self.member(key(p.key));
             self.root_key = if p.static_keys { p.key } else { ptr::null() };
         }
         let mut v = self.root_value;
@@ -353,6 +394,11 @@ pub unsafe extern "C" fn xp_store_input(
     ptr::write(
         ctx,
         Input {
+            offsets: if name == b"settings.json" {
+                settings_offsets(root)
+            } else {
+                Vec::new()
+            },
             root,
             rows: [Cursor::new(root); 2],
             text,

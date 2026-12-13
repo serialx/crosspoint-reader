@@ -780,22 +780,26 @@ impl OwnedGlyphs {
         };
         let n = layout.index().descriptors;
         let total = (0..n).try_fold(0usize, |a, i| a.checked_add(byte_count(*layout.bitmap(i))))?;
-        let bytes = if total == 0 {
-            None
+        // The sealed plan grows positions from the front and descriptors from the back.
+        // Copy detached pixels into the unused middle when the whole set fits.
+        let start = core::mem::size_of_val(layout.positions());
+        let end = RECORD_BYTES - n * core::mem::size_of::<Bitmap>();
+        let (bytes, mut dst) = if total <= end - start {
+            (None, layout.storage.as_ptr().add(start))
         } else {
             let bytes = Buffer::allocate(resources, abi::MEMORY_DEFAULT, total)?;
-            let mut dst = bytes.as_ptr();
-            for i in 0..n {
-                let b = &mut *layout.bitmap(i);
-                let len = byte_count(*b);
-                if len != 0 {
-                    ptr::copy_nonoverlapping(b.bits, dst, len);
-                    b.bits = dst;
-                    dst = dst.add(len);
-                }
-            }
-            Some(bytes)
+            let dst = bytes.as_ptr();
+            (Some(bytes), dst)
         };
+        for i in 0..n {
+            let b = &mut *layout.bitmap(i);
+            let len = byte_count(*b);
+            if len != 0 {
+                ptr::copy_nonoverlapping(b.bits, dst, len);
+                b.bits = dst;
+                dst = dst.add(len);
+            }
+        }
         Some(Self {
             layout,
             _bytes: bytes,

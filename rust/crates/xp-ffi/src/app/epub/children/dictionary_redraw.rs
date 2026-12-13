@@ -162,16 +162,6 @@ impl Rows {
             overlays = Overlay::prepare(resources, || recipe.decoration.paint(resources));
         }
         let scan = with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
-            if matches!(recipe.decoration, Decoration::Result(_)) {
-                return Scan::definition(
-                    leaves,
-                    resources,
-                    bytes?,
-                    recipe.font,
-                    recipe.x,
-                    recipe.y,
-                );
-            }
             Scan::builtin(
                 leaves,
                 resources,

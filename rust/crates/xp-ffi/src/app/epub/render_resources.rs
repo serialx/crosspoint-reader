@@ -68,37 +68,10 @@ impl<'a> PageFontScan<'a> {
         let Some((bytes, font, x, y)) = body else {
             return Some(empty());
         };
-        let owner = resources
-            .font_owner
-            .get()
-            .cast::<crate::font_registry::Owner>();
-        // Beginning a normal font scan clears SD minis. Keep the previous page's resident pixels for verification.
-        let registry = &(*owner).registry;
-        if (0..registry.len()).any(|i| {
-            crate::font_sd::control(owner)
-                .face(registry.at(i).unwrap().id)
-                .is_some()
-        }) {
-            return Some(empty());
-        }
-        Self::scan_body(leaves, resources, bytes, font, x, y)
-    }
-
-    // Definitions own a new page. Only its reader face can require the SD word pass.
-    pub(in crate::app::epub) unsafe fn definition(
-        leaves: &'a super::abi::XpEpubLeaves,
-        resources: &abi::Resources,
-        bytes: &[u8],
-        font: i32,
-        x: i32,
-        y: i32,
-    ) -> Option<Self> {
+        // Preserve resident SD page glyphs. An unrelated SD UI face cannot supply a compressed reader page.
         let owner = resources.font_owner.get().cast();
         if crate::font_sd::control(owner).face(font).is_some() {
-            return Some(Self {
-                leaves,
-                scan: FontScan::EMPTY,
-            });
+            return Some(empty());
         }
         Self::scan_body(leaves, resources, bytes, font, x, y)
     }

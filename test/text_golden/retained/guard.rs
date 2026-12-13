@@ -203,8 +203,8 @@ unsafe extern "C" fn guard_present(wire: Text, word: Text, result: bool) {
             0
         );
         crate::font_runtime::finish(owner);
+        crate::font_runtime::end(owner);
         lookup.render(b.resources, b.epub, SCREEN).unwrap();
         guard_detach();
-        crate::font_runtime::end(owner);
     }
 }

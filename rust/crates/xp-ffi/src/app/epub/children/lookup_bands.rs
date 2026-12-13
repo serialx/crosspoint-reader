@@ -14,7 +14,7 @@ use crate::{
     display_source::DisplaySource,
     font_runtime::{screen::PixelCheck, FontReadLease},
     page_render::{
-        gray::{self, GrayPlan},
+        gray,
         images::resident::{Placement, ResidentImage},
     },
 };
@@ -116,7 +116,7 @@ impl Overlay {
 
 struct Frame<'a> {
     leaves: &'a XpEpubLeaves,
-    body: Option<GrayPlan>,
+    body: Option<gray::OwnedGlyphs>,
     shared: Option<crate::app::epub::render_resources::renderer::SharedBody>,
     images: Vec<ResidentImage>,
     header: Option<&'a mut definition_bands::Header>,
@@ -212,7 +212,6 @@ impl Frame<'_> {
         if self.shared.is_some() {
             return Some(());
         }
-        let mut plan = GrayPlan::new(resources)?;
         if xp_core::page::Page::open(bytes)
             .ok()?
             .image_bounds()
@@ -222,18 +221,16 @@ impl Frame<'_> {
             let placements = Placement::read_page(bytes, x, y).ok()?;
             self.images =
                 ResidentImage::load_overlay(&placements, xp_core::crc32(bytes), false).ok()?;
-            plan.freeze_image_page();
-        } else {
-            plan.freeze_bitmaps();
         }
-        gray::prepare(&mut plan, bytes, font, x, y);
-        if plan.retry_packed() {
-            gray::prepare(&mut plan, bytes, font, x, y);
-        }
-        if !plan.current(resources.font_owner.get().cast()) {
-            return None;
-        }
-        self.body = Some(plan);
+        self.body = Some(gray::OwnedGlyphs::prepare(
+            resources,
+            bytes,
+            font,
+            x,
+            y,
+            resources.font_owner.get().cast(),
+            self.images.len(),
+        )?);
         Some(())
     }
 
@@ -252,13 +249,14 @@ impl Frame<'_> {
             }
         } else if let Some(body) = &mut self.body {
             if !with_band(self.leaves, buf, first, rows, || {
-                if self.images.is_empty() {
-                    return body.replay();
-                }
                 let Some(target) = gray::snapshot() else {
                     return false;
                 };
-                body.replay_images(&target, self.images.len(), |i| {
+                if self.images.is_empty() {
+                    body.paint(&target.glyphs);
+                    return true;
+                }
+                body.paint_images(&target, self.images.len(), |i| {
                     self.images[i].paint(&target, false)
                 })
             }) {
@@ -392,11 +390,6 @@ pub(super) unsafe fn present(
     let page = (&*drawing.owner.page.get())
         .as_ref()
         .map(|p| p.borrow().arena());
-    let _scan = Scan::builtin(
-        leaves,
-        resources,
-        page.map(|b| (b, drawing.owner.font, x, y)),
-    )?;
     if visible {
         let storage = drawing.owner.frame.get();
         (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(
@@ -416,6 +409,11 @@ pub(super) unsafe fn present(
             drawing.paint(arena.finish(Refresh::Fast, 1)?.commands)
         });
     }
+    let _scan = Scan::builtin(
+        leaves,
+        resources,
+        page.map(|b| (b, drawing.owner.font, x, y)),
+    )?;
     let owner = resources.font_owner.get().cast();
     let pixels = PixelCheck::begin(owner)?;
     let Some(lease) = FontReadLease::acquire(owner) else {
@@ -467,7 +465,6 @@ pub(super) unsafe fn footnote(
         first_band: true,
         wire_inverted: leaves.query(Query::Inverted) != 0,
     };
-    let _scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let mut bounds = xp_ui::scene::Rect::default();
     let mut highlight_ink = Default::default();
@@ -492,11 +489,14 @@ pub(super) unsafe fn footnote(
         hints();
         Ok(())
     });
+    let scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let lease = FontReadLease::acquire(resources.font_owner.get().cast())?;
     frame.prepare_page(resources, page, font, x, y)?;
     pixels.finish()?;
-    let _pin = lease.into_presentation();
+    // The page owns its pixels. Release the scan before allocating the transfer buffer.
+    drop(lease);
+    drop(scan);
     if would_store {
         for (band, ink) in highlight_ink
             .iter()

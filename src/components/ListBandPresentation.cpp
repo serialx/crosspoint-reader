@@ -839,6 +839,8 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
     if (!index || request.progress <= INT16_MIN || request.progress > INT16_MAX) return false;
     next = original->popups[--index];
     if (next.kind != Popup::Kind::Message || request.progress < next.value) return false;
+    // Measuring a progress label outside the metrics scope can invalidate the captured font generation.
+    UiPlanMetrics measuring(renderer.isSdCardFont(UI_12_FONT_ID) ? renderer.getFontMap().raw() : nullptr);
     const auto bounds = BaseTheme::popupBounds(renderer, next.message);
     if (bounds.x != request.bounds.x || bounds.y != request.bounds.y || bounds.width != request.bounds.width ||
         bounds.height != request.bounds.height)

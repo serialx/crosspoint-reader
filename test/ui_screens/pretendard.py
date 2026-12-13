@@ -46,7 +46,7 @@ def run(args, panel, case, screens, files=(), card=None, ui_family='Pretendard')
     case.mkdir(parents=True, exist_ok=True)
     script = case / 'steps'
     steps = ['timeout:60', 'ready']
-    buttons = dict(u='up:75', d='down:75', c='confirm', b='back', C='confirm:1200')
+    buttons = dict(u='up:75', d='down:75', l='left:75', r='right:75', c='confirm', b='back', C='confirm:1200')
     for label, activity, keys in screens:
         for key in keys:
             steps.append('press:' + buttons[key])
@@ -185,6 +185,27 @@ def walk(args, panel, case):
         raise RuntimeError(f'{case}: selected row changed after reboot')
 
 
+def image_navigation(args, panel, case):
+    files = fixture(case, dict(uiFontFamilyName='Pretendard'), args.language)
+    files += prepare(case, 'image-siblings')
+    run(args, panel, case, [('first', 'BmpViewer', 'cc'), ('next', 'BmpViewer', 'r'),
+                            ('previous', 'BmpViewer', 'l')], files)
+    # Second.bmp inverts the four-by-four grid. Sample only its black and white tiles.
+    for label in ('first', 'next', 'previous'):
+        with Image.open(case / 'emu/shots' / (label + '.png')) as shot:
+            image = shot.convert('L')
+            for row in range(4):
+                for col in (row, (row + 1) % 4):
+                    x = image.width // 2 - 36 + 24 * col
+                    y = image.height // 2 - 48 + 32 * row
+                    black = (row == col) == (label == 'next')
+                    if panel == 'ssd1677':  # Absolute gray uses the opposite polarity.
+                        black = not black
+                    value = image.getpixel((x, y))
+                    if (black and value > 64) or (not black and value < 200):
+                        raise RuntimeError(f'{case}/{label}: wrong sibling bitmap at tile {row}, {col}')
+
+
 def reader_lookup(args, panel, case, ui_family):
     files = fixture(case, dict(uiFontFamilyName=ui_family, sdFontFamilyName='Pretendard',
                                fontSize=12, dictionaryName='Oracle'), args.language)
@@ -222,6 +243,7 @@ if __name__ == '__main__':
         try:
             reference(args, panel, case / 'reference')
             walk(args, panel, case / 'walk')
+            image_navigation(args, panel, case / 'images')
             reader_lookup(args, panel, case / 'lookup-builtin', '')
             reader_lookup(args, panel, case / 'lookup-sd', 'Pretendard')
         finally:

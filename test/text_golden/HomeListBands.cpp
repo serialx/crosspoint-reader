@@ -774,12 +774,22 @@ void cuts(GfxRenderer& renderer) {
         renderer.drawText(UI_10_FONT_ID, 0, 0, line.c_str(), true, style);
         renderer.drawText(UI_12_FONT_ID, 0, 50, "M");
       };
-      assert(xp_font_screen_scan_pixels(owner));
-      draw();
-      assert(xp_font_screen_load_pixels(owner, true, nullptr) == XP_FONT_SCREEN_RELOADED);
+      assert(xp_font_files_begin(owner));
+      auto* plan = xp_ui_plan_create(residentpanel::width(), residentpanel::height(), 24 * 1024);
+      assert(plan);
+      {
+        GfxRenderer::RecordScope record(renderer, *plan);
+        draw();
+      }
+      assert(xp_font_screen_load_pixels(owner, XP_PIXELS_ONLY, plan) == XP_FONT_SCREEN_BOUND);
+      XpPageTarget page{};
+      renderer.pageTarget(page, false);
+      sdGuard::forbidReads(true);
       assert(xp_font_screen_pin_resident(owner));
-      draw();
+      assert(xp_ui_plan_replay(plan, &page.glyphs));
       assert(xp_font_screen_end(owner));
+      sdGuard::forbidReads(false);
+      xp_ui_plan_drop(plan);
       sdGuard::finish();
     }
   }

@@ -116,6 +116,7 @@ pub fn tracking_between(left: u32, right: u32, tracking: i8) -> i32 {
         i32::from(tracking)
     }
 }
+#[inline(always)]
 fn pair_kern(face: &mut impl FontFace, left: u32, right: u32, style: u8) -> i32 {
     if shaping::glyph(left).is_some() || shaping::glyph(right).is_some() {
         0

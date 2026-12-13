@@ -194,11 +194,8 @@ struct Scan {
     warned: bool,
     mode: ScanMode,
 }
-// A scan key uses 21 codepoint bits, two style bits and two font bits.
-// Until sorting, the spare bits rank UI requests by distance into a label.
-const KEY_BITS: u32 = 25;
-const KEY_MASK: u32 = (1 << KEY_BITS) - 1;
-const _: () = assert!(GROUPS <= 1 << (KEY_BITS - 21));
+// Each group follows the 21-bit Unicode scalar in a packed key.
+const _: () = assert!(GROUPS <= 1 << (u32::BITS - 21));
 impl Scan {
     fn reset(&mut self) {
         self.count = 0;
@@ -233,7 +230,6 @@ impl Scan {
             }
         };
         let group = slot * 4 + usize::from(style & 3);
-        let mut rank = 0u32;
         let mut position = 0;
         while let Some(cp) = crate::utf8::next(text, &mut position) {
             if cp == 0 {
@@ -244,31 +240,16 @@ impl Scan {
             } else {
                 cp
             };
-            let mut packed = ((slot as u32) << 23) | (u32::from(style & 3) << 21) | cp;
+            let packed = ((slot as u32) << 23) | (u32::from(style & 3) << 21) | cp;
             let keys = &mut self.codepoints[..usize::from(self.count)];
-            if ui {
-                // Width probes see the entire filename before the visible prefix
-                // is known. Keep prefixes across rows ahead of clipped suffixes.
-                let key = packed | (rank << KEY_BITS);
-                rank = (rank + 1).min(u32::MAX >> KEY_BITS);
-                if let Some(old) = keys.iter_mut().find(|k| **k & KEY_MASK == packed) {
-                    *old = (*old).min(key);
-                    continue;
-                }
-                if keys.len() == CODEPOINTS {
-                    let last = keys.iter_mut().max().unwrap();
-                    if *last >> KEY_BITS > key >> KEY_BITS {
-                        self.groups[((*last & KEY_MASK) >> 21) as usize] -= 1;
-                        self.groups[group] += 1;
-                        *last = key;
-                    }
-                    continue;
-                }
-                packed = key;
-            } else if keys.contains(&packed) {
+            if keys.contains(&packed) {
                 continue;
             }
-            if usize::from(self.count) == CODEPOINTS {
+            if keys.len() == CODEPOINTS {
+                // Plans only submit visible keys. Keep admitted keys stable at the limit.
+                if ui {
+                    return;
+                }
                 if !self.warned {
                     io.log(
                         ptr::null(),
@@ -290,9 +271,6 @@ impl Scan {
     fn prepare(&mut self) -> usize {
         self.mode = ScanMode::None;
         let keys = &mut self.codepoints[..usize::from(self.count)];
-        for key in keys.iter_mut() {
-            *key &= KEY_MASK;
-        }
         keys.sort_unstable();
         usize::from(self.count)
     }

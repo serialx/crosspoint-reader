@@ -1,4 +1,4 @@
-//! FileBrowser owns the capture from row measurement through pixel binding.
+//! Recorded UI owners lend the font registry from measurement through clipped pixel binding.
 use super::*;
 use crate::{
     font_registry::Owner,
@@ -39,7 +39,7 @@ pub unsafe extern "C" fn xp_font_files_begin(owner: *const Owner) -> bool {
 }
 
 /// # Safety
-/// Only the caller that acquired this Files capture can cancel it.
+/// Only the caller that acquired this metric scope can cancel it.
 #[no_mangle]
 pub unsafe extern "C" fn xp_font_files_cancel(owner: *const Owner) {
     if (*(*owner).cache.get()).file_metrics() {

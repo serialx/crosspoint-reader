@@ -516,6 +516,7 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
         fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
       }
       if (admission == XP_FONT_SCREEN_FAILED) return false;
+      // Only an independent reader face (such as the text preview) needs another capture.
       if (admission == XP_FONT_SCREEN_RELOADED) {
         statusLayers.reset();
         listPlan.reset();
@@ -716,34 +717,20 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
   // A custom UI face can need new glyphs even when the popup uses its primary font.
   if (renderer.isSdCardFont(UI_12_FONT_ID)) {
     UiPlanMetrics metrics(fonts);
-    if (!plan || !xp_font_screen_scan_pixels(fonts)) return false;
-    if (metrics.active() && listPlan) includeHeaderMetrics();
+    if (!plan || !metrics.active()) return false;
+    if (listPlan) includeHeaderMetrics();
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
     paint(*plan);
     const bool stable = scanned == fontGeneration && scanned == fontTableGeneration.load(std::memory_order_acquire);
     const auto mode = popupUnderlay == PopupUnderlay::Bookmarks ? XP_PIXELS_OVER_LIST : XP_PIXELS_KERNING;
     const auto admission = xp_font_screen_load_pixels(fonts, mode, stable ? plan.get() : nullptr);
-    if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
-      if (admission == XP_FONT_SCREEN_DEGRADED)
-        LOG_ERR("FBF", "Popup used built-in glyphs for unavailable SD characters");
-      fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
-      if (!xp_ui_plan_ready(plan.get())) return false;
-      popupPlans[index] = std::move(plan);
-      return true;
-    }
-    if (admission == XP_FONT_SCREEN_FAILED) return false;
-    // The underlay owns copies of SD pixels. Only the popup's own prewarm may
-    // advance the generation between the two captures.
-    if (stable && admission == XP_FONT_SCREEN_RELOADED) {
-      fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
-    }
-    if (admission == XP_FONT_SCREEN_RESIDENT) {
-      if (fontTableGeneration.load(std::memory_order_acquire) != scanned || !xp_ui_plan_ready(plan.get())) return false;
-      popupPlans[index] = std::move(plan);
-      return true;
-    }
-    plan.reset();
-    plan.reset(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
+    if (admission != XP_FONT_SCREEN_BOUND && admission != XP_FONT_SCREEN_DEGRADED) return false;
+    if (admission == XP_FONT_SCREEN_DEGRADED)
+      LOG_ERR("FBF", "Popup used built-in glyphs for unavailable SD characters");
+    fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+    if (!xp_ui_plan_ready(plan.get())) return false;
+    popupPlans[index] = std::move(plan);
+    return true;
   }
   if (!plan || !xp_font_screen_pin_resident(fonts)) return false;
   const auto generation = fontTableGeneration.load(std::memory_order_acquire);

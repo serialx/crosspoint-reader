@@ -425,7 +425,7 @@ pub(crate) unsafe fn observe_ui(provider: &Provider, id: i32, style: u8, text: &
         family as unsafe extern "C" fn(*mut c_void, i32, *mut Family),
     ) {
         let owner = provider.context.cast::<Owner>();
-        if id != 0 && (*owner).builtin_ui.iter().any(|entry| entry.id == id) {
+        if (*(*owner).cache.get()).collecting_screen() && Owner::bitmap_ui(owner, id) {
             crate::font_runtime::screen::observe(owner, id, style, text);
         }
     }

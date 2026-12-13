@@ -224,7 +224,7 @@ pub(crate) mod screen {
         }
         let ui = Owner::bitmap_ui(owner, font);
         if cache.checking_pixels() {
-            if ui && !cache.scanning_pixels() {
+            if ui {
                 return true;
             }
             let data = Owner::data(owner, font, style);
@@ -298,9 +298,9 @@ pub(crate) mod screen {
         observe(owner, font, style, CStr::from_ptr(text).to_bytes())
     }
 
-    // BaseTheme and the reader status bar measure individual glyphs outside text runs.
+    // The buffered comparison path measures these glyphs outside text runs.
     // The UI binding order is small, body, title (SdCardFontSystem::applyUiFont).
-    unsafe fn record_ui_metrics(_owner: *const Owner) {
+    unsafe fn record_buffered_metrics(_owner: *const Owner) {
         #[cfg(feature = "sd-font-catalog")]
         for (slot, text) in [(0, b"0"), (2, b"H")] {
             let id = (*_owner).builtin_ui[slot].id;
@@ -317,7 +317,7 @@ pub(crate) mod screen {
         if !(*(*owner).cache.get()).begin_screen() {
             return false;
         }
-        record_ui_metrics(owner);
+        record_buffered_metrics(owner);
         true
     }
 
@@ -369,8 +369,8 @@ pub(crate) mod screen {
     }
 
     /// # Safety
-    /// The render owner serializes the scan. Files has already acquired a
-    /// metric-only scope. Other scans cannot open a card file.
+    /// A recorded SD UI already owns its metric scope. Only a separate reader
+    /// font (for example a page preview) can need the shallow pixel scan.
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_scan_pixels(owner: *const Owner) -> bool {
         if (*(*owner).cache.get()).file_metrics() {
@@ -379,7 +379,6 @@ pub(crate) mod screen {
         if !(*(*owner).cache.get()).begin_pixel_scan() {
             return false;
         }
-        record_ui_metrics(owner);
         guard_sd_misses(owner, true);
         true
     }

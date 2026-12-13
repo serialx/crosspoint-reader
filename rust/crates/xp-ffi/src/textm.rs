@@ -435,7 +435,7 @@ pub unsafe extern "C" fn xp_native_draw(
     ) -> *const *const xp_core::font::raw::FontData,
     emit: unsafe extern "C" fn(*mut c_void, *const textm::draw::Placement),
 ) {
-    native_draw(
+    native_draw::<true>(
         provider,
         id,
         data,
@@ -451,7 +451,7 @@ pub unsafe extern "C" fn xp_native_draw(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn native_draw(
+unsafe fn native_draw<const BUFFERED: bool>(
     provider: *const Provider,
     id: i32,
     data: *const u8,
@@ -471,7 +471,9 @@ unsafe fn native_draw(
     let text = bytes(data, len);
     let render = |visual: &[u8]| {
         #[cfg(all(feature = "sd-font-catalog", feature = "display-uc8253"))]
-        crate::font_registry::observe_ui(&*provider, id, style, visual);
+        if BUFFERED {
+            crate::font_registry::observe_ui(&*provider, id, style, visual);
+        }
         let slot = prepare(context, visual.as_ptr(), visual.len());
         if slot.is_null() {
             return;
@@ -720,7 +722,7 @@ pub(crate) unsafe fn draw_pixels(
     if (*paint).target.buffer.is_null() {
         return;
     }
-    native_draw(
+    native_draw::<true>(
         provider,
         id,
         data,
@@ -773,7 +775,7 @@ pub unsafe extern "C" fn xp_ui_plan_text(
     } else {
         None
     };
-    native_draw(
+    native_draw::<false>(
         provider,
         id,
         data,

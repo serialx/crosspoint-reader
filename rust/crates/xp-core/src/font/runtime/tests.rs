@@ -830,9 +830,10 @@ fn screen_capture_releases_scan_after_capacity_and_residency_failures() {
         assert!(!cache.seal_screen(|_, _| panic!("over-capacity batch")));
         cache.end_screen();
         assert!(cache.begin_screen());
+        // Repeated visible keys share a slot. Overflow must not evict earlier styles.
+        cache.record_ui(2, "한글…한".as_bytes(), 1, &io);
         cache.record_ui(1, text.as_bytes(), 0, &io);
-        // The final row and the ellipsis displace clipped suffixes, even across styles.
-        cache.record_ui(2, "한글…".as_bytes(), 1, &io);
+        cache.record_ui(3, b"A", 0, &io);
         let mut total = 0;
         assert!(cache.seal_screen(|id, batch| {
             let labels = batch.text.to_str().unwrap();

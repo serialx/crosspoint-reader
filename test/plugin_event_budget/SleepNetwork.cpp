@@ -82,13 +82,43 @@ namespace trustedtime {
 void startSync() {}
 }  // namespace trustedtime
 #include "join.inc"
+
+#define CONFIG_IDF_TARGET_ESP32C3 1
+struct RenderLock {
+  static inline bool held;
+  RenderLock() {
+    assert(!held);
+    held = true;
+  }
+  ~RenderLock() { held = false; }
+};
+namespace syncEngine {
+bool pending;
+int prepared, sent;
+bool sleepSyncPending() { return pending; }
+void cancelSleepSync() { pending = false; }
+bool prepareSleepSync() {
+  assert(RenderLock::held);
+  ++prepared;
+  return true;
+}
+void syncOnSleep() {
+  assert(RenderLock::held);
+  ++sent;
+  pending = false;
+}
+}  // namespace syncEngine
+#include "sync.inc"
 }  // namespace
 
 int main() {
   ticks = UINT32_MAX - 500;
   const auto start = ticks;
   SleepNetwork failed(true);
-  assert(!failed.join(true) && !failed.join(false));
+  assert(!failed.join(true));
+  syncEngine::pending = true;
+  syncBookOnSleep(failed);
+  assert(!syncEngine::pending && !syncEngine::prepared && !syncEngine::sent);
   assert(WiFi.scans == 1 && WIFI_STORE.loads == 1 && ticks - start == 20200);
   assert((WiFi.attempts == std::vector<std::string>{"fixtureA", "fixtureB"}));
   assert(logs.find("fixture") == std::string::npos);
@@ -103,7 +133,11 @@ int main() {
   WIFI_STORE.count = 1;
   WiFi.successAt = 1;
   SleepNetwork shared(true);
-  assert(shared.join(true) && shared.join(false));
+  assert(shared.join(true));
+  syncEngine::pending = true;
+  syncBookOnSleep(shared);
+  syncBookOnSleep(shared);
+  assert(!RenderLock::held && syncEngine::prepared == 1 && syncEngine::sent == 1);
   assert(WiFi.scans == 0 && WiFi.attempts.size() == 1);
   assert(logs.find("fixture") == std::string::npos);
 }

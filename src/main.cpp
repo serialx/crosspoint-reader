@@ -67,6 +67,7 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/PowerButtonInput.h"
@@ -474,6 +475,32 @@ constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
   if (network.join(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
 
+// The reader has closed and the sleep image is already on the panel.
+[[gnu::noinline]] static void syncBookOnSleep(SleepNetwork& network) {
+  if (!syncEngine::sleepSyncPending()) return;
+#if FREEINK_DEVICE_PICCO
+  if (gpio.isUsbConnected()) {
+    syncEngine::cancelSleepSync();
+    return;
+  }
+#endif
+  if (!network.join(false)) {
+    syncEngine::cancelSleepSync();
+    return;
+  }
+  {
+    RenderLock lock;
+#if !CONFIG_IDF_TARGET_ESP32C3 && !FREEINK_BAND_ONLY
+    GfxRenderer::FrameBufferLoan loan(renderer);
+#endif
+    if (!syncEngine::prepareSleepSync()) return;
+  }
+#if CONFIG_IDF_TARGET_ESP32C3
+  RenderLock lock;
+#endif
+  syncEngine::syncOnSleep();
+}
+
 #if FREEINK_DEVICE_PICCO
 // Charge strip along the bottom of the retained sleep screen.
 static void drawSleepChargeStrip(const bool charging, const uint16_t percent) {
@@ -555,6 +582,8 @@ void enterDeepSleep(bool fromTimeout = false) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
     Storage.remove(SLEEP_FRAME_FILE);
   }
+
+  syncBookOnSleep(network);
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.

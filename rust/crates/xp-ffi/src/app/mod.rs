@@ -2,6 +2,7 @@ extern crate alloc;
 
 pub(crate) mod abi;
 #[allow(dead_code, unused_imports)]
+mod bookmark_sync;
 mod bookmarks;
 // App-owned clipping storage shared by reader and retiring native callers.
 pub(crate) mod ble_ports;

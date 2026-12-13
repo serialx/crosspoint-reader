@@ -66,7 +66,7 @@ impl EpubSession {
             }
             io.read_file(&path, |previous| {
                 self.with_bookmarks(access, |rows| {
-                    bookmarks::sync::edit(previous, rows, xp_bookmark_digest)
+                    crate::app::bookmark_sync::edit(previous, rows, xp_bookmark_digest)
                 })
             })
             .ok_or(bookmarks::Error::InvalidInput)?

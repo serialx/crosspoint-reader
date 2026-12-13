@@ -1,10 +1,17 @@
 //! Bookmark replication. Only the final atomic replacement publishes a merged page set.
-use super::{alloc::vec::Vec, decode, encode, persistence::Prepared, Error, Record, Text};
+extern crate alloc;
+use super::bookmarks::{
+    decode,
+    persistence::{prepare, Prepared},
+    with_state, Error, Record,
+};
+use super::resources::Text;
 use crate::{
     app::{abi::Text as Span, epub::text::sanitize_summary, session_log::Output},
     json::Value,
     saved_json,
 };
+use alloc::vec::Vec;
 use core::{ffi::c_void, fmt::Write};
 use xp_core::json::reader::Kind;
 
@@ -73,7 +80,7 @@ pub fn edit<N: AsRef<[u8]>>(
     let root = root(previous).ok_or(Error::InvalidInput)?;
     let account = root.member(b"acct");
     if account.kind == Kind::Null {
-        return super::persistence::prepare(rows);
+        return prepare(rows);
     }
     let account = account.decoded().map_err(|_| Error::InvalidInput)?;
     let mut deleted = Vec::new();
@@ -102,7 +109,7 @@ pub fn edit<N: AsRef<[u8]>>(
         }
     }
     Ok(Prepared {
-        bytes: encode::with_state(rows, &synced, &account, &deleted)?,
+        bytes: with_state(rows, &synced, &account, &deleted)?,
         count: rows.len(),
     })
 }
@@ -370,7 +377,7 @@ fn run(ports: &Ports, previous: &[u8], account: &[u8], buffer: &mut Scratch) -> 
         cursor = next;
     }
     if changed {
-        let bytes = encode::with_state(&list.rows, &list.synced, account, &[]).ok()?;
+        let bytes = with_state(&list.rows, &list.synced, account, &[]).ok()?;
         if !unsafe { (ports.save)(ports.ctx, Span::from_bytes(&bytes)) } {
             return None;
         }

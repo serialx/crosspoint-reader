@@ -10,12 +10,12 @@ mod export_host;
 pub mod host;
 pub mod keyboard_name;
 pub mod mutations;
-pub mod sync;
 use xp_core::json::number;
 mod path;
 pub mod persistence;
 pub use decode::{decode, Name};
 pub use encode::encode;
+pub(crate) use encode::with_state;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {

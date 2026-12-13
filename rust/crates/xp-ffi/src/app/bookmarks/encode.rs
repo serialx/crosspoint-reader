@@ -5,7 +5,7 @@ pub fn encode<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Vec<u8>, Error> {
     with_state(records, &[], b"", &[])
 }
 
-pub(super) fn with_state<N: AsRef<[u8]>>(
+pub(crate) fn with_state<N: AsRef<[u8]>>(
     records: &[Record<N>],
     synced: &[bool],
     account: &[u8],

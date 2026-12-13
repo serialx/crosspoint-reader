@@ -181,8 +181,8 @@ pub fn edit(row: u8, value: u8, credentials: u8) -> Effect {
         0..=2 | 4 | 5 => (4, i32::from(row)),
         3 => (5, 0),
         6 | 8 => (6, i32::from(u8::from(value == 0))),
-        7 | 9 => (6, i32::from(u8::from(value == 0))),
-        10 | 11 if credentials != 0 => (7, i32::from(row == 10)),
+        7 | 9 | 10 => (6, i32::from(u8::from(value == 0))),
+        11 | 12 if credentials != 0 => (7, i32::from(row == 11)),
         _ => (0, 0),
     };
     Effect {

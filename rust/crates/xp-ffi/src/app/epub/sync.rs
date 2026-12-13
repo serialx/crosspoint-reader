@@ -8,6 +8,35 @@ struct SavedProgress {
 }
 
 impl EpubSession {
+    pub(in crate::app) fn prepare_sleep(&self) {
+        self.flush_session();
+        #[cfg(not(feature = "app-test"))]
+        unsafe {
+            unsafe extern "C" {
+                fn xp_reader_sleep_enabled() -> bool;
+                fn xp_reader_sleep_book(
+                    path: app_abi::Text,
+                    current: &abi::XpEpubPosition,
+                    count: i32,
+                );
+            }
+            if !xp_reader_sleep_enabled() {
+                return;
+            }
+            // The activity manager already holds the render lock.
+            let access = self.borrowed_resources();
+            let Some(book) = self.book(&access) else {
+                return;
+            };
+            let current = self.current_position(&access);
+            xp_reader_sleep_book(
+                self.path().wire(),
+                &current,
+                super::session_book::spine_count(book.as_ptr()),
+            );
+        }
+    }
+
     fn sync_heap_log(&self, access: &ResourceAccess<'_>, before: bool) {
         if unsafe { (self.leaves.log_enabled)(0) } == 0 {
             return;

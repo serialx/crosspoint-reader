@@ -2918,6 +2918,7 @@ xp_reader_history xp_session_encode
 xp_reader_history xp_sync_filename
 xp_reader_history xp_sync_samples
 xp_reader_history xp_utf8_safe_truncate
+xp_reader_sleep_book xp_sync_base_url
 xp_settings_shell_paint xp_book_bidi_should_shape
 xp_settings_shell_paint xp_font_glyph_miss
 xp_settings_shell_paint xp_font_lookup

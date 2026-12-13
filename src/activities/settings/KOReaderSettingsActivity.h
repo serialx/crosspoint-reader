@@ -5,7 +5,7 @@
 class KOReaderSettingsActivity final : public SettingsUiActivity {
  public:
   explicit KOReaderSettingsActivity(GfxRenderer&, MappedInputManager&);
-  static constexpr int MENU_ITEMS = 12;
+  static constexpr int MENU_ITEMS = 13;
   void render(RenderLock&&) override;
 
  private:

@@ -134,7 +134,7 @@ pub fn edit(row: u8, value: u8, credentials: u8) -> Effect {
     state::edit(row, value, credentials)
 }
 pub fn label(row: u8) -> u16 {
-    if row < 12 {
+    if row < 13 {
         u16::from(row) + 32
     } else {
         0

@@ -73,3 +73,15 @@ syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartS
 KOReaderSyncClient::Error syncEngine::push(const KOReaderProgress& progress) {
   return KOReaderSyncClient::updateProgress(progress);
 }
+
+void syncEngine::uploadSleepProgress(const std::string& path, const std::string& account, KOReaderProgress& progress) {
+  if (!KOREADER_STORE.hasCredentials() || SyncRequest::account() != account) return;
+  const Pull remote = pull(path, false);
+  if (remote.documentHash.empty() || !remote.extensionsSynced || SyncRequest::account() != account) return;
+  if (remote.result != KOReaderSyncClient::NOT_FOUND &&
+      !(remote.result == KOReaderSyncClient::OK && progress.percentage >= remote.remote.percentage))
+    return;
+  progress.document = remote.documentHash;
+  const auto result = push(progress);
+  LOG_INF("SYNC", "Sync on sleep: progress upload result=%d", result);
+}

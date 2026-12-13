@@ -10,10 +10,12 @@
 #include <utility>
 
 #include "SyncEngine.h"
+#include "SyncRequest.h"
 
 namespace {
 struct SleepBook {
   std::string path;
+  std::string account;
   CrossPointPosition position;
   KOReaderProgress progress;  // filled by prepareSleepSync()
 };
@@ -77,12 +79,14 @@ KOReaderProgress syncEngine::localProgress(const std::string& documentHash, cons
 }
 
 void syncEngine::noteSleepBook(const std::string& bookPath, const CrossPointPosition& position) {
-  sleepBook = SleepBook{bookPath, position, {}};
+  sleepBook = SleepBook{bookPath, SyncRequest::account(), position, {}};
 }
 
 void syncEngine::sleepBookMoved(const std::string& from, const std::string& to) {
   if (sleepBook && sleepBook->path == from) sleepBook->path = to;
 }
+
+void syncEngine::cancelSleepSync() { sleepBook.reset(); }
 
 bool syncEngine::sleepSyncPending() { return sleepBook.has_value(); }
 
@@ -103,25 +107,7 @@ bool syncEngine::prepareSleepSync() {
 
 void syncEngine::syncOnSleep() {
   if (!sleepBook) return;
-  const SleepBook book = std::move(*sleepBook);
+  SleepBook book = std::move(*sleepBook);
   sleepBook.reset();
-  KOReaderProgress progress = book.progress;
-
-  LOG_INF("SYNC", "Sync on sleep: contacting the server");
-  const Pull remote = pull(book.path, false);
-  if (remote.documentHash.empty() || !remote.extensionsSynced) {
-    LOG_ERR("SYNC", "Sync on sleep: stopped before progress");
-    return;
-  }
-  // Never move the server backwards without the user: a further remote position waits for a manual sync.
-  const bool upload = remote.result == KOReaderSyncClient::NOT_FOUND ||
-                      (remote.result == KOReaderSyncClient::OK && progress.percentage >= remote.remote.percentage);
-  if (!upload) {
-    LOG_INF("SYNC", "Sync on sleep: progress not uploaded (result=%d remote=%.4f local=%.4f)", remote.result,
-            remote.remote.percentage, progress.percentage);
-    return;
-  }
-  progress.document = remote.documentHash;
-  const KOReaderSyncClient::Error result = push(progress);
-  LOG_INF("SYNC", "Sync on sleep: progress upload result=%d", result);
+  uploadSleepProgress(book.path, book.account, book.progress);
 }

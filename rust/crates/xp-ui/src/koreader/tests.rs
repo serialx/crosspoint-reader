@@ -218,3 +218,15 @@ fn wire_layouts() {
     assert_eq!(core::mem::offset_of!(Options, local_percentage), 0);
     assert_eq!(core::mem::offset_of!(Options, smart), 4);
 }
+
+#[test]
+fn sleep_toggle_precedes_account_actions() {
+    assert_eq!(abi::edit(10, 0, 0).kind, 6);
+    assert_eq!(abi::edit(10, 0, 0).value, 1);
+    assert_eq!(abi::edit(10, 1, 1).value, 0);
+    assert_eq!(abi::edit(11, 0, 1).value, 1);
+    assert_eq!(abi::edit(12, 0, 1).kind, 7);
+    assert_eq!(abi::edit(12, 0, 0).kind, 0);
+    assert_eq!(abi::label(12), 44);
+    assert_eq!(abi::label(13), 0);
+}

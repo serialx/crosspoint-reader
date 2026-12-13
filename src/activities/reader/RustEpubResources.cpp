@@ -83,6 +83,7 @@
 #include "components/UiAppHelpers.h"
 #include "components/icons/bookmark.h"
 #include "fontIds.h"
+#include "sync/SyncEngine.h"
 #include "util/HomeButtonInput.h"
 #include "util/PluginEvents.h"
 #include "util/QrUtils.h"
@@ -2029,4 +2030,17 @@ const XpEpubLeaves& rustEpubResources(GfxRenderer& renderer, MappedInputManager&
 #endif
   }
   return leaves;
+}
+
+extern "C" bool xp_reader_sleep_enabled() { return KOREADER_STORE.getSyncOnSleep() && KOREADER_STORE.hasCredentials(); }
+extern "C" void xp_reader_sleep_book(XpAppText path, const XpEpubPosition* current, int32_t count) {
+  auto local = position(*current);
+  if (count > 0 && local.spineIndex >= count) {
+    local = {count - 1, 1, 2};
+    local.hasResolvedSpineIndex = true;
+  }
+  syncEngine::noteSleepBook(owned(path), local);
+}
+extern "C" void xp_reader_sleep_moved(XpAppText from, XpAppText to) {
+  if (syncEngine::sleepSyncPending()) syncEngine::sleepBookMoved(owned(from), owned(to));
 }

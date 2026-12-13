@@ -21,15 +21,25 @@
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
 bool primaryProgressMissing = false;
+int pushes = 0;
+bool failPull = false;
+bool switchDuringPull = false;
+float serverPosition = 0;
 int KOReaderSyncClient::lastHttpCode = 0;
 KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& documentHash, KOReaderProgress& out) {
   progressFetches.push_back(documentHash);
+  if (failPull) return NETWORK_ERROR;
+  if (switchDuringPull) syncCredentials.account = "changed";
+  out.percentage = serverPosition;
   const bool primary = documentHash == "filename-id";
   if (primary && primaryProgressMissing) return NOT_FOUND;
   out.progress = primary ? "/primary" : "/alternate";
   return OK;
 }
-KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) { return OK; }
+KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) {
+  ++pushes;
+  return OK;
+}
 std::string KOReaderDocumentId::calculate(const std::string&) { return "binary-id"; }
 std::string KOReaderDocumentId::calculateFromFilename(const std::string&) { return "filename-id"; }
 
@@ -396,6 +406,40 @@ void engineGatesEveryUpload() {
   syncCredentials.enabled = true;
 }
 
+void sleepIsolation() {
+  fake::reset();
+  fake::add("/cache/progress.bin", "123456");
+  fake::add("/clippings", "keep");
+  fake::add(bookmarkPath, "saved");
+  syncCredentials.serverType = KOReaderServerType::KOSYNC;
+  syncCredentials.account = "first";
+  const auto account = SyncRequest::account();
+  KOReaderProgress local{};
+  local.percentage = 0.5f;
+  auto attempt = [&](int expected) {
+    syncEngine::uploadSleepProgress(book, account, local);
+    assert(pushes == expected);
+    assert(contents("/cache/progress.bin") == "123456" && contents("/clippings") == "keep" &&
+           contents(bookmarkPath) == "saved");
+  };
+  serverPosition = .8f;
+  attempt(0);
+  failPull = true;
+  attempt(0);
+  serverPosition = .2f;
+  failPull = false;
+  attempt(1);
+  primaryProgressMissing = true;
+  attempt(2);
+  primaryProgressMissing = false;
+  switchDuringPull = true;
+  attempt(2);
+  switchDuringPull = false;
+  attempt(2);
+  syncCredentials.account = "first";
+  attempt(3);
+  syncCredentials.serverType = KOReaderServerType::CROSSPOINT;
+}
 int main() {
   fake::syncHeap = 100000;
   engineGatesEveryUpload();
@@ -403,4 +447,5 @@ int main() {
   bookmarkIsolation();
   sessionsUploadOnce();
   historyAccountReplay();
+  sleepIsolation();
 }

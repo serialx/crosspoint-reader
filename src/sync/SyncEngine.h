@@ -35,7 +35,7 @@ struct Pull {
 
 // Syncs the extensions, then fetches remote progress. Bookmarks and reading
 // sessions are best effort; what was not sent stays queued on the SD card.
-// C3 callers hold a FrameBufferLoan with rendering locked until this returns.
+// C3 callers hold the render lock.
 Pull pull(const std::string& bookPath, bool smartSync);
 
 // Uploads the position the user or smart sync chose.
@@ -53,16 +53,13 @@ void noteSleepBook(const std::string& bookPath, const CrossPointPosition& positi
 // The reader may move a finished book while it closes; the recorded path follows it.
 void sleepBookMoved(const std::string& from, const std::string& to);
 bool sleepSyncPending();
+void cancelSleepSync();
+void uploadSleepProgress(const std::string& path, const std::string& account, KOReaderProgress& progress);
 
-// Maps the recorded position into the upload. The chapter mapper borrows the
-// framebuffer: the caller holds a FrameBufferLoan with rendering locked, and
-// nothing may be drawn from the framebuffer afterwards. False: nothing to sync.
+// After closing the reader, map the snapshot under the render lock.
 bool prepareSleepSync();
 
-// Syncs the recorded book without asking anything: extensions first, then the
-// local position is uploaded unless the server is further ahead, which is left
-// for a manual sync. The caller has WiFi up; C3 callers also hold a
-// FrameBufferLoan with rendering locked, as for pull().
+// With WiFi connected, consume the snapshot once. C3 holds the render lock.
 void syncOnSleep();
 
 }  // namespace syncEngine

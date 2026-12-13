@@ -227,9 +227,15 @@ void historyAccountReplay() {
   constexpr char log[] = "/.crosspoint/reading_sessions.jsonl";
   constexpr char state[] = "/.crosspoint/reading_sessions_sync.json";
   assert(readingSessionLog::append(document, book, "title", 1700000000, false, 60, 0, 100));
-  const auto original = fake::files[log]->bytes;
+  // A newer journal can add fields. Replay only the familiar projection,
+  // leaving the new metadata untouched for a later firmware.
+  auto& journal = fake::files[log]->bytes;
+  const std::string future = R"("version":2,"new_field":"local-only",)";
+  journal.insert(journal.begin() + 1, future.begin(), future.end());
+  const auto original = journal;
   int puts = 0;
-  fake::server = [&](const auto&, const auto&, const auto&) -> std::string {
+  fake::server = [&](const auto&, const auto&, const auto& body) -> std::string {
+    assert(body.find("local-only") == std::string::npos);
     ++puts;
     if (puts == 1) return "{}";
     return R"({"accepted_session_ids":["1700000000-a0a1a2a3a4a5"]})";

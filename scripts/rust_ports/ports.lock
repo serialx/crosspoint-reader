@@ -1937,7 +1937,6 @@ Runtime.sleep_enter xp_display_execute
 Runtime.sleep_enter xp_display_execute_source
 Runtime.sleep_enter xp_epub_release_page
 Runtime.sleep_enter xp_epub_retain_page
-Runtime.sleep_enter xp_hal_power_battery
 Runtime.sleep_enter xp_hal_power_lock
 Runtime.sleep_enter xp_hal_power_unlock
 Runtime.sleep_enter xp_hal_read_string

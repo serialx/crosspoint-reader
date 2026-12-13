@@ -74,7 +74,7 @@ for marker, path, signature in [
 main = (ROOT / 'src/main.cpp').read_text()
 start = main.index('  const ScreenshotInfo info = activityManager.getScreenshotInfo();',
                    main.index('static void deliverSleepPluginEvents'))
-end = main.index('  if (!allowNetwork)', start)
+end = main.index('  if (WiFi.status()', start)
 boundaries = replace_once(boundaries, '// ACTUAL_SLEEP', main[start:end])
 source += boundaries
 cpp.write_text(source + (HERE / 'unit1.cpp').read_text())

@@ -7,6 +7,8 @@
 #include <unordered_map>
 struct HalFile {
   std::string* data = nullptr;
+  bool isDirectory() const { return false; }
+  int read(char* out, size_t n) { return data ? static_cast<int>(data->copy(out, n)) : 0; }
   bool isOpen() const { return data != nullptr; }
   explicit operator bool() const { return isOpen(); }
   size_t write(const char* p, size_t n) {
@@ -29,6 +31,11 @@ struct StorageStub {
     const auto it = files.find(path);
     if (it == files.end() || it->second.size() > cap) return false;
     out = it->second;
+    return true;
+  }
+  bool openFileForRead(const char*, const char* path, HalFile& f) {
+    if (!exists(path)) return false;
+    f.data = &files.at(path);
     return true;
   }
   bool openFileForWrite(const char*, const std::string& path, HalFile& f) {

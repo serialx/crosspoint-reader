@@ -35,28 +35,25 @@ bool WifiCredentialStore::fromJson(const XpStoreJsonOps& doc) {
   WifiCredential scratch;
   store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI> rows{credentials, &scratch, rowField<WifiCredential>,
                                                              &lastConnectedSsid};
-  const auto diagnostic = +[](void* ctx, uint32_t event, size_t a, size_t b, size_t) {
-    const auto& ssid =
-        static_cast<store_bridge::Rows<WifiCredential, XP_STOREKIND_WIFI>*>(static_cast<store_bridge::RowStrings*>(ctx))
-            ->scratch->ssid;
+  const auto diagnostic = +[](void*, uint32_t event, size_t a, size_t b, size_t) {
     switch (event) {
       case XP_ROWEVENT_INVALIDLENGTH:
-        LOG_ERR("WCS", "Discarding corrupted password for %s (invalid length)", ssid.c_str());
+        LOG_ERR("WCS", "Discarding corrupted password (invalid length)");
         break;
       case XP_ROWEVENT_OVERSIZELENGTH:
-        LOG_ERR("WCS", "Discarding oversized password for %s (%zu bytes)", ssid.c_str(), a);
+        LOG_ERR("WCS", "Discarding oversized password (%zu bytes)", a);
         break;
       case XP_ROWEVENT_OVERSIZEPASSWORD:
-        LOG_ERR("WCS", "Discarding oversized password for %s", ssid.c_str());
+        LOG_ERR("WCS", "Discarding oversized password");
         break;
       case XP_ROWEVENT_LENGTHMISMATCH:
-        LOG_ERR("WCS", "Discarding corrupted password for %s (expected %zu bytes, decoded %zu)", ssid.c_str(), a, b);
+        LOG_ERR("WCS", "Discarding corrupted password (expected %zu bytes, decoded %zu)", a, b);
         break;
       case XP_ROWEVENT_CHECKSUMMISMATCH:
-        LOG_ERR("WCS", "Discarding corrupted password for %s (checksum mismatch)", ssid.c_str());
+        LOG_ERR("WCS", "Discarding corrupted password (checksum mismatch)");
         break;
       case XP_ROWEVENT_INVALIDCHECKSUM:
-        LOG_ERR("WCS", "Discarding corrupted password for %s (invalid checksum)", ssid.c_str());
+        LOG_ERR("WCS", "Discarding corrupted password (invalid checksum)");
         break;
       case XP_ROWEVENT_LOADED:
         LOG_DBG("WCS", "Loaded %zu WiFi credentials from file", a);
@@ -84,10 +81,8 @@ bool WifiCredentialStore::addCredential(std::string_view ssid, std::string_view 
       LOG_DBG("WCS", "Cannot add more networks, limit of %zu reached", MAX_NETWORKS);
       return false;
     }
-    if (action == XP_MUTATIONRESULT_UPDATED)
-      LOG_DBG("WCS", "Updated credentials for: %.*s", static_cast<int>(ssid.size()), ssid.empty() ? "" : ssid.data());
-    if (action == XP_MUTATIONRESULT_INSERTED)
-      LOG_DBG("WCS", "Added credentials for: %.*s", static_cast<int>(ssid.size()), ssid.empty() ? "" : ssid.data());
+    if (action == XP_MUTATIONRESULT_UPDATED) LOG_DBG("WCS", "Updated credentials");
+    if (action == XP_MUTATIONRESULT_INSERTED) LOG_DBG("WCS", "Added credentials");
   }
   return saveToFile();
 }
@@ -100,7 +95,7 @@ bool WifiCredentialStore::removeCredential(std::string_view ssid) {
     const auto ops = rows.ops(nullptr);
     const auto key = store_bridge::bytes(ssid);
     if (xp_store_mutate(&ops, XP_MUTATION_WIFIREMOVE, &key) == XP_MUTATIONRESULT_REJECTED) return false;
-    LOG_DBG("WCS", "Removed credentials for: %.*s", static_cast<int>(ssid.size()), ssid.empty() ? "" : ssid.data());
+    LOG_DBG("WCS", "Removed credentials");
   }
   return saveToFile();
 }

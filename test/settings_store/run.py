@@ -59,6 +59,17 @@ def corpus():
     cases['buffer'] = [str(i) for i in range(100)]
     return cases
 
+def expected_log(entry):
+    # The stored fixtures predate redaction. Compare actual diagnostics verbatim.
+    if entry.startswith('DBG:WCS:'):
+        return entry.partition(' for: ')[0]
+    if entry.startswith('ERR:WCS:Discarding '):
+        prefix, marker, detail = entry.partition(' for ')
+        if marker:
+            return prefix + (' (' + detail.rsplit(' (', 1)[1] if ' (' in detail else '')
+    return entry
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--source', type=Path, default=ROOT)
@@ -112,6 +123,8 @@ def main():
                 if before is not None and not result.get('ok', True):
                     assert before == result['state'], f'{kind} case {i} partially applied'
                 reference = expected[kind][i].copy()
+                if 'logs' in reference:
+                    reference['logs'] = [expected_log(entry) for entry in reference['logs']]
                 # The old JSON allocator tracked the released DOM, which is gone.
                 reference.pop('jsonAllocations', None)
                 reference.pop('jsonPeak', None)
@@ -132,6 +145,8 @@ def main():
                     result['logs'] = normalize(result)
                     reference['logs'] = normalize(reference)
                 if result != reference:
+                    if kind in ('wifi', 'actions'):
+                        raise AssertionError(f'{kind} case {i} differs from the redacted fixture')
                     raise AssertionError(f'{kind} case {i}: {corpus()[kind][i]!r}\nexpected {expected[kind][i]}\nactual {result}')
     print(f'{sum(map(len, actual.values()))} cases passed', flush=True)
     migrations = [
@@ -199,6 +214,7 @@ def main():
             for row in results:
                 row.pop('jsonAllocations')
                 row.pop('jsonPeak')
+                row['logs'] = [expected_log(entry) for entry in row['logs']]
         assert scaling == expected, 'Scaling state or diagnostics changed'
 
 

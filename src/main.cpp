@@ -357,18 +357,100 @@ static bool loadSleepFrameBuffer() {
 #endif
 }
 
-// Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
-// now — over the live connection, or by bringing WiFi up when a plugin
-// subscribes (e.g. fetching a fresh /sleep.bmp so THIS sleep shows it — the
-// drain runs before goToSleep() renders the sleep screen). The connect path
-// is bounded (join deadline + drain event budget), skipped on low battery,
-// and sleep is never blocked on the network: a failed join or delivery just
-// sleeps with the previous image and the queued events retry on the next
-// drain (at-least-once). The caller's WiFi shutdown tears the radio down
-// either way. Deferrable events already queued (reader.exit) ride along in
-// the same drain.
-// Release event delivery's stack before drawing the sleep screen.
-[[gnu::noinline]] static void deliverSleepPluginEvents(const bool allowNetwork) {
+// Keep just the best two distinct networks. A scan can include several APs per network.
+struct SleepNetworks {
+  std::optional<WifiCredential> first;
+  std::optional<WifiCredential> second;
+};
+
+static SleepNetworks pickSleepNetworks() {
+  if (WIFI_STORE.getCredentialCount() <= 1) return {WIFI_STORE.getCredentialAt(0), {}};
+
+  SleepNetworks picks;
+  int32_t best = INT32_MIN;
+  int32_t next = INT32_MIN;
+  const auto last = WIFI_STORE.getLastConnectedSsid();
+  const int16_t found = WiFi.scanNetworks();
+  for (int16_t i = 0; i < found; ++i) {
+    auto credential = WIFI_STORE.findCredential(WiFi.SSID(i).c_str());
+    if (!credential) continue;
+    const int32_t rank = credential->ssid == last ? INT32_MAX : WiFi.RSSI(i);
+    if (picks.first && picks.first->ssid == credential->ssid) {
+      best = std::max(best, rank);
+    } else if (rank > best) {
+      picks.second = std::move(picks.first);
+      next = best;
+      picks.first = std::move(credential);
+      best = rank;
+    } else if (rank > next) {
+      picks.second = std::move(credential);
+      next = rank;
+    }
+  }
+  WiFi.scanDelete();
+  return picks;
+}
+
+class SleepNetwork {
+ public:
+  explicit SleepNetwork(bool allowed) : allowed(allowed) {}
+  bool join(bool showPopup);
+
+ private:
+  bool allowed;
+  bool attempted = false;
+};
+
+[[gnu::noinline]] bool SleepNetwork::join(const bool showPopup) {
+  if (!allowed) return false;
+  if (WiFi.status() == WL_CONNECTED) return true;
+  if (attempted) return false;
+  attempted = true;
+  // A failed reading is not a low battery: only a known low level skips the join.
+  uint16_t battery = 0;
+  if (!powerManager.readBatteryPercentage(battery)) {
+    LOG_INF("SLP", "Battery level unreadable; joining WiFi anyway");
+  } else if (battery < 20) {
+    LOG_INF("SLP", "Sleep WiFi join skipped: battery %u%% is below 20%%", battery);
+    return false;
+  }
+  // Sleep can be the first WiFi use since boot or deep-sleep wake.
+  WIFI_STORE.loadFromFile();
+  if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  WiFi.mode(WIFI_STA);
+  const auto networks = pickSleepNetworks();
+  if (!networks.first) {
+    LOG_INF("SLP", "Sleep WiFi join skipped: no saved network in range");
+    return false;
+  }
+  // Start each attempt with a clean station and prefer the strongest access point.
+  WiFi.persistent(false);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  for (const auto* choice : {&networks.first, &networks.second}) {
+    if (!*choice) break;
+    const auto& network = **choice;
+    WiFi.disconnect(true, true);
+    delay(100);
+    WiFi.begin(network.ssid.c_str(), network.password.c_str());
+    const uint32_t started = millis();
+    while (WiFi.status() != WL_CONNECTED && static_cast<uint32_t>(millis() - started) < 10000) {
+      delay(100);
+    }
+    if (WiFi.status() == WL_CONNECTED) break;
+    LOG_INF("SLP", "Join timed out (status %d)", static_cast<int>(WiFi.status()));
+  }
+  if (WiFi.status() != WL_CONNECTED) return false;
+  // Modem sleep can stall requests for seconds; the radio is torn down right after this work.
+  WiFi.setSleep(false);
+  trustedtime::startSync();  // snap the clock floor while the network is up
+  return true;
+}
+
+constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
+
+// Deliver before painting so a plugin can replace the sleep image. DNS or TCP can outlast the budget.
+[[gnu::noinline]] static void deliverSleepPluginEvents(SleepNetwork& network) {
   // Activity-owned state must be queued before sleep.enter and before this
   // same-sleep drain. The hook is idempotent with ordinary activity teardown.
   activityManager.prepareForSleep();
@@ -388,34 +470,8 @@ static bool loadSleepFrameBuffer() {
   } else {
     pluginevents::emit(pluginevents::Event::SleepEnter, nullptr, 0);
   }
-  if (!allowNetwork) return;
-  if (WiFi.status() == WL_CONNECTED) {
-    pluginevents::drain(&renderer);
-    return;
-  }
-  // Any connect-flagged queued event justifies the join, not only
-  // sleep.enter: reader.session is queued while reading and delivered on this
-  // same sleep, and a progress-sync plugin usually subscribes to it alone.
-  if (!pluginevents::wantsConnectAny()) return;
-  if (powerManager.getBatteryPercentage() < 20) return;
-  // Sleep can be the first WiFi use since boot or deep-sleep wake.
-  WIFI_STORE.loadFromFile();
-  const auto cred = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
-  if (!cred) return;
-
-  GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
-  const unsigned long joinDeadline = millis() + 10000;
-  while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
-    delay(100);
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    trustedtime::startSync();  // snap the clock floor while the network is up
-    pluginevents::drain(&renderer);
-  } else {
-    LOG_DBG("MAIN", "Sleep-event WiFi join timed out; deferring delivery");
-  }
+  if (WiFi.status() != WL_CONNECTED && !pluginevents::wantsConnectAny()) return;
+  if (network.join(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
 
 #if FREEINK_DEVICE_PICCO
@@ -472,7 +528,8 @@ void enterDeepSleep(bool fromTimeout = false) {
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   beginReaderSleepPage();
-  deliverSleepPluginEvents(bluetoothStopped);
+  SleepNetwork network(bluetoothStopped);
+  deliverSleepPluginEvents(network);
 
   const bool isQuickResumeSleep =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||

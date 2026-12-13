@@ -236,6 +236,7 @@ add_subdirectory(ui_utility)
 add_subdirectory(keyboard_oracle)
 
 add_subdirectory(plugin_policy)
+add_subdirectory(plugin_event_budget)
 
 add_subdirectory(hal_policy)
 set_tests_properties(TrustedTimeTimezone RemoteButtonInputIntegration PROPERTIES

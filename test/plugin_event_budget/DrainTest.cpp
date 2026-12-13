@@ -53,6 +53,22 @@ void setup(const std::vector<std::string>& names, const std::string& deviceJson,
   pluginevents::refreshSubscriptions();
 }
 
+TEST(PluginDrainBudget, SleepBudgetIsSharedAcrossPlugins) {
+  setup({"a", "b"}, manifest, line + line + line);
+  SecureHttpClient::replies.assign(6, {200, "", 1000});
+  pluginevents::drain(nullptr, 4, {4, 15000});
+  EXPECT_EQ(SecureHttpClient::sends, 4u);
+  EXPECT_EQ(Storage.files["/plugins/b/events.jsonl"], line + line);
+}
+
+TEST(PluginDrainBudget, SleepDeadlineStopsRetries) {
+  setup({"a"}, grant, line);
+  SecureHttpClient::replies = {{401, "", 15000}, {200, "", 0}};
+  pluginevents::drain(nullptr, 4, {4, 15000});
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
+}
+
 TEST(PluginDrainBudget, FailedAttemptCountsAndKeepsQueue) {
   setup({"a", "b"}, manifest, line + line);
   SecureHttpClient::replies = {{500, "", 1000}, {200, "", 1000}, {200, "", 1000}};

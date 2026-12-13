@@ -1,7 +1,17 @@
 // Slash, format prefix and up to 20 decimal digits of the native path hash.
 pub const MAX_LEN: usize = 26;
 
-pub fn key(mut hash: u64, xtc: bool, out: &mut [u8; MAX_LEN]) -> &[u8] {
+pub const IDENTIFIED_MAX: usize = MAX_LEN + 2 + 20 + 10;
+
+pub fn key(hash: u64, xtc: bool, out: &mut [u8; MAX_LEN]) -> &[u8] {
+    format_key(hash, xtc, None, out)
+}
+
+pub fn identified(hash: u64, identity: (u64, u32), out: &mut [u8; IDENTIFIED_MAX]) -> &[u8] {
+    format_key(hash, false, Some(identity), out)
+}
+
+fn decimal(mut hash: u64, out: &mut [u8]) -> usize {
     let mut start = out.len();
     loop {
         start -= 1;
@@ -11,6 +21,18 @@ pub fn key(mut hash: u64, xtc: bool, out: &mut [u8; MAX_LEN]) -> &[u8] {
             break;
         }
     }
+    start
+}
+
+fn format_key(hash: u64, xtc: bool, identity: Option<(u64, u32)>, out: &mut [u8]) -> &[u8] {
+    let mut end = out.len();
+    if let Some((size, time)) = identity {
+        for n in [u64::from(time), size] {
+            end = decimal(n, &mut out[..end]) - 1;
+            out[end] = b'_';
+        }
+    }
+    let start = decimal(hash, &mut out[..end]);
     let prefix: &[u8] = if xtc { b"/xtc_" } else { b"/epub_" };
     out[start - prefix.len()..start].copy_from_slice(prefix);
     &out[start - prefix.len()..]
@@ -19,6 +41,16 @@ pub fn key(mut hash: u64, xtc: bool, out: &mut [u8; MAX_LEN]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_folders() {
+        let mut buf = [0; IDENTIFIED_MAX];
+        assert_eq!(identified(42, (0, 0), &mut buf), b"/epub_42_0_0");
+        assert_eq!(
+            identified(u64::MAX, (u64::MAX, u32::MAX), &mut buf),
+            b"/epub_18446744073709551615_18446744073709551615_4294967295"
+        );
+    }
 
     #[test]
     fn legacy_folders() {

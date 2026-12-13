@@ -176,9 +176,10 @@ void networkMoves() {
   const std::string target = "/b/sub/book.epub";
   const auto hash = [](const std::string& name) { return std::to_string(std::hash<std::string>{}(name)); };
   const auto paths = [&](const std::string& name) {
-    return std::vector<std::string>{name, "/.crosspoint/epub_" + hash(name) + "/progress.bin",
-                                    "/.crosspoint/bookmarks/" + name.substr(1, 1) + "_sub_book.json",
-                                    "/.crosspoint/clippings/epub_" + hash(name) + ".bin"};
+    return std::vector<std::string>{
+        name, "/.crosspoint/epub_" + hash(name) + "_" + std::to_string(source.size()) + "_1/progress.bin",
+        "/.crosspoint/bookmarks/" + name.substr(1, 1) + "_sub_book.json",
+        "/.crosspoint/clippings/epub_" + hash(name) + ".bin"};
   };
   for (bool tree : {false, true}) {
     const std::string from = tree ? "/a" : source;

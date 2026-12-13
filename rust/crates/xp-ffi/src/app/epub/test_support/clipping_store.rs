@@ -174,7 +174,9 @@ unavailable!(next(_file: *mut c_void, _failed: *mut u8) -> *mut c_void);
 unavailable!(name(_file: *mut c_void, _out: *mut u8, _capacity: u32) -> u32);
 unavailable!(epoch() -> i64);
 unavailable!(random(_out: *mut u8, _length: u32) -> ());
+unavailable!(identity(_file: *mut c_void, _time: *mut u32) -> u64);
 const NO_STORAGE: Physical = Physical {
+    identity,
     open,
     seek_relative: offset,
     available,

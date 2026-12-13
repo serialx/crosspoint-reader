@@ -48,10 +48,10 @@ impl Rename {
         if self.from == self.to {
             return Ok(false);
         }
-        if io.exists(self.target()) {
+        if io.checked_exists(self.target())? {
             return Err(());
         }
-        Ok(io.exists(self.source()))
+        io.checked_exists(self.source())
     }
 }
 
@@ -115,7 +115,13 @@ impl<I: Io, const B: usize> Store<I, B> {
         Ok(())
     }
 
-    fn move_reading_state(&self, from: &[u8], to: &[u8], phase: Phase) -> Result<()> {
+    fn move_reading_state(
+        &self,
+        from: &[u8],
+        to: &[u8],
+        phase: Phase,
+        entry: &I::File,
+    ) -> Result<()> {
         let xtc = extension(from, b".xtc") || extension(from, b".xtch");
         if !xtc
             && !extension(from, b".epub")
@@ -130,6 +136,12 @@ impl<I: Io, const B: usize> Store<I, B> {
             phase,
         )?;
         if !xtc {
+            let identity = entry.identity();
+            self.move_path(
+                &self.identified_cache(from, identity)?,
+                &self.identified_cache(to, identity)?,
+                phase,
+            )?;
             let old = persistence::path(from).map_err(|_| ())?;
             let new = persistence::path(to).map_err(|_| ())?;
             self.move_path(&old, &new, phase)?;
@@ -137,9 +149,16 @@ impl<I: Io, const B: usize> Store<I, B> {
         Ok(())
     }
 
-    fn move_stores(&self, from: &[u8], to: &[u8], phase: Phase, state: State) -> Result<()> {
+    fn move_stores(
+        &self,
+        from: &[u8],
+        to: &[u8],
+        phase: Phase,
+        state: State,
+        entry: Option<&I::File>,
+    ) -> Result<()> {
         if matches!(state, State::All) {
-            self.move_reading_state(from, to, phase)?;
+            self.move_reading_state(from, to, phase, entry.ok_or(())?)?;
         }
         let source = self.store_path(from, b"epub")?;
         let target = self.store_path(to, b"epub")?;
@@ -250,13 +269,13 @@ impl<I: Io, const B: usize> Store<I, B> {
                 };
                 depth += 1;
             } else {
-                self.move_stores(&old, &new, phase, state)?;
+                self.move_stores(&old, &new, phase, state, Some(&entry))?;
             }
         }
         Ok(())
     }
 
-    fn move_file(&self, from: &[u8], to: &[u8]) -> Result<()> {
+    fn move_file(&self, from: &[u8], to: &[u8], identity: (u64, u32)) -> Result<()> {
         let xtc = extension(from, b".xtc") || extension(from, b".xtch");
         let reflow =
             extension(from, b".epub") || extension(from, b".txt") || extension(from, b".md");
@@ -288,21 +307,21 @@ impl<I: Io, const B: usize> Store<I, B> {
         for suffix in SUFFIXES {
             plan(Rename::new(&old, &new, suffix)?)?;
         }
-        let mut optional = None;
         let cache_index = steps.len();
+        let mut optional = None;
+        let mut stale_sections = None;
         if reflow || xtc {
-            let cache = Rename::new(
-                &self.cache_path(from, xtc)?,
-                &self.cache_path(to, xtc)?,
-                b"",
-            )?;
+            let (cache, legacy) = self.cache_move(from, to, xtc, identity)?;
             if cache.present(&self.io)? {
+                if legacy {
+                    stale_sections = Some(append(&[cache.source(), b"/sections"])?);
+                }
                 if !self
                     .io
-                    .exists(&append(&[cache.source(), b"/progress.bin"])?)
+                    .checked_exists(&append(&[cache.source(), b"/progress.bin"])?)?
                     && !self
                         .io
-                        .exists(&append(&[cache.source(), b"/progress.bin.tmp"])?)
+                        .checked_exists(&append(&[cache.source(), b"/progress.bin.tmp"])?)?
                 {
                     optional = Some(cache_index);
                 }
@@ -311,6 +330,11 @@ impl<I: Io, const B: usize> Store<I, B> {
         }
         // The book commits last. No path construction is allowed after this point.
         let book = Rename::new(from, to, b"")?;
+        if let Some(path) = stale_sections {
+            if self.io.checked_exists(&path)? && !self.io.remove_tree(&path) {
+                return Err(());
+            }
+        }
         let mut skipped = None;
         for (index, step) in steps.iter().chain(core::iter::once(&book)).enumerate() {
             if self.io.rename_prepared(&step.from, &step.to) {
@@ -346,6 +370,44 @@ impl<I: Io, const B: usize> Store<I, B> {
         Ok(())
     }
 
+    fn cache_move(
+        &self,
+        from: &[u8],
+        to: &[u8],
+        xtc: bool,
+        identity: (u64, u32),
+    ) -> Result<(Rename, bool)> {
+        if xtc {
+            return Ok((
+                Rename::new(
+                    &self.cache_path(from, true)?,
+                    &self.cache_path(to, true)?,
+                    b"",
+                )?,
+                false,
+            ));
+        }
+        // An existing legacy target could donate another book's progress on first open.
+        if self.io.checked_exists(&self.cache_path(to, false)?)? {
+            return Err(());
+        }
+        let mut old = self.identified_cache(from, identity)?;
+        let legacy = !self.io.checked_exists(&old)?;
+        if legacy {
+            old = self.cache_path(from, false)?;
+        }
+        let new = self.identified_cache(to, identity)?;
+        Ok((Rename::new(&old, &new, b"")?, legacy))
+    }
+
+    fn identified_cache(&self, book: &[u8], identity: (u64, u32)) -> Result<Vec<u8>> {
+        let mut buf = [0; cache_key::IDENTIFIED_MAX];
+        append(&[
+            b"/.crosspoint",
+            cache_key::identified(self.io.path_hash(book), identity, &mut buf),
+        ])
+    }
+
     fn cache_path(&self, book: &[u8], xtc: bool) -> Result<Vec<u8>> {
         let mut buf = [0; cache_key::MAX_LEN];
         append(&[
@@ -370,14 +432,18 @@ impl<I: Io, const B: usize> Store<I, B> {
         if self.io.exists(to) {
             return false;
         }
-        let directory = {
+        let (directory, identity) = {
             let Some(root) = self.io.open(from, Mode::Read) else {
                 return false;
             };
-            root.is_directory()
+            if root.is_directory() {
+                (true, (0, 0))
+            } else {
+                (false, root.identity())
+            }
         };
         if !directory && matches!(state, State::All) {
-            return self.move_file(from, to).is_ok();
+            return self.move_file(from, to, identity).is_ok();
         }
         let mut workspace = if directory {
             // This workspace is temporary; the name buffer must not occupy the task stack.
@@ -408,7 +474,7 @@ impl<I: Io, const B: usize> Store<I, B> {
         };
         let mut run = |phase| match &mut workspace {
             Some(workspace) => self.move_tree(from, to, phase, state, workspace),
-            None => self.move_stores(from, to, phase, state),
+            None => self.move_stores(from, to, phase, state, None),
         };
         if run(Phase::Check).is_err() {
             return false;

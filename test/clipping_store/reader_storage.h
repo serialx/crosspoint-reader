@@ -77,6 +77,10 @@ struct StorageAdapter {
       [](uint8_t* output, uint32_t count) {
         for (uint32_t i = 0; i < count; ++i) output[i] = uint8_t(i + 1);
       },
+      [](void* raw, uint32_t* time) -> uint64_t {
+        *time = file(raw).modificationTime();
+        return file(raw).fileSize64();
+      },
   };
 
   StorageAdapter(XpEpubLeaves& leaves, XpAppResources& original) : previous(leaves), resources(original) {

@@ -141,4 +141,9 @@ const XpClippingPhysical CLIPPING_PHYSICAL{
     },
     .epoch_seconds = []() -> int64_t { return time(nullptr); },
     .random = [](uint8_t* out, uint32_t size) { esp_fill_random(out, size); },
+    .identity = [](void* raw, uint32_t* time) -> uint64_t {
+      auto& file = *static_cast<HalFile*>(raw);
+      *time = file.modificationTime();
+      return file.fileSize64();
+    },
 };

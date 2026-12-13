@@ -86,7 +86,8 @@ void bindReaderBook() {
   };
   resources.path_exists = [](XpAppText path) -> uint8_t {
     const auto value = text(path);
-    return value == fixtureBookmarkPath() ||
+    // The clipping volume has no book file. The reader can still use its legacy cache.
+    return value == fixtureBookmarkPath() || value == readerCache ||
            readerSectionFiles.count(value) || value == f().path || value == readerCache + "/book.bin" ||
            value == readerCache + "/css_rules.cache" || value == readerCache + "/html/0.html";
   };

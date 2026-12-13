@@ -37,22 +37,77 @@ pub(super) enum Pending {
     },
 }
 
-pub(super) fn make_cache_path(hash: u64) -> Option<Text> {
+pub(super) fn find_cache_path(
+    path: &Text,
+    leaves: &'static abi::XpEpubLeaves,
+    resources: &'static app_abi::Resources,
+) -> Option<Text> {
+    use crate::app::{
+        clippings::io::{File, Io, Mode},
+        clippings_native::Native,
+    };
     use xp_core::book::cache_key;
+    let hash = unsafe { (leaves.native_path_hash)(path.wire()) };
+    let mut legacy = Text::default();
     let mut buf = [0; cache_key::MAX_LEN];
-    let mut path = Text::default();
-    path.assign_parts(&[b"/.crosspoint", cache_key::key(hash, false, &mut buf)])
+    legacy
+        .assign_parts(&[b"/.crosspoint", cache_key::key(hash, false, &mut buf)])
         .ok()?;
-    Some(path)
+    let physical = unsafe { leaves.clipping_physical.as_ref() };
+    #[cfg(feature = "app-test")]
+    if physical.is_none() {
+        return Some(legacy);
+    }
+    let io = Native {
+        leaves,
+        resources,
+        physical: physical?,
+    };
+    let identity = io
+        .open(path.bytes(), Mode::Read)
+        .map(|file| file.identity());
+    let mut current = Text::default();
+    let mut key = [0; cache_key::IDENTIFIED_MAX];
+    current
+        .assign_parts(&[
+            b"/.crosspoint",
+            cache_key::identified(hash, identity.unwrap_or_default(), &mut key),
+        ])
+        .ok()?;
+    unsafe {
+        if (resources.path_exists)(current.wire()) != 0
+            || (resources.path_exists)(legacy.wire()) == 0
+        {
+            return Some(current);
+        }
+        if identity.is_none() {
+            return Some(legacy);
+        }
+        let mut sections = Text::default();
+        sections
+            .assign_parts(&[legacy.bytes(), b"/sections"])
+            .ok()?;
+        if (resources.path_exists)(sections.wire()) != 0
+            && (leaves.path_remove_tree)(sections.wire()) == 0
+        {
+            return Some(legacy);
+        }
+        if (leaves.path_rename)(legacy.wire(), current.wire()) == 0 {
+            return Some(legacy);
+        }
+    }
+    Some(current)
 }
 
 impl Factory {
-    pub(super) fn open(&self, path: &Text, leaves: &'static abi::XpEpubLeaves) -> Option<Pending> {
+    pub(super) fn open(
+        &self,
+        path: &Text,
+        leaves: &'static abi::XpEpubLeaves,
+        resources: &'static app_abi::Resources,
+    ) -> Option<Pending> {
         match self {
-            Self::Reader => {
-                let hash = unsafe { (leaves.native_path_hash)(path.wire()) };
-                make_cache_path(hash).map(Pending::Reader)
-            }
+            Self::Reader => find_cache_path(path, leaves, resources).map(Pending::Reader),
             #[cfg(feature = "app-test")]
             Self::Legacy(services) => Some(Pending::Legacy {
                 handle: Some(NonNull::new(unsafe { (services.book_open)(path.wire()) })?),

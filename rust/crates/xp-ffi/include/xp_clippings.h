@@ -45,6 +45,7 @@ typedef struct XpClippingPhysical {
   uint32_t (*name)(void* file, uint8_t* output, uint32_t capacity);
   int64_t (*epoch_seconds)(void);
   void (*random)(uint8_t* output, uint32_t length);
+  uint64_t (*identity)(void* file, uint32_t* modificationTime);
 } XpClippingPhysical;
 
 size_t xp_clipping_json_upload(uint8_t* output, size_t capacity, const XpClippingRecord* row, XpAppText text,

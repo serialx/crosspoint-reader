@@ -14,7 +14,7 @@ bool recording;
 std::string failFrom, currentPath, sourceStore, targetStore, targetCache;
 std::vector<std::string> events;
 const std::string source = "/book.epub", destination = "/read/book.epub",
-                  cache = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(source));
+                  cache = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(source)) + "_4_1";
 XpAppText wire(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 std::string text(XpAppText s) { return {reinterpret_cast<const char*>(s.data), s.len}; }
 std::string label(const std::string& path) {
@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
     if (path.ends_with(".bin")) sourceStore = path;
   assert(!sourceStore.empty());
   targetStore = "/.crosspoint/clippings/epub_" + std::to_string(std::hash<std::string>{}(destination)) + ".bin";
-  targetCache = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(destination));
+  targetCache = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(destination)) + "_4_1";
   const auto storeBytes = bytes(sourceStore);
   xp_clippings_p18_unload();
   fake::add(sourceStore + ".deleted", "pending-id\n");

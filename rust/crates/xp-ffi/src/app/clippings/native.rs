@@ -17,8 +17,9 @@ pub struct Physical {
     pub name: unsafe extern "C" fn(*mut c_void, *mut u8, u32) -> u32,
     pub epoch_seconds: unsafe extern "C" fn() -> i64,
     pub random: unsafe extern "C" fn(*mut u8, u32),
+    pub identity: unsafe extern "C" fn(*mut c_void, *mut u32) -> u64,
 }
-const _: () = assert!(core::mem::size_of::<Physical>() == 9 * core::mem::size_of::<usize>());
+const _: () = assert!(core::mem::size_of::<Physical>() == 10 * core::mem::size_of::<usize>());
 
 #[derive(Clone, Copy)]
 pub struct Native {
@@ -78,6 +79,11 @@ impl File for Handle {
             unsafe { (self.io.leaves.file_close)(raw.as_ptr()) };
         }
     }
+    fn identity(&self) -> (u64, u32) {
+        let mut time = 0;
+        let size = unsafe { (self.io.physical.identity)(self.pointer(), &mut time) };
+        (size, time)
+    }
     fn is_directory(&self) -> bool {
         unsafe { (self.io.physical.is_directory)(self.pointer()) != 0 }
     }
@@ -126,9 +132,15 @@ impl Io for Native {
     }
     fn exists(&self, path: &[u8]) -> bool {
         // Allocation failure must never make an occupied destination look absent.
-        Text::copy(path).map_or(true, |path| unsafe {
-            (self.resources.path_exists)(path.wire()) != 0
-        })
+        self.checked_exists(path).unwrap_or(true)
+    }
+    fn checked_exists(&self, path: &[u8]) -> Result<bool, ()> {
+        let path = Text::copy(path).map_err(|_| ())?;
+        Ok(unsafe { (self.resources.path_exists)(path.wire()) != 0 })
+    }
+    fn remove_tree(&self, path: &[u8]) -> bool {
+        Text::copy(path)
+            .is_ok_and(|path| unsafe { (self.leaves.path_remove_tree)(path.wire()) != 0 })
     }
     fn mkdir(&self, path: &[u8]) {
         if let Ok(path) = Text::copy(path) {

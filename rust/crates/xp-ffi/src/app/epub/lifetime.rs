@@ -143,7 +143,10 @@ impl EpubSession {
 
     fn load_book(&self, access: &ResourceAccess<'_>, show_index: bool, indexing: bool) -> bool {
         self.model(|state| state.failure = LoadFailure::None);
-        let Some(mut pending) = self.book_factory().open(self.path(), self.leaves) else {
+        let Some(mut pending) = self
+            .book_factory()
+            .open(self.path(), self.leaves, self.resources)
+        else {
             self.index_shortage(indexing);
             self.loop_log_parts(1, &[b"Failed to allocate EPUB object"]);
             return false;

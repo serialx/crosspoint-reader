@@ -1332,7 +1332,6 @@ Legacy.create xp_ble_switch_off
 Legacy.create xp_ble_switch_on
 Legacy.create xp_ble_table_for
 Legacy.create xp_book_bidi_should_shape
-Legacy.create xp_book_clear_cache
 Legacy.create xp_book_copy_available
 Legacy.create xp_book_cover
 Legacy.create xp_book_css

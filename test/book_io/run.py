@@ -47,9 +47,17 @@ def run(binary, data, fail_at=0, options=None):
         result = subprocess.run([str(binary), 'book.epub', str(fail_at)], cwd=root,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20,
                                 env={**os.environ, **(options or {})})
-        files = {str(p.relative_to(root)): base64.b64encode(p.read_bytes()).decode()
+        # Check the added identity probe and project the folder name onto the
+        # path-only capture. Every subsequent operation and file byte still compares.
+        prefix = b'io 1 rb book.epub 0 0\nclose book.epub\n'
+        assert result.stdout.startswith(prefix), result.stdout[:160]
+
+        def legacy(path):
+            return re.sub(rf'(cache/epub_[0-9]+)_{len(data)}_123\b', r'\1', path)
+
+        files = {legacy(str(p.relative_to(root))): base64.b64encode(p.read_bytes()).decode()
                  for p in sorted((root / 'cache').rglob('*')) if p.is_file()}
-        return {'status': result.returncode, 'trace': result.stdout.decode(errors='replace'), 'files': files}
+        return {'status': result.returncode, 'trace': legacy(result.stdout[len(prefix):].decode(errors='replace')), 'files': files}
 
 
 def check_data_seek_rejection(actual, expected, data, fault):
@@ -89,6 +97,8 @@ def main():
     parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
     binary = args.oracle.resolve()
+    with tempfile.TemporaryDirectory(prefix="book-upgrade-") as directory:
+        subprocess.run([str(binary), "--upgrade"], cwd=directory, check=True)
     data = synthetic()
     normal = run(binary, data)
     steps = int(re.search(r'steps (\d+)', normal['trace'])[1])

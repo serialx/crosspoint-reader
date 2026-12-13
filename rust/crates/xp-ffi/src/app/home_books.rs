@@ -260,14 +260,21 @@ pub fn load_cover(
         }
     }
     if result == ThumbnailResult::Failed {
+        cover.clear();
+    } else if kind == abi::BOOK_REFLOWABLE {
+        let Some(base) = book.thumbnail(0) else {
+            return false;
+        };
+        *cover = base;
+    }
+    if result == ThumbnailResult::Failed || kind == abi::BOOK_REFLOWABLE {
         let recent = abi::Book {
             path: identity.path.wire(),
             title: identity.title.wire(),
             author: identity.author.wire(),
-            cover: abi::Text::from_terminated(b"\0"),
+            cover: cover.wire(),
         };
         unsafe { (services.recent_update)(&recent) };
-        cover.clear();
     }
     invalidate();
     true

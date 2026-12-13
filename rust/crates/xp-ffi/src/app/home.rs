@@ -1415,8 +1415,20 @@ mod backup_lifetime_tests {
     unsafe extern "C" fn progress(_: Rect, _: i32) {
         assert!(!RELEASED.load(Relaxed));
     }
+    unsafe extern "C" fn migrated_cover(
+        _: *mut c_void,
+        _: i32,
+        sink: abi::TextSink,
+        context: *mut c_void,
+    ) -> u8 {
+        unsafe { sink(context, abi::Text::from_bytes(b"new/cover")) }
+    }
     unsafe extern "C" fn recent(book: *const abi::Book) {
         assert!(GENERATED.load(Relaxed));
+        if MODE.load(Relaxed) != 3 {
+            assert_eq!(unsafe { (*book).cover.bytes() }, Some(&b"new/cover"[..]));
+            return;
+        }
         assert_eq!(unsafe { (*book).cover.bytes() }, Some(&b""[..]));
         RECENT_CLEARED.store(true, Relaxed);
     }
@@ -1434,6 +1446,7 @@ mod backup_lifetime_tests {
         services.thumbnail_path = thumbnail;
         services.book_open = open;
         services.book_load = load;
+        services.book_thumb_path = migrated_cover;
         services.book_generate_thumb = generate;
         services.book_generate_thumb_from_source = source;
         services.book_close = close;
@@ -1515,6 +1528,9 @@ mod backup_lifetime_tests {
             assert_eq!(frame.paint.cover_rendered, !generated);
             assert_eq!(frame.paint.covers[0].is_empty(), mode == 3);
             assert_eq!(RECENT_CLEARED.load(Relaxed), mode == 3);
+            if mode > 3 {
+                assert_eq!(frame.paint.covers[0].bytes(), b"new/cover");
+            }
             GENERATED.store(false, Relaxed);
         }
     }

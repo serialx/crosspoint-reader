@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 namespace {
 size_t bookAllocationAttempts = 0;
 void* bookNothrowAllocate(size_t size, bool array) noexcept {
@@ -22,12 +23,49 @@ void* bookNothrowAllocate(size_t size, bool array) noexcept {
 void* operator new(size_t size, const std::nothrow_t&) noexcept { return bookNothrowAllocate(size, false); }
 void* operator new[](size_t size, const std::nothrow_t&) noexcept { return bookNothrowAllocate(size, true); }
 
+int cacheUpgrade() {
+  namespace fs = std::filesystem;
+  if (!fs::create_directory("migration-test")) return 5;
+  fs::current_path("migration-test");
+  const std::string book = "upgrade.epub";
+  const auto legacy = "cache/epub_" + std::to_string(std::hash<std::string>{}(book));
+  const auto current = legacy + "_4_123";
+  for (int mode = 0; mode < 5; ++mode) {
+    fs::remove_all("cache");
+    fs::create_directories(legacy + "/sections");
+    std::ofstream(book) << "book";
+    std::ofstream(legacy + "/progress.bin") << "saved";
+    std::ofstream(legacy + "/sections/1") << "stale";
+    if (mode == 1) fs::remove(book);
+    if (mode == 2) fs::create_directories(current);
+    if (mode == 2) std::ofstream(current + "/progress.bin") << "new";
+    if (mode == 3) HalFileTest::failRename = true;
+    if (mode == 4) setenv("BOOK_REMOVE_FAIL", "1", 1);
+    const auto selected = Epub(book, "cache").getCachePath();
+    const bool fallback = mode == 1 || mode == 3 || mode == 4;
+    if (selected != (fallback ? legacy : current)) return 1;
+    std::string progress;
+    std::ifstream(selected + "/progress.bin") >> progress;
+    if (progress != (mode == 2 ? "new" : "saved")) return 2;
+    if (fs::exists(legacy) != (mode != 0) || fs::exists(current + "/sections")) return 3;
+    if (mode == 2 && !fs::exists(legacy + "/progress.bin")) return 4;
+    HalFileTest::failRename = false;
+    unsetenv("BOOK_REMOVE_FAIL");
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--upgrade") return cacheUpgrade();
   if (argc != 3) return 2;
   if (const char* heap = std::getenv("BOOK_FREE_HEAP")) ESP.freeHeap = std::strtoul(heap, nullptr, 10);
-  BookFault::failAt = std::strtoull(argv[2], nullptr, 10);
+
   std::filesystem::create_directories("cache");
   Epub epub(argv[1], "cache");
+  // Cache identification has its own failure matrix. Keep the older load
+  // campaign indexed from the first operation after construction.
+  BookFault::step = 0;
+  BookFault::failAt = std::strtoull(argv[2], nullptr, 10);
   const auto getters = [&] {
     if (!std::getenv("BOOK_RESIDUAL_GETTERS")) return;
     printf("getters metadata %s|%s|%s\n", epub.getTitle().c_str(), epub.getAuthor().c_str(),

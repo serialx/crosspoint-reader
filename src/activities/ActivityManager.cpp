@@ -11,7 +11,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
-#if CROSSPOINT_VECTOR_FONTS
+#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
 #include "SdCardFontSystem.h"
 #include "components/UiAppHelpers.h"
 #endif
@@ -335,8 +335,8 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
-#if CROSSPOINT_VECTOR_FONTS
-  if (sdFontSystem.usesUiVector()) {
+#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
+  if (sdFontSystem.monitorsUiFont()) {
     RenderLock lock(RenderLock::Mode::Try);
     if (lock.ownsLock() && sdFontSystem.recoverUiFont(renderer)) {
       refreshSharedUiThemeTokens(makeUiTarget(renderer));

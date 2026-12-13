@@ -108,9 +108,6 @@ impl Model {
             if input.touch_flags & (TOUCH_PRESSED | TOUCH_HELD) == 0 {
                 self.suppress_contact = false;
             }
-            if self.failed {
-                return InputResult::RetryPaint;
-            }
             if consume {
                 return InputResult::Idle;
             }
@@ -181,13 +178,17 @@ mod tests {
         let mut model = Model::default();
         model.complete_entry(HomeState::new(1, false, false, false, true));
         model.reject();
+        // The font owner requests a fresh paint only after switching to built-ins.
+        for _ in 0..3 {
+            assert!(matches!(model.input(Input::default()), InputResult::Idle));
+        }
         assert!(matches!(
             model.input(Input {
                 held: CONFIRM,
                 released: BACK,
                 ..Input::default()
             }),
-            InputResult::RetryPaint
+            InputResult::Idle
         ));
         // Back opens the continuing book; rejection must not treat it as Cancel.
         model.publish(Geometry::Standard(HomeTouch::default()));

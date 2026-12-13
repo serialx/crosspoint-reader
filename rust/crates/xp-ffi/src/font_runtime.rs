@@ -229,6 +229,17 @@ pub(crate) mod screen {
         observe(owner, font, style, CStr::from_ptr(text).to_bytes())
     }
 
+    unsafe fn reject_ui(_owner: *const Owner) {
+        #[cfg(all(
+            feature = "sd-font-catalog",
+            any(feature = "display-uc8253", feature = "app-test"),
+            not(feature = "vector-fonts")
+        ))]
+        if (*_owner).builtin_ui[0].id != 0 {
+            (*_owner).catalog.ui_failed.set(true);
+        }
+    }
+
     // BaseTheme and the reader status bar measure individual glyphs outside text runs.
     // The UI binding order is small, body, title (SdCardFontSystem::applyUiFont).
     unsafe fn record_ui_metrics(_owner: *const Owner) {
@@ -278,6 +289,8 @@ pub(crate) mod screen {
         });
         if sealed {
             guard_sd_misses(owner, true);
+        } else {
+            reject_ui(owner);
         }
         sealed
     }
@@ -354,6 +367,7 @@ pub(crate) mod screen {
         if loaded {
             ScreenPixels::Reloaded
         } else {
+            reject_ui(owner);
             ScreenPixels::Failed
         }
     }
@@ -396,6 +410,9 @@ pub(crate) mod screen {
         let valid =
             (!cache.screen_resident() || guard_sd_misses(owner, false)) && cache.pixels_valid();
         cache.end_screen();
+        if !valid {
+            reject_ui(owner);
+        }
         valid
     }
 }

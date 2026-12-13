@@ -226,6 +226,25 @@ static void checkUiBinding() {
   select("", 14);
   system.ensureLoaded(graphics);
   verify(true);
+  assert(!system.recoverUiFont(graphics));
+  const auto savesBeforeFailure = systemtest::saves;
+  // The face covers U+AC00, but its pixels were never scanned.
+  assert(xp_font_screen_pin_resident(owner));
+  assert(!xp_font_screen_page_pixels(owner, UI_12_FONT_ID, "가", 1));
+  assert(!xp_font_screen_end(owner));
+  assert(system.recoverUiFont(graphics));
+  verify(false);
+  assert(!system.recoverUiFont(graphics));
+  assert(system.applyUiFont(graphics, "F0"));
+  assert(!system.recoverUiFont(graphics));
+  system.rejectUiPlan();
+  assert(system.recoverUiFont(graphics));
+  assert(systemtest::saves == savesBeforeFailure);
+  assert(!system.monitorsUiFont());
+  assert(!system.recoverUiFont(graphics));
+  verify(false);
+  assert(system.applyUiFont(graphics, "F0"));
+  assert(!system.recoverUiFont(graphics));
   assert(system.applyUiFont(graphics, ""));
   verify(false);
   assert(!system.applyUiFont(graphics, "Missing"));

@@ -61,6 +61,11 @@ unsafe fn log(event: Event, name: &CStr, a: u32, b: u32, dirty: bool) {
 pub(crate) struct State {
     catalog: core::cell::UnsafeCell<Catalog<'static>>,
     dirty: AtomicBool,
+    #[cfg(all(
+        any(feature = "display-uc8253", feature = "app-test"),
+        not(feature = "vector-fonts")
+    ))]
+    pub(crate) ui_failed: core::cell::Cell<bool>,
     #[cfg(feature = "vector-fonts")]
     unavailable: core::cell::Cell<bool>,
     #[cfg(feature = "vector-fonts")]
@@ -73,6 +78,11 @@ impl State {
         Self {
             catalog: core::cell::UnsafeCell::new(Catalog::new(&CATALOG_MEMORY)),
             dirty: AtomicBool::new(false),
+            #[cfg(all(
+                any(feature = "display-uc8253", feature = "app-test"),
+                not(feature = "vector-fonts")
+            ))]
+            ui_failed: core::cell::Cell::new(false),
             #[cfg(feature = "vector-fonts")]
             unavailable: core::cell::Cell::new(false),
             #[cfg(feature = "vector-fonts")]
@@ -412,7 +422,23 @@ pub unsafe extern "C" fn xp_sd_release_for_storage(owner: *const Owner) {
     control(owner).unload(ptr::addr_of_mut!((*owner.cast_mut()).registry), None);
 }
 
+/// # Safety
+/// The render lock serializes screen capture and UI font changes.
+#[cfg(all(
+    any(feature = "display-uc8253", feature = "app-test"),
+    not(feature = "vector-fonts")
+))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_sd_ui_failed(owner: *const Owner) -> bool {
+    (*owner).catalog.ui_failed.get()
+}
+
 unsafe fn restore_ui(owner: *const Owner) {
+    #[cfg(all(
+        any(feature = "display-uc8253", feature = "app-test"),
+        not(feature = "vector-fonts")
+    ))]
+    (*owner).catalog.ui_failed.set(false);
     let registry = ptr::addr_of_mut!((*owner.cast_mut()).registry);
     #[cfg(feature = "vector-fonts")]
     crate::font_vector::remove_custom_ui(owner);

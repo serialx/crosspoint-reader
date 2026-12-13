@@ -128,7 +128,7 @@ class HalFile : public Print {
     return file_ ? static_cast<size_t>(std::ftell(file_)) : 0;
   }
   uint64_t fileSize64() const { return size(); }
-  uint32_t modificationTime() const { return 123; }
+  uint32_t modificationTime() const { return file_ ? 123 : 0; }
   size_t size() const {
     hal_fake::requireImpl(impl_, "size", path_.c_str());
     if (!file_) return 0;

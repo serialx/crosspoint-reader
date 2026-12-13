@@ -281,7 +281,7 @@ TEST_F(BmpToBmpTest, ThresholdMapAndCacheIdentity) {
         original ? "0000000110111111111112212222222222232333" : "0000001111222222222222223233333333333333";
     for (size_t x = 0; x < expected.size(); ++x) EXPECT_EQ(level(out, x, 0), expected[x] - '0') << x;
     SleepCoverCache::Paths paths;
-    ASSERT_TRUE(SleepCoverCache::makePaths(paths, "/sleep.bmp", bmp.size(), 123, 40, 64, false, original));
+    ASSERT_TRUE(SleepCoverCache::makePaths(paths, "/sleep.bmp", bmp.size(), 123, 40, 64, false, original, false, ""));
     const std::string key = "/sleep.bmp|" + std::to_string(bmp.size()) + "|123|40x64|f" + (original ? "|t" : "");
     const auto upstream = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
     EXPECT_EQ(paths.final, upstream);
@@ -292,7 +292,7 @@ TEST_F(BmpToBmpTest, ThresholdMapAndCacheIdentity) {
 TEST_F(BmpToBmpTest, CacheKeyAllocationCanFailBeforeConversion) {
   SleepCoverCache::Paths paths;
   failArrayAllocation = 1;
-  EXPECT_FALSE(SleepCoverCache::makePaths(paths, "/sleep.bmp", 64, 0, 40, 64, false, false));
+  EXPECT_FALSE(SleepCoverCache::makePaths(paths, "/sleep.bmp", 64, 0, 40, 64, false, false, false, ""));
   EXPECT_EQ(failArrayAllocation, 0);
 }
 

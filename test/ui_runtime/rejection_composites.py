@@ -45,6 +45,7 @@ auto dictionaryUiDefinitionLayout(GfxRenderer&){return XpUiDefinitionLayout{};}
 bool dictionaryUiPopup(GfxRenderer&,const char*,XpUiCommand*,int,XpUiScene&){return popupOk;}
 void sampleReaderChromeTheme(GfxRenderer&,XpUiReaderTheme&){}
 // Only view return values are injected; publication and rejection code is production.
+void positionMoon(const GfxRenderer&, XpUiRect&) {}
 int buildBoot(const XpUiBootLayout*,const XpUiBootMetrics*,const XpUiBuffer*,XpUiScene*){return buildOk;}
 int buildEnd(const XpUiReaderListState*,int,const XpUiReaderTheme*,const XpUiReaderRows*,const XpUiBuffer*,XpUiReaderListState*,XpUiScene*,XpUiReaderHitLayout*){return buildOk?XP_UI_READER_VIEW_OK:0;}
 int buildDefinition(const XpUiDefinitionState*,const XpUiDefinitionLayout*,const XpUiBuffer*,XpUiScene*){return buildOk;}

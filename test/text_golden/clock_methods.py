@@ -66,6 +66,7 @@ owner += "\n" + publication + "\n" + "\n".join(definition(adapter, sig) for sig 
 owner += "\n" + definition((activities / "settings/SettingsUiActivity.cpp").read_text(),
                            "void SettingsUiActivity::render(")
 owner += "\n" + definition((activities / "boot_sleep/BootUiActivity.cpp").read_text(), "const char* BootUiActivity::resourceText(")
+owner += "\n" + definition((activities / "boot_sleep/BootUiActivity.cpp").read_text(), "static void positionMoon(")
 owner += "\n" + definition((activities / "boot_sleep/BootUiActivity.cpp").read_text(),
                            "bool BootUiActivity::paintBootViewInto(")
 output.with_name("simple_owners.inc").write_text(owner)

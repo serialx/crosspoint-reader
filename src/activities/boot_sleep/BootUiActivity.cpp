@@ -1,10 +1,13 @@
 #include "BootUiActivity.h"
 
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 
 #include "SleepFrame.h"
@@ -240,6 +243,18 @@ namespace {
 }
 #endif
 
+// Keep the moon inside the bezel, including the arc at its lower edge.
+static void positionMoon(const GfxRenderer& renderer, XpUiRect& rect) {
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const auto& board = BoardConfig::ACTIVE;
+  const int radius = board.bottomCornerRadius ? board.bottomCornerRadius : board.cornerRadius;
+  const int d = std::max(0, radius - bottom);
+  const int intrusion = static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d))));
+  rect.x = std::max(left, intrusion);
+  rect.y -= bottom;
+}
+
 bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefresh refresh, const ViewData& data,
                                        const uint16_t flags, const XpUiBuffer& buffer, const bool crashBands) {
   const auto& m = UITheme::getInstance().getMetrics();
@@ -269,6 +284,7 @@ bool BootUiActivity::paintBootViewInto(const XpUiBootView view, const XpUiRefres
                                          : -1);
       }};
   bool result = xp_ui_boot_view(&layout, &metrics, &buffer, &scene);
+  if (result && view == XP_UI_BOOT_MOON && scene.command_count == 1) positionMoon(renderer, buffer.commands[0].rect);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (view == XP_UI_BOOT_IMAGE_ERROR && refresh == XP_UI_NONE && data.imageError) {
     const bool ready = result && paintImageErrorBands(scene, data.imageError);

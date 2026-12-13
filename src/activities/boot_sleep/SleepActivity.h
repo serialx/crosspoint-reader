@@ -45,7 +45,7 @@ class SleepActivity final : public BootUiActivity {
   void renderDefaultSleepScreen();
   void renderCustomSleepScreen();
   enum class BmpProbe { Invalid, Rendered, Refused, NeedsConversion };
-  BmpProbe renderScreenReadyBmp(HalFile& file, const char* path);
+  BmpProbe renderScreenReadyBmp(HalFile& file, const char* path, bool& nativePalette);
   enum class BmpSource { Cache, Original };
   BmpProbe renderBmpFile(HalFile& file, const char* path, BmpSource source, bool originalThresholds = false);
   bool renderCustomSleepBmp(const std::string& path);

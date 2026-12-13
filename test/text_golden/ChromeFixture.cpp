@@ -12,6 +12,7 @@
 
 #include <bitset>
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <vector>

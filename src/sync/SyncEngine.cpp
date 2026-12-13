@@ -28,6 +28,7 @@ bool syncEngine::syncExtensions(const std::string& bookPath, const std::string& 
   if (!sync.ready()) return clippingsSynced;
   const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/bookmarks/" + documentHash;
   if (xp_sync_offered(sync.transfer(url + "?cursor=0&limit=1"))) {
+    if (!bookmarkSync::run(sync, bookPath, documentHash)) LOG_ERR("SYNC", "Bookmark sync failed");
     if (!readingSessionLog::upload(sync)) LOG_ERR("SYNC", "Reading session upload failed");
   }
   return clippingsSynced;

@@ -68,7 +68,7 @@ mod stores;
 mod sync;
 #[cfg(feature = "app-test")]
 mod test_support;
-mod text;
+pub(super) mod text;
 #[cfg(all(
     feature = "display-uc8253",
     not(feature = "reader-strips"),

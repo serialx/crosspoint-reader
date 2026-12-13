@@ -1,7 +1,7 @@
 use super::{app_abi, EpubSession};
 use core::fmt;
 
-pub(super) fn sanitize_summary(input: &[u8], output: &mut [u8; 72]) -> usize {
+pub(in crate::app) fn sanitize_summary(input: &[u8], output: &mut [u8; 72]) -> usize {
     let mut previous_space = false;
     let mut length = 0;
     let mut trimmed_length = 0;

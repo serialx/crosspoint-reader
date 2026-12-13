@@ -40,14 +40,18 @@ XpAppText SyncRequest::transfer(const std::string& url, size_t payloadSize) {
   if (!customAuthorization) http->addHeader("Authorization", KOREADER_STORE.getBasicAuthorization());
   http->addHeader("Content-Type", "application/json");
   size_t received = 0;
+  bool overflow = false;
   const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer.get()), payloadSize,
                                        [&](const uint8_t* data, const size_t length) {
-                                         if (length >= BUFFER_SIZE - received) return false;
+                                         if (length >= BUFFER_SIZE - received) {
+                                           overflow = true;
+                                           return false;
+                                         }
                                          memcpy(buffer.get() + received, data, length);
                                          received += length;
                                          return true;
                                        });
-  if (status != 200 || !http->responseComplete()) {
+  if (overflow || status != 200 || !http->responseComplete()) {
     LOG_ERR("SYNC", "HTTP %d (complete=%d)", status, http->responseComplete());
     return {};
   }

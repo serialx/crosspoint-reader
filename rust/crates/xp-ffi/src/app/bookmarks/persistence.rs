@@ -13,8 +13,8 @@ pub trait Storage {
 }
 
 pub struct Prepared {
-    bytes: Vec<u8>,
-    count: usize,
+    pub(super) bytes: Vec<u8>,
+    pub(super) count: usize,
 }
 
 pub fn prepare<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Prepared, Error> {

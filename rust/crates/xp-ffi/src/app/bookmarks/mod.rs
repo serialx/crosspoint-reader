@@ -10,6 +10,7 @@ mod export_host;
 pub mod host;
 pub mod keyboard_name;
 pub mod mutations;
+pub mod sync;
 use xp_core::json::number;
 mod path;
 pub mod persistence;

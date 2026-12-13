@@ -1,4 +1,7 @@
 add_executable(SyncExtensionsTest SyncExtensionsTest.cpp
+  ${REPO_ROOT}/src/sync/BookmarkSync.cpp
+  ${REPO_ROOT}/src/sync/SyncEngine.cpp
+  ${REPO_ROOT}/src/util/BookmarkUtil.cpp
   ${REPO_ROOT}/src/sync/ReadingSessionLog.cpp
   ${REPO_ROOT}/src/sync/SyncRequest.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp)

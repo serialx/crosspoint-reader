@@ -852,6 +852,7 @@ EPUB.child_sync xp_plugin_sidecar_document
 EPUB.child_sync xp_plugin_substitute
 EPUB.child_sync xp_sd_font_prewarm
 EPUB.child_sync xp_sensitive_path
+EPUB.child_sync xp_bookmark_sync
 EPUB.child_sync xp_session_ack
 EPUB.child_sync xp_session_cursor
 EPUB.child_sync xp_session_offset

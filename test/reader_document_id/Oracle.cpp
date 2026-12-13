@@ -22,6 +22,14 @@ bool subscribed = true;
 std::string emitted;
 int locks = 0;
 
+extern "C" void xp_reader_history(XpAppText path, XpAppText, int64_t start, bool chip, uint32_t seconds, uint16_t from,
+                                  uint16_t to) {
+  assert(locks == 0);
+  assert(std::string(reinterpret_cast<const char*>(path.data), path.len) == "/session.epub");
+  assert(start == 100 && !chip && seconds == 10 && from == 123 && to == 456);
+  document_test::event("history");
+}
+
 // Physical fakes observe the actual Rust formatter/emit/append owners.
 struct EventCodec {
   std::string line;
@@ -228,7 +236,10 @@ int main() {
                                      {reinterpret_cast<const uint8_t*>(sessionPath.c_str()), sessionPath.size()},
                                      worthy, false);
         std::vector<std::string> trace{"lock", "unlock"};
-        if (worthy) trace.push_back("subscribed");
+        if (worthy) {
+          trace.push_back("history");
+          trace.push_back("subscribed");
+        }
         if (worthy && subscriber) {
           trace.insert(trace.end(), expected.trace.begin(), expected.trace.end());
           if (!failOpen) {
@@ -257,6 +268,7 @@ int main() {
     xp_app_test_document_session(&leaves, &runtime, &resources,
                                  {reinterpret_cast<const uint8_t*>(sessionPath.c_str()), sessionPath.size()}, true,
                                  true);
+    assert(std::count(document_test::trace.begin(), document_test::trace.end(), "history") == 1);
     assert(book_fixture::opened == before + 1 && book_fixture::closed == book_fixture::opened);
     assert(book_fixture::liveFiles == 0 && book_fixture::cacheLocks == 0);
     assert(liveCodecs == 0 && liveEventFiles == 0);

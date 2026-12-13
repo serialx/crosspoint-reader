@@ -9,7 +9,10 @@ use crate::app::{
     epub::{
         abi::{XpEpubLeaves, XpEpubSettings},
         page_owner::Page,
-        render_resources::physical::{Kind, Op, Query},
+        render_resources::{
+            physical::{Kind, Op, Query},
+            FontScan,
+        },
     },
     test_resources,
 };
@@ -119,9 +122,25 @@ unsafe extern "C" fn drop_payload(_: *mut PayloadStorage) {}
 unsafe extern "C" fn guard_init(owner: app_abi::FontOwner, font: i32, popup: i32) {
     assert!(bindings().is_none());
     let mut leaves = test_leaves::leaves();
-    unsafe extern "C" fn end(scan: *mut crate::app::epub::render_resources::FontScan) {
-        assert!(!(*scan).active);
+    unsafe extern "C" fn begin(scan: *mut FontScan) -> u8 {
+        let owner = bindings().unwrap().resources.font_owner.get().cast();
+        scan.write(FontScan {
+            owner,
+            active: true,
+        });
+        crate::font_runtime::begin(owner.cast());
+        1
     }
+    unsafe extern "C" fn finish(scan: *mut FontScan) {
+        crate::font_runtime::finish((*scan).owner.cast());
+    }
+    unsafe extern "C" fn end(scan: *mut FontScan) {
+        if (*scan).active {
+            crate::font_runtime::end((*scan).owner.cast());
+        }
+    }
+    leaves.fonts_prewarm_begin = begin;
+    leaves.fonts_prewarm_finish_scan = finish;
     leaves.fonts_prewarm_drop = end;
     leaves.settings_snapshot = settings;
     leaves.render_physical_query = query;

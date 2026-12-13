@@ -367,9 +367,8 @@ pub(in crate::app::epub::children) unsafe fn present(
     let work = drawing.owner.frame.get();
     let (native, page) = prepare_input(drawing.owner, leaves, resources, &mut (*work).commands)?;
     let bytes = page.bytes.bytes()?;
-    let builtin = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
-    // The built-in scan stays inactive when a registered SD face owns the page pixels.
-    if !builtin.active() {
+    let owner = resources.font_owner.get().cast();
+    if crate::font_sd::control(owner).face(page.font).is_some() {
         fonts::prepare(resources, bytes, page.font)?;
     }
     present_page(drawing, resources, native, &page)
@@ -479,6 +478,8 @@ unsafe fn present_page(
         drawing.paint(core::slice::from_ref(&page.footer))?;
         drawing.paint(notice)
     });
+    // Finish the overlay scans before opening the reader scope that owns the body bitmaps.
+    let _scan = Scan::definition(leaves, resources, bytes, page.font, page.x, page.y)?;
     let fonts = resources.font_owner.get().cast();
     let pixels = PixelCheck::begin(fonts)?;
     let lease = FontReadLease::acquire(fonts)?;

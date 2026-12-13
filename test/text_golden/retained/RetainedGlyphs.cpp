@@ -265,6 +265,14 @@ void dictionaryCase(bool result) {
   dictionary.emplace(title, "fire");
   auto data = wire("fire");
   guard_present({data.data(), data.size()}, view(title), result);
+  if (result) {
+    // Portrait maps logical y to physical x. Check the word below the 80 px header.
+    bool ink = false;
+    for (int row = 528 - 120; row < 528 - 10; ++row) {
+      for (int x = 88; x < 144; x += 8) ink |= displayed[row * 99 + x / 8] != 255;
+    }
+    assert(ink && "blank definition body");
+  }
   // Revoke the page and face loans before asking the detached owner for pixels.
   payload = {};
   dictionary.clear();
@@ -331,7 +339,8 @@ int main(int argc, char** argv) {
   assert(argc == 3);
   const std::string_view owner = argv[1];
   const bool image = owner == "Image" || owner == "ImageTall";
-  assert(image || owner == "Lookup" || owner == "Definition");
+  const bool reader = owner == "DefinitionReader";
+  assert(image || owner == "Lookup" || owner == "Definition" || reader);
   assert(std::string_view(argv[2]) == "cold" || std::string_view(argv[2]) == "warm");
   warm = std::string_view(argv[2]) == "warm";
   setbuf(stdout, nullptr);
@@ -339,6 +348,8 @@ int main(int argc, char** argv) {
   renderer.setOrientation(GfxRenderer::Portrait);
   renderer.setClipRect(0, 0, 528, 792);
   static EpdFont regular(&ubuntu_10_regular), bold(&ubuntu_10_bold);
+  static EpdFont body(&notosans_14_regular);
+  renderer.insertFont(14, EpdFontFamily(&body));
   for (int id : {8, 10, 12, UI_10_FONT_ID, UI_12_FONT_ID, SMALL_FONT_ID})
     renderer.insertFont(id, EpdFontFamily(&regular, &bold));
   FontDecompressor decompressor;
@@ -353,11 +364,11 @@ int main(int argc, char** argv) {
   xp_test_screen_glyphs(trace);
   static auto fonts = renderer.getFontMap().raw();
   rebind();
-  guard_init(&fonts, SMALL_FONT_ID, UI_10_FONT_ID);
+  guard_init(&fonts, reader ? 14 : SMALL_FONT_ID, UI_10_FONT_ID);
   if (image)
     imageCase();
   else
-    dictionaryCase(owner == "Definition");
+    dictionaryCase(owner != "Lookup");
   xp_test_screen_glyphs(nullptr);
   assert(painted.empty());
   printf("missing requests=%zu\n", errors);

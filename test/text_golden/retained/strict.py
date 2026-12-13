@@ -10,20 +10,20 @@ for mode in ("cold", "warm"):
     if run.returncode != 0:
         raise SystemExit(f"{owner} {mode}: binding failed with exit {run.returncode}")
 
-    # The body is always admitted, including the ligature added by the SD pool.
+    # The SD body includes the ligature added by the pool. DefinitionReader uses compressed flash glyphs.
     # Only the tall face places the second hint line beyond the viewport.
     short = " fiאב한" if mode == "cold" else " אב한ﬁ"
     overlay = {"1322569422/0": short}
     if image:
         overlay["1322569422/0"] += "<>elnorvy…" if owner == "Image" else "<>"
-    if owner == "Definition":
+    if owner in ("Definition", "DefinitionReader"):
         overlay["1831230762/1"] = " acdefgilnortuvxyאב…한" if mode == "cold" else " acefgilnortuvxyאב…한ﬁ"
 
     expected = set()
     for phase in ([owner] if image else [owner, "detach", "repeat"]):
         for face, chars in overlay.items():
             expected.update(f"{phase} {face} U+{ord(ch):04X} ok" for ch in chars)
-        if not image:
+        if not image and owner != "DefinitionReader":
             expected.update(f"{phase} -1769521860/0 U+{ord(ch):04X} ok" for ch in "ﬁre")
     actual = set()
     for line in run.stdout.splitlines():

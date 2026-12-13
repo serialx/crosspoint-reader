@@ -149,14 +149,6 @@ impl Rows {
                 .as_ref()
                 .map(|buffer| slice::from_raw_parts(buffer.as_ptr(), buffer.len()))
         });
-        let scan = with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
-            Scan::builtin(
-                leaves,
-                resources,
-                bytes.map(|bytes| (bytes, recipe.font, recipe.x, recipe.y)),
-            )
-        })?;
-        self.reload_sd_font = bytes.is_some() && !scan.active();
         let mut target = gray::snapshot()?;
         let header = match &recipe.decoration {
             Decoration::Result(result) => {
@@ -169,6 +161,24 @@ impl Rows {
         if !matches!(&recipe.decoration, Decoration::Notice(n) if n.message.len == 0) {
             overlays = Overlay::prepare(resources, || recipe.decoration.paint(resources));
         }
+        let scan = with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
+            if matches!(recipe.decoration, Decoration::Result(_)) {
+                return Scan::definition(
+                    leaves,
+                    resources,
+                    bytes?,
+                    recipe.font,
+                    recipe.x,
+                    recipe.y,
+                );
+            }
+            Scan::builtin(
+                leaves,
+                resources,
+                bytes.map(|bytes| (bytes, recipe.font, recipe.x, recipe.y)),
+            )
+        })?;
+        self.reload_sd_font = bytes.is_some() && !scan.active();
         let checked = PixelCheck::begin(resources.font_owner.get().cast())?;
         let _lease = FontReadLease::acquire(target.fonts)?;
         let shared = bytes.and_then(|arena| {

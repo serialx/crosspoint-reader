@@ -84,6 +84,25 @@ impl<'a> PageFontScan<'a> {
         Self::scan_body(leaves, resources, bytes, font, x, y)
     }
 
+    // Definitions own a new page. Only its reader face can require the SD word pass.
+    pub(in crate::app::epub) unsafe fn definition(
+        leaves: &'a super::abi::XpEpubLeaves,
+        resources: &abi::Resources,
+        bytes: &[u8],
+        font: i32,
+        x: i32,
+        y: i32,
+    ) -> Option<Self> {
+        let owner = resources.font_owner.get().cast();
+        if crate::font_sd::control(owner).face(font).is_some() {
+            return Some(Self {
+                leaves,
+                scan: FontScan::EMPTY,
+            });
+        }
+        Self::scan_body(leaves, resources, bytes, font, x, y)
+    }
+
     unsafe fn scan_body(
         leaves: &'a super::abi::XpEpubLeaves,
         resources: &abi::Resources,

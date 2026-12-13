@@ -267,7 +267,7 @@ add_test(NAME ReaderErrorPixels COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SO
 add_test(NAME ReaderErrorDispatch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/error_dispatch.py
   ${REPO_ROOT})
 
-add_executable(AppScreenOwners AppScreenOwners.cpp ../boot_ui/CrashBands.cpp ${TEXT_GOLDEN_SOURCES}
+add_executable(AppScreenOwners AppScreenOwners.cpp SdGlyphGuard.cpp ../boot_ui/CrashBands.cpp ${TEXT_GOLDEN_SOURCES}
   ${INSTRUMENTED}/RustUiRenderer.cpp ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
 use_golden_fonts(AppScreenOwners AppScreenOwners.cpp)
 target_include_directories(AppScreenOwners PRIVATE $<TARGET_PROPERTY:ScreenBandChromeX3,INCLUDE_DIRECTORIES>
@@ -290,7 +290,7 @@ if(TARGET SettingsTarget OR NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_D
 endif()
 
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  add_executable(HomeListBands HomeListBands.cpp ${TEXT_GOLDEN_SOURCES} ${REPO_ROOT}/src/components/ListBandPresentation.cpp
+  add_executable(HomeListBands HomeListBands.cpp SdGlyphGuard.cpp ${TEXT_GOLDEN_SOURCES} ${REPO_ROOT}/src/components/ListBandPresentation.cpp
     ${PREPARED_TEXT_SOURCES} ${INSTRUMENTED}/RustUiRenderer.cpp ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp)
   target_sources(HomeListBands PRIVATE ${REPO_ROOT}/src/components/PreparedHeader.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/clock_methods.inc ${CMAKE_CURRENT_BINARY_DIR}/theme_footers.inc)
@@ -302,6 +302,10 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_link_options(HomeListBands PRIVATE $<TARGET_PROPERTY:BootSplashPixels,LINK_OPTIONS>)
   target_link_libraries(HomeListBands PRIVATE xp_ffi_host)
   add_dependencies(HomeListBands home_test_bins)
+  add_test(NAME SdGlyphLists COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/home_band_pixels.py
+    ${CMAKE_BINARY_DIR}/home_ui/rust-bins/debug/home-view $<TARGET_FILE:HomeListBands> guard)
+  add_test(NAME SdGlyphKeyboard COMMAND AppScreenOwners 0 guard)
+  add_test(NAME SdGlyphDialog COMMAND AppScreenOwners 3 guard)
   add_test(NAME HomeListBands COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/home_band_pixels.py
     ${CMAKE_BINARY_DIR}/home_ui/rust-bins/debug/home-view $<TARGET_FILE:HomeListBands>)
 endif()

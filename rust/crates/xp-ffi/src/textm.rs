@@ -624,6 +624,11 @@ pub(crate) unsafe fn resolve_glyph(
             None
         }
     };
+    // Include direct bitmap hits as well as misses, after strip rejection.
+    #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+    if core::ptr::fn_addr_eq(miss, crate::font_runtime::xp_font_glyph_miss as Miss) {
+        crate::font_runtime::screen::trace::pixel(context, placement.codepoint);
+    }
     let bitmap = bitmap.unwrap_or_else(|| {
         miss(
             context,

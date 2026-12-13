@@ -4,11 +4,14 @@
 #include <FreeInkUIIcon.h>
 #include <Memory.h>
 #include <PreparedGfxTarget.h>
+#include <Utf8.h>
 #include <builtinFonts/all.h>
+#include <components/overlays/option-dialog.h>
 #include <fontIds.h>
 #include <xp_hal.h>
 #include <xp_simple_screen.h>
 #include <xp_ui_boot.h>
+#include <xp_ui_dictionary.h>
 #include <xp_ui_home.h>
 
 #include <cassert>
@@ -18,7 +21,9 @@
 #include <string>
 
 #include "../panel_reference/BandPaint.h"
+#include "../reader_lifecycle/legacy_reader_chrome_wire.h"
 #include "ScreenHeap.h"
+#include "SdGlyphGuard.h"
 #include "Trace.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/ListBandPresentation.h"
@@ -51,6 +56,7 @@ namespace {
 struct Fixture {
   GfxRenderer renderer{display};
   std::map<uint32_t, std::string> labels;
+  bool guard = false;
   bool valid = true;
   bool boot = false;
   const char* testTitle = nullptr;
@@ -129,6 +135,16 @@ struct Fixture {
     return {this, nullptr, nullptr,
             [](void* ctx, uint32_t, uint32_t g) -> uint8_t { return g == 1 && static_cast<Fixture*>(ctx)->valid; },
             resource};
+  }
+  void check(const XpUiScene& scene, const char* name, ListBandPresentation::Freeze capture = freeze) {
+    sdGuard::begin(renderer, name, renderer.getScreenWidth());
+    resetClock();
+    ListBandPresentation frame(renderer, scene);
+    if (!frame.prepare(bindings(), capture)) {
+      std::fprintf(stderr, "%s: scan or pinned plan refused\n", name);
+      std::abort();
+    }
+    sdGuard::finish();
   }
   void compareInvertedList(const XpUiScene& scene) {
     const auto source = bindings();
@@ -397,7 +413,17 @@ void home(Fixture& f, const char* file, int w) {
                                      &RoundedRaffMetrics::values};
     setHeaderTheme(*metrics[theme]);
     const XpUiScene scene{commands.data(), nullptr, nullptr, 1, static_cast<uint16_t>(count), 0, 0, XP_UI_FAST, 0};
-    f.compare(scene, !theme && !books);
+    if (f.guard) {
+      // home-view uses the point size as the font ID.
+      for (auto& c : commands) {
+        if (c.font == 8) c.font = SMALL_FONT_ID;
+        if (c.font == 10) c.font = UI_10_FONT_ID;
+        if (c.font == 12) c.font = UI_12_FONT_ID;
+      }
+      f.check(scene, "Home");
+    } else {
+      f.compare(scene, !theme && !books);
+    }
     ++matched;
   }
   assert(matched == 12);
@@ -444,6 +470,10 @@ void lists(Fixture& f) {
       XpUiFileFeedback feedback{};
       XpUiScene scene{};
       assert(xp_ui_file_view(&file, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
+      if (f.guard) {
+        f.check(scene, picker ? "File picker" : "Files");
+        continue;
+      }
       f.compare(scene, !books);
       f.compareInvertedList(scene);
     }
@@ -464,14 +494,193 @@ void lists(Fixture& f) {
     XpUiLibraryFeedback feedback{};
     XpUiScene scene{};
     assert(xp_ui_library_view(&state, &facts, &layout, &rows, &buffer, &feedback, &hits, &scene) == XP_UI_HOME_VIEW_OK);
+    if (f.guard) {
+      f.check(scene, "Library");
+      continue;
+    }
     f.compare(scene, !facts.books);
     f.compareInvertedList(scene);
   }
 }
+void dense(Fixture& f) {
+  // Same 72-syllable names as ui_screens/pretendard.py.
+  XpUiCommand commands[13]{};
+  commands[0].kind = XP_UI_CLEAR;
+  for (int row = 0; row < 12; ++row) {
+    auto& c = commands[row + 1];
+    c.kind = XP_UI_TEXT_HANDLE;
+    c.rect = {8, int16_t(48 * row), 492, 44};
+    c.font = UI_10_FONT_ID;
+    c.generation = 1;
+    c.resource = row + 1;
+    c.max_lines = 1;
+    auto& label = f.labels[c.resource];
+    label = std::to_string(100 + row).substr(1) + " ";
+    for (int i = 0; i < 72; ++i) utf8AppendCodepoint(0xac00 + ((row * 80 + i) * 71) % 11172, label);
+    label += ".epub";
+  }
+  f.check({commands, nullptr, nullptr, 1, 13, 0, 0, XP_UI_FAST, 0}, "dense 12x72");
+  // Plan truncation must not silently remove the last rows from the test.
+  for (int row = 0; row < 12; ++row) sdGuard::expectPaint(0xac00 + (row * 80 * 71) % 11172);
+}
+
+void cuts(GfxRenderer& renderer) {
+  const auto* owner = renderer.getFontMap().raw();
+  unsigned seed = 12345;
+  const char* parts[] = {"office fi ", "אבגד (12) ", "안녕 ", "1234567890 ", "Á ", "🦄 ", "‘File’ "};
+  for (int w = 0; w <= 792; ++w) {
+    std::string label = "fi 안녕 אבגד ";
+    for (int i = 0; i < 32; ++i) {
+      seed = seed * 1664525u + 1013904223u;
+      label += parts[(seed >> 16) % std::size(parts)];
+    }
+    for (bool preload : {false, true}) {
+      sdGuard::begin(renderer, preload ? "warm cut" : "cold cut", w);
+      const auto style = w % 2 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+      // Load the optional substitution table before the UI scan.
+      auto warm = label + "M�‘…";
+      if (preload)
+        assert(xp_sd_font_prewarm(
+                   owner, UI_10_FONT_ID, [](const void* p, uint32_t) { return static_cast<const char*>(p); },
+                   warm.c_str(), 1, 1 << style, 0, 1, 0) >= 0);
+      auto draw = [&] {
+        const auto line = renderer.truncatedText(UI_10_FONT_ID, label.c_str(), w, style);
+        renderer.drawText(UI_10_FONT_ID, 0, 0, line.c_str(), true, style);
+        renderer.drawText(UI_12_FONT_ID, 0, 50, "M");
+      };
+      assert(xp_font_screen_scan_pixels(owner));
+      draw();
+      assert(xp_font_screen_load_pixels(owner, true) == XP_FONT_SCREEN_RELOADED);
+      assert(xp_font_screen_pin_resident(owner));
+      draw();
+      assert(xp_font_screen_end(owner));
+      sdGuard::finish();
+    }
+  }
+}
+
+void overlays(Fixture& f) {
+  XpUiReaderTheme theme{};
+  theme.safe = theme.screen = {0, 0, int16_t(f.renderer.getScreenWidth()), int16_t(f.renderer.getScreenHeight())};
+  theme.body_font = UI_10_FONT_ID;
+  theme.small_font = SMALL_FONT_ID;
+  theme.title_font = UI_12_FONT_ID;
+  theme.row_min = 48;
+  theme.row_padding = theme.space_md = 8;
+  theme.scroll_width = 3;
+  theme.space_sm = 4;
+  theme.space_lg = 16;
+  theme.control_radius = theme.sheet_radius = 12;
+  XpUiCommand commands[129]{};
+  commands[0].kind = XP_UI_CLEAR;
+  XpUiBuffer buffer{commands + 1, nullptr, 128, 0};
+  XpUiScene scene{};
+  const XpUiReaderRows rows{nullptr,
+                            [](void*, uint16_t, uint16_t) -> uint8_t { return 1; },
+                            [](void*, uint16_t i, XpUiReaderRow* row) -> uint8_t {
+                              row->label = 100 + i;
+                              return 1;
+                            },
+                            [](void*, uint32_t, int32_t, uint8_t) -> int32_t { return 120; },
+                            [](void*, uint32_t, int32_t, uint8_t, uint8_t, int16_t) -> int32_t { return 24; },
+                            [](void*, int32_t) -> int32_t { return 24; },
+                            10,
+                            16,
+                            1};
+  XpUiReaderToolbarModel model{};
+  model.panel = model.dense_rows = 1;
+  model.panel_title = 90;
+  f.labels[90] = "Contents";
+  for (unsigned i = 0; i < rows.count; ++i) f.labels[100 + i] = "Chapter 안녕 " + std::to_string(i);
+  XpUiListState state{}, next{};
+  XpUiReaderHitLayout layout{};
+  assert(xp_ui_reader_toolbar_view(&state, &model, &theme, &rows, &buffer, &next, &scene, &layout) ==
+         XP_UI_READER_VIEW_OK);
+  scene.commands = commands;
+  ++scene.command_count;
+  f.check(scene, "Toolbar");
+
+  const XpUiMetrics metrics{nullptr,
+                            [](void*, int32_t, const uint8_t*, uint16_t n, uint8_t) -> int32_t { return n * 12; },
+                            [](void*, int32_t) -> int32_t { return 24; }};
+  const XpUiDictionaryPopup popup{theme.screen, UI_12_FONT_ID, 12, 10, 2, 8, 0, 0.4f, 1, 0, {}};
+  const char* message = "No match 안녕";
+  assert(xp_ui_dictionary_popup(&popup, message, &metrics, &buffer, &scene));
+  f.labels[commands[3].resource] = message;
+  scene.commands = commands;
+  ++scene.command_count;
+  f.check(scene, "Lookup message");
+
+  // XP_HOME_BAND_TEST excludes popup submission. Record its message painter
+  // and the SDK control used by the UI font picker as individual resources.
+  commands[1] = {};
+  commands[1].kind = XP_UI_BITMAP;
+  commands[1].generation = commands[1].resource = 1;
+  commands[1].rect = theme.screen;
+  scene.command_count = 2;
+  f.check(scene, "Message popup", [](void* raw, ListBandPresentation&, const XpUiCommand&, XpUiRect) {
+    auto& r = static_cast<Fixture*>(raw)->renderer;
+    const char* message = "Opening 안녕…";
+    BaseTheme::paintPopup(r, message, BaseTheme::popupBounds(r, message));
+    return true;
+  });
+  f.check(scene, "Font picker", [](void* raw, ListBandPresentation&, const XpUiCommand&, XpUiRect) {
+    auto& r = static_cast<Fixture*>(raw)->renderer;
+    fui::GfxRendererTarget target(r);
+    target.setFont(fui::GfxRendererTarget::FONT_BODY, UI_10_FONT_ID);
+    const auto device = target.deviceContext();
+    fui::InteractionBuffer<8> hits;
+    fui::Frame<8> frame(target, device, {}, hits);
+    const fui::DialogOption options[] = {
+        {"Default"}, {"안녕 Regular", 1, 1, fui::StateFocused}, {"Office אבגד with a long family name that wraps"}};
+    fui::OptionDialogProps props;
+    props.title = "UI Font";
+    props.titleText.font = props.buttonText.font = fui::GfxRendererTarget::FONT_BODY;
+    props.titleText.bold = true;
+    props.verticalOptions = true;
+    props.options = options;
+    props.optionCount = std::size(options);
+    const int16_t width = r.getScreenWidth() * 3 / 4;
+    fui::optionDialog(frame, {20, 20, width, fui::optionDialogHeight(target, props, width)}, props);
+    return true;
+  });
+}
+
+void guardScreens(Fixture& f, const char* path) {
+  auto& r = f.renderer;
+  for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise}) {
+    r.setOrientation(orientation);
+    r.setClipRect(0, 0, r.getScreenWidth(), r.getScreenHeight());
+    if (orientation == GfxRenderer::Portrait) dense(f);
+    setHeaderTheme(BaseMetrics::values);
+    XpUiCommand header[2]{};
+    header[0].kind = XP_UI_CLEAR;
+    header[1].kind = XP_UI_BITMAP;
+    header[1].resource = XP_UI_LIBRARY_HEADER;
+    header[1].generation = 1;
+    header[1].rect = {0, 0, int16_t(r.getScreenWidth()), 64};
+    for (unsigned percent : {0, 9, 10, 99, 100}) {
+      powerManager.percent = percent;
+      gpio.charging = percent % 2;
+      SETTINGS.clockFormat = gpio.charging;
+      halClock.fixedMinute = gpio.charging ? 0 : 23 * 60 + 59;
+      f.check({header, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0}, "Header");
+      sdGuard::expectPaint(':');
+      sdGuard::expectPaint('%');
+    }
+    home(f, path, r.getScreenWidth());
+    lists(f);
+    overlays(f);
+  }
+  cuts(r);
+  sdGuard::summary();
+  sdGuard::checkCoverage();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 2);
+  assert(argc == 2 || argc == 3);
   Fixture f;
   f.renderer.begin();
   static EpdFont regular(&ubuntu_10_regular), bold(&ubuntu_10_bold);
@@ -482,6 +691,11 @@ int main(int argc, char** argv) {
   FontCacheManager cache(f.renderer.getFontMap(), f.renderer.getSdCardFonts(), f.renderer.getTtfFonts());
   cache.setFontDecompressor(&decompressor);
   f.renderer.setFontCacheManager(&cache);
+  if (argc == 3) {
+    f.guard = true;
+    guardScreens(f, argv[1]);
+    return 0;
+  }
   for (int orientation = 0; orientation < 4; ++orientation) {
     f.renderer.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
     f.renderer.setClipRect(0, 0, f.renderer.getScreenWidth(), f.renderer.getScreenHeight());

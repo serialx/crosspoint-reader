@@ -13,5 +13,5 @@ void checkAppPublicationBeforeRefresh();
 uint8_t paintAppFallback(const XpUiScene*, const XpUiPaint*);
 
 extern HalDisplay display;
-uint8_t paintReleaseOwner(unsigned screen, const XpUiScene*, const XpUiPaint*);
+uint8_t paintReleaseOwner(unsigned screen, const XpUiScene*, const XpUiPaint*, bool guard);
 void runReleaseOwner(GfxRenderer&, const std::function<void()>&);

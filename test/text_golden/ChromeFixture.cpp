@@ -178,10 +178,11 @@ constexpr const char* STR_DISPLAY_QR = "Display QR";
 #pragma pop_macro("LOG_INF")
 }  // namespace release_fixture
 
-uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPaint* resources) {
+uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPaint* resources, bool guard) {
   using presentation_fixture::fixtureRenderer;
   auto& r = *fixtureRenderer;
-  if (!r.drawUiScene(*scene, resources)) return 0;
+  // A reference draw would prewarm the SD face before the scan.
+  if (!guard && !r.drawUiScene(*scene, resources)) return 0;
   const auto reference = display.pixels;
   display.controller = HalDisplay::Controller::UC8253;
   halClock.reset();
@@ -194,12 +195,13 @@ uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPai
       release_fixture::xp_native_simple_band_prepare(kind, title, 0, scene, resources, nullptr));
   freezingReleaseResources = false;
   assert(owner && display.source && display.pixels == prior);
-  checkBandPaint(reference, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
-                 [&](uint8_t* dest, int start, int rows) {
-                   screenHeap::beginBand();
-                   assert(owner->frame.paintRows(dest, start, rows));
-                   screenHeap::endBand();
-                 });
+  if (!guard)
+    checkBandPaint(reference, display.DISPLAY_HEIGHT, display.DISPLAY_WIDTH_BYTES, 0x93,
+                   [&](uint8_t* dest, int start, int rows) {
+                     screenHeap::beginBand();
+                     assert(owner->frame.paintRows(dest, start, rows));
+                     screenHeap::endBand();
+                   });
   release_fixture::xp_native_simple_band_release(owner);
   assert(!display.source);
   display.controller = HalDisplay::Controller::Other;

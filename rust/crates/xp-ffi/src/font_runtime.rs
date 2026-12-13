@@ -156,6 +156,53 @@ fn physical() -> &'static Physical {
 }
 #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
 pub(crate) mod screen {
+    #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+    pub(crate) mod trace {
+        use super::*;
+        type Observer = extern "C" fn(i32, u8, u32, bool);
+        static mut OBSERVER: Option<Observer> = None;
+
+        /// # Safety
+        /// Install only in a single-threaded host fixture, outside font calls.
+        /// The callback must stay live and must not reenter the font owner.
+        #[no_mangle]
+        pub unsafe extern "C" fn xp_test_screen_glyphs(observer: Option<Observer>) {
+            OBSERVER = observer;
+        }
+
+        pub unsafe fn admitted(id: i32, request: &Prewarm<'_>) {
+            let Some(emit) = OBSERVER else { return };
+            let mut pos = 0;
+            while let Some(cp) = xp_core::utf8::next(request.text.to_bytes(), &mut pos) {
+                emit(id, request.styles.trailing_zeros() as u8, cp, false);
+            }
+        }
+
+        pub unsafe fn pixel(context: *mut c_void, cp: u32) {
+            let Some(emit) = OBSERVER else { return };
+            let GlyphContext { owner, slot } = *context.cast::<GlyphContext>();
+            let cache = &*(*owner).cache.get();
+            if !cache.screen_resident() || cache.scanning_pixels() {
+                return;
+            }
+            for saved in &(*owner).builtin_ui {
+                let Some(entry) = (*owner).registry.find(saved.id) else {
+                    continue;
+                };
+                if !entry.slots.contains(&slot) {
+                    continue;
+                }
+                let data = slot.read();
+                let ctx = (*data).glyph_miss_ctx;
+                if !ctx.is_null() && crate::font::xp_font_coverage(data, cp) {
+                    // The SD slot carries the physical style after fallback.
+                    emit(saved.id, (ctx.addr() & 3) as u8, cp, true);
+                }
+                return;
+            }
+        }
+    }
+
     use super::*;
 
     #[cfg(any(test, feature = "sd-font-catalog"))]
@@ -271,6 +318,8 @@ pub(crate) mod screen {
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_seal(owner: *const Owner) -> bool {
         let sealed = (*(*owner).cache.get()).seal_screen(|font, request| {
+            #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+            trace::admitted(font, &request);
             let style = request.styles.trailing_zeros() as u8;
             let missed = Compat(owner).prewarm(font, Backend::Sd, request);
             if Owner::bitmap_ui(owner, font) {
@@ -364,6 +413,8 @@ pub(crate) mod screen {
         }
         let loaded = cache.take_pixel_scan()
             && cache.seal_screen(|id, mut request| {
+                #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+                trace::admitted(id, &request);
                 // UI runs are self-contained. Like upstream ensureSdGlyphsResident,
                 // they do not need a kerning table or a union with the previous list.
                 let ui = Owner::bitmap_ui(owner, id);

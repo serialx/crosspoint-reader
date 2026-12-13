@@ -12,6 +12,7 @@
 
 #include "OwnerFixture.h"
 #include "OwnerFonts.h"
+#include "SdGlyphGuard.h"
 #include "components/RecordingUiTarget.h"
 #include "components/icons/listIcons.h"
 #include "components/themes/BaseTheme.h"
@@ -190,7 +191,8 @@ extern "C" const XpNetworkModesPhysical XP_NETWORK_MODES_PHYSICAL{
 
 int main(int argc, char** argv) {
   assert(argc == 2 || argc == 3);
-  releaseBands = argc == 3 && std::string_view(argv[2]) == "release";
+  static const bool guard = argc == 3 && std::string_view(argv[2]) == "guard";
+  releaseBands = guard || (argc == 3 && std::string_view(argv[2]) == "release");
   screen = static_cast<Screen>(atoi(argv[1]));
   GfxRenderer renderer(display);
   panel = &display;
@@ -226,7 +228,7 @@ int main(int argc, char** argv) {
   resources.buffer_allocate = [](XpAppMemoryDomain, size_t bytes) { return static_cast<uint8_t*>(calloc(1, bytes)); };
   resources.buffer_release = [](XpAppMemoryDomain, uint8_t* data) { free(data); };
   resources.paint_scene = [](const XpUiScene* s, const XpUiPaint* p) -> uint8_t {
-    return releaseBands ? paintReleaseOwner(static_cast<unsigned>(screen), s, p) : paintAppFallback(s, p);
+    return releaseBands ? paintReleaseOwner(static_cast<unsigned>(screen), s, p, guard) : paintAppFallback(s, p);
   };
   resources.refresh = [](uint8_t) {
     checkAppPublicationBeforeRefresh();
@@ -269,7 +271,16 @@ int main(int argc, char** argv) {
     }
   };
   if (releaseBands) {
-    runReleaseOwner(renderer, render);
+    if (guard) {
+      runReleaseOwner(renderer, [&] {
+        sdGuard::begin(renderer, screen == Screen::Keyboard ? "Keyboard" : "Confirmation", renderer.getScreenWidth());
+        render();
+        sdGuard::finish();
+      });
+      sdGuard::summary();
+    } else {
+      runReleaseOwner(renderer, render);
+    }
     return 0;
   }
   if (screen == Screen::Interval) {

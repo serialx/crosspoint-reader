@@ -17,7 +17,8 @@ parts += [definition(theme, "void BaseTheme::drawHintLabel(").replace("BaseTheme
 for method in ("drawHelpText", "drawSubHeader"):
     body = definition(theme, "void BaseTheme::" + method + "(")
     parts.append(body.replace("BaseTheme::", "").replace(") const {", ") {"))
-theme_footers = []
+theme_footers = [definition(theme, "Rect BaseTheme::popupBounds("),
+                 definition(theme, "void BaseTheme::paintPopup(")]
 for folder, theme_type in (("lyra", "LyraTheme"), ("roundedraff", "RoundedRaffTheme")):
     source = (root / "src/components/themes" / folder / (theme_type + ".cpp")).read_text()
     signatures = ["void " + theme_type + "::drawButtonHints("]

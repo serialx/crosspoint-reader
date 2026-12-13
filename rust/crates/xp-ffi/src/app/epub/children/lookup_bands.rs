@@ -42,7 +42,10 @@ enum Overlay {
 }
 
 impl Overlay {
-    unsafe fn prepare(paint: impl FnOnce() -> Result<(), xp_ui::scene::Error>) -> Self {
+    unsafe fn prepare(
+        resources: &abi::Resources,
+        paint: impl FnOnce() -> Result<(), xp_ui::scene::Error>,
+    ) -> Self {
         use crate::ui_plan::{xp_ui_plan_create, xp_ui_plan_ready};
         extern "C" {
             fn xp_native_dictionary_record_begin(storage: *mut usize, plan: *mut c_void);
@@ -57,6 +60,15 @@ impl Overlay {
             return Self::Empty;
         }
         let mut owner = alloc::boxed::Box::from_raw(plan);
+        let fonts = resources.font_owner.get().cast();
+        let metrics = crate::ui_plan::files::xp_font_files_begin(fonts);
+        let pin = if metrics {
+            None
+        } else if let Some(pin) = PixelCheck::begin(fonts) {
+            Some(pin)
+        } else {
+            return Self::Empty;
+        };
         let mut storage = core::mem::MaybeUninit::<[usize; 4]>::uninit();
         xp_native_dictionary_record_begin(
             storage.as_mut_ptr().cast(),
@@ -64,11 +76,34 @@ impl Overlay {
         );
         let result = paint();
         xp_native_dictionary_record_end(storage.as_mut_ptr().cast());
-        if result.is_ok() && xp_ui_plan_ready(&owner) {
+        if result.is_err() || !xp_ui_plan_ready(&owner) {
+            if metrics {
+                crate::ui_plan::files::xp_font_files_cancel(fonts);
+            }
+            return Self::Empty;
+        }
+        let ready = match pin {
+            Some(check) => check.finish().is_some(),
+            None => crate::ui_plan::files::bind(fonts, &mut owner, true, &mut false),
+        };
+        if ready {
             Self::Recorded(owner)
         } else {
             Self::Empty
         }
+    }
+
+    unsafe fn raster(&self, buf: *mut u8, first: usize, rows: usize) -> bool {
+        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
+        let Some(mut target) = gray::snapshot() else {
+            return false;
+        };
+        target.glyphs.buffer = buf;
+        target.glyphs.buffer_len = (rows * panel_geometry.stride) as u32;
+        target.glyphs.origin_y = first as i32;
+        target.glyphs.rows = rows as i32;
+        target.glyphs.strip = 1;
+        self.replay(&target.glyphs)
     }
 
     unsafe fn replay(&self, target: &xp_core::glyph::GlyphTarget) -> bool {
@@ -235,22 +270,13 @@ impl Frame<'_> {
     }
 
     unsafe fn raster(&mut self, buf: *mut u8, first: usize, rows: usize) -> bool {
-        let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         if !self.raster_body(buf, first, rows) {
             return false;
         }
         if matches!(self.popup, Overlay::Empty) {
             return true;
         }
-        let Some(mut target) = gray::snapshot() else {
-            return false;
-        };
-        target.glyphs.buffer = buf;
-        target.glyphs.buffer_len = (rows * panel_geometry.stride) as u32;
-        target.glyphs.origin_y = first as i32;
-        target.glyphs.rows = rows as i32;
-        target.glyphs.strip = 1;
-        self.popup.replay(&target.glyphs)
+        self.popup.raster(buf, first, rows)
     }
 
     unsafe extern "C" fn feed(raw: *mut c_void, buf: *mut u8, first: u16, rows: u16) -> u32 {
@@ -371,24 +397,27 @@ pub(super) unsafe fn present(
         resources,
         page.map(|b| (b, drawing.owner.font, x, y)),
     )?;
-    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     if visible {
         let storage = drawing.owner.frame.get();
         (leaves.child_selection_physical.dictionary_popup_layout)(ptr::addr_of_mut!(
             (*storage).popup
         ));
-        let mut arena = Arena::new(&mut (*storage).commands, &mut [], &mut []).ok()?;
-        popup::view(
-            &(*storage).popup,
-            drawing.message.bytes()?,
-            drawing,
-            &mut arena,
-        )
-        .ok()?;
-        let commands = arena.finish(Refresh::Fast, 1).ok()?.commands;
-        frame.popup = Overlay::prepare(|| drawing.paint(commands));
+        frame.popup = Overlay::prepare(resources, || {
+            let mut arena = Arena::new(&mut (*storage).commands, &mut [], &mut [])?;
+            popup::view(
+                &(*storage).popup,
+                drawing
+                    .message
+                    .bytes()
+                    .ok_or(xp_ui::scene::Error::Invalid)?,
+                drawing,
+                &mut arena,
+            )?;
+            drawing.paint(arena.finish(Refresh::Fast, 1)?.commands)
+        });
     }
     let owner = resources.font_owner.get().cast();
+    let pixels = PixelCheck::begin(owner)?;
     let Some(lease) = FontReadLease::acquire(owner) else {
         return refused(leaves, b"Band refusal: font writer");
     };
@@ -457,11 +486,13 @@ pub(super) unsafe fn footnote(
     let first_byte = left / 8;
     let end_byte = right.div_ceil(8);
     let would_store = (bottom - top) * (end_byte - first_byte) <= 4096;
-    frame.popup = Overlay::prepare(|| {
+    pixels.finish()?;
+    frame.popup = Overlay::prepare(resources, || {
         highlight()?;
         hints();
         Ok(())
     });
+    let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let lease = FontReadLease::acquire(resources.font_owner.get().cast())?;
     frame.prepare_page(resources, page, font, x, y)?;
     pixels.finish()?;

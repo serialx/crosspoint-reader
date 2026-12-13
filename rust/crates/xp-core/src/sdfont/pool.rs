@@ -1950,6 +1950,10 @@ impl Cache {
         s.mini.is2_bit = s.header.is2_bit;
         if lig_ok {
             s.apply_kern();
+        } else if accumulate && !metadata && s.ligatures_loaded {
+            // Extending a resident overlay must preserve shaping for its detached redraw.
+            s.mini.ligature_pairs = s.stub.ligature_pairs;
+            s.mini.ligature_pair_count = s.stub.ligature_pair_count;
         }
         s.mini.glyph_miss_handler = s.stub.glyph_miss_handler;
         s.mini.glyph_miss_ctx = s.stub.glyph_miss_ctx;

@@ -23,7 +23,7 @@ target_compile_definitions(RetainedGlyphs PRIVATE $<TARGET_PROPERTY:HomeListBand
 target_compile_options(RetainedGlyphs PRIVATE $<TARGET_PROPERTY:HomeListBands,COMPILE_OPTIONS>)
 target_link_options(RetainedGlyphs PRIVATE $<TARGET_PROPERTY:HomeListBands,LINK_OPTIONS>)
 target_link_libraries(RetainedGlyphs PRIVATE ${retained_archive})
-foreach(producer Image Lookup Definition)
-  add_test(NAME SdGlyph${producer}Baseline COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/retained/baseline.py $<TARGET_FILE:RetainedGlyphs> ${producer})
+foreach(producer Image ImageTall Lookup Definition)
+  add_test(NAME SdGlyph${producer}Retained COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/retained/strict.py $<TARGET_FILE:RetainedGlyphs> ${producer})
 endforeach()

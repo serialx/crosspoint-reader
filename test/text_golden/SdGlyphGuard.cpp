@@ -19,7 +19,7 @@ extern "C" void xp_test_screen_glyphs(void (*)(int32_t, uint8_t, uint32_t, bool)
 namespace {
 // Tiny 1-bpp pixels keep the fixture about glyph selection. The advances
 // differ from the built-in face used for speculative layout.
-std::vector<uint8_t> makeFont(bool blankSpace = false) {
+std::vector<uint8_t> makeFont(bool blankSpace = false, uint8_t ascender = 19) {
   constexpr uint32_t ranges[][2] = {{32, 255},        {0x301, 0x301},   {0x5d0, 0x5ea},  {0x2018, 0x2026},
                                     {0xac00, 0xd7a3}, {0xfb01, 0xfb01}, {0xfffd, 0xfffd}};
   std::vector<uint8_t> bytes(96);
@@ -44,7 +44,7 @@ std::vector<uint8_t> makeFont(bool blankSpace = false) {
     put(toc + 4, std::size(ranges));
     put(toc + 8, count);
     bytes[toc + 12] = 24;
-    bytes[toc + 13] = 19;
+    bytes[toc + 13] = ascender;
     bytes[toc + 23] = 1;
     put(toc + 24, 96);
   }
@@ -133,6 +133,7 @@ extern "C" uint8_t xp_native_sd_file_seek(XpSdFileSlot* slot, uint32_t pos) {
 extern "C" void xp_native_sd_file_close(XpSdFileSlot*) {}
 
 namespace sdGuard {
+void shortFace() { font = makeFont(false, 16); }
 void blankSpace(bool enabled) { font = makeFont(enabled); }
 void forbidReads(bool enabled) { readsForbidden = enabled; }
 void begin(GfxRenderer& renderer, const char* name, int w) {

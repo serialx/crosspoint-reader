@@ -8,6 +8,7 @@ void finish();
 void expectPaint(unsigned cp);
 void checkTitleEdge(const char* tail);
 void failAfterReads(int count);
+void shortFace();
 void blankSpace(bool enabled);
 void forbidReads(bool enabled);
 void checkCoverage();

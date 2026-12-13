@@ -157,7 +157,6 @@ impl Rows {
             )
         })?;
         self.reload_sd_font = bytes.is_some() && !scan.active();
-        let checked = PixelCheck::begin(resources.font_owner.get().cast())?;
         let mut target = gray::snapshot()?;
         let header = match &recipe.decoration {
             Decoration::Result(result) => {
@@ -168,8 +167,9 @@ impl Rows {
         let mut images = Vec::new();
         let mut overlays = Default::default();
         if !matches!(&recipe.decoration, Decoration::Notice(n) if n.message.len == 0) {
-            overlays = Overlay::prepare(|| recipe.decoration.paint(resources));
+            overlays = Overlay::prepare(resources, || recipe.decoration.paint(resources));
         }
+        let checked = PixelCheck::begin(resources.font_owner.get().cast())?;
         let _lease = FontReadLease::acquire(target.fonts)?;
         let shared = bytes.and_then(|arena| {
             crate::app::epub::render_resources::renderer::SharedBody::borrow(

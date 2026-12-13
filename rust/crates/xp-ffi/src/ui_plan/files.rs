@@ -108,6 +108,8 @@ impl Plan {
         while self.arena.pending != END {
             let index = self.arena.pending;
             let d = self.arena.get::<Pending>(index);
+            #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+            crate::font_runtime::screen::trace::placed(d.id, d.style, d.cp);
             let primary = Owner::slot(owner, d.id, d.style);
             #[cfg(feature = "sd-font-catalog")]
             let slot = crate::font_registry::glyph_slot(owner, d.id, d.style, d.cp, false);

@@ -303,6 +303,7 @@ void imageCase() {
   assert(out.io(out.context, 2, nullptr, 0));
   BmpViewerActivity activity;
   assert(image.captureHints(activity, 7));
+  assert(admitted.count({UI_10_FONT_ID, 0, 0x2026}) == (std::string_view(phase) == "Image"));
   check();
   XpPageTarget target{};
   renderer.pageTarget(target, false);
@@ -329,7 +330,8 @@ void imageCase() {
 int main(int argc, char** argv) {
   assert(argc == 3);
   const std::string_view owner = argv[1];
-  assert(owner == "Image" || owner == "Lookup" || owner == "Definition");
+  const bool image = owner == "Image" || owner == "ImageTall";
+  assert(image || owner == "Lookup" || owner == "Definition");
   assert(std::string_view(argv[2]) == "cold" || std::string_view(argv[2]) == "warm");
   warm = std::string_view(argv[2]) == "warm";
   setbuf(stdout, nullptr);
@@ -346,12 +348,13 @@ int main(int argc, char** argv) {
   renderer.setFontCacheManager(&cache);
   halClock.reset();
   phase = argv[1];
+  if (owner == "Image") sdGuard::shortFace();
   sdGuard::begin(renderer, phase, 528);
   xp_test_screen_glyphs(trace);
   static auto fonts = renderer.getFontMap().raw();
   rebind();
   guard_init(&fonts, SMALL_FONT_ID, UI_10_FONT_ID);
-  if (owner == "Image")
+  if (image)
     imageCase();
   else
     dictionaryCase(owner == "Definition");

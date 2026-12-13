@@ -581,8 +581,6 @@ impl Plan {
             kind,
         };
         let glyph = if let Some((id, style, cp)) = key {
-            #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
-            crate::font_runtime::screen::trace::placed(id, style, cp);
             self.pending_descriptor(id, style, cp, kind)?
         } else {
             if bits.len() < extent(bitmap) {

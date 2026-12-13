@@ -180,29 +180,52 @@ impl Header {
     }
 
     #[inline(never)]
-    unsafe fn freeze_title(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) -> Option<()> {
+    unsafe fn freeze_title(
+        &mut self,
+        leaves: &XpEpubLeaves,
+        scratch: &Buffer,
+        resources: &abi::Resources,
+    ) -> Option<()> {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
-        let labels = Labels::prepare()?;
-        scratch
-            .as_ptr()
-            .write_bytes(255, panel_geometry.stride * ROWS);
-        with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
-            xp_native_definition_band_title(self.native.as_ptr())
-        });
+        let fonts = resources.font_owner.get().cast();
+        let mut title = Overlay::Empty;
+        let labels = if crate::font_registry::Owner::bitmap_ui(fonts, self.style.font) {
+            title = Overlay::prepare(resources, || {
+                xp_native_definition_band_title(self.native.as_ptr());
+                Ok(())
+            });
+            if matches!(title, Overlay::Empty) {
+                return None;
+            }
+            None
+        } else {
+            let labels = Labels::prepare()?;
+            scratch
+                .as_ptr()
+                .write_bytes(255, panel_geometry.stride * ROWS);
+            with_band(leaves, scratch.as_ptr(), 0, ROWS, || {
+                xp_native_definition_band_title(self.native.as_ptr())
+            });
+            Some(labels)
+        };
         for (band, ink) in self
             .title
             .iter_mut()
             .take(panel_geometry.height.div_ceil(ROWS))
             .enumerate()
         {
-            labels.next()?;
             let first = band * ROWS;
             let rows = ROWS.min(panel_geometry.height - first);
             let len = rows * panel_geometry.stride;
             scratch.as_ptr().write_bytes(255, len);
-            with_band(leaves, scratch.as_ptr(), first, rows, || {
-                xp_native_definition_band_title(self.native.as_ptr())
-            });
+            if let Some(labels) = &labels {
+                labels.next()?;
+                with_band(leaves, scratch.as_ptr(), first, rows, || {
+                    xp_native_definition_band_title(self.native.as_ptr())
+                });
+            } else if !title.raster(scratch.as_ptr(), first, rows) {
+                return None;
+            }
             let b = slice::from_raw_parts(scratch.as_ptr(), len);
             let count = b.iter().filter(|&&v| v != 255).count();
             if count > 8192 / core::mem::size_of::<InkByte>() {
@@ -219,7 +242,7 @@ impl Header {
                     }),
             );
         }
-        labels.finish()
+        labels.map_or(Some(()), |labels| labels.finish())
     }
     pub(super) unsafe fn sample(&mut self, leaves: &XpEpubLeaves, scratch: &Buffer) {
         xp_native_definition_band_sample(
@@ -422,7 +445,8 @@ unsafe fn present_page(
     let digits = Alphabet::prepare(&target, page.style.font)?;
     let strip = StripInk::new(resources, &page.style, &digits, target.glyphs.orientation)?;
     let mut header = Header::allocate(native.0, digits, strip, page.style)?;
-    header.freeze_title(leaves, &scratch)?;
+    pixels.finish()?;
+    header.freeze_title(leaves, &scratch, resources)?;
     let mut frame = Frame {
         leaves,
         body: None,
@@ -435,19 +459,28 @@ unsafe fn present_page(
         first_band: true,
         wire_inverted: leaves.query(Query::Inverted) != 0,
     };
-    let mut notice = &[][..];
-    if state.message_visible != 0 {
-        let mut layout = popup::Layout::default();
-        (leaves.child_selection_physical.dictionary_popup_layout)(&mut layout);
-        let mut arena = Arena::new(&mut (*work).commands, &mut [], &mut []).ok()?;
-        popup::view(&layout, drawing.message.bytes()?, drawing, &mut arena).ok()?;
-        notice = arena.finish(Refresh::Fast, 1).ok()?.commands;
-    }
-    frame.popup = Overlay::prepare(|| {
+    frame.popup = Overlay::prepare(resources, || {
+        let mut notice = &[][..];
+        if state.message_visible != 0 {
+            let mut layout = popup::Layout::default();
+            (leaves.child_selection_physical.dictionary_popup_layout)(&mut layout);
+            let mut arena = Arena::new(&mut (*work).commands, &mut [], &mut [])?;
+            popup::view(
+                &layout,
+                drawing
+                    .message
+                    .bytes()
+                    .ok_or(xp_ui::scene::Error::Invalid)?,
+                drawing,
+                &mut arena,
+            )?;
+            notice = arena.finish(Refresh::Fast, 1)?.commands;
+        }
         drawing.paint(core::slice::from_ref(&page.footer))?;
         drawing.paint(notice)
     });
     let fonts = resources.font_owner.get().cast();
+    let pixels = PixelCheck::begin(fonts)?;
     let lease = FontReadLease::acquire(fonts)?;
     frame.prepare_page(resources, bytes, page.font, page.x, page.y)?;
     pixels.finish()?;
@@ -496,10 +529,12 @@ impl ResultPage {
         leaves: &XpEpubLeaves,
         scratch: &Buffer,
     ) -> Option<Box<Header>> {
+        let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
         let digits = Alphabet::prepare(target, self.style.font)?;
         let strip = StripInk::new(resources, &self.style, &digits, target.glyphs.orientation)?;
         let mut h = Header::allocate(self.native.0, digits, strip, self.style)?;
-        h.freeze_title(leaves, scratch)?;
+        pixels.finish()?;
+        h.freeze_title(leaves, scratch, resources)?;
         h.percent = self.sample.percent;
         h.charging = self.sample.charging;
         h.clock = self.sample.clock;

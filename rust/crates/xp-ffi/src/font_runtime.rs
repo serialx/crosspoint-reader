@@ -205,7 +205,8 @@ pub(crate) mod screen {
                     }
                 }
                 // Metrics fall back to M and replacement. U+02BB can alias U+2018.
-                cache.record_resolved(font, "M�‘".as_bytes(), resolved, physical());
+                // Truncation may start using an ellipsis only after widths become available.
+                cache.record_resolved(font, "M�‘…".as_bytes(), resolved, physical());
             }
         }
         cache.screen_resident()
@@ -228,11 +229,27 @@ pub(crate) mod screen {
         observe(owner, font, style, CStr::from_ptr(text).to_bytes())
     }
 
+    // BaseTheme and the reader status bar measure individual glyphs outside text runs.
+    // The UI binding order is small, body, title (SdCardFontSystem::applyUiFont).
+    unsafe fn record_ui_metrics(_owner: *const Owner) {
+        #[cfg(feature = "sd-font-catalog")]
+        for (slot, text) in [(0, b"0"), (2, b"H")] {
+            let id = (*_owner).builtin_ui[slot].id;
+            if id != 0 {
+                (*(*_owner).cache.get()).record_resolved(id, text, 0, physical());
+            }
+        }
+    }
+
     /// # Safety
     /// The caller owns the serialized render operation until the matching end.
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_begin(owner: *const Owner) -> bool {
-        (*(*owner).cache.get()).begin_screen()
+        if !(*(*owner).cache.get()).begin_screen() {
+            return false;
+        }
+        record_ui_metrics(owner);
+        true
     }
 
     /// # Safety
@@ -326,6 +343,7 @@ pub(crate) mod screen {
             cache.end_screen();
             return ScreenPixels::Resident;
         }
+        record_ui_metrics(owner);
         let loaded = cache.take_pixel_scan()
             && cache.seal_screen(|id, mut request| {
                 request.accumulate = true;

@@ -413,8 +413,9 @@ TEST_F(RuntimeTest, RefusalsAndRollbacksInPiecesCountTogetherAndAStackFailureBre
 TEST_F(RuntimeTest, SleepWaitsForTheStopUpToItsTimeout) {
   radio().running = true;
   radio().endResult = false;
-  EXPECT_FALSE(bleturner::beforeSleep(100));
-  EXPECT_GE(radio().now, 10100u);
+  const auto started = radio().now;
+  EXPECT_FALSE(bleturner::beforeSleep(2000));
+  EXPECT_EQ(radio().now - started, 2000u);
   int turns = 0;
   radio().onSleep = [&] {
     if (++turns == 2) radio().endResult = true;

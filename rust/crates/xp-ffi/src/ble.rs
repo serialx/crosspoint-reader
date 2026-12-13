@@ -156,7 +156,7 @@ pub fn verdict(i: &RadioInputs, p: &Profile) -> Why {
             }
             if fits {
                 Ok
-            } else if i.heap.free_bytes >= 65536 {
+            } else if i.heap.free_bytes >= p.start_free_bytes.min(65536) {
                 HeapInPieces
             } else {
                 HeapLow

@@ -294,10 +294,16 @@ void bookmarkEdits() {
     assert(result == savedOnce);
   }
 }
-void bookmarkIsolation() {
+void bookmarkDeletionAfterAccountSwitch() {
   fake::reset();
+  syncCredentials.account = "alpha";
+  const std::string oldAccount = SyncRequest::account() + "#" + document;
   const std::string original =
-      R"({"bookmarks":[{"xpath":"/chapter","name":"local","percentage":0.5,"sy":true}],"acct":"other","del":["0000000000000000"]})";
+      R"({"bookmarks":[{"xpath":"/chapter","percentage":0.5,"sy":true},)"
+      R"({"xpath":"/keep","percentage":0.75,"summary":"summary","name":"local","si":2,"pc":9,"pp":3,"vo":77,"sy":true}],)"
+      R"("acct":")" +
+      oldAccount + R"(","del":["0000000000000000"]})";
+  syncCredentials.account = "beta";
   fake::add(bookmarkPath, original);
   fake::add("/cache/progress.bin", "123456");
   fake::add("/clippings", "keep");
@@ -309,22 +315,16 @@ void bookmarkIsolation() {
       ++puts;
       JsonDocument doc;
       assert(!deserializeJson(doc, body));
-      assert(doc["items"].size() == 1);
-      assert(doc["items"][0]["xpath"] == "/chapter");
+      // Re-upload the local rows to the new account. Drop the old account's queued deletion.
+      assert(doc["items"].size() == 2);
+      assert(doc["items"][0]["xpath"] == "/chapter" && doc["items"][1]["xpath"] == "/keep");
       id = doc["items"][0]["id"].as<std::string>();
       assert(id.size() == 16);
-      return R"({"accepted":1})";
+      return R"({"accepted":2})";
     }
     if (interrupted) return {};
     return R"({"cursor":1,"more":false,"items":[{"deleted":1,"id":")" + id + R"("}]})";
   };
-  for (const char* user : {"alpha", "beta", "alpha"}) {
-    syncCredentials.account = user;
-    SyncRequest restart;
-    assert(bookmarkSync::run(restart, book, document));
-    assert(contents(bookmarkPath).find("/chapter") != std::string::npos);
-  }
-  assert(puts == 3);
   // Restart after the old file moved to .bak but before publication.
   const auto backup = std::string(bookmarkPath) + ".bak";
   fake::files[backup] = fake::files.at(bookmarkPath);
@@ -333,21 +333,27 @@ void bookmarkIsolation() {
   interrupted = true;
   SyncRequest resumed;
   assert(!bookmarkSync::run(resumed, book, document));
-  assert(contents(backup.c_str()).find("/chapter") != std::string::npos);
+  assert(contents(backup.c_str()) == original);
   fake::files[bookmarkPath] = fake::files.at(backup);
   fake::files.erase(backup);
-  interrupted = false;
-  const auto before = contents(bookmarkPath);
-  interrupted = true;
   SyncRequest sync;
   assert(!bookmarkSync::run(sync, book, document));
-  assert(contents(bookmarkPath) == before);
+  assert(contents(bookmarkPath) == original);
   interrupted = false;
   fake::shortWrite = 0;
   assert(!bookmarkSync::run(sync, book, document));
-  assert(contents(bookmarkPath) == before);
+  assert(contents(bookmarkPath) == original);
   assert(bookmarkSync::run(sync, book, document));
-  assert(contents(bookmarkPath).find("/chapter") == std::string::npos);
+  assert(puts == 4);
+  // As in upstream, the server can delete a matching ID in the same run as the upload.
+  JsonDocument saved;
+  assert(!deserializeJson(saved, contents(bookmarkPath)));
+  assert(saved["acct"] == SyncRequest::account() + "#" + document);
+  assert(saved["del"].isNull() && saved["bookmarks"].size() == 1);
+  const JsonObjectConst kept = saved["bookmarks"][0].as<JsonObjectConst>();
+  assert(kept["xpath"] == "/keep" && kept["percentage"] == 0.75);
+  assert(kept["summary"] == "summary" && kept["name"] == "local");
+  assert(kept["si"] == 2 && kept["pc"] == 9 && kept["pp"] == 3 && kept["vo"] == 77 && kept["sy"] == true);
   for (const auto& bad : std::vector<std::string>{"{", R"({"bookmarks":[],"version":2})", std::string(50001, ' ')}) {
     fake::add(bookmarkPath, bad);
     assert(!bookmarkSync::run(sync, book, document));
@@ -450,7 +456,7 @@ int main() {
   fake::syncHeap = 100000;
   engineGatesEveryUpload();
   bookmarkEdits();
-  bookmarkIsolation();
+  bookmarkDeletionAfterAccountSwitch();
   sessionsUploadOnce();
   historyAccountReplay();
   sleepIsolation();

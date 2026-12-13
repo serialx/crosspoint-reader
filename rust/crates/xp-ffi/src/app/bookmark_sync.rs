@@ -126,7 +126,6 @@ struct List {
     rows: Vec<Record<Text>>,
     ids: Vec<Id>,
     synced: Vec<bool>,
-    prior: Vec<bool>,
 }
 impl List {
     fn load(root: Value<'_>, same: bool, hash: Digest) -> Option<Self> {
@@ -138,13 +137,10 @@ impl List {
             ids.push(digest(hash, rows[i].xpath.bytes())?);
             synced[i] = same && item.member(b"sy").kind == Kind::Bool(true);
         }
-        let mut prior = flags(rows.len()).ok()?;
-        prior.copy_from_slice(&synced);
         Some(Self {
             rows,
             ids,
             synced,
-            prior,
         })
     }
     fn item(&self, index: usize, w: &mut Output<'_>) -> core::fmt::Result {
@@ -181,14 +177,12 @@ impl List {
         };
         let index = self.ids.iter().position(|v| *v == id);
         if item.member(b"deleted").uint().unwrap_or(0) != 0 {
-            // Upload acknowledgement in this run is not a prior same-account sync.
-            let Some(i) = index.filter(|&i| self.prior[i]) else {
+            let Some(i) = index else {
                 return Some(false);
             };
             self.ids.remove(i);
             self.rows.remove(i);
             self.synced.remove(i);
-            self.prior.remove(i);
             return Some(true);
         }
         let name = item
@@ -253,11 +247,9 @@ impl List {
         self.rows.try_reserve(1).ok()?;
         self.ids.try_reserve(1).ok()?;
         self.synced.try_reserve(1).ok()?;
-        self.prior.try_reserve(1).ok()?;
         self.rows.insert(0, row);
         self.ids.insert(0, id);
         self.synced.insert(0, true);
-        self.prior.insert(0, false);
         Some(true)
     }
 }

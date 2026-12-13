@@ -19,6 +19,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include "../panel_reference/BandPaint.h"
 #include "../reader_lifecycle/legacy_reader_chrome_wire.h"
@@ -139,6 +140,8 @@ struct Fixture {
   void check(const XpUiScene& scene, const char* name, ListBandPresentation::Freeze capture = freeze) {
     sdGuard::begin(renderer, name, renderer.getScreenWidth());
     resetClock();
+    if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense")
+      assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
     if (!frame.prepare(bindings(), capture)) {
       std::fprintf(stderr, "%s: scan or pinned plan refused\n", name);
@@ -520,8 +523,21 @@ void dense(Fixture& f) {
     label += ".epub";
   }
   f.check({commands, nullptr, nullptr, 1, 13, 0, 0, XP_UI_FAST, 0}, "dense 12x72");
+  f.check({commands, nullptr, nullptr, 1, 13, 0, 0, XP_UI_FAST, 0}, "Files dense");
   // Plan truncation must not silently remove the last rows from the test.
   for (int row = 0; row < 12; ++row) sdGuard::expectPaint(0xac00 + (row * 80 * 71) % 11172);
+  const auto* owner = f.renderer.getFontMap().raw();
+  for (int count : {0, 92}) {
+    sdGuard::begin(f.renderer, "card removed", 792);
+    assert(xp_font_files_begin(owner));
+    sdGuard::failAfterReads(count);
+    const XpUiScene scene{commands, nullptr, nullptr, 1, 13, 0, 0, XP_UI_FAST, 0};
+    ListBandPresentation frame(f.renderer, scene);
+    assert(frame.prepare(f.bindings(), Fixture::freeze));
+    assert(xp_font_files_begin(owner));
+    xp_font_files_cancel(owner);
+    sdGuard::failAfterReads(-1);
+  }
 }
 
 void cuts(GfxRenderer& renderer) {
@@ -550,7 +566,7 @@ void cuts(GfxRenderer& renderer) {
       };
       assert(xp_font_screen_scan_pixels(owner));
       draw();
-      assert(xp_font_screen_load_pixels(owner, true) == XP_FONT_SCREEN_RELOADED);
+      assert(xp_font_screen_load_pixels(owner, true, nullptr) == XP_FONT_SCREEN_RELOADED);
       assert(xp_font_screen_pin_resident(owner));
       draw();
       assert(xp_font_screen_end(owner));

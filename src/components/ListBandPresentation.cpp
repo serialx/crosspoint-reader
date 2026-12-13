@@ -266,7 +266,13 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
                                scene.commands[0].kind == XP_UI_CLEAR ? &truncated : nullptr);
     }
     if (!pass) {
-      const auto admission = xp_font_screen_load_pixels(fonts, true);
+      const bool stable = fontTableGeneration.load(std::memory_order_acquire) == fontGeneration;
+      const auto admission = xp_font_screen_load_pixels(fonts, true, ready && stable ? listPlan.get() : nullptr);
+      if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
+        if (admission == XP_FONT_SCREEN_DEGRADED)
+          LOG_ERR("FBF", "Files used built-in glyphs for unavailable SD characters");
+        fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+      }
       if (admission == XP_FONT_SCREEN_FAILED) return false;
       if (admission == XP_FONT_SCREEN_RELOADED) {
         statusLayers.reset();
@@ -469,7 +475,7 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
     paint(*plan);
     const bool stable = scanned == fontGeneration && scanned == fontTableGeneration.load(std::memory_order_acquire);
-    const auto admission = xp_font_screen_load_pixels(fonts, true);
+    const auto admission = xp_font_screen_load_pixels(fonts, true, nullptr);
     if (admission == XP_FONT_SCREEN_FAILED) return false;
     // The underlay owns copies of SD pixels. Only the popup's own prewarm may
     // advance the generation between the two captures.

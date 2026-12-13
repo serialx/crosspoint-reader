@@ -65,6 +65,8 @@ std::vector<uint8_t> makeFont() {
   return bytes;
 }
 const auto font = makeFont();
+unsigned failedReads;
+int readsLeft = -1;
 using Key = std::tuple<int32_t, uint8_t, uint32_t>;
 std::set<Key> admitted;
 std::vector<Key> paint;
@@ -104,6 +106,11 @@ extern "C" uint8_t xp_native_sd_file_open(XpSdFileSlot* slot, const char*, uint3
   return 1;
 }
 extern "C" int32_t xp_native_sd_file_read(XpSdFileSlot* slot, uint8_t* out, size_t n) {
+  if (readsLeft == 0) {
+    ++failedReads;
+    return -1;
+  }
+  if (readsLeft > 0) --readsLeft;
   auto& pos = slot->words[0];
   assert(n <= font.size() - pos);
   std::memcpy(out, font.data() + pos, n);
@@ -135,6 +142,15 @@ void expectPaint(unsigned cp) {
   assert(std::any_of(paint.begin(), paint.end(), [&](const Key& k) { return std::get<2>(k) == cp; }));
 }
 
+void failAfterReads(int count) {
+  readsLeft = count;
+  if (count >= 0) {
+    xp_test_screen_glyphs(nullptr);
+    failedReads = 0;
+  } else {
+    assert(failedReads == 1);
+  }
+}
 void checkCoverage() { assert(peak == 512 && ligatures && rtl && ellipses); }
 
 void finish() {
@@ -152,6 +168,10 @@ void finish() {
     std::fprintf(stderr, "%s width=%d font=%d style=%u U+%04X missing from %zu admitted keys\n", screen, width, id,
                  style, cp, admitted.size());
     ++errors;
+  }
+  if (!std::strcmp(screen, "Files dense")) {
+    assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
+    std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   }
   if (cases == 0) std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   ++cases;

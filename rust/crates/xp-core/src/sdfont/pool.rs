@@ -370,6 +370,13 @@ unsafe fn relocate<T>(p: &mut *mut T, capacity: u32, count: u32, io: &Services) 
     *p = replacement;
 }
 impl Resident {
+    pub(super) fn valid_glyph(&self, g: &Glyph, file_size: u32) -> bool {
+        let pixels = u32::from(g.width) * u32::from(g.height);
+        let packed = pixels.div_ceil(if self.header.is2_bit { 4 } else { 8 });
+        u32::from(g.data_length) == packed
+            && u64::from(self.offsets[6]) + u64::from(g.data_offset) + u64::from(g.data_length)
+                <= u64::from(file_size)
+    }
     pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
         let mut lo = 0usize;
         let mut hi = self.header.interval_count as usize;
@@ -652,12 +659,7 @@ impl Cache {
         }
     }
     unsafe fn valid(&self, s: &Resident, g: &Glyph, cp: u32) -> bool {
-        let pixels = u32::from(g.width) * u32::from(g.height);
-        let packed = pixels.div_ceil(if s.header.is2_bit { 4 } else { 8 });
-        if u32::from(g.data_length) == packed
-            && u64::from(s.offsets[6]) + u64::from(g.data_offset) + u64::from(g.data_length)
-                <= u64::from(self.file_size)
-        {
+        if s.valid_glyph(g, self.file_size) {
             return true;
         }
         let io = unsafe { &*self.services };

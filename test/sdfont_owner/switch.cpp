@@ -90,7 +90,7 @@ void checkScreenResources(XpLoadedFonts& owner, int id, const void* const* slot)
     assert(xp_font_screen_scan_pixels(&owner));
     xp_sd_font_prewarm(&owner, id, text, nullptr, 1, 1, false, false, true);
     assert(operations == before);
-    assert(xp_font_screen_load_pixels(&owner, false) ==
+    assert(xp_font_screen_load_pixels(&owner, false, nullptr) ==
            (state == 2 ? XP_FONT_SCREEN_RESIDENT : XP_FONT_SCREEN_RELOADED));
     assert((operations > before) == (state != 2));
     const auto loaded = operations;

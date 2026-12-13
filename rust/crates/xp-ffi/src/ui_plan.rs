@@ -16,6 +16,10 @@ use xp_core::{
 };
 use xp_ui::scene::{Command, Kind, Rect};
 
+// xp-ui also exercises the arena without the firmware font owner.
+#[cfg(not(test))]
+#[path = "ui_plan/files.rs"]
+pub(crate) mod files;
 #[path = "ui_plan/signature.rs"]
 mod signature;
 #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
@@ -36,7 +40,8 @@ struct Tail {
 }
 struct Arena {
     pages: [Option<Box<Slab>>; BUDGET / PAGE],
-    count: usize,
+    count: u16,
+    pending: u16,
 }
 impl Arena {
     fn put<T: Copy>(&mut self, tail: &mut Tail, value: T, budget: usize) -> Option<u16> {
@@ -45,18 +50,18 @@ impl Arena {
         }
         let mut at = tail.next.next_multiple_of(align_of::<T>());
         if at + size_of::<T>() > tail.limit {
-            if size_of::<Plan>() + (self.count + 1) * (PAGE + 8) > budget {
+            if size_of::<Plan>() + (usize::from(self.count) + 1) * (PAGE + 8) > budget {
                 return None;
             }
             // Slab contains only MaybeUninit bytes, so no payload initialization is required.
-            self.pages[self.count] = Some(unsafe {
+            self.pages[usize::from(self.count)] = Some(unsafe {
                 allocate(|p: *mut Slab| {
                     p.write(Slab([MaybeUninit::uninit(); PAGE]));
                 })?
             });
-            at = self.count * PAGE;
+            at = usize::from(self.count) * PAGE;
             self.count += 1;
-            tail.limit = self.count * PAGE;
+            tail.limit = usize::from(self.count) * PAGE;
         }
         tail.next = at + size_of::<T>();
         let page = self.pages[at / PAGE].as_mut()?;
@@ -65,7 +70,8 @@ impl Arena {
         }
         Some(at as u16)
     }
-    // All offsets originate in put with the same type. No page can move or be freed during replay.
+    // Offsets refer to the last type written. Pending and Descriptor share
+    // one slot. No page can move or be freed during replay.
     unsafe fn get<T: Copy>(&self, offset: u16) -> T {
         let at = usize::from(offset);
         self.pages
@@ -132,6 +138,23 @@ struct Descriptor {
     bitmap: Bitmap,
     previous: u16,
 }
+// This slot becomes a Descriptor after the Files pixel batch is resident.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[cfg_attr(target_pointer_width = "64", repr(align(8)))]
+struct Pending {
+    id: i32,
+    cp: u32,
+    style: u8,
+    kind: PaintKind,
+    previous: u16,
+    #[cfg(target_pointer_width = "64")]
+    padding: [u32; 3],
+}
+const _: () = assert!(
+    size_of::<Pending>() == size_of::<Descriptor>()
+        && align_of::<Pending>() == align_of::<Descriptor>()
+);
 #[derive(Clone, Copy)]
 struct Run {
     positions: u16,
@@ -193,8 +216,13 @@ fn as_clip(r: Rect) -> Clip {
     }
 }
 impl Plan {
+    // Widget callbacks can check for recording errors while Files still owns
+    // unbound descriptors. Only a fully bound plan may read bitmap payloads.
+    fn replayable(&self) -> bool {
+        !self.failed && self.arena.pending == END
+    }
     fn reserve_resource_header(&mut self) -> bool {
-        if size_of::<Plan>() + self.arena.count * (PAGE + 8) + 8 > self.budget {
+        if size_of::<Plan>() + usize::from(self.arena.count) * (PAGE + 8) + 8 > self.budget {
             return false;
         }
         self.budget -= 8;
@@ -364,7 +392,7 @@ impl Drop for Plan {
     }
 }
 impl Plan {
-    unsafe fn descriptor(&mut self, mut bitmap: Bitmap, borrow: bool) -> Option<u16> {
+    unsafe fn descriptor(&mut self, bitmap: Bitmap, borrow: bool) -> Option<u16> {
         let n = extent(bitmap);
         // A preview can mix copied page glyphs and flash labels. Search only compatible storage.
         let previous = if borrow {
@@ -407,18 +435,57 @@ impl Plan {
             if !self.reserve_resource_header() {
                 return None;
             }
-            let copy = alloc(Layout::array::<u8>(n).ok()?);
-            if copy.is_null() {
-                return None;
-            }
-            ptr::copy_nonoverlapping(bitmap.bits, copy, n);
-            bitmap.bits = copy;
-            self.arena.change(id, Descriptor { bitmap, previous });
-            self.copied_glyphs = id;
+            self.copy_bitmap(id, bitmap)?;
         } else {
             self.borrowed_glyphs = id;
         }
         Some(id)
+    }
+    unsafe fn copy_bitmap(&mut self, id: u16, mut bitmap: Bitmap) -> Option<()> {
+        let previous = self.copied_glyphs;
+        let n = extent(bitmap);
+        let copy = alloc(Layout::array::<u8>(n).ok()?);
+        if copy.is_null() {
+            return None;
+        }
+        ptr::copy_nonoverlapping(bitmap.bits, copy, n);
+        bitmap.bits = copy;
+        self.arena.change(id, Descriptor { bitmap, previous });
+        self.copied_glyphs = id;
+        Some(())
+    }
+    unsafe fn pending_descriptor(
+        &mut self,
+        id: i32,
+        style: u8,
+        cp: u32,
+        kind: PaintKind,
+    ) -> Option<u16> {
+        let mut index = self.arena.pending;
+        while index != END {
+            let d = self.arena.get::<Pending>(index);
+            if (d.id, d.style, d.cp, d.kind) == (id, style, cp, kind) {
+                return Some(index);
+            }
+            index = d.previous;
+        }
+        if !self.reserve_resource_header() {
+            return None;
+        }
+        self.arena.pending = self.arena.put(
+            &mut self.records,
+            Pending {
+                id,
+                style,
+                cp,
+                kind,
+                previous: self.arena.pending,
+                #[cfg(target_pointer_width = "64")]
+                padding: [0; 3],
+            },
+            self.budget,
+        )?;
+        Some(self.arena.pending)
     }
     pub(crate) unsafe fn glyph(
         &mut self,
@@ -426,6 +493,16 @@ impl Plan {
         bits: &[u8],
         borrow: bool,
         target: &GlyphTarget,
+    ) -> Option<()> {
+        self.place(d, bits, borrow, target, None)
+    }
+    pub(crate) unsafe fn place(
+        &mut self,
+        d: &Draw,
+        bits: &[u8],
+        borrow: bool,
+        target: &GlyphTarget,
+        key: Option<(i32, u8, u32)>,
     ) -> Option<()> {
         let g = d.glyph;
         let (n, den) = if d.kind == 2 {
@@ -503,10 +580,16 @@ impl Plan {
             two_bit: d.two_bit != 0,
             kind,
         };
-        if bits.len() < extent(bitmap) {
-            return None;
-        }
-        let glyph = self.descriptor(bitmap, borrow)?;
+        let glyph = if let Some((id, style, cp)) = key {
+            #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+            crate::font_runtime::screen::trace::placed(id, style, cp);
+            self.pending_descriptor(id, style, cp, kind)?
+        } else {
+            if bits.len() < extent(bitmap) {
+                return None;
+            }
+            self.descriptor(bitmap, borrow)?
+        };
         let left = i16::try_from(x).ok()?;
         let top = i16::try_from(y).ok()?;
         let native = self.native(ink, target.orientation);
@@ -668,6 +751,7 @@ pub unsafe extern "C" fn xp_ui_plan_create(width: u16, height: u16, budget: usiz
         ptr::addr_of_mut!((*p).arena.pages).write(core::array::from_fn(|_| None));
         ptr::addr_of_mut!((*p).arena.count).write(0);
         ptr::addr_of_mut!((*p).records).write(Tail::default());
+        ptr::addr_of_mut!((*p).arena.pending).write(END);
         ptr::addr_of_mut!((*p).last_clip).write(END);
         ptr::addr_of_mut!((*p).first).write(END);
         ptr::addr_of_mut!((*p).positions).write(Tail::default());
@@ -714,11 +798,11 @@ pub extern "C" fn xp_ui_plan_ready(plan: &Plan) -> bool {
 }
 #[no_mangle]
 pub unsafe extern "C" fn xp_ui_plan_bytes(plan: &Plan) -> usize {
-    size_of::<Plan>() + 8 + plan.owned_overhead + plan.arena.count * (PAGE + 8)
+    size_of::<Plan>() + 8 + plan.owned_overhead + usize::from(plan.arena.count) * (PAGE + 8)
 }
 #[no_mangle]
 pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> bool {
-    if plan.failed
+    if !plan.replayable()
         || band.buffer.is_null()
         || !band.valid()
         || band.width != plan.width
@@ -905,7 +989,7 @@ impl Plan {
     pub(crate) fn charge(&mut self, bytes: usize) -> Option<()> {
         let available = self
             .budget
-            .checked_sub(size_of::<Plan>() + self.arena.count * (PAGE + 8))?;
+            .checked_sub(size_of::<Plan>() + usize::from(self.arena.count) * (PAGE + 8))?;
         if bytes > available {
             return None;
         }
@@ -1401,7 +1485,7 @@ pub unsafe extern "C" fn xp_ui_plan_stage_mask(
 /// The caller's scratch is live only after it has emitted all its records.
 #[no_mangle]
 pub extern "C" fn xp_ui_plan_workspace(plan: &mut Plan, bytes: usize) -> bool {
-    let metadata = size_of::<Plan>() + plan.arena.count * (PAGE + 8);
+    let metadata = size_of::<Plan>() + usize::from(plan.arena.count) * (PAGE + 8);
     if bytes > plan.budget.saturating_sub(metadata) {
         plan.refuse();
     }
@@ -1443,6 +1527,8 @@ struct RecordScene<'a> {
     plan: *mut Plan,
     callbacks: &'a Recorder,
     complete: u16,
+    pending: u16,
+    last_run_count: u16,
     orientation: u8,
 }
 impl xp_ui::draw::Sink for RecordScene<'_> {
@@ -1480,6 +1566,14 @@ impl xp_ui::draw::Sink for RecordScene<'_> {
                 (*self.plan).refuse();
             } else if !(*self.plan).failed {
                 self.complete = (*self.plan).last;
+                let arena = &(*self.plan).arena;
+                self.pending = arena.pending;
+                if self.complete != END {
+                    let h = arena.get::<Header>(self.complete);
+                    if h.kind == TEXT {
+                        self.last_run_count = arena.get::<Run>(h.payload).count;
+                    }
+                }
             }
         }
     }
@@ -1505,6 +1599,8 @@ pub unsafe extern "C" fn xp_ui_plan_scene(
         plan,
         callbacks,
         complete: END,
+        pending: END,
+        last_run_count: 0,
         orientation,
     };
     if xp_ui::ffi::record(view, viewport, &mut sink).is_err() {
@@ -1517,6 +1613,15 @@ pub unsafe extern "C" fn xp_ui_plan_scene(
         // command, including any open group, and keep ownership until plan drop.
         if p.failed && sink.complete != END && p.arena.get::<Header>(p.first).kind == CLEAR {
             let mut last = p.arena.get::<Header>(sink.complete);
+            // A refused Files command may have extended the previous text run.
+            if p.arena.pending != END {
+                p.arena.pending = sink.pending;
+                if last.kind == TEXT && sink.last_run_count != 0 {
+                    let mut run = p.arena.get::<Run>(last.payload);
+                    run.count = sink.last_run_count;
+                    p.arena.change(last.payload, run);
+                }
+            }
             last.next = END;
             p.arena.change(sink.complete, last);
             p.last = sink.complete;

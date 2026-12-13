@@ -44,6 +44,9 @@ impl Signature {
 
 #[no_mangle]
 pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
+    if !plan.replayable() {
+        return seed;
+    }
     let mut hash = Signature(seed);
     hash.bytes(&plan.width.to_le_bytes());
     hash.bytes(&plan.height.to_le_bytes());
@@ -146,7 +149,7 @@ unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
 // The existing record signature includes glyph pixels, selected layers and cover masks.
 #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
 pub(crate) unsafe fn plan_columns(plan: &Plan, seed: u32, columns: &mut [u32; 99]) -> bool {
-    if plan.failed || plan.width != 792 || plan.height != 528 {
+    if !plan.replayable() || plan.width != 792 || plan.height != 528 {
         return false;
     }
     columns.fill(seed);

@@ -1415,6 +1415,8 @@ Legacy.create xp_flash_run
 Legacy.create xp_flash_validate
 Legacy.create xp_fnv1a64
 Legacy.create xp_font_cache_release
+Legacy.create xp_font_files_begin
+Legacy.create xp_font_files_cancel
 Legacy.create xp_font_frame_begin
 Legacy.create xp_font_frame_end
 Legacy.create xp_font_frame_finish

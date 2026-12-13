@@ -42,13 +42,48 @@ struct Record {
 #[repr(C)]
 pub struct FirstPageRecords {
     entries: [MaybeUninit<Record>; 160],
-    len: u16,
+    len: u8,
     pub seek_after_hit: bool,
+    files: bool,
+    next: u8,
 }
 
 const _: () = assert!(mem::size_of::<FirstPageRecords>() == 3204);
 
 impl FirstPageRecords {
+    /// # Safety
+    /// Initialize an aligned, uninitialized table in its final allocation.
+    pub unsafe fn initialize(records: *mut Self, files: bool) {
+        ptr::addr_of_mut!((*records).len).write(0);
+        ptr::addr_of_mut!((*records).next).write(0);
+        ptr::addr_of_mut!((*records).files).write(files);
+        ptr::addr_of_mut!((*records).seek_after_hit).write(false);
+    }
+    // Files measures rows in sequence. Keep the current row across repeated width probes.
+    fn find(&self, offset: u32) -> Option<&Record> {
+        self.entries[..usize::from(self.len)]
+            .iter()
+            .map(|slot| unsafe { slot.assume_init_ref() })
+            .find(|r| r.offset == offset)
+    }
+    pub fn metric(&self, offset: u32) -> Option<*const crate::font::raw::Glyph> {
+        self.find(offset).map(|r| r.bytes.as_ptr().cast())
+    }
+    pub fn insert_metric(
+        &mut self,
+        offset: u32,
+        bytes: [u8; 16],
+    ) -> *const crate::font::raw::Glyph {
+        let i = usize::from(self.next);
+        self.next = ((i + 1) % self.entries.len()) as u8;
+        self.len = self.len.max(i as u8 + 1);
+        self.entries[i]
+            .write(Record { offset, bytes })
+            .bytes
+            .as_ptr()
+            .cast()
+    }
+
     pub fn remember(&mut self, offset: u32, bytes: [u8; 16]) {
         if let Some(slot) = self.entries.get_mut(usize::from(self.len)) {
             slot.write(Record { offset, bytes });
@@ -57,11 +92,7 @@ impl FirstPageRecords {
     }
 
     pub fn get(&self, offset: u32) -> Option<[u8; 16]> {
-        self.entries[..usize::from(self.len)]
-            .iter()
-            .map(|slot| unsafe { slot.assume_init_ref() })
-            .find(|record| record.offset == offset)
-            .map(|record| record.bytes)
+        self.find(offset).map(|r| r.bytes)
     }
 }
 
@@ -119,6 +150,23 @@ impl<'a> FaceOwner<'a> {
     pub fn parsed(&self) -> &ParsedFont<'a> {
         unsafe { self.face.as_ref().parsed.assume_init_ref() }
     }
+    /// # Safety
+    /// The caller lends the leading field of its pinned Files workspace until
+    /// take_file_records. No page capture or face destruction can overlap it.
+    pub unsafe fn lend_file_records(&mut self, records: NonNull<FirstPageRecords>) {
+        debug_assert!(self.records().is_none());
+        self.face.as_mut().records = Some(records);
+    }
+    pub fn take_file_records(&mut self) -> Option<NonNull<FirstPageRecords>> {
+        let records = self.file_records()?;
+        unsafe {
+            self.face.as_mut().records = None;
+        }
+        Some(records)
+    }
+    pub fn file_records(&self) -> Option<NonNull<FirstPageRecords>> {
+        self.records().filter(|r| unsafe { r.as_ref().files })
+    }
     pub fn begin_first_page_records(&mut self) {
         if self.records().is_some() {
             return;
@@ -128,8 +176,7 @@ impl<'a> FaceOwner<'a> {
             let Some(records) = NonNull::new(bytes.cast::<FirstPageRecords>()) else {
                 return;
             };
-            ptr::addr_of_mut!((*records.as_ptr()).len).write(0);
-            ptr::addr_of_mut!((*records.as_ptr()).seek_after_hit).write(false);
+            FirstPageRecords::initialize(records.as_ptr(), false);
             self.face.as_mut().records = Some(records);
         }
     }
@@ -139,6 +186,9 @@ impl<'a> FaceOwner<'a> {
     }
 
     pub fn end_first_page_records(&mut self) {
+        if self.file_records().is_some() {
+            return;
+        }
         if let Some(records) = unsafe { self.face.as_mut() }.records.take() {
             unsafe {
                 (self.parsed().allocator.free_styles)(
@@ -220,6 +270,21 @@ impl<'a> FaceOwner<'a> {
         if missing {
             unsafe { self.face.as_mut().screen_missed = true };
         }
+    }
+    pub fn valid_metric(&self, style: usize, bytes: &[u8; 16]) -> bool {
+        let glyph = unsafe {
+            bytes
+                .as_ptr()
+                .cast::<crate::font::raw::Glyph>()
+                .read_unaligned()
+        };
+        self.parsed()
+            .style(style as u8)
+            .is_some_and(|s| s.valid_glyph(&glyph, unsafe { self.face.as_ref().file_size }))
+    }
+    pub fn metric_offset(&self, style: usize, cp: u32) -> Option<u32> {
+        let s = self.parsed().style(style as u8)?;
+        s.offsets[1].checked_add(unsafe { s.index(cp) }?.checked_mul(16)?)
     }
     pub fn resident_overflow(&self, style: usize, cp: u32) -> Option<&crate::font::raw::Glyph> {
         let face = unsafe { self.face.as_ref() };

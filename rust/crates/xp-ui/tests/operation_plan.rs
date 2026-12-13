@@ -149,6 +149,26 @@ fn record_shapes_and_glyphs_on_arbitrary_underlay() {
                     assert_eq!(actual, expected, "orientation {orientation} band {y}/{n}");
                 }
             }
+            // Off-screen metrics never require a bitmap. Visible pending ink
+            // allows recording more shapes but must block all replay.
+            let mut bytes = background;
+            let dst = target(&mut bytes, 0, 19, orientation);
+            let mut pending = glyph(0, 1);
+            pending.x = 100;
+            let key = Some((10, 0, 65));
+            (*plan).place(&pending, &[], false, &t, key).unwrap();
+            assert!(xp_ui_plan_replay(&*plan, &dst));
+            pending.x = 8;
+            (*plan).place(&pending, &[], false, &t, key).unwrap();
+            assert!(xp_ui_plan_shape(
+                &mut *plan,
+                &commands[0],
+                t.clip,
+                orientation
+            ));
+            let before = bytes;
+            assert!(!xp_ui_plan_replay(&*plan, &dst));
+            assert_eq!(before, bytes);
             xp_ui_plan_drop(plan);
         }
     }

@@ -177,6 +177,7 @@ enum ScanMode {
     Scanning,
     CollectingScreen,
     ResidentScreen,
+    FileMetrics,
     CheckingPixels,
     ScanningPixels,
     MissingPixels,
@@ -371,6 +372,18 @@ impl FontCacheOwner {
         true
     }
 
+    pub fn begin_file_metrics(&self) -> bool {
+        if !self.begin_screen() {
+            return false;
+        }
+        unsafe { (*self.scan.get()).mode = ScanMode::FileMetrics };
+        true
+    }
+
+    pub fn file_metrics(&self) -> bool {
+        unsafe { (*self.scan.get()).mode == ScanMode::FileMetrics }
+    }
+
     pub fn begin_pixel_check(&self) -> bool {
         let scan = unsafe { &mut *self.scan.get() };
         if scan.mode != ScanMode::None {
@@ -435,6 +448,7 @@ impl FontCacheOwner {
         matches!(
             unsafe { (*self.scan.get()).mode },
             ScanMode::ResidentScreen
+                | ScanMode::FileMetrics
                 | ScanMode::CheckingPixels
                 | ScanMode::ScanningPixels
                 | ScanMode::MissingPixels
@@ -458,6 +472,7 @@ impl FontCacheOwner {
             scan.mode,
             ScanMode::CollectingScreen
                 | ScanMode::ResidentScreen
+                | ScanMode::FileMetrics
                 | ScanMode::CheckingPixels
                 | ScanMode::ScanningPixels
                 | ScanMode::MissingPixels

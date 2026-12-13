@@ -331,12 +331,101 @@ unsafe fn with_pool_read<R>(
     };
     face.with_cache(&services, operation)
 }
+#[cfg(feature = "display-uc8253")]
+pub(crate) mod metrics {
+    extern crate alloc;
+    use super::*;
+    use alloc::boxed::Box;
+    use xp_core::sdfont::owner::FirstPageRecords;
+    enum State {
+        Cold,
+        Open,
+        Closed,
+        Failed,
+    }
+    // The table is lent to prewarm as well. The handle never leaves preparation.
+    #[repr(C)]
+    struct Workspace {
+        records: FirstPageRecords,
+        files: io::Files<Physical>,
+        state: State,
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    const _: () = assert!(core::mem::size_of::<Workspace>() <= 3240);
+    pub unsafe fn begin(face: &mut FaceOwner<'_>) {
+        let Some(space) = crate::app::stable_owner::allocate(|p: *mut Workspace| {
+            FirstPageRecords::initialize(ptr::addr_of_mut!((*p).records), true);
+            ptr::addr_of_mut!((*p).files).write(io::Files::new(Physical));
+            ptr::addr_of_mut!((*p).state).write(State::Cold);
+        }) else {
+            return;
+        };
+        face.lend_file_records(core::ptr::NonNull::new_unchecked(
+            Box::into_raw(space).cast(),
+        ));
+    }
+    pub unsafe fn failed(face: &FaceOwner<'_>) -> bool {
+        face.file_records().is_some_and(|table| {
+            matches!((*table.cast::<Workspace>().as_ptr()).state, State::Failed)
+        })
+    }
+    pub unsafe fn close(face: &mut FaceOwner<'_>) {
+        if let Some(table) = face.file_records() {
+            let w = &mut *table.cast::<Workspace>().as_ptr();
+            if matches!(w.state, State::Open) {
+                Pin::new_unchecked(&mut w.files).close(true);
+            }
+            if !matches!(w.state, State::Failed) {
+                w.state = State::Closed;
+            }
+        }
+    }
+    pub unsafe fn end(face: &mut FaceOwner<'_>) {
+        if let Some(table) = face.take_file_records() {
+            drop(Box::from_raw(table.cast::<Workspace>().as_ptr()));
+        }
+    }
+    pub unsafe fn glyph(face: &mut FaceOwner<'_>, style: usize, cp: u32) -> Option<*const Glyph> {
+        let offset = face.metric_offset(style, cp)?;
+        let w = &mut *face.file_records()?.cast::<Workspace>().as_ptr();
+        if let Some(g) = w.records.metric(offset) {
+            return Some(g);
+        }
+        let mut file = Pin::new_unchecked(&mut w.files);
+        match w.state {
+            State::Failed | State::Closed => return None,
+            State::Cold => {
+                w.state = State::Failed;
+                file.as_mut().open(face.path())?;
+                w.state = State::Open;
+            }
+            State::Open => {}
+        }
+        let mut bytes = [0; 16];
+        if !file.as_mut().seek(offset)
+            || file.as_mut().read(&mut bytes) != bytes.len()
+            || !face.valid_metric(style, &bytes)
+        {
+            w.state = State::Failed;
+            file.close(true);
+            return None;
+        }
+        Some(w.records.insert_metric(offset, bytes))
+    }
+}
 unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
     let (mut face, style) = FaceOwner::from_context(context);
     #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
     if face.screen_replay() {
         if let Some(glyph) = face.resident_overflow(style, cp) {
             return glyph;
+        }
+        #[cfg(feature = "display-uc8253")]
+        if face.file_records().is_some() {
+            if let Some(g) = metrics::glyph(&mut face, style, cp) {
+                return g;
+            }
         }
         face.note_screen_miss(style, cp);
         return ptr::null();
@@ -382,6 +471,10 @@ pub(crate) unsafe fn resolve(owner: *const Owner, id: i32, style: u8) -> Option<
 }
 pub(crate) unsafe fn prewarm(owner: *const Owner, id: i32, request: Prewarm<'_>) -> Option<i32> {
     control(owner).face(id).map(|face| {
+        #[cfg(feature = "display-uc8253")]
+        if metrics::failed(face) {
+            return -1;
+        }
         let missed = with_pool_read(face, true, reuse_record, |cache| {
             cache.prewarm_span(
                 request.text.to_bytes(),

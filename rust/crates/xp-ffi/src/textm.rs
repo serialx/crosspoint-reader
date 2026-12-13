@@ -542,17 +542,13 @@ pub(crate) unsafe fn paint_glyph(
     );
 }
 
-#[inline(always)]
-pub(crate) unsafe fn resolve_glyph(
+unsafe fn placement_draw(
     paint: *mut GlyphPaint,
-    context: *mut c_void,
-    miss: Miss,
     placement: textm::draw::Placement,
     kind: Kind,
     scale: i32,
-    emit: impl FnOnce(&Draw, &[u8]),
-) {
-    let mut draw = Draw {
+) -> Draw {
+    Draw {
         glyph: RasterGlyph {
             width: 0,
             height: 0,
@@ -572,7 +568,19 @@ pub(crate) unsafe fn resolve_glyph(
         two_bit: 0,
         state: (*paint).state,
         solid: 0,
-    };
+    }
+}
+#[inline(always)]
+pub(crate) unsafe fn resolve_glyph(
+    paint: *mut GlyphPaint,
+    context: *mut c_void,
+    miss: Miss,
+    placement: textm::draw::Placement,
+    kind: Kind,
+    scale: i32,
+    emit: impl FnOnce(&Draw, &[u8]),
+) {
+    let mut draw = placement_draw(paint, placement, kind, scale);
     let bitmap = {
         let source = &(*paint).source;
         if !placement.glyph.is_null()
@@ -738,6 +746,15 @@ pub unsafe extern "C" fn xp_ui_plan_text(
     miss: Miss,
     flash: unsafe extern "C" fn(*const u8) -> bool,
 ) {
+    #[cfg(feature = "sd-font-catalog")]
+    let files = if core::ptr::fn_addr_eq(miss, crate::font_runtime::xp_font_glyph_miss as Miss) {
+        let owner = (*context.cast::<crate::font_runtime::GlyphContext>()).owner;
+        ((*(*owner).cache.get()).file_metrics()
+            && crate::font_registry::Owner::bitmap_ui(owner, id))
+        .then_some(owner)
+    } else {
+        None
+    };
     native_draw(
         provider,
         id,
@@ -757,6 +774,40 @@ pub unsafe extern "C" fn xp_ui_plan_text(
             } else {
                 Kind::Normal
             };
+            #[cfg(feature = "sd-font-catalog")]
+            if let Some(owner) = files {
+                let cp = p.codepoint;
+                let slot = crate::font_registry::glyph_slot(owner, id, style, cp, false);
+                if !slot.is_null()
+                    && slot == crate::font_registry::Owner::slot(owner, id, style)
+                    && crate::font::xp_font_coverage(slot.read(), cp)
+                {
+                    let data = slot.read();
+                    let record = crate::font::xp_font_lookup(data, cp);
+                    if record.is_null() {
+                        plan.refuse();
+                        return;
+                    }
+                    let mut draw = placement_draw(paint, p, kind, 256);
+                    draw.glyph = (*data).decode(record);
+                    draw.ascender = (*data).ascender;
+                    draw.two_bit = u8::from((*data).is2_bit);
+                    let physical = ((*data).glyph_miss_ctx.addr() & 3) as u8;
+                    if plan
+                        .place(
+                            &draw,
+                            &[],
+                            false,
+                            &(*paint).target,
+                            Some((id, physical, cp)),
+                        )
+                        .is_none()
+                    {
+                        plan.refuse();
+                    }
+                    return;
+                }
+            }
             resolve_glyph(paint, context, miss, p, kind, 256, |d, bits| {
                 if plan
                     .glyph(d, bits, flash(bits.as_ptr()), &(*paint).target)

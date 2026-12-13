@@ -368,6 +368,8 @@ callback xp_native_home_band_prepare # The render task keeps the resource callba
 import xp_native_home_band_release # Home detaches the synchronous panel source before dropping its prepared resource owners.
 import xp_native_home_thumbnail_rows # The native Bitmap owns BMP row conversion and lends one packed row at a time.
 callback xp_native_home_thumbnail_rows # Home consumes each borrowed decoded BMP row synchronously during preparation.
+owned Legacy.create xp_font_files_begin ui_plan # FileBrowser lends the render lock through scene measurement and binding.
+owned Legacy.create xp_font_files_cancel ui_plan # Release Files metric records on an early return before binding.
 owned Legacy.create xp_font_screen_page_pixels font_runtime # Stage the primary preview font before capturing its paragraph.
 owned Legacy.create xp_font_screen_pin_resident font_runtime # File and library resource capture consults resident SD glyphs only.
 owned Legacy.create xp_font_screen_scan_pixels font_runtime # Collect SD glyphs without storage inside the widget.

@@ -223,7 +223,7 @@ unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
 }
 
 #[cfg(any(test, feature = "sd-font-catalog"))]
-unsafe fn glyph_slot(
+pub(crate) unsafe fn glyph_slot(
     owner: *const Owner,
     id: i32,
     style: u8,
@@ -262,6 +262,14 @@ unsafe fn glyph_slot(
                 if (glyph.is_null() || face.screen_glyph_bitmap(index, data, glyph).is_none())
                     && face.resident_overflow(index, cp).is_none()
                 {
+                    #[cfg(feature = "display-uc8253")]
+                    if (*(*owner).cache.get()).file_metrics() {
+                        if crate::font_sd::metrics::glyph(face, index, cp).is_some() {
+                            return primary;
+                        }
+                        face.note_screen_miss(index, cp);
+                        return builtin;
+                    }
                     if (*(*owner).cache.get()).scanning_pixels() {
                         (*(*owner).cache.get()).reject_pixels();
                     }
@@ -298,6 +306,7 @@ pub(crate) unsafe fn paint_slot(
                 if !selected.is_null()
                     && selected != slot
                     && (*(*owner).cache.get()).screen_resident()
+                    && !(*(*owner).cache.get()).file_metrics()
                     && !(*(*owner).cache.get()).scanning_pixels()
                     && crate::font::xp_font_coverage(slot.read(), cp)
                 {

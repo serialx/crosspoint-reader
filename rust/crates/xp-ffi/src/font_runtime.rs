@@ -144,7 +144,7 @@ unsafe extern "C" fn diagnostic(
 ) {
     xp_native_font_cache_diagnostic(font, event, a, b, c, d);
 }
-fn physical() -> &'static Physical {
+pub(crate) fn physical() -> &'static Physical {
     &Physical {
         context: ptr::null_mut(),
         alloc: allocate,
@@ -178,11 +178,16 @@ pub(crate) mod screen {
             }
         }
 
+        pub unsafe fn placed(id: i32, style: u8, cp: u32) {
+            if let Some(emit) = OBSERVER {
+                emit(id, style, cp, true);
+            }
+        }
         pub unsafe fn pixel(context: *mut c_void, cp: u32) {
             let Some(emit) = OBSERVER else { return };
             let GlyphContext { owner, slot } = *context.cast::<GlyphContext>();
             let cache = &*(*owner).cache.get();
-            if !cache.screen_resident() || cache.scanning_pixels() {
+            if !cache.screen_resident() || cache.scanning_pixels() || cache.file_metrics() {
                 return;
             }
             for saved in &(*owner).builtin_ui {
@@ -214,6 +219,9 @@ pub(crate) mod screen {
     /// Return true only while replay borrows the already resident glyph tables.
     pub(crate) unsafe fn observe(owner: *const Owner, font: i32, style: u8, text: &[u8]) -> bool {
         let cache = &*(*owner).cache.get();
+        if cache.file_metrics() {
+            return true;
+        }
         let ui = Owner::bitmap_ui(owner, font);
         if cache.checking_pixels() {
             if ui && !cache.scanning_pixels() {
@@ -361,9 +369,13 @@ pub(crate) mod screen {
     }
 
     /// # Safety
-    /// The serialized widget paint can record SD requests but cannot open a card file.
+    /// The render owner serializes the scan. Files has already acquired a
+    /// metric-only scope. Other scans cannot open a card file.
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_scan_pixels(owner: *const Owner) -> bool {
+        if (*(*owner).cache.get()).file_metrics() {
+            return true;
+        }
         if !(*(*owner).cache.get()).begin_pixel_scan() {
             return false;
         }
@@ -396,15 +408,38 @@ pub(crate) mod screen {
         Failed,
         Resident,
         Reloaded,
+        Bound,
+        Degraded,
     }
 
     /// # Safety
-    /// All widget and font calls have returned. A reloaded resource must be captured again.
+    /// Widget loans have ended. Files lends its exclusive, stable plan or null
+    /// on capture failure. Other screens may need to record again after reload.
     #[no_mangle]
     pub unsafe extern "C" fn xp_font_screen_load_pixels(
         owner: *const Owner,
         load_kerning: bool,
+        list: *mut c_void,
     ) -> ScreenPixels {
+        #[cfg(feature = "display-uc8253")]
+        if (*(*owner).cache.get()).file_metrics() {
+            let mut degraded = false;
+            let Some(plan) = list.cast::<crate::ui_plan::Plan>().as_mut() else {
+                crate::ui_plan::files::xp_font_files_cancel(owner);
+                return ScreenPixels::Failed;
+            };
+            return if !crate::ui_plan::files::bind(owner, plan, &mut degraded) {
+                ScreenPixels::Failed
+            } else if degraded {
+                ScreenPixels::Degraded
+            } else {
+                ScreenPixels::Bound
+            };
+        }
+        let _ = list;
+        load_pixels(owner, load_kerning)
+    }
+    pub(crate) unsafe fn load_pixels(owner: *const Owner, load_kerning: bool) -> ScreenPixels {
         let cache = &*(*owner).cache.get();
         let resident = guard_sd_misses(owner, false) && cache.pixels_valid();
         if resident {
@@ -448,14 +483,16 @@ pub(crate) mod screen {
         }
     }
 
-    unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
+    pub(crate) unsafe fn guard_sd_misses(owner: *const Owner, active: bool) -> bool {
         let registry = &(*owner).registry;
         let mut valid = true;
         for index in 0..registry.len() {
             let id = registry.at(index).unwrap().id;
             if let Some(face) = crate::font_sd::control(owner).face(id) {
                 if !face.set_screen_replay(active)
-                    && (!Owner::bitmap_ui(owner, id) || (*(*owner).cache.get()).scanning_pixels())
+                    && (!Owner::bitmap_ui(owner, id)
+                        || (*(*owner).cache.get()).scanning_pixels()
+                        || (*(*owner).cache.get()).file_metrics())
                 {
                     valid = false;
                 }
@@ -774,7 +811,7 @@ pub(crate) unsafe fn bitmap(
             };
         }
         #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
-        if (*(*owner).cache.get()).checking_pixels() {
+        if (*(*owner).cache.get()).checking_pixels() || (*(*owner).cache.get()).file_metrics() {
             let (face, style) =
                 xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx);
             if let Some(data) = face.screen_glyph_bitmap(style, font, glyph) {
@@ -807,7 +844,7 @@ pub(crate) unsafe fn bitmap(
 }
 #[repr(C)]
 pub struct GlyphContext {
-    owner: *const Owner,
+    pub(crate) owner: *const Owner,
     slot: *const *const FontData,
 }
 /// # Safety

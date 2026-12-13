@@ -751,7 +751,7 @@ struct ToolbarPlan {
         dialog->paintFrozenDialog(renderer, selection);
       }
       if (!attempt) {
-        const auto pixels = xp_font_screen_load_pixels(fonts, false);
+        const auto pixels = xp_font_screen_load_pixels(fonts, false, nullptr);
         if (pixels == XP_FONT_SCREEN_RELOADED) continue;
         if (pixels != XP_FONT_SCREEN_RESIDENT) return false;
       } else if (!xp_font_screen_end(fonts)) {

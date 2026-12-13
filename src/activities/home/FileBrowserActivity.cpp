@@ -594,7 +594,10 @@ void FileBrowserActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
+    const auto* fonts = renderer.getFontMap().raw();
+    const bool planning = mode == Mode::Books && xp_font_files_begin(fonts);
     renderBandList(freezeResource, &frame.receipt, withPresentationRows);
+    if (planning) xp_font_files_cancel(fonts);
     return;
   }
 #endif

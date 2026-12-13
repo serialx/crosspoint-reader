@@ -18,6 +18,7 @@ mod clippings_native;
 mod clippings_service;
 #[path = "clippings/wire.rs"]
 mod clippings_wire;
+#[cfg(not(all(feature = "band-only", target_os = "none")))]
 mod cover_cache;
 mod dialog;
 mod driver;

@@ -1,9 +1,7 @@
 extern crate alloc;
 
 use super::{
-    abi,
-    cover_cache::CoverCache,
-    home_books,
+    abi, home_books,
     home_text::{PreparedTexts, Texts},
     resources::{Bitmap, Buffer, Identity, Text},
     sync::ModelCell,
@@ -40,6 +38,9 @@ pub(super) struct RenderCache {
 pub struct Home {
     identities: UnsafeCell<Vec<Identity>>,
     model: ModelCell<Model>,
+    // Native HomeReceipt lives until the next render, even when every command is used.
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    receipt: UnsafeCell<core::mem::MaybeUninit<[Command; 2]>>,
     render: UnsafeCell<Frame>,
     services: &'static abi::Resources,
     runtime: &'static abi::Runtime,
@@ -60,7 +61,8 @@ struct PaintState {
     masks: masks::Masks,
     covers: Vec<Text>,
     grid_paths: [Text; 7],
-    grid_cache: Option<CoverCache>,
+    #[cfg(not(all(feature = "band-only", target_os = "none")))]
+    grid_cache: Option<super::cover_cache::CoverCache>,
     grid_height: i32,
     texts: PreparedTexts,
     layout: view::Layout,
@@ -150,7 +152,10 @@ impl Home {
         let frame = addr_of_mut!((*out).render).cast::<Frame>();
         addr_of_mut!((*frame).commands).write(Vec::new());
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
-        addr_of_mut!((*frame).history).write(super::column_damage::History::default());
+        {
+            addr_of_mut!((*frame).history).write(super::column_damage::History::default());
+            addr_of_mut!((*out).receipt).write(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
+        }
         PaintState::initialize(addr_of_mut!((*frame).paint));
         addr_of_mut!((*out).services).write(services);
         addr_of_mut!((*out).runtime).write(runtime);
@@ -212,8 +217,12 @@ impl Home {
         } else {
             unsafe { (self.runtime.diagnostic)(2, 0, 0) };
         }
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         if settings.grid != 0 && state.books != 0 {
-            frame.paint.grid_cache = Some(CoverCache::new(self.services, theme.screen));
+            frame.paint.grid_cache = Some(super::cover_cache::CoverCache::new(
+                self.services,
+                theme.screen,
+            ));
         }
         state.initial_selection(self.initial_menu.into());
         self.model.with(|model| {
@@ -419,11 +428,11 @@ impl Home {
             self.prepare_scene(frame, identities, &mut cache.widths, &mut geometry)?;
         let snapshot = frame.paint.snapshot;
         if let Geometry::Grid(geometry) = geometry {
-            let display = unsafe { (self.runtime.display_geometry)() };
             let height = i32::from(geometry.thumb_height).max(1);
             let changed = frame.paint.grid_height != height;
+            #[cfg(not(all(feature = "band-only", target_os = "none")))]
             if let Some(tiles) = &mut frame.paint.grid_cache {
-                tiles.prepare(display.orientation);
+                tiles.prepare(unsafe { (self.runtime.display_geometry)() }.orientation);
                 if changed {
                     tiles.invalidate();
                 }
@@ -471,13 +480,9 @@ impl Home {
         };
         #[cfg(all(feature = "display-uc8253", target_os = "none"))]
         let band = if _redraw_cover {
-            // Use two spare commands for the completed source and its popup descriptions.
-            let unused = frame
-                .commands
-                .get_mut(usize::from(command_count)..usize::from(command_count) + 2)
-                .map_or(core::ptr::null_mut(), |v| v.as_mut_ptr());
+            let receipt = self.receipt.get().cast();
             let Some(band) =
-                (unsafe { bands::prepare(&scene, &resources, self, unused, &mut frame.history) })
+                (unsafe { bands::prepare(&scene, &resources, self, receipt, &mut frame.history) })
             else {
                 self.reject();
                 return None;
@@ -581,6 +586,7 @@ impl PaintState {
         for index in 0..7 {
             paths.add(index).write(Text::default());
         }
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         addr_of_mut!((*out).grid_cache).write(None);
         addr_of_mut!((*out).grid_height).write(0);
         addr_of_mut!((*out).texts).write(PreparedTexts::new(-1));
@@ -597,6 +603,7 @@ impl PaintState {
 
 impl PaintState {
     fn refresh_paths(&mut self, services: &'static abi::Resources) {
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         if let Some(cache) = &mut self.grid_cache {
             cache.invalidate();
         }
@@ -776,6 +783,7 @@ impl PaintContext<'_> {
         }
         let rect = command.rect;
         if this.state.snapshot.grid {
+            #[cfg(not(all(feature = "band-only", target_os = "none")))]
             if let Resource::GridCover(index) = resource {
                 let index = usize::from(index);
                 if let Some(cache) = &mut this.state.grid_cache {

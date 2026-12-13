@@ -24,7 +24,7 @@ extern "C" {
         scene: *const SceneView,
         resources: *const Paint,
         owner: *const c_void,
-        unused: *mut Command,
+        receipt: *mut Command,
         history: *mut c_void,
     ) -> *mut c_void;
     fn xp_native_home_restore_cover_underlay(owner: *const c_void);
@@ -75,7 +75,7 @@ pub(super) unsafe fn prepare(
     scene: &SceneView,
     original: &Paint,
     home: &Home,
-    unused: *mut Command,
+    receipt: *mut Command,
     history: &mut History,
 ) -> Option<Presentation> {
     let mut bindings = Bindings {
@@ -87,7 +87,7 @@ pub(super) unsafe fn prepare(
             scene,
             &resources(&mut bindings),
             ptr::from_ref(home).cast(),
-            unused,
+            receipt,
             ptr::from_mut(history).cast(),
         )
     })?;
@@ -107,7 +107,7 @@ unsafe extern "C" fn xp_app_home_band_replay(
         home.release_masks();
     }
     let frame = unsafe { &mut *home.render.get() };
-    if usize::from(count) >= frame.commands.len() {
+    if usize::from(count) > frame.commands.len() {
         return 0;
     }
     let scene = SceneView {

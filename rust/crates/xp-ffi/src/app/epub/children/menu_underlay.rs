@@ -306,6 +306,7 @@ pub(super) fn deliver_navigation(
         rebuild: None,
         delivery,
         overlay_count: 0,
+        cuts: ptr::null_mut(),
     };
     let delivered = unsafe {
         scene::try_bands(
@@ -493,6 +494,7 @@ pub(super) unsafe fn present(
         rebuild: Some(replay),
         delivery,
         overlay_count: overlay.command_count,
+        cuts: ptr::null_mut(),
     };
     let Some(_source) = (unsafe {
         scene::try_bands(

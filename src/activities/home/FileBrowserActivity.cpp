@@ -594,7 +594,7 @@ void FileBrowserActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
-    UiPlanMetrics metrics(mode == Mode::Books ? renderer.getFontMap().raw() : nullptr);
+    UiPlanMetrics metrics(renderer.getFontMap().raw());
     if (!metrics.active()) {
       renderBandList(freezeResource, &frame.receipt, withPresentationRows);
       return;
@@ -1010,6 +1010,7 @@ bool FileBrowserActivity::withPresentationRows(void* owner, PresentationSource::
       captureSleepList(self.renderer, buffer.commands, buffer.command_capacity, self.frame.receipt, &self, describeLeaf,
                        *serial))
     return true;
+  UiPlanMetrics metrics(self.renderer.getFontMap().raw());
   return self.replayList(self.frame.commands.buffer(), self.frame.receipt, freezeResource, use, context, serial);
 }
 

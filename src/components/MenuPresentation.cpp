@@ -9,6 +9,7 @@
 #include "SleepListSource.h"
 #include "activities/OwnedLegacyActivity.h"
 #include "activities/network/NetworkModeSelectionActivity.h"
+#include "fontIds.h"
 
 extern GfxRenderer renderer;
 extern MappedInputManager mappedInputManager;
@@ -96,6 +97,7 @@ struct MenuPresentation {
     const XpUiScene scene{root.commands, nullptr, nullptr, 1, root.receipt.commands, 0, 0, XP_UI_NONE, 0};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
     if (!frame) return false;
+    UiPlanMetrics metrics(root.rows.network ? nullptr : renderer.getFontMap().raw());
     frame->replay(root.receipt);
     return frame->prepare(root.rows.bindings(), MenuRows::freeze, true) && frame->reproducesOriginal() &&
            ListBandPresentation::deliver(std::move(frame), use, context, detached);
@@ -144,6 +146,13 @@ void recordSettingsRoot(ListBandPresentation& frame, const XpUiScene& scene, voi
   const auto& storage = *static_cast<SettingsCommandTail*>(operands);
   if (auto* menu = MenuPresentation::record(frame, scene, storage.spare, storage.count)) {
     std::copy_n(storage.labels, 6, menu->rows.labels);
+    // The translation table is immutable. A language change selects another address.
+    if (storage.count * sizeof(XpUiCommand) >= sizeof(MenuPresentation) + sizeof(XpUiCommand) &&
+        renderer.isSdCardFont(UI_12_FONT_ID)) {
+      auto& cut = storage.spare[storage.count - 1];
+      if (cut.resource != reinterpret_cast<uintptr_t>(tr(STR_SETTINGS_TITLE))) cut = {};
+      frame.homeTitle = &cut;
+    }
   }
 }
 

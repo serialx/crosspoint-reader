@@ -49,6 +49,7 @@ release = "namespace {\n" + release
 release = release.replace("QrUtils::freeze(frame, renderer,", "QrUtils::freeze(frame, *fixtureRenderer,")
 release = release.replace("makeUniqueNoThrow<SimpleBands>(renderer,", "makeUniqueNoThrow<SimpleBands>(*fixtureRenderer,")
 release = release.replace("getHeaderRect(renderer,", "getHeaderRect(*fixtureRenderer,")
+release = release.replace("renderer.getFontMap()", "fixtureRenderer->getFontMap()")
 output.with_name("release_simple.inc").write_text(release)
 screen_header = (components / "ScreenHeaderBands.cpp").read_text()
 output.with_name("screen_header.inc").write_text(screen_header[screen_header.index("const HeaderSample& ListBandPresentation::headerSample("):screen_header.rindex("#endif")])

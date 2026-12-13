@@ -6,10 +6,12 @@
 
 #include "UITheme.h"
 #include "components/OptionPopup.h"
-#include "fontIds.h"
 #endif
 #include <Logging.h>
 #include <Memory.h>
+#include <xp_simple_screen.h>
+
+#include "fontIds.h"
 extern HalDisplay display;
 
 #include <algorithm>
@@ -74,6 +76,13 @@ bool ListBandPresentation::qrModules(XpUiRect bounds, XpUiRect clip, const uint8
   xp_ui_plan_image(plan, &image, {clip.x, clip.y, clip.x + clip.w, clip.y + clip.h}, target.orientation, false);
   return xp_ui_plan_ready(plan);
 }
+void ListBandPresentation::includeHeaderMetrics() {
+  // The next popup move reconstructs the header below the dialog.
+  pageFontPixels(UI_12_FONT_ID, "H", 1);
+  // Status preview copies its live battery and clock alphabet before list binding.
+  pageFontPixels(SMALL_FONT_ID, previewDigits ? "0123456789%: APM" : "0", 1);
+}
+
 bool ListBandPresentation::pageFontPixels(int font, const char* text, uint8_t styles) {
   return xp_font_screen_page_pixels(renderer.getFontMap().raw(), font, text, styles);
 }
@@ -223,9 +232,44 @@ void RowCuts::save(XpUiCommand* commands, unsigned length) const {
   }
 }
 
+namespace {
+bool paintChapter(GfxRenderer& renderer, XpChapterCuts& cuts, const XpUiCommand& c, XpUiRect clip, const char* value) {
+  if (c.kind != XP_UI_TEXT_HANDLE || c.max_lines != 1 || c.align || c.style > 1 || c.rect.w <= 0 || !cuts.stride ||
+      c.resource < cuts.first || (c.resource - cuts.first) % cuts.stride)
+    return false;
+  const auto slot = (c.resource - cuts.first) / cuts.stride;
+  if (slot >= std::size(cuts.lengths)) return false;
+  if (cuts.generation != fontTableGeneration.load(std::memory_order_acquire) || cuts.font != c.font ||
+      cuts.style != c.style || cuts.width != c.rect.w) {
+    std::fill_n(cuts.lengths, std::size(cuts.lengths), 0);
+    cuts.generation = fontTableGeneration.load(std::memory_order_acquire);
+    cuts.font = c.font;
+    cuts.width = c.rect.w;
+    cuts.style = c.style;
+  }
+  auto& n = cuts.lengths[slot];
+  const std::string_view source(value);
+  if (n && n < source.size()) {
+    std::string line(value, n);
+    line += "…";
+    renderer.drawUiText(c, clip, line.c_str());
+    return true;
+  }
+  auto line = renderer.truncatedText(c.font, value, c.rect.w, static_cast<EpdFontFamily::Style>(c.style));
+  n = 0;
+  if (line.size() > 3 && line.size() <= UINT16_MAX && line.compare(line.size() - 3, 3, "…") == 0 &&
+      line.size() - 3 < source.size() && !memcmp(value, line.data(), line.size() - 3) && line != value)
+    n = line.size() - 3;
+  renderer.drawUiText(c, clip, line.c_str());
+  return true;
+}
+}  // namespace
+
 bool ListBandPresentation::text(const XpUiCommand& command, XpUiRect clip, const char* value) {
   if (!value) return false;
-  if (!rowCuts || !rowCuts->paint(renderer, command, clip, value)) renderer.drawUiText(command, clip, value);
+  if ((!chapterCuts || !paintChapter(renderer, *chapterCuts, command, clip, value)) &&
+      (!rowCuts || !rowCuts->paint(renderer, command, clip, value)))
+    renderer.drawUiText(command, clip, value);
   return xp_ui_plan_ready(listPlan.get());
 }
 
@@ -398,6 +442,11 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
       if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
         if (admission == XP_FONT_SCREEN_DEGRADED && rowCuts) rowCuts->invalidate();
         if (admission == XP_FONT_SCREEN_DEGRADED && homeTitle) *homeTitle = {};
+        if (chapterCuts) {
+          chapterCuts->generation =
+              admission == XP_FONT_SCREEN_DEGRADED ? 0 : fontTableGeneration.load(std::memory_order_acquire);
+          chapterCuts = nullptr;
+        }
         if (admission == XP_FONT_SCREEN_DEGRADED)
           LOG_ERR("FBF", "List used built-in glyphs for unavailable SD characters");
         fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
@@ -600,11 +649,23 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
   OwnedPlan plan(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
   // A custom UI face can need new glyphs even when the popup uses its primary font.
   if (renderer.isSdCardFont(UI_12_FONT_ID)) {
+    UiPlanMetrics metrics(
+        length == 1 && (popups->kind == Popup::Kind::Options || popups->kind == Popup::Kind::SavedOptions) ? fonts
+                                                                                                           : nullptr);
     if (!plan || !xp_font_screen_scan_pixels(fonts)) return false;
+    if (metrics.active() && listPlan) includeHeaderMetrics();
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
     paint(*plan);
     const bool stable = scanned == fontGeneration && scanned == fontTableGeneration.load(std::memory_order_acquire);
-    const auto admission = xp_font_screen_load_pixels(fonts, true, nullptr);
+    const auto admission = xp_font_screen_load_pixels(fonts, true, stable ? plan.get() : nullptr);
+    if (admission == XP_FONT_SCREEN_BOUND || admission == XP_FONT_SCREEN_DEGRADED) {
+      if (admission == XP_FONT_SCREEN_DEGRADED)
+        LOG_ERR("FBF", "Popup used built-in glyphs for unavailable SD characters");
+      fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+      if (!xp_ui_plan_ready(plan.get())) return false;
+      popupPlans[index] = std::move(plan);
+      return true;
+    }
     if (admission == XP_FONT_SCREEN_FAILED) return false;
     // The underlay owns copies of SD pixels. Only the popup's own prewarm may
     // advance the generation between the two captures.

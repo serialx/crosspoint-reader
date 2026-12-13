@@ -182,12 +182,13 @@ void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
 [[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
                                                         ListBandPresentation::Receipt* receipt,
                                                         PresentationSource::Replay replay, WindowScreen screen,
-                                                        RowCuts* cuts) {
+                                                        RowCuts* cuts, XpChapterCuts* chapters) {
   if (!receipt) return tryBandList(scene, freeze);
   ListBandPresentation::Receipt committed{{this, replay}, {}, 0, scene.command_count};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
   if (receipt) frame->record(committed, cuts);
+  frame->chapterCuts = chapters;
   if (!frame->prepare(rustResources(), freeze, true) || !frame->install() ||
       (screen != WindowScreen::None && !frame->listWindow(screen)))
     return false;
@@ -248,6 +249,7 @@ bool RustActivityAdapter::replayRecordedList(void* raw, PresentationSource::Use 
                        *detached))
     return true;
   const XpUiBuffer arena{record.commands, nullptr, record.receipt.commands, 0};
+  UiPlanMetrics metrics(owner.renderer.getFontMap().raw());
   return owner.replayList(arena, record.receipt, record.freeze, use, context, detached);
 }
 

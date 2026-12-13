@@ -21,6 +21,7 @@ namespace freeink {
 struct Icon;
 }
 struct StatusPreviewSample;
+struct XpChapterCuts;
 class SavedOptionDialog;
 // Only the existing command array survives publication. The working copy dies
 // before the render lock is released, including on scene or binding failure.
@@ -94,6 +95,7 @@ class ListBandPresentation {
   size_t planBytes() const;
   XpUiPlan* recordingList() const { return listPlan.get(); }
   XpUiCommand* homeTitle = nullptr;
+  XpChapterCuts* chapterCuts = nullptr;
 #ifndef XP_HOME_BAND_TEST
   bool nativePage(std::span<const uint8_t> data, int font, int x, int y, XpUiRect clip);
   bool footer(const XpUiCommand& command, XpUiRect clip, MappedInputManager::Labels labels);
@@ -172,6 +174,8 @@ class ListBandPresentation {
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
   const HeaderSample& headerSample();
   bool captureHeader(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
+  bool previewDigits = false;
+  void includeHeaderMetrics();
   bool pageFontPixels(int font, const char* text, uint8_t styles);
   bool text(const XpUiCommand& command, XpUiRect clip, const char* value);
   bool paintRows(uint8_t* dest, int first, int rows);

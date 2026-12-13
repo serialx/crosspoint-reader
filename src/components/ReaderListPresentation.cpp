@@ -123,6 +123,7 @@ bool deliver(const Delivery& request, const XpUiScene& scene, Bindings& bindings
     return true;
   auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
   if (!frame) return false;
+  UiPlanMetrics metrics(bindings.record.kind == XP_UI_READER_CHAPTERS ? renderer.getFontMap().raw() : nullptr);
   frame->replay(receipt);
   const XpUiPaint paint{&bindings, nullptr, nullptr, [](void*, uint32_t, uint32_t g) -> uint8_t { return g == 1; },
                         nullptr};
@@ -200,7 +201,9 @@ void recordReaderList(ListBandPresentation& frame, const XpUiScene& scene, const
 
 bool prepareReaderList(ListBandPresentation& frame, const XpUiScene& scene, const XpUiPaint& paint,
                        const XpReaderListResources& args) {
+  UiPlanMetrics metrics(args.kind == XP_UI_READER_CHAPTERS ? renderer.getFontMap().raw() : nullptr);
   recordReaderList(frame, scene, args);
+  if (metrics.active()) frame.chapterCuts = args.cuts;
   struct Current {
     const XpReaderListResources& args;
     const XpUiPaint& paint;

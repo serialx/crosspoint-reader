@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -177,13 +178,19 @@ void finish() {
                  style, cp, admitted.size());
     ++errors;
   }
-  if (!std::strcmp(screen, "Library cuts")) {
+  if (!std::strcmp(screen, "Library cuts") || !std::strcmp(screen, "Font picker") ||
+      !std::strcmp(screen, "Status picker")) {
     std::set<Key> expected(paint.begin(), paint.end());
     expected.emplace(UI_12_FONT_ID, 0, 'H');
+    if (!std::strcmp(screen, "Font picker")) expected.emplace(SMALL_FONT_ID, 0, '0');
+    if (!std::strcmp(screen, "Status picker")) {
+      for (char ch : std::string_view("0123456789%: APM")) expected.emplace(SMALL_FONT_ID, 0, ch);
+    }
     assert(expected == admitted);
   }
   if (!std::strcmp(screen, "Files dense") || !std::strcmp(screen, "Library") || !std::strcmp(screen, "Home") ||
-      !std::strcmp(screen, "Cover Grid")) {
+      !std::strcmp(screen, "Cover Grid") || !std::strcmp(screen, "File picker") || !std::strcmp(screen, "Settings") ||
+      !std::strcmp(screen, "Settings section") || !std::strcmp(screen, "Chapter picker")) {
     assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
     std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   }

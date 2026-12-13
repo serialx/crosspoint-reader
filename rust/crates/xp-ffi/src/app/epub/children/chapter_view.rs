@@ -21,7 +21,96 @@ pub(super) trait ChapterBook {
     fn count(&self) -> Option<i32>;
     fn label(&mut self, index: i32, text: &mut Text) -> bool;
 }
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct Cuts {
+    generation: u32,
+    first: u32,
+    font: i32,
+    width: i16,
+    style: u8,
+    stride: u8,
+    lengths: [u16; ROWS],
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Cuts {
+    fn reset(&mut self, window: &Window) {
+        self.first = RowSlot::Label.encode(window.first().unwrap_or_default() as u16);
+        self.stride = 4;
+        self.generation = 0;
+        self.lengths.fill(0);
+    }
+    fn slot(&self, c: &xp_ui::scene::Command) -> Option<usize> {
+        let offset = c.resource.checked_sub(self.first)?;
+        (c.kind == xp_ui::scene::Kind::TextHandle as u8
+            && c.max_lines == 1
+            && c.align == 0
+            && offset % 4 == 0
+            && offset / 4 < ROWS as u32)
+            .then_some((offset / 4) as usize)
+    }
+    fn same(&self, c: &xp_ui::scene::Command) -> bool {
+        self.font == c.font && self.style == c.style && self.width == c.rect.w
+    }
+    fn read(&mut self, commands: &mut [xp_ui::scene::Command], window: &Window) {
+        self.reset(window);
+        let Some(clear) = commands.first_mut() else {
+            return;
+        };
+        let count = core::mem::take(&mut clear.resource) as usize;
+        self.generation = u32::from(clear.text_start) | (u32::from(clear.text_len) << 16);
+        let Some(rows) = commands.get(1..count) else {
+            return;
+        };
+        for c in rows {
+            if c.text_len == 0 {
+                continue;
+            }
+            if let Some(i) = self.slot(c) {
+                if self.width == 0 {
+                    self.font = c.font;
+                    self.style = c.style;
+                    self.width = c.rect.w;
+                }
+                if self.same(c) {
+                    self.lengths[i] = c.text_len;
+                }
+            }
+        }
+    }
+    fn save(&self, commands: &mut [xp_ui::scene::Command], count: u16) {
+        if self.generation == 0 || count == 0 {
+            return;
+        }
+        let clear = &mut commands[0];
+        clear.resource = u32::from(count);
+        clear.text_start = self.generation as u16;
+        clear.text_len = (self.generation >> 16) as u16;
+        for c in &mut commands[1..usize::from(count)] {
+            if let Some(i) = self.slot(c) {
+                if self.same(c) {
+                    c.text_len = self.lengths[i];
+                }
+            }
+        }
+    }
+}
 struct ChapterRows<'a> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    cuts: *mut Cuts,
     services: &'a abi::Resources,
     #[cfg(feature = "app-test")]
     physical: &'a Physical,
@@ -63,6 +152,14 @@ fn chapter_text(
     }
 }
 impl Rows for ChapterRows<'_> {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn chapter_cuts(&self) -> *mut Cuts {
+        self.cuts
+    }
     #[cfg(all(
         feature = "display-uc8253",
         target_os = "none",
@@ -113,6 +210,15 @@ impl list::Resources for ChapterRows<'_> {
             return Err(Error::Invalid);
         }
         if before != (self.window.first(), self.window.labels().len()) {
+            // A refill replaces the label bytes even if a later pass returns to the same first row.
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            if let Some(cuts) = unsafe { self.cuts.as_mut() } {
+                cuts.reset(self.window);
+            }
             #[cfg(feature = "app-test")]
             unsafe {
                 (self.physical.prewarm_rows)(
@@ -162,6 +268,14 @@ impl Chapters {
     ) -> bool {
         let frame = unsafe { &mut *self.frame.get() };
         frame.list.forget_source();
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if let Some(clear) = frame.list.commands.as_mut_slice().first_mut() {
+            clear.resource = 0;
+        }
         if !frame.list.commands.recover(services) {
             return false;
         }
@@ -186,7 +300,25 @@ impl Chapters {
         let snapshot = self.model.with(|model| model.state);
         let sampled =
             unsafe { physical.sample_theme(services, &mut frame.list.theme, ThemeMode::List) };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        let mut cuts = Cuts::default();
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        cuts.read(frame.list.commands.as_mut_slice(), &frame.window);
         let mut rows = ChapterRows {
+            #[cfg(all(
+                feature = "display-uc8253",
+                target_os = "none",
+                not(feature = "simple-band-compare")
+            ))]
+            cuts: &raw mut cuts,
             services,
             #[cfg(feature = "app-test")]
             physical,
@@ -213,7 +345,14 @@ impl Chapters {
         if let Ok(prepared) = &result {
             unsafe { (services.refresh)(prepared.list.refresh as u8) };
         }
-        result.map(|prepared| prepared.list.command_count)
+        let n = result.map(|prepared| prepared.list.command_count)?;
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        cuts.save(frame.list.commands.as_mut_slice(), n);
+        Ok(n)
     }
 }
 
@@ -254,6 +393,7 @@ impl super::menu_underlay::ChapterNavigation {
         snapshot.list.active = self.active;
         snapshot.list.follow = 0;
         let mut rows = ChapterRows {
+            cuts: core::ptr::null_mut(),
             services: parent.resources,
             #[cfg(feature = "app-test")]
             physical,

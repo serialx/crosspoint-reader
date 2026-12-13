@@ -142,7 +142,9 @@ struct Fixture {
     resetClock();
     if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense" ||
         std::string_view(name) == "Library" || std::string_view(name) == "Home" ||
-        std::string_view(name) == "Cover Grid")
+        std::string_view(name) == "Cover Grid" || std::string_view(name) == "File picker" ||
+        std::string_view(name) == "Font picker" || std::string_view(name) == "Chapter picker" ||
+        std::string_view(name) == "Settings section" || std::string_view(name) == "Status picker")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
     if (!frame.prepare(bindings(), capture)) {
@@ -606,6 +608,50 @@ void rowCuts(GfxRenderer& renderer) {
   }
 }
 
+void chapterCuts(Fixture& f) {
+  XpUiCommand commands[2]{};
+  commands[0].kind = XP_UI_CLEAR;
+  auto& label = commands[1];
+  label.kind = XP_UI_TEXT_HANDLE;
+  label.generation = 1;
+  label.font = UI_10_FONT_ID;
+  label.max_lines = 1;
+  const XpUiScene scene{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0};
+  auto record = [&](XpChapterCuts* cuts) {
+    assert(xp_font_files_begin(f.renderer.getFontMap().raw()));
+    ListBandPresentation frame(f.renderer, scene);
+    frame.chapterCuts = cuts;
+    assert(frame.prepare(f.bindings(), Fixture::freeze));
+    return xp_ui_plan_signature(frame.recordingList(), 1);
+  };
+  for (uint8_t stride : {1, 4}) {
+    label.resource = 1 + 2 * stride;
+    for (const char* title :
+         {"가나다라마바사아자차카타파하가나다라마바사아자차카타파하", "office office office office office",
+          "áéíóú áéíóú áéíóú", "אבגדאבגדאבגדאבגדאבגדאבגדאבגדאבגד"}) {
+      f.labels[label.resource] = title;
+      label.rect = {0, 0, 120, 48};
+      XpChapterCuts cuts{};
+      cuts.first = 1;
+      cuts.stride = stride;
+      auto expected = record(nullptr);
+      assert(record(&cuts) == expected && cuts.lengths[2]);
+      sdGuard::forbidReads(true);
+      assert(record(&cuts) == expected);
+      sdGuard::forbidReads(false);
+      for (int mismatch = 0; mismatch < 4; ++mismatch) {
+        cuts.lengths[2] = 1;
+        if (mismatch == 0) ++cuts.generation;
+        if (mismatch == 1) ++cuts.font;
+        if (mismatch == 2) cuts.style ^= 1;
+        if (mismatch == 3) label.rect.w -= 20;
+        expected = record(nullptr);
+        assert(record(&cuts) == expected);
+      }
+    }
+  }
+}
+
 void dense(Fixture& f) {
   // Same 72-syllable names as ui_screens/pretendard.py.
   XpUiCommand commands[13]{};
@@ -728,6 +774,28 @@ void overlays(Fixture& f) {
   ++scene.command_count;
   f.check(scene, "Toolbar");
 
+  XpUiReaderListState chapter{}, selected{};
+  xp_ui_reader_list_init(&chapter, 1);
+  theme.header_height = 64;
+  f.labels[100] = "Office 안녕 אבגד " + std::string(90, 'A');
+  assert(xp_ui_reader_list_view(&chapter, XP_UI_READER_CHAPTERS, &theme, &rows, &buffer, &selected, &scene, &layout) ==
+         XP_UI_READER_VIEW_OK);
+  f.check(scene, "Chapter picker");
+
+  XpUiCommand section[3]{};
+  section[0].kind = XP_UI_CLEAR;
+  for (int i = 1; i <= 2; ++i) {
+    auto& text = section[i];
+    text.kind = XP_UI_TEXT_HANDLE;
+    text.rect = {int16_t(12 + (i - 1) * 240), 96, 220, 48};
+    text.font = UI_10_FONT_ID;
+    text.max_lines = text.generation = 1;
+    text.resource = i;
+  }
+  f.labels[1] = "Reading font 글꼴";
+  f.labels[2] = "Office אבגד with a long family name";
+  f.check({section, nullptr, nullptr, 1, 3, 0, 0, XP_UI_FAST, 0}, "Settings section");
+
   const XpUiMetrics metrics{nullptr,
                             [](void*, int32_t, const uint8_t*, uint16_t n, uint8_t) -> int32_t { return n * 12; },
                             [](void*, int32_t) -> int32_t { return 24; }};
@@ -752,7 +820,14 @@ void overlays(Fixture& f) {
     BaseTheme::paintPopup(r, message, BaseTheme::popupBounds(r, message));
     return true;
   });
-  f.check(scene, "Font picker", [](void* raw, ListBandPresentation&, const XpUiCommand&, XpUiRect) {
+  f.check(scene, "Status picker", [](void* raw, ListBandPresentation& list, const XpUiCommand&, XpUiRect) {
+    list.previewDigits = true;
+    list.includeHeaderMetrics();
+    static_cast<Fixture*>(raw)->renderer.drawText(SMALL_FONT_ID, 8, 48, "Progress");
+    return true;
+  });
+  f.check(scene, "Font picker", [](void* raw, ListBandPresentation& list, const XpUiCommand&, XpUiRect) {
+    list.includeHeaderMetrics();
     auto& r = static_cast<Fixture*>(raw)->renderer;
     fui::GfxRendererTarget target(r);
     target.setFont(fui::GfxRendererTarget::FONT_BODY, UI_10_FONT_ID);
@@ -783,6 +858,7 @@ void guardScreens(Fixture& f, const char* path) {
       dense(f);
       rowCuts(r);
       homeTitleCuts(f);
+      chapterCuts(f);
     }
     setHeaderTheme(BaseMetrics::values);
     XpUiCommand header[2]{};

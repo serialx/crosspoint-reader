@@ -21,6 +21,14 @@ pub(super) trait Rows: list::Resources {
         target_os = "none",
         not(feature = "simple-band-compare")
     ))]
+    fn chapter_cuts(&self) -> *mut super::chapter_view::Cuts {
+        core::ptr::null_mut()
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
     fn present(&self) -> bool {
         true
     }
@@ -71,6 +79,7 @@ pub(super) struct BandResources {
         Option<unsafe extern "C" fn(*const c_void, *const c_void, u16, *mut c_void) -> bool>,
     pub delivery: *mut c_void,
     pub overlay_count: u16,
+    pub cuts: *mut super::chapter_view::Cuts,
 }
 #[cfg(all(
     feature = "display-uc8253",
@@ -230,6 +239,7 @@ impl ListFrame {
                 rebuild: None,
                 delivery: core::ptr::null_mut(),
                 overlay_count: 0,
+                cuts: drawing.rows.chapter_cuts(),
             };
             if let Some(source) = unsafe {
                 crate::app::scene::try_bands(

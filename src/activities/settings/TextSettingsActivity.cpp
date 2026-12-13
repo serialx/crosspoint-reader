@@ -198,6 +198,7 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 [[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
   // Building the hit map reuses the published receipt's storage.
   renderer.forgetPresentation(&receipt.source);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
   XpUiScene scene{};
   if (!buildRustScene(scene)) {
     rejectRustScene();
@@ -230,6 +231,7 @@ bool TextSettingsActivity::replayText(void* owner, PresentationSource::Use use, 
   const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, self.receipt.commands, 0, 0, XP_UI_NONE, 0};
   auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
   if (!frame) return false;
+  UiPlanMetrics metrics(self.renderer.getFontMap().raw());
   frame->replay(self.receipt);
   return self.prepareTextBands(*frame) && frame->reproducesOriginal() &&
          ListBandPresentation::deliver(std::move(frame), use, context, rows);

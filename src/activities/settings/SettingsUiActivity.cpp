@@ -46,11 +46,13 @@ bool SettingsUiActivity::replayPreview(void* owner, PresentationSource::Use use,
   if (repeat && rows)
     return captureSleepList(self.renderer, self.commands.get(), self.commandCapacity, receipt, owner, describeSleepRow,
                             *rows);
+  UiPlanMetrics metrics(self.renderer.getFontMap().raw());
   return self.replayList({self.commands.get(), nullptr, self.commandCapacity, 0}, receipt, freezePreviewRow, use,
                          context, rows);
 }
 
 void SettingsUiActivity::renderStatusPreview() {
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
   forgetListPresentation();
   new (&building) Build{};
   XpUiScene scene{};
@@ -422,6 +424,7 @@ void SettingsUiActivity::render(RenderLock&& lock) {
 #else
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
+    UiPlanMetrics metrics(renderer.getFontMap().raw());
     renderBandList([](void* owner, ListBandPresentation& frame, const XpUiCommand& command, XpUiRect clip) {
       auto& self = *static_cast<SettingsUiActivity*>(owner);
       switch (command.resource) {

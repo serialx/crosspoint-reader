@@ -787,8 +787,15 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
       return nullptr;
   }
   const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
+  UiPlanMetrics metrics(screen == XP_SIMPLE_SETTINGS_ROOT ? renderer.getFontMap().raw() : nullptr);
   if (!owner->frame.prepare(bindings, SimpleBands::freeze, true) || !owner->frame.install()) return nullptr;
 #ifndef XP_HOME_BAND_TEST
+  if (screen == XP_SIMPLE_SETTINGS_ROOT && owner->frame.homeTitle) {
+    auto& cut = *owner->frame.homeTitle;
+    cut.resource = reinterpret_cast<uintptr_t>(owner->title);
+    cut.generation = fontTableGeneration.load(std::memory_order_acquire);
+    owner->frame.homeTitle = nullptr;
+  }
   using Screen = ListBandPresentation::WindowScreen;
   if (screen == XP_SIMPLE_KEYBOARD && !owner->frame.listWindow(Screen::Keyboard)) return nullptr;
 #endif

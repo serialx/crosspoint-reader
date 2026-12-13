@@ -106,6 +106,9 @@ bool ListBandPresentation::statusPreview(const XpUiCommand& c, XpUiRect clip, in
 bool freezeStatusPreview(GfxRenderer& renderer, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip,
                          const SleepListLeaf& leaf) {
   const auto& sample = *reinterpret_cast<const StatusPreviewSample*>(leaf.labels[0]);
+  const auto& facts = sample.facts;
+  frame.previewDigits =
+      (facts.show_battery && facts.show_battery_percent) || (facts.clock_available && facts.clock_mode);
   StatusPreview preview(nullptr, frame.recordingList());
   return frame.text(captionCommand(c, sample.captionX, sample.captionY), clip, tr(STR_PREVIEW)) &&
          preview.restore(renderer, sample);

@@ -273,7 +273,10 @@ int main(int argc, char** argv) {
   if (releaseBands) {
     if (guard) {
       runReleaseOwner(renderer, [&] {
-        sdGuard::begin(renderer, screen == Screen::Keyboard ? "Keyboard" : "Confirmation", renderer.getScreenWidth());
+        const char* name = screen == Screen::Keyboard   ? "Keyboard"
+                           : screen == Screen::Settings ? "Settings"
+                                                        : "Confirmation";
+        sdGuard::begin(renderer, name, renderer.getScreenWidth());
         render();
         sdGuard::finish();
       });

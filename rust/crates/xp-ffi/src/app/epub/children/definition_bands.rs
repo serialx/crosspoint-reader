@@ -479,7 +479,7 @@ unsafe fn present_page(
         drawing.paint(notice)
     });
     // Finish the overlay scans before opening the reader scope that owns the body bitmaps.
-    let _scan = Scan::builtin(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
+    let _scan = Scan::reader(leaves, resources, Some((bytes, page.font, page.x, page.y)))?;
     let fonts = resources.font_owner.get().cast();
     let pixels = PixelCheck::begin(fonts)?;
     let lease = FontReadLease::acquire(fonts)?;

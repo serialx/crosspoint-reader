@@ -49,6 +49,7 @@ pub(crate) trait PhysicalResources {
 pub(in crate::app::epub) struct PageFontScan<'a> {
     leaves: &'a super::abi::XpEpubLeaves,
     scan: FontScan,
+    temporary_sd: Option<i32>,
 }
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 impl<'a> PageFontScan<'a> {
@@ -56,7 +57,7 @@ impl<'a> PageFontScan<'a> {
         self.scan.active
     }
 
-    pub(in crate::app::epub) unsafe fn builtin(
+    pub(in crate::app::epub) unsafe fn reader(
         leaves: &'a super::abi::XpEpubLeaves,
         resources: &abi::Resources,
         body: Option<(&[u8], i32, i32, i32)>,
@@ -64,16 +65,27 @@ impl<'a> PageFontScan<'a> {
         let empty = || Self {
             leaves,
             scan: FontScan::EMPTY,
+            temporary_sd: None,
         };
         let Some((bytes, font, x, y)) = body else {
             return Some(empty());
         };
-        // Preserve resident SD page glyphs. An unrelated SD UI face cannot supply a compressed reader page.
+        // Returning from a definition can leave only the reader's metrics. Preserve a resident
+        // page mini, but rebuild missing pixels before taking the read lease.
         let owner = resources.font_owner.get().cast();
-        if crate::font_sd::control(owner).face(font).is_some() {
-            return Some(empty());
-        }
-        Self::scan_body(leaves, resources, bytes, font, x, y)
+        let temporary_sd = if let Some(face) = crate::font_sd::control(owner).face(font) {
+            if (0..4).any(|style| {
+                face.parsed()
+                    .style(style)
+                    .is_some_and(|s| !s.metadata_only && s.bitmap_used != 0)
+            }) {
+                return Some(empty());
+            }
+            Some(font)
+        } else {
+            None
+        };
+        Self::scan_body(leaves, resources, bytes, font, x, y, temporary_sd)
     }
 
     unsafe fn scan_body(
@@ -83,14 +95,17 @@ impl<'a> PageFontScan<'a> {
         font: i32,
         x: i32,
         y: i32,
+        temporary_sd: Option<i32>,
     ) -> Option<Self> {
         let mut scope = Self {
             leaves,
             scan: FontScan::EMPTY,
+            temporary_sd: None,
         };
         if !leaves.font_begin(&mut scope.scan, resources.font_owner) {
             return None;
         }
+        scope.temporary_sd = temporary_sd;
         let status = crate::page_render::direct::paint_current(bytes, font, x, y, 0);
         leaves.font_finish(&mut scope.scan);
         (status == 0).then_some(scope)
@@ -100,7 +115,14 @@ impl<'a> PageFontScan<'a> {
 #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
 impl Drop for PageFontScan<'_> {
     fn drop(&mut self) {
-        unsafe { self.leaves.font_end(&mut self.scan) };
+        let owner = self.scan.owner.cast();
+        unsafe {
+            self.leaves.font_end(&mut self.scan);
+            // Normal frame cleanup may retain minis. A selector refill ends with the pixel copy.
+            if let Some(font) = self.temporary_sd {
+                crate::font_sd::clear(owner, font, xp_core::font::runtime::ClearKind::Resident);
+            }
+        }
     }
 }
 
@@ -355,6 +377,7 @@ impl PageReceipt {
             self.font,
             self.left.into(),
             self.top.into(),
+            None,
         )
     }
 }

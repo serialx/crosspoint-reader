@@ -409,7 +409,7 @@ pub(super) unsafe fn present(
             drawing.paint(arena.finish(Refresh::Fast, 1)?.commands)
         });
     }
-    let _scan = Scan::builtin(
+    let _scan = Scan::reader(
         leaves,
         resources,
         page.map(|b| (b, drawing.owner.font, x, y)),
@@ -489,7 +489,7 @@ pub(super) unsafe fn footnote(
         hints();
         Ok(())
     });
-    let scan = Scan::builtin(leaves, resources, Some((page, font, x, y)))?;
+    let scan = Scan::reader(leaves, resources, Some((page, font, x, y)))?;
     let pixels = PixelCheck::begin(resources.font_owner.get().cast())?;
     let lease = FontReadLease::acquire(resources.font_owner.get().cast())?;
     frame.prepare_page(resources, page, font, x, y)?;

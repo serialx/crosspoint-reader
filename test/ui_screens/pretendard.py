@@ -16,7 +16,7 @@ import urllib.request
 from PIL import Image
 
 from capture import activity_at, records, save
-from fixtures import epub
+from fixtures import epub, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 URL = 'https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9/packages/pretendard/dist/public/static/'
@@ -42,7 +42,7 @@ def convert(folder):
     return family
 
 
-def run(args, panel, case, screens, files=(), card=None):
+def run(args, panel, case, screens, files=(), card=None, ui_family='Pretendard'):
     case.mkdir(parents=True, exist_ok=True)
     script = case / 'steps'
     steps = ['timeout:60', 'ready']
@@ -77,7 +77,7 @@ def run(args, panel, case, screens, files=(), card=None):
     settings = json.loads(saved.read_text())
     if settings.get('language') != args.language:
         raise RuntimeError(f'{case}: firmware did not retain {args.language}')
-    if settings.get('uiFontFamilyName') != 'Pretendard':
+    if settings.get('uiFontFamilyName', '') != ui_family:
         raise RuntimeError(f'{case}: UI font selection did not persist')
     if 'Found family: Pretendard (' not in text:
         raise RuntimeError(f'{case}: Pretendard was not discovered')
@@ -185,6 +185,28 @@ def walk(args, panel, case):
         raise RuntimeError(f'{case}: selected row changed after reboot')
 
 
+def reader_lookup(args, panel, case, ui_family):
+    files = fixture(case, dict(uiFontFamilyName=ui_family, sdFontFamilyName='Pretendard',
+                               fontSize=12, dictionaryName='Oracle'), args.language)
+    files += prepare(case, 'reader')
+    run(args, panel, case, [('book', 'EpubReader', 'cc'),
+                            ('select', 'ClipSelection', 'cdddddcc'),
+                            ('definition', 'DictionaryDefinition', 'c'),
+                            ('back', 'ClipSelection', 'b')], files, ui_family=ui_family)
+    if 'Loaded SD card font family: Pretendard' not in (case / 'emu/log.txt').read_text(errors='replace'):
+        raise RuntimeError(f'{case}: SD reader font not loaded')
+
+    def page(label):
+        with Image.open(case / 'emu/shots' / (label + '.png')) as shot:
+            # Ignore the footer and residual gray levels from partial refreshes.
+            body = shot.convert('L').crop((0, 0, shot.width, shot.height - 64))
+            return body.point(lambda value: 255 if value < 225 else 0)
+
+    back = page('back')
+    if back.histogram()[255] < 10000 or back.tobytes() != page('select').tobytes():
+        raise RuntimeError(f'{case}: lost reader text behind the selection after Back')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('tools', 'build', 'out'):
@@ -200,6 +222,8 @@ if __name__ == '__main__':
         try:
             reference(args, panel, case / 'reference')
             walk(args, panel, case / 'walk')
+            reader_lookup(args, panel, case / 'lookup-builtin', '')
+            reader_lookup(args, panel, case / 'lookup-sd', 'Pretendard')
         finally:
             for card in case.glob('*/emu/card.img'):
                 card.unlink()

@@ -60,6 +60,31 @@ def mutate_function(source, name, before, after):
     return source[:start] + replace_once(body, before, after) + source[end:]
 
 
+def reader_layout(trace):
+    # 82e2ab0c discards the old overlay before layout, even on early exits.
+    trace = trace.replace(b'discard-overlay 0 0\n', b'')
+    trace = trace.replace(b'settle-overlay 0 0\n', b'settle-overlay 0 0\ndiscard-overlay 0 0\n')
+    result = []
+    for line in trace.splitlines(keepends=True):
+        if line.startswith(b'case '):
+            variant = int(line.split()[2])
+            # ba04ca5c preserves the six-pixel screen margin below the status lane.
+            status = 0 if variant & 2 else 4 if variant & 4 else 20
+            automatic = 5 if variant & 1 and status in (0, 4) else 0
+            bottom = 3 + 6 + status + automatic
+        elif line.startswith(b'spec '):
+            line = f'spec 582 {793 - bottom}\n'.encode()
+        elif line.startswith(b'contents '):
+            line = f'contents 7 8 {bottom} 10\n'.encode()
+        elif line.startswith(b'state ') and b' 582 ' in line:
+            values = line.split(b' ')
+            assert values[12] == b'582'
+            values[13] = str(793 - bottom).encode()
+            line = b' '.join(values)
+        result.append(line)
+    return b''.join(result)
+
+
 def recovery_expectation(trace):
     # Failed create/start/build inhibits idle recovery; successful extension clears it.
     # Keep every event and every other state field byte-identical.
@@ -91,7 +116,9 @@ def candidate():
     assert digest(compressed) == gzip_sha and digest(expected) == trace_sha
     counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected.splitlines())
     assert len(expected.splitlines()) == lines and counts['case'] == counts['state'] == counts['flags'] == 224
-    expected = recovery_expectation(expected)
+    expected = reader_layout(recovery_expectation(expected))
+    lines = len(expected.splitlines())
+    counts = collections.Counter(line.split(b" ", 1)[0].decode() for line in expected.splitlines())
     source_path = ROOT / 'rust' / PRODUCTION
     production = source_path.read_bytes()
     native_path = ROOT / HISTORICAL_START

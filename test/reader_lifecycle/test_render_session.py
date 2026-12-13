@@ -61,6 +61,30 @@ def fixture(native):
     return replace_once(source, '#include "render_session_rust.inc"', bridge)
 
 
+# 6e7caa22 and b9c23473 change image passes on A4 and absolute gray panels.
+IMAGE_SHA = {
+    'on': 'ec1ca6c06ae4c867c60f10cf96c2dabb5e1e667975afe13096d478af945d6b39',
+    'off': 'efa391ad61a0746a7949beb50520bbcf9f6509b71a531764d04bf56466a115a4',
+}
+
+
+def image_expectation(raw, mode):
+    images = gzip.decompress((HERE / f'render-images-{mode}.overlay.gz').read_bytes())
+    assert digest(images) == IMAGE_SHA[mode]
+    updates = {case.split(b'\n', 1)[0]: case for case in images.split(b'case ')[1:]}
+    assert len(updates) == 864
+    prefix, *cases = raw.split(b'case ')
+    for i, case in enumerate(cases):
+        key = case.split(b'\n', 1)[0]
+        board, image, flags, _, failure = map(int, key.split())
+        absolute = board == 2 and ((flags & 4 and failure != 4) or failure == 5)
+        a4 = board == 4 and (not flags & 1 or flags & 6 == 6)
+        if image and (absolute or a4):
+            cases[i] = updates.pop(key)
+    assert not updates
+    return b'case '.join([prefix, *cases])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=GOLDENS, required=True)
@@ -73,6 +97,9 @@ def main():
     assert digest(compressed) == gzip_sha and digest(expected) == raw_sha
     counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected.splitlines())
     assert len(expected.splitlines()) == expected_lines and counts['case'] == counts['end'] == 5120
+    expected = image_expectation(expected, args.mode)
+    counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected.splitlines())
+    expected_lines = len(expected.splitlines())
     production_file = ROOT / 'rust' / PRODUCTION
     production = production_file.read_text()
     native_production = (ROOT / NATIVE).read_text()

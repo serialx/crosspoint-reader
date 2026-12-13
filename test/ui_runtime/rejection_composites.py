@@ -137,6 +137,8 @@ class ClipSelectionActivity:public RustActivityAdapter {
  XpUiSelectionLayout layout{};
  XpUiCommand commands[20]{};
  Scope framePrewarm;
+ struct Page { bool hasImages() const { return false; } };
+ Page pageAt(int) const { return {}; }
  int wordCount=1;
  unsigned actions=0,cancellations=0;
  struct Popup {

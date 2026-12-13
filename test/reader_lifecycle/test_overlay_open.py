@@ -31,7 +31,7 @@ SIGNATURE = 'void EpubReaderActivity::openOverlay('
 MUTANT = 'stale-frame-ignored'
 MUTANT_BEFORE = b'state.facts.section.is_some() && !state.facts.frame_stale'
 MUTANT_AFTER = b'state.facts.section.is_some()'
-CONTRACT = '800 new toolbar slots install under a lock after loop-side create; all prior depths and events retained'
+CONTRACT = '800 new toolbar slots install under a lock after loop-side create; 1200 deferred updates publish under a separate lock'
 
 
 def project(raw):
@@ -46,6 +46,9 @@ def project(raw):
             assert not after_home
             after_home = True
             homes += 1
+        # 4ad46a18 publishes a queued overlay under the render lock.
+        if line == b'update 0 0 lock=0\n':
+            output.extend((b'lock 0 0 lock=1\n', b'unlock 0 0 lock=1\n'))
         output.append(line)
         if line.startswith(b'create '):
             assert line == b'create 0 0 lock=0\n', line
@@ -57,7 +60,7 @@ def project(raw):
     assert cases == homes == 1600
     assert installs == initial_creates == 800
     projected = b''.join(output)
-    assert len(projected.splitlines()) == len(raw.splitlines()) + 1600
+    assert len(projected.splitlines()) == len(raw.splitlines()) + 1600 + 2400
     return projected, dict(toolbar_install=installs, initial_toolbar_create_unchanged=initial_creates)
 
 

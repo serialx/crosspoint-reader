@@ -10,6 +10,7 @@ struct GrayscaleCapabilities {
 };
 }  // namespace freeink
 struct EInkDisplay {
+  void setReaderRefresh(bool) {}
   const char* getControllerName() const { return "test"; }
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   enum GrayPlane { GRAY_PLANE_LSB, GRAY_PLANE_MSB };

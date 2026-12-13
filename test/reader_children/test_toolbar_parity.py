@@ -29,6 +29,10 @@ class GfxRenderer {''')
     template = replace_once(template, '    ++texts;', '    ++texts;\n    recordedTexts.emplace_back(text);')
     template = replace_once(template, '    ++scenes;', '    ++scenes;\n    recordedCommands.assign(scene.commands, scene.commands + scene.command_count);')
     source = fixture({path: native_text(path) for path in PATHS}, template)
+    # e97d992c counts a partially scrolled final viewport as the last page.
+    source = replace_once(source, 'static_cast<int>(next.top / pageRows + 1)',
+                          'std::min((std::max(0, model_.itemCount) + pageRows - 1) / pageRows, '
+                          'static_cast<int>((next.top + pageRows - 1) / pageRows + 1))')
     source += (HERE / 'toolbar_parity.cpp.in').read_text()
     with tempfile.TemporaryDirectory(prefix='reader-toolbar-parity-') as temporary:
         out = Path(temporary)

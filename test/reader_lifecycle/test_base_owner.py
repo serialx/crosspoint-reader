@@ -98,10 +98,11 @@ def with_font_lock(trace):
 
 
 def shared_catalog_trace(trace):
-    """The catalog build omits the legacy native ensureLoaded callback."""
+    """Catalog omits ensureLoaded. A worthy session now also goes to history."""
     projected = []
     removed = 0
     skipped = 0
+    history = False
     for line in trace.splitlines(keepends=True):
         if line.startswith(b'CASE '):
             skipped = 0
@@ -114,6 +115,18 @@ def shared_catalog_trace(trace):
                 continue
             line = str(int(number) - skipped).encode() + b' ' + body + b'\n'
         projected.append(line)
+        if not event:
+            continue
+        extra = ()
+        if body == b'session-worthy 1 0':
+            history = True
+            extra = (b'allocate-bytes 40 0', b'title 0 0', b'history 0 0')
+        elif history and body.startswith(b'subscriber 2 '):
+            history = False
+            extra = (b'release-bytes 40 0',)
+        for record in extra:
+            skipped -= 1
+            projected.append(str(int(number) - skipped).encode() + b' ' + record + b'\n')
     assert removed == 552, ('historical font callback count changed', removed)
     return b''.join(projected)
 
@@ -130,11 +143,11 @@ def main():
     assert len(expected) == 931402 and len(expected.splitlines()) == 53786
     assert sum(line.startswith(b'CASE ') for line in expected.splitlines()) == 576
     assert (generated / 'base_action.inc').is_file()
-    # Only the historical native font callback is absent in the catalog build.
     expected = with_font_lock(expected)
+    # Project the extra history handoff only in the shared native reader.
     shared_expected = shared_catalog_trace(expected)
     shared_actual = subprocess.check_output([str(shared_executable)])
-    assert shared_actual == shared_expected, 'shared catalog trace differs beyond the retired font callback'
+    assert shared_actual == shared_expected, 'shared catalog trace differs beyond the font and session changes'
     production_file = ROOT / 'rust' / PRODUCTION
     production = production_file.read_bytes()
     fixture_hashes = {path.name: digest(path.read_bytes()) for path in (

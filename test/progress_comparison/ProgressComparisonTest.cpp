@@ -82,3 +82,17 @@ TEST(ProgressComparison, AlternateRecordMustBeStrictlyAhead) {
                                std::numeric_limits<float>::infinity()),
             RemoteRecordChoice::Primary);
 }
+
+TEST(ProgressComparison, SmartOnlyAppliesMappedPrimaryAdvance) {
+  const auto local = mappedPage(2, 5);
+  auto ahead = mappedPage(2, 9);
+  EXPECT_EQ(smartComparison(local, .4f, ahead, .6f, true), ProgressComparison::RemoteAhead);
+  EXPECT_EQ(smartComparison(local, .4f, ahead, .6f, false), ProgressComparison::Unknown);
+  EXPECT_EQ(smartComparison(ahead, .6f, local, .4f, true), ProgressComparison::LocalAhead);
+  ahead.hasMappedPage = false;
+  EXPECT_EQ(smartComparison(local, .4f, ahead, .6f, true), ProgressComparison::Unknown);
+  ahead.hasResolvedSpineIndex = false;
+  EXPECT_EQ(smartComparison(local, .4f, ahead, .6f, true), ProgressComparison::Unknown);
+  EXPECT_EQ(smartComparison(resolvedOffset(2, 5, 20), .4f, resolvedOffset(2, 3, 80), .6f, true),
+            ProgressComparison::Unknown);
+}

@@ -17,33 +17,22 @@ std::string documentIdFor(const std::string& bookPath, const DocumentMatchMethod
                                                  : KOReaderDocumentId::calculate(bookPath);
 }
 
-// Returns false only when clipping sync is enabled and failed.
-bool syncExtensions(const std::string& bookPath, const std::string& documentHash) {
-  // Gate before allocating buffers or contacting the server.
-  const bool clippings = KOREADER_STORE.getSyncClippings();
-  const bool extensions = KOREADER_STORE.getServerType() != KOReaderServerType::KOSYNC;
-  if (!clippings && !extensions) return true;
+}  // namespace
 
+bool syncEngine::syncExtensions(const std::string& bookPath, const std::string& documentHash) {
+  // Release clipping storage and transport before allocating extension scratch.
+  const bool clippingsSynced = !KOREADER_STORE.getSyncClippings() || clippingSync::run(bookPath, documentHash);
+  if (!KOREADER_STORE.hasCredentials() || KOREADER_STORE.getServerType() == KOReaderServerType::KOSYNC)
+    return clippingsSynced;
   SyncRequest sync;
-  if (!KOREADER_STORE.hasCredentials() || !sync.ready()) {
-    LOG_ERR("SYNC", "Sync extensions skipped: no credentials or insufficient heap");
-    return !clippings;
-  }
-
-  const bool clippingsSynced = !clippings || clippingSync::run(sync, bookPath, documentHash);
-
-  // Probe first: a server that does not offer the extensions must never receive this data.
-  const std::string bookmarksUrl = KOREADER_STORE.getBaseUrl() + "/api/v1/bookmarks/" + documentHash;
-  const bool offered = extensions && sync.supportsDeltaSync(bookmarksUrl + "?cursor=0&limit=1");
-  LOG_INF("SYNC", "Extensions: clippings=%d offered=%d", clippingsSynced, offered);
-  if (offered) {
+  if (!sync.ready()) return clippingsSynced;
+  const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/bookmarks/" + documentHash;
+  if (xp_sync_offered(sync.transfer(url + "?cursor=0&limit=1"))) {
     if (!bookmarkSync::run(sync, bookPath, documentHash)) LOG_ERR("SYNC", "Bookmark sync failed");
     if (!readingSessionLog::upload(sync)) LOG_ERR("SYNC", "Reading session upload failed");
-    LOG_INF("SYNC", "Bookmarks and reading sessions done");
   }
   return clippingsSynced;
 }
-}  // namespace
 
 std::string syncEngine::documentId(const std::string& bookPath) {
   return documentIdFor(bookPath, KOREADER_STORE.getMatchMethod());
@@ -83,4 +72,16 @@ syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartS
 
 KOReaderSyncClient::Error syncEngine::push(const KOReaderProgress& progress) {
   return KOReaderSyncClient::updateProgress(progress);
+}
+
+void syncEngine::uploadSleepProgress(const std::string& path, const std::string& account, KOReaderProgress& progress) {
+  if (!KOREADER_STORE.hasCredentials() || SyncRequest::account() != account) return;
+  const Pull remote = pull(path, false);
+  if (remote.documentHash.empty() || !remote.extensionsSynced || SyncRequest::account() != account) return;
+  if (remote.result != KOReaderSyncClient::NOT_FOUND &&
+      !(remote.result == KOReaderSyncClient::OK && progress.percentage >= remote.remote.percentage))
+    return;
+  progress.document = remote.documentHash;
+  const auto result = push(progress);
+  LOG_INF("SYNC", "Sync on sleep: progress upload result=%d", result);
 }

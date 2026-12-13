@@ -15,6 +15,7 @@ mod path;
 pub mod persistence;
 pub use decode::{decode, Name};
 pub use encode::encode;
+pub(crate) use encode::with_state;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {

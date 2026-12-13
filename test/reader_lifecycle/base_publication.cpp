@@ -13,6 +13,12 @@ struct ReaderSession {
   explicit ReaderSession(const XpUiReaderSession& value) : state(value) {}
 };
 uint32_t millis() { return 10000; }
+namespace readingSessionLog {
+int64_t clockNow(bool* chip) {
+  *chip = false;
+  return 110;
+}
+}  // namespace readingSessionLog
 namespace trustedtime {
 int64_t trustedNow() { return 110; }
 }  // namespace trustedtime

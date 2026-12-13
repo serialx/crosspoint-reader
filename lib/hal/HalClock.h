@@ -10,6 +10,8 @@ extern HalClock halClock;  // Singleton
 class HalClock {
   mutable Rtc _sdkRtc;
   mutable XpHalClock state{};
+  mutable uint32_t lastReadMs = 0;
+  bool cachedUtc(time_t& out, bool cachedOnly) const;
 
  public:
   // Call after BoardConfig has selected the active device.
@@ -22,6 +24,8 @@ class HalClock {
   // read. nullptr/empty falls back to UTC. Drops the read cache so the change
   // shows immediately.
   void setTimezone(const char* posixTz);
+
+  bool utcNow(time_t& out) const;
 
   // Current wall-clock time in the configured timezone.
   // Returns false if RTC is not available.

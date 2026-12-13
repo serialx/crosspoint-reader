@@ -173,6 +173,13 @@ impl EpubSession {
             }
         }
         unsafe {
+            #[cfg(not(feature = "app-test"))]
+            {
+                unsafe extern "C" {
+                    fn xp_reader_sleep_moved(from: super::app_abi::Text, to: super::app_abi::Text);
+                }
+                xp_reader_sleep_moved(source.wire(), destination.wire());
+            }
             super::stores::update_path(
                 self.leaves,
                 source.wire(),

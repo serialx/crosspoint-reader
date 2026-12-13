@@ -2,9 +2,18 @@ use super::alloc::vec::Vec;
 use super::{number, Error, Record};
 
 pub fn encode<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Vec<u8>, Error> {
+    with_state(records, &[], b"", &[])
+}
+
+pub(crate) fn with_state<N: AsRef<[u8]>>(
+    records: &[Record<N>],
+    synced: &[bool],
+    account: &[u8],
+    deleted: &[[u8; 16]],
+) -> Result<Vec<u8>, Error> {
     // Six bytes per input byte covers every escape; 192 covers keys, punctuation
     // and five numeric values. Both this bound and the exact count are checked.
-    let mut bound = 16usize;
+    let mut bound = 64 + account.len() * 6 + deleted.len() * 19;
     for row in records {
         if row.name.as_ref().len() > 128 {
             return Err(Error::NameTooLong);
@@ -21,18 +30,18 @@ pub fn encode<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Vec<u8>, Error> {
         bound = bound.checked_add(strings).ok_or(Error::Size)?;
     }
     let mut length = 0usize;
-    visit(records, &mut |bytes| {
+    visit(records, synced, account, deleted, &mut |bytes| {
         length = length.checked_add(bytes.len()).ok_or(Error::Size)?;
         Ok(())
     })?;
-    if length > bound {
+    if length > bound || length > 50000 {
         return Err(Error::Size);
     }
     let mut result = Vec::new();
     result
         .try_reserve_exact(length)
         .map_err(|_| Error::Allocation)?;
-    visit(records, &mut |bytes| {
+    visit(records, synced, account, deleted, &mut |bytes| {
         // The first pass covered these same immutable rows. Never grow here.
         if bytes.len() > length - result.len() {
             return Err(Error::Size);
@@ -45,6 +54,9 @@ pub fn encode<N: AsRef<[u8]>>(records: &[Record<N>]) -> Result<Vec<u8>, Error> {
 
 fn visit<N: AsRef<[u8]>>(
     records: &[Record<N>],
+    synced: &[bool],
+    account: &[u8],
+    deleted: &[[u8; 16]],
     emit: &mut impl FnMut(&[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     emit(b"{\"bookmarks\":[")?;
@@ -76,7 +88,25 @@ fn visit<N: AsRef<[u8]>>(
             emit(b",\"vo\":")?;
             emit(number::integer(u64::from(offset), &mut buffer))?;
         }
+        if synced.get(index) == Some(&true) {
+            emit(br#","sy":true"#)?;
+        }
         emit(b"}")?;
     }
-    emit(b"]}")
+    emit(b"]")?;
+    if !account.is_empty() {
+        emit(br#","acct":"#)?;
+        xp_core::json::write_string(account, &mut *emit)?;
+    }
+    if !deleted.is_empty() {
+        emit(br#","del":["#)?;
+        for (index, id) in deleted.iter().enumerate() {
+            if index != 0 {
+                emit(b",")?;
+            }
+            xp_core::json::write_string(id, &mut *emit)?;
+        }
+        emit(b"]")?;
+    }
+    emit(b"}")
 }

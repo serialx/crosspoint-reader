@@ -111,6 +111,24 @@ TEST(ReaderSession, ResetClearsSummaryAnchorAndPendingTurn) {
   EXPECT_FALSE(session.isEmitWorthy());
 }
 
+TEST(ReaderSession, KeepsTheClockSourceOfTheStart) {
+  XpUiReaderSession frame{};
+  xp_ui_reader_session_render(&frame, 1000, 1000, 3000);
+  frame.anchor_chip = true;
+  xp_ui_reader_session_note(&frame, true, true);
+  xp_ui_reader_session_render(&frame, 5000, 1004, 3100);
+  frame.anchor_chip = false;
+  ReaderSession session(frame);
+  turnAndRender(session, true, true, 11000, 1010, 3300);
+  EXPECT_EQ(session.startTime(), 1000);
+  EXPECT_TRUE(session.startFromChip());
+  session.reset();
+  EXPECT_FALSE(session.startFromChip());
+  anchor(session, 1000, 1000, 3000);
+  turnAndRender(session, true, true, 5000, 1004, 3100);
+  EXPECT_FALSE(session.startFromChip());
+}
+
 TEST(ReaderSession, MonotonicElapsedHandlesMillisWrap) {
   ReaderSession session;
   anchor(session, 0xfffffc18u, 100, 1000);

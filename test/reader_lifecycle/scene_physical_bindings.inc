@@ -152,10 +152,11 @@ static void bindScenePhysical() {
   leaves.radio_after_paint = [] { sceneLeaf(1); };
   leaves.fonts_take_corrupt_notice = []() -> uint8_t { sceneLeaf(1); return 0; };
   leaves.trusted_now = []() -> int64_t { sceneLeaf(); return 1000; };
-  leaves.state_set_open_path = [](XpAppText path) { sceneLeaf(0); assert(text(path) == f().path); };
+  // Exit remembers a late first render under the manager lock. Loop publication remains unlocked.
+  leaves.state_set_open_path = [](XpAppText path) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   leaves.state_save = [] { sceneLeaf(); };
-  legacyBook.recents_add = [](void* book) { sceneLeaf(0); assert(book == f().extractor); };
-  leaves.emit_open = [](XpAppText path) { sceneLeaf(0); assert(text(path) == f().path); };
+  legacyBook.recents_add = [](void* book) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(book == f().extractor); };
+  leaves.emit_open = [](XpAppText path) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   static auto entryLog = leaves.log;
   leaves.log = [](uint8_t severity, XpAppText origin, XpAppText message) {
     sceneLeaf();

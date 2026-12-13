@@ -21,10 +21,10 @@
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "clippings/ClippingSync.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
+#include "sync/SyncEngine.h"
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 
@@ -217,6 +217,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       returnToReader();
       return 0;
     case XP_KO_HASH_PRIMARY:
+      selectedAlternate = false;
       documentHash = calculateDocumentHashForMethod(epubPath, KOREADER_STORE.getMatchMethod());
       if (documentHash.empty()) return 0;
       LOG_DBG("KOSync", "Document hash (%s): %s", matchMethodName(KOREADER_STORE.getMatchMethod()),
@@ -226,6 +227,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       alternateHash = calculateDocumentHashForMethod(epubPath, alternateMatchMethod(KOREADER_STORE.getMatchMethod()));
       return !alternateHash.empty() && alternateHash != documentHash;
     case XP_KO_FETCH_PRIMARY: {
+      if (!KOREADER_STORE.getSyncClippings()) syncEngine::syncExtensions(epubPath, documentHash);
       const auto result = KOReaderSyncClient::getProgress(documentHash, remoteProgress);
       LOG_DBG("KOSync", "Primary remote (%s): result=%d http=%d doc=%s local=%.6f remote=%.6f xpath=%s",
               matchMethodName(KOREADER_STORE.getMatchMethod()), result, KOReaderSyncClient::lastHttpCode,
@@ -243,6 +245,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       return result;
     }
     case XP_KO_ADOPT_ALTERNATE:
+      selectedAlternate = true;
       remoteProgress = std::move(scratch);
       return 0;
     case XP_KO_LOAD_BOOK:
@@ -267,6 +270,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
         const auto alternate = map(scratch);
         if (selectRemoteRecord(remotePosition, remoteProgress.percentage, alternate, scratch.percentage) ==
             RemoteRecordChoice::Alternate) {
+          selectedAlternate = true;
           remoteProgress = std::move(scratch);
           remotePosition = alternate;
           LOG_DBG("KOSync", "Selected alternate remote record after mapped-position comparison");
@@ -277,8 +281,9 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       return 0;
     }
     case XP_KO_COMPARE:
-      return static_cast<uint32_t>(
-          compareProgress(localPosition, localProgress.percentage, remotePosition, remoteProgress.percentage));
+      return static_cast<uint32_t>(smartComparison(localPosition, localProgress.percentage, remotePosition,
+                                                   remoteProgress.percentage,
+                                                   !selectedAlternate && remoteProgress.document == documentHash));
     case XP_KO_SAVE_PROGRESS: {
       assert(epub);
       std::optional<uint32_t> offset;
@@ -290,7 +295,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       RenderLock lock;
       GfxRenderer::FrameBufferLoan loan(renderer);
 #endif
-      return clippingSync::run(epubPath, documentHash);
+      return syncEngine::syncExtensions(epubPath, documentHash);
     }
     case XP_KO_UPLOAD_BUILD: {
       scratch = {};

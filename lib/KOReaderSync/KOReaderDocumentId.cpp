@@ -43,6 +43,7 @@ std::string KOReaderDocumentId::calculate(const std::string& filePath) {
     HalFile& file;
     MD5Builder& md5;
     uint8_t* buffer;
+    bool failed = false;
   } context{file, md5, buffer};
   const size_t totalBytesRead =
       xp_sync_samples(&context, fileSize, [](void* raw, size_t offset, size_t count) -> size_t {
@@ -51,10 +52,19 @@ std::string KOReaderDocumentId::calculate(const std::string& filePath) {
           LOG_DBG("KODoc", "Failed to seek to offset %zu", offset);
           return 0;
         }
-        const size_t read = c.file.read(c.buffer, count);
+        const int read = c.file.read(c.buffer, count);
+        if (read < 0) {
+          c.failed = true;
+          return 0;
+        }
         if (read > 0) c.md5.add(c.buffer, read);
         return read;
       });
+
+  if (context.failed) {
+    LOG_ERR("KODoc", "Incomplete document sample");
+    return {};
+  }
 
   // Calculate final hash
   md5.calculate();

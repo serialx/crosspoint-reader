@@ -97,7 +97,7 @@ bool KOReaderCredentialStore::fromJson(const XpStoreJsonOps& doc) {
             break;
           case XP_SYNC_STORE_PASSWORD:
             s.password.assign(reinterpret_cast<const char*>(v.text.data), v.text.len);
-            LOG_DBG("KRS", "Set credentials for user: %s", s.username.c_str());
+            LOG_DBG("KRS", "Set credentials");
             break;
           case XP_SYNC_STORE_SERVER_URL:
             s.setServerUrl(string());
@@ -143,7 +143,7 @@ bool KOReaderCredentialStore::fromJson(const XpStoreJsonOps& doc) {
 void KOReaderCredentialStore::setCredentials(const std::string& user, const std::string& pass) {
   username = user;
   password = pass;
-  LOG_DBG("KRS", "Set credentials for user: %s", user.c_str());
+  LOG_DBG("KRS", "Set credentials");
 }
 
 std::string KOReaderCredentialStore::getMd5Password() const {
@@ -176,7 +176,7 @@ void KOReaderCredentialStore::clearCredentials() {
 
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
   serverUrl = url;
-  LOG_DBG("KRS", "Set server URL: %s", url.empty() ? "(default)" : url.c_str());
+  LOG_DBG("KRS", "Set server URL");
 }
 
 std::string KOReaderCredentialStore::getBaseUrl() const {
@@ -213,5 +213,5 @@ void KOReaderCredentialStore::setCustomHeader(size_t index, const std::string& n
   if (index >= MAX_CUSTOM_HEADERS) return;
   customHeaders[index].name = name;
   customHeaders[index].value = value;
-  LOG_DBG("KRS", "Set custom header %zu: %s", index, name.empty() ? "(cleared)" : name.c_str());
+  LOG_DBG("KRS", "Set custom header %zu", index);
 }

@@ -1193,3 +1193,25 @@ owned xp_vocabulary_append xp_book_utf8_next DICTIONARY-RESULT # Encode the boun
 owned xp_vocabulary_append xp_hal_clock_read DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
 owned xp_vocabulary_append xp_utf8_encode DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
 owned xp_vocabulary_append xp_utf8_safe_truncate DICTIONARY-RESULT # Encode the bounded vocabulary record once after successful lookup.
+
+import xp_reader_clock # Session timestamps borrow one bool out-parameter and the existing HAL clocks synchronously.
+import xp_reader_history # The history append borrows path and title only until return. No callbacks or retained pointers.
+physical xp_reader_clock xp_hal_clock_read xp_hal_time_now # The same RTC and trusted time sources used by the native readers.
+owned EPUB.child_sync xp_session_ack sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_cursor sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_offset sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_session_read sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned EPUB.child_sync xp_sync_offered sync # The native sync transport uses the Rust extension codec on borrowed bytes.
+owned Legacy.create xp_session_encode sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned Legacy.create xp_sync_filename sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned Legacy.create xp_utf8_safe_truncate sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_session_encode sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_sync_filename sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_sync_samples sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+owned xp_reader_history xp_utf8_safe_truncate sync # Native reader history uses the Rust session codec and document ID helpers synchronously.
+import xp_bookmark_digest # Hash one borrowed XPath into a fixed 16-byte identifier without retaining it.
+owned EPUB.child_sync xp_bookmark_sync sync # Rust borrows the sync request and merges the current book only.
+import xp_reader_sleep_enabled # Sleep handoff copies any borrowed path or position before returning. No callbacks.
+import xp_reader_sleep_book # Sleep handoff copies any borrowed path or position before returning. No callbacks.
+import xp_reader_sleep_moved # Sleep handoff copies any borrowed path or position before returning. No callbacks.
+owned xp_reader_sleep_book xp_sync_base_url sync # Copy the selected server into the short-lived account snapshot.

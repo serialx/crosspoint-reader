@@ -16,21 +16,30 @@
 #include "sync/ReadingSessionLog.h"
 #include "sync/SyncEngine.h"
 #include "sync/SyncRequest.h"
-#include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
 bool primaryProgressMissing = false;
+int pushes = 0;
+bool failPull = false;
+bool switchDuringPull = false;
+float serverPosition = 0;
 int KOReaderSyncClient::lastHttpCode = 0;
 KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& documentHash, KOReaderProgress& out) {
   progressFetches.push_back(documentHash);
+  if (failPull) return NETWORK_ERROR;
+  if (switchDuringPull) syncCredentials.account = "changed";
+  out.percentage = serverPosition;
   const bool primary = documentHash == "filename-id";
   if (primary && primaryProgressMissing) return NOT_FOUND;
   out.progress = primary ? "/primary" : "/alternate";
   return OK;
 }
-KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) { return OK; }
+KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) {
+  ++pushes;
+  return OK;
+}
 std::string KOReaderDocumentId::calculate(const std::string&) { return "binary-id"; }
 std::string KOReaderDocumentId::calculateFromFilename(const std::string&) { return "filename-id"; }
 
@@ -39,175 +48,10 @@ constexpr const char* book = "/book.epub";
 const std::string document(32, 'a');
 std::vector<std::string> uploads;
 
-std::string hexId(const std::string& xpath) {
-  char hex[BookmarkUtil::SYNC_ID_HEX_SIZE];
-  BookmarkUtil::formatSyncId(BookmarkUtil::syncId(xpath), hex);
-  return hex;
-}
-
-BookmarkEntry bookmark(const std::string& xpath, const bool synced) {
-  BookmarkEntry entry;
-  entry.xpath = xpath;
-  entry.percentage = 0.5f;
-  entry.summary = "summary";
-  entry.synced = synced;
-  return entry;
-}
-
 size_t acceptedCount(const std::string& body) {
   JsonDocument doc;
-  deserializeJson(doc, body);
+  assert(!deserializeJson(doc, body));
   return doc["items"].size();
-}
-
-void localDeletionIsRemembered() {
-  fake::reset();
-  // Never synced: nothing to tell a server.
-  assert(BookmarkFile::save(book, {bookmark("/unsynced", false)}));
-  assert(BookmarkFile::save(book, {}));
-  BookmarkFile::SyncState none;
-  std::vector<BookmarkEntry> empty;
-  BookmarkFile::load(book, empty, &none);
-  assert(none.deleted.empty());
-
-  // A renamed bookmark is saved without its synced flag; deleting it must still reach the server.
-  assert(BookmarkFile::saveSynced(book, {bookmark("/kept", true), bookmark("/removed", true)}, "reader@server"));
-  assert(BookmarkFile::save(book, {bookmark("/kept", true), bookmark("/removed", false)}));
-  assert(BookmarkFile::save(book, {bookmark("/kept", true)}));
-
-  std::vector<BookmarkEntry> bookmarks;
-  BookmarkFile::SyncState state;
-  assert(BookmarkFile::load(book, bookmarks, &state));
-  assert(bookmarks.size() == 1 && bookmarks[0].synced);
-  assert(state.deleted.size() == 1 && state.deleted[0] == BookmarkUtil::syncId("/removed"));
-}
-
-void bookmarksMerge() {
-  fake::reset();
-  uploads.clear();
-  const std::string account = SyncRequest::account() + "#" + document;
-  BookmarkEntry renamed = bookmark("/renamed-there", true);
-  renamed.name = "old name";
-  assert(
-      BookmarkFile::saveSynced(book, {bookmark("/gone-here", true), bookmark("/gone-there", true), renamed}, account));
-  BookmarkEntry added = bookmark("/new-here", false);
-  added.name = "mine";
-  added.visibleTextOffset = 77;
-  added.hasVisibleTextOffset = true;
-  assert(BookmarkFile::save(book, {added, bookmark("/gone-there", true), renamed}));
-
-  fake::server = [](const std::string& method, const std::string& url, const std::string& body) -> std::string {
-    assert(url.find("/api/v1/bookmarks/" + document) != std::string::npos);
-    if (method == "PUT") {
-      uploads.push_back(body);
-      return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
-    }
-    if (url.find("cursor=0") != std::string::npos) {
-      return "{\"sync_version\":2,\"cursor\":5,\"more\":true,\"items\":[{\"id\":\"" + hexId("/new-there") +
-             "\",\"xpath\":\"/new-there\",\"percentage\":0.25,\"summary\":\" far  away \",\"si\":3,\"pc\":9,\"pp\":2,"
-             "\"name\":\"theirs\",\"vo\":1234,\"deleted\":0},{\"id\":\"" +
-             hexId("/renamed-there") +
-             "\",\"xpath\":\"/renamed-there\",\"percentage\":0.5,\"name\":\"new name\","
-             "\"deleted\":0},{\"id\":\"" +
-             hexId("/other") + "\",\"xpath\":\"/mismatch\",\"percentage\":0.1,\"deleted\":0}]}";
-    }
-    assert(url.find("cursor=5") != std::string::npos);
-    return "{\"cursor\":9,\"more\":false,\"items\":[{\"id\":\"" + hexId("/gone-there") + "\",\"deleted\":1}]}";
-  };
-
-  SyncRequest sync;
-  assert(sync.ready());
-  assert(bookmarkSync::run(sync, book, document));
-
-  // The local deletion is uploaded before the new bookmark.
-  assert(uploads.size() == 2);
-  assert(uploads[0] == "{\"items\":[{\"id\":\"" + hexId("/gone-here") + "\",\"deleted\":1}]}");
-  assert(uploads[1].find("\"xpath\":\"/new-here\"") != std::string::npos);
-  assert(uploads[1].find("\"name\":\"mine\",\"vo\":77") != std::string::npos);
-  assert(uploads[1].find("/gone-there") == std::string::npos);
-
-  std::vector<BookmarkEntry> bookmarks;
-  BookmarkFile::SyncState state;
-  assert(BookmarkFile::load(book, bookmarks, &state));
-  assert(state.deleted.empty() && state.account == account);
-  assert(bookmarks.size() == 3);
-  assert(bookmarks[0].xpath == "/new-there" && bookmarks[0].synced && bookmarks[0].summary == "far away");
-  assert(bookmarks[0].computedSpineIndex == 3 && bookmarks[0].computedChapterProgress == 2);
-  assert(bookmarks[0].name == "theirs" && bookmarks[0].hasVisibleTextOffset && bookmarks[0].visibleTextOffset == 1234);
-  assert(bookmarks[1].xpath == "/new-here" && bookmarks[1].synced && bookmarks[1].name == "mine");
-  // A rename made on another device arrives; a server item without a name would leave it alone.
-  assert(bookmarks[2].xpath == "/renamed-there" && bookmarks[2].name == "new name");
-
-  // A second sync has nothing left to upload.
-  uploads.clear();
-  fake::server = [](const std::string& method, const std::string&, const std::string&) -> std::string {
-    assert(method == "GET");
-    return "{\"sync_version\":2,\"cursor\":0,\"more\":false,\"items\":[]}";
-  };
-  assert(bookmarkSync::run(sync, book, document));
-
-  // Another account has none of these bookmarks, so all of them are uploaded again.
-  syncCredentials.username = "other";
-  fake::server = [](const std::string& method, const std::string&, const std::string& body) -> std::string {
-    if (method == "GET") return "{\"sync_version\":2,\"cursor\":0,\"more\":false,\"items\":[]}";
-    uploads.push_back(body);
-    return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
-  };
-  assert(bookmarkSync::run(sync, book, document));
-  assert(uploads.size() == 1 && acceptedCount(uploads[0]) == 3);
-  syncCredentials.username = "reader";
-}
-
-void engineGatesEveryUpload() {
-  fake::reset();
-  assert(BookmarkFile::save(book, {bookmark("/local", false)}));
-  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, false, 600, 0, 0));
-  syncCredentials.enabled = false;  // Sync Clippings off
-  progressFetches.clear();
-
-  // A server without the extensions is probed, receives nothing else, and still syncs progress.
-  int requests = 0;
-  fake::server = [&](const std::string& method, const std::string&, const std::string&) -> std::string {
-    assert(method == "GET");
-    ++requests;
-    return "{\"items\":[]}";
-  };
-  syncEngine::Pull pull = syncEngine::pull(book, false);
-  assert(requests == 1 && pull.extensionsSynced);
-  assert(pull.documentHash == "filename-id" && pull.result == KOReaderSyncClient::OK);
-  assert(pull.remote.progress == "/primary" && !pull.alternate);
-
-  // A plain KOSync server gets the standard progress request and no extension request at all.
-  syncCredentials.serverType = KOReaderServerType::KOSYNC;
-  progressFetches.clear();
-  pull = syncEngine::pull(book, false);
-  assert(requests == 1);
-  assert(progressFetches == std::vector<std::string>{"filename-id"} && pull.remote.progress == "/primary");
-  syncCredentials.serverType = KOReaderServerType::CROSSPOINT;
-
-  // Smart sync adopts the record stored under the other document id when the primary has none.
-  primaryProgressMissing = true;
-  pull = syncEngine::pull(book, true);
-  assert(pull.result == KOReaderSyncClient::OK && pull.remote.progress == "/alternate" && !pull.alternate);
-  primaryProgressMissing = false;
-  pull = syncEngine::pull(book, true);
-  assert(pull.remote.progress == "/primary" && pull.alternate && pull.alternate->progress == "/alternate");
-
-  // A supporting server receives the bookmark and the session.
-  uploads.clear();
-  fake::server = [](const std::string& method, const std::string& url, const std::string& body) -> std::string {
-    if (method == "GET") return "{\"sync_version\":2,\"cursor\":0,\"more\":false,\"items\":[]}";
-    uploads.push_back(url);
-    if (url.find("/stats/sessions") != std::string::npos) {
-      return "{\"accepted_session_ids\":[\"1700000000-a0a1a2a3a4a5\"]}";
-    }
-    return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
-  };
-  assert(syncEngine::pull(book, false).extensionsSynced);
-  assert(uploads.size() == 2);
-  assert(uploads[0].find("/api/v1/bookmarks/") != std::string::npos);
-  assert(uploads[1].find("/api/v1/stats/sessions") != std::string::npos);
-  syncCredentials.enabled = true;
 }
 
 void sessionsUploadOnce() {
@@ -377,19 +221,237 @@ void sessionsUploadOnce() {
   assert(trustedBatch["items"][0]["started_at"] == 1700500000 && chipBatch["items"][0]["started_at"] == 1700600000);
 }
 
-void summaryIsCutOnCharacterBoundary() {
-  // 71 ASCII bytes and a two-byte character: a cut at 72 bytes would split it.
-  assert(BookmarkUtil::sanitizeBookmarkSummary(std::string(71, 'a') + "\xC3\xA9").size() == 71);
-  assert(BookmarkUtil::sanitizeBookmarkSummary(std::string(70, 'a') + "\xC3\xA9").size() == 72);
+void historyAccountReplay() {
+  fake::reset();
+  SyncRequest sync;
+  constexpr char log[] = "/.crosspoint/reading_sessions.jsonl";
+  constexpr char state[] = "/.crosspoint/reading_sessions_sync.json";
+  assert(readingSessionLog::append(document, book, "title", 1700000000, false, 60, 0, 100));
+  // A newer journal can add fields. Replay only the familiar projection,
+  // leaving the new metadata untouched for a later firmware.
+  auto& journal = fake::files[log]->bytes;
+  const std::string future = R"("version":2,"new_field":"local-only",)";
+  journal.insert(journal.begin() + 1, future.begin(), future.end());
+  const auto original = journal;
+  int puts = 0;
+  fake::server = [&](const auto&, const auto&, const auto& body) -> std::string {
+    assert(body.find("local-only") == std::string::npos);
+    ++puts;
+    if (puts == 1) return "{}";
+    return R"({"accepted_session_ids":["1700000000-a0a1a2a3a4a5"]})";
+  };
+  assert(!readingSessionLog::upload(sync));
+  fake::shortWrite = 0;
+  assert(!readingSessionLog::upload(sync));
+  assert(!Storage.exists(state));
+  for (const char* user : {"first", "second", "first"}) {
+    syncCredentials.account = user;
+    SyncRequest restart;
+    assert(readingSessionLog::upload(restart));
+    assert(readingSessionLog::upload(restart));
+    assert(fake::files[log]->bytes == original);
+  }
+  assert(puts == 5);
+  for (const char* invalid : {"{", R"({"version":2,"account":"a","offset":4})"}) {
+    fake::add(state, invalid);
+    const auto old = fake::files[state]->bytes;
+    assert(!readingSessionLog::upload(sync));
+    assert(fake::files[state]->bytes == old && fake::files[log]->bytes == original);
+  }
+}
+}  // namespace
+namespace {
+constexpr char bookmarkPath[] = "/.crosspoint/bookmarks/book.json";
+std::string contents(const char* path) {
+  const auto& data = fake::files.at(path)->bytes;
+  return {data.begin(), data.end()};
+}
+extern "C" bool xp_bookmark_edit(const BookmarkPorts*, XpAppText, XpAppText);
+void bookmarkEdits() {
+  std::string result;
+  const BookmarkPorts ports{&result, xp_bookmark_digest,
+                            [](void*, uint64_t, size_t) -> size_t {
+                              assert(false);
+                              return 0;
+                            },
+                            [](void* ctx, XpAppText data) {
+                              static_cast<std::string*>(ctx)->assign(reinterpret_cast<const char*>(data.data),
+                                                                     data.len);
+                              return true;
+                            }};
+  const std::string before =
+      R"({"bookmarks":[{"xpath":"/a","name":"one","sy":true},{"xpath":"/b","sy":true},{"xpath":"/c","sy":true}],"acct":"A"})";
+  const std::string edited = R"({"bookmarks":[{"xpath":"/a","name":"two"},{"xpath":"/c"}]})";
+  assert(xp_bookmark_edit(&ports, syncText(before), syncText(edited)));
+  JsonDocument saved;
+  assert(!deserializeJson(saved, result));
+  assert(saved["acct"] == "A" && saved["del"].size() == 1);
+  assert(saved["bookmarks"][0]["sy"].isNull() && saved["bookmarks"][1]["sy"] == true);
+  const auto savedOnce = result;
+  assert(xp_bookmark_edit(&ports, syncText(savedOnce), syncText(edited)) && savedOnce == result);
+  for (const auto& broken : std::vector<std::string>{"{", R"({"bookmarks":[],"version":2})"}) {
+    assert(!xp_bookmark_edit(&ports, syncText(broken), syncText(edited)));
+    assert(result == savedOnce);
+  }
+}
+void bookmarkIsolation() {
+  fake::reset();
+  const std::string original =
+      R"({"bookmarks":[{"xpath":"/chapter","name":"local","percentage":0.5,"sy":true}],"acct":"other","del":["0000000000000000"]})";
+  fake::add(bookmarkPath, original);
+  fake::add("/cache/progress.bin", "123456");
+  fake::add("/clippings", "keep");
+  int puts = 0;
+  bool interrupted = false;
+  std::string id;
+  fake::server = [&](const std::string& method, const auto&, const std::string& body) -> std::string {
+    if (method == "PUT") {
+      ++puts;
+      JsonDocument doc;
+      assert(!deserializeJson(doc, body));
+      assert(doc["items"].size() == 1);
+      assert(doc["items"][0]["xpath"] == "/chapter");
+      id = doc["items"][0]["id"].as<std::string>();
+      assert(id.size() == 16);
+      return R"({"accepted":1})";
+    }
+    if (interrupted) return {};
+    return R"({"cursor":1,"more":false,"items":[{"deleted":1,"id":")" + id + R"("}]})";
+  };
+  for (const char* user : {"alpha", "beta", "alpha"}) {
+    syncCredentials.account = user;
+    SyncRequest restart;
+    assert(bookmarkSync::run(restart, book, document));
+    assert(contents(bookmarkPath).find("/chapter") != std::string::npos);
+  }
+  assert(puts == 3);
+  // Restart after the old file moved to .bak but before publication.
+  const auto backup = std::string(bookmarkPath) + ".bak";
+  fake::files[backup] = fake::files.at(bookmarkPath);
+  fake::files.erase(bookmarkPath);
+  fake::add(std::string(bookmarkPath) + ".tmp", "{");
+  interrupted = true;
+  SyncRequest resumed;
+  assert(!bookmarkSync::run(resumed, book, document));
+  assert(contents(backup.c_str()).find("/chapter") != std::string::npos);
+  fake::files[bookmarkPath] = fake::files.at(backup);
+  fake::files.erase(backup);
+  interrupted = false;
+  const auto before = contents(bookmarkPath);
+  interrupted = true;
+  SyncRequest sync;
+  assert(!bookmarkSync::run(sync, book, document));
+  assert(contents(bookmarkPath) == before);
+  interrupted = false;
+  fake::shortWrite = 0;
+  assert(!bookmarkSync::run(sync, book, document));
+  assert(contents(bookmarkPath) == before);
+  assert(bookmarkSync::run(sync, book, document));
+  assert(contents(bookmarkPath).find("/chapter") == std::string::npos);
+  for (const auto& bad : std::vector<std::string>{"{", R"({"bookmarks":[],"version":2})", std::string(50001, ' ')}) {
+    fake::add(bookmarkPath, bad);
+    assert(!bookmarkSync::run(sync, book, document));
+    assert(contents(bookmarkPath) == bad);
+  }
+  assert(contents("/cache/progress.bin") == "123456" && contents("/clippings") == "keep");
 }
 }  // namespace
 
+namespace clippingSync {
+bool run(const std::string&, const std::string&) { return true; }
+}  // namespace clippingSync
+void engineGatesEveryUpload() {
+  fake::reset();
+  fake::add(bookmarkPath, R"({"bookmarks":[{"xpath":"/local","percentage":0.25}]})");
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", 1700000000, false, 600, 0, 0));
+  syncCredentials.enabled = false;  // Sync Clippings off
+  progressFetches.clear();
+
+  // A server without the extensions is probed, receives nothing else, and still syncs progress.
+  int requests = 0;
+  fake::server = [&](const std::string& method, const std::string&, const std::string&) -> std::string {
+    assert(method == "GET");
+    ++requests;
+    return "{\"items\":[]}";
+  };
+  syncEngine::Pull pull = syncEngine::pull(book, false);
+  assert(requests == 1 && pull.extensionsSynced);
+  assert(pull.documentHash == "filename-id" && pull.result == KOReaderSyncClient::OK);
+  assert(pull.remote.progress == "/primary" && !pull.alternate);
+
+  // A plain KOSync server gets the standard progress request and no extension request at all.
+  syncCredentials.serverType = KOReaderServerType::KOSYNC;
+  progressFetches.clear();
+  pull = syncEngine::pull(book, false);
+  assert(requests == 1);
+  assert(progressFetches == std::vector<std::string>{"filename-id"} && pull.remote.progress == "/primary");
+  syncCredentials.serverType = KOReaderServerType::CROSSPOINT;
+
+  // Smart sync adopts the record stored under the other document id when the primary has none.
+  primaryProgressMissing = true;
+  pull = syncEngine::pull(book, true);
+  assert(pull.result == KOReaderSyncClient::OK && pull.remote.progress == "/alternate" && !pull.alternate);
+  primaryProgressMissing = false;
+  pull = syncEngine::pull(book, true);
+  assert(pull.remote.progress == "/primary" && pull.alternate && pull.alternate->progress == "/alternate");
+
+  // A supporting server receives the bookmark and the session.
+  uploads.clear();
+  fake::server = [](const std::string& method, const std::string& url, const std::string& body) -> std::string {
+    if (method == "GET") return "{\"sync_version\":2,\"cursor\":0,\"more\":false,\"items\":[]}";
+    uploads.push_back(url);
+    if (url.find("/stats/sessions") != std::string::npos) {
+      return "{\"accepted_session_ids\":[\"1700000000-a0a1a2a3a4a5\"]}";
+    }
+    return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
+  };
+  assert(syncEngine::pull(book, false).extensionsSynced);
+  assert(uploads.size() == 2);
+  assert(uploads[0].find("/api/v1/bookmarks/") != std::string::npos);
+  assert(uploads[1].find("/api/v1/stats/sessions") != std::string::npos);
+  syncCredentials.enabled = true;
+}
+
+void sleepIsolation() {
+  fake::reset();
+  fake::add("/cache/progress.bin", "123456");
+  fake::add("/clippings", "keep");
+  fake::add(bookmarkPath, "saved");
+  syncCredentials.serverType = KOReaderServerType::KOSYNC;
+  syncCredentials.account = "first";
+  const auto account = SyncRequest::account();
+  KOReaderProgress local{};
+  local.percentage = 0.5f;
+  auto attempt = [&](int expected) {
+    syncEngine::uploadSleepProgress(book, account, local);
+    assert(pushes == expected);
+    assert(contents("/cache/progress.bin") == "123456" && contents("/clippings") == "keep" &&
+           contents(bookmarkPath) == "saved");
+  };
+  serverPosition = .8f;
+  attempt(0);
+  failPull = true;
+  attempt(0);
+  serverPosition = .2f;
+  failPull = false;
+  attempt(1);
+  primaryProgressMissing = true;
+  attempt(2);
+  primaryProgressMissing = false;
+  switchDuringPull = true;
+  attempt(2);
+  switchDuringPull = false;
+  attempt(2);
+  syncCredentials.account = "first";
+  attempt(3);
+  syncCredentials.serverType = KOReaderServerType::CROSSPOINT;
+}
 int main() {
-  fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
-  localDeletionIsRemembered();
-  bookmarksMerge();
+  fake::syncHeap = 100000;
   engineGatesEveryUpload();
+  bookmarkEdits();
+  bookmarkIsolation();
   sessionsUploadOnce();
-  summaryIsCutOnCharacterBoundary();
-  puts("Sync extension tests passed");
+  historyAccountReplay();
+  sleepIsolation();
 }

@@ -42,6 +42,22 @@ def behavioral_trace(value):
     return ''.join(lines[:-1])
 
 def expected_current_trace(key, original):
+    if key.startswith('clock/'):
+        # The session clock records the tick of a successful RTC sample and of the NTP write.
+        readable = key != 'clock/2'
+        last = None
+        result = []
+        for line in original.splitlines(keepends=True):
+            result.append(line)
+            if line.startswith('millis ') and line != last:
+                if last is not None:
+                    readable = not readable
+                last = line
+            if line == 'rtc now\n' and readable:
+                result.append(last)
+            if line == 'time 1793279737\n':
+                result.append('millis 240\n')
+        return ''.join(result)
     if key in ('light/0', 'light/2'):
         # Upstream #4234 writes the initial brightness before the color mix.
         brightness = 100 if key == 'light/0' else 0

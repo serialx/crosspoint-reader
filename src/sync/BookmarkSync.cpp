@@ -1,229 +1,60 @@
 #include "BookmarkSync.h"
 
-#include <ArduinoJson.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
-#include <Logging.h>
+#include <mbedtls/sha256.h>
 
-#include <algorithm>
-#include <cmath>
 #include <cstring>
-#include <iterator>
-#include <numeric>
-#include <vector>
 
 #include "SyncRequest.h"
-#include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
 
-namespace {
-// Ten of the largest items the server stores (512-byte XPath, 256-character summary) fit the buffer.
-constexpr size_t PAGE_SIZE = 10;
-constexpr size_t MAX_XPATH_LENGTH = 512;  // server limit
-// Bound what a remote list can add: the reader keeps the list in RAM, and the
-// bookmark file must stay under the 50,000 bytes the storage layer reads back.
-constexpr size_t MAX_BOOKMARKS = 128;
-// Leaves room for every bookmark to receive a full-length name from the server later.
-constexpr size_t MAX_LIST_BYTES = 24 * 1024;
-
-// Approximate size of one bookmark in the bookmark file.
-size_t storedBytes(const BookmarkEntry& bookmark) {
-  return bookmark.xpath.size() + bookmark.summary.size() + bookmark.name.size() + 120;
-}
-
-bool uploadable(const BookmarkEntry& bookmark) {
-  return !bookmark.synced && !bookmark.xpath.empty() && bookmark.xpath.size() <= MAX_XPATH_LENGTH;
-}
-
-bool upload(SyncRequest& sync, const std::string& url, JsonDocument& doc, const size_t count) {
-  if (!sync.send(url, doc, true)) return false;
-  if (doc["accepted"].as<size_t>() != count) {
-    LOG_ERR("BKS", "Server did not acknowledge bookmarks");
-    return false;
+// The server uses the first eight SHA-256 bytes as lowercase hexadecimal.
+extern "C" bool xp_bookmark_digest(XpAppText xpath, uint8_t* out) {
+  uint8_t digest[32];
+  if (mbedtls_sha256(xpath.data, xpath.len, digest, 0) != 0) return false;
+  constexpr char hex[] = "0123456789abcdef";
+  for (size_t i = 0; i < 8; ++i) {
+    out[2 * i] = hex[digest[i] >> 4];
+    out[2 * i + 1] = hex[digest[i] & 15];
   }
   return true;
 }
 
-void setId(JsonObject item, const uint64_t id) {
-  char hex[BookmarkUtil::SYNC_ID_HEX_SIZE];
-  BookmarkUtil::formatSyncId(id, hex);
-  item["id"] = static_cast<const char*>(hex);  // const char* makes ArduinoJson copy the text
-}
-
-bool pushDeletions(SyncRequest& sync, const std::string& url, JsonDocument& doc, const std::vector<uint64_t>& deleted) {
-  for (size_t next = 0; next < deleted.size();) {
-    doc.clear();
-    JsonArray items = doc["items"].to<JsonArray>();
-    const size_t end = std::min(deleted.size(), next + PAGE_SIZE);
-    const size_t count = end - next;
-    for (; next < end; ++next) {
-      JsonObject item = items.add<JsonObject>();
-      setId(item, deleted[next]);
-      item["deleted"] = 1;
-    }
-    if (!upload(sync, url, doc, count)) return false;
-  }
-  return true;
-}
-
-bool pushNew(SyncRequest& sync, const std::string& url, JsonDocument& doc, std::vector<BookmarkEntry>& bookmarks,
-             bool& changed) {
-  for (size_t next = 0; next < bookmarks.size();) {
-    doc.clear();
-    JsonArray items = doc["items"].to<JsonArray>();
-    const size_t first = next;
-    size_t count = 0;
-    for (; next < bookmarks.size() && count < PAGE_SIZE; ++next) {
-      const BookmarkEntry& bookmark = bookmarks[next];
-      if (!uploadable(bookmark)) continue;
-      JsonObject item = items.add<JsonObject>();
-      setId(item, BookmarkUtil::syncId(bookmark.xpath));
-      item["xpath"] = bookmark.xpath;
-      item["percentage"] = std::isfinite(bookmark.percentage) ? std::clamp(bookmark.percentage, 0.0f, 1.0f) : 0.0f;
-      item["summary"] = BookmarkUtil::sanitizeBookmarkSummary(bookmark.summary);
-      item["si"] = bookmark.computedSpineIndex;
-      item["pc"] = bookmark.computedChapterPageCount;
-      item["pp"] = bookmark.computedChapterProgress;
-      item["name"] = bookmark.name;  // always sent: an empty name clears the server's label
-      if (bookmark.hasVisibleTextOffset) item["vo"] = bookmark.visibleTextOffset;
-      ++count;
-    }
-    if (count == 0) break;
-    if (!upload(sync, url, doc, count)) return false;
-    for (size_t i = first; i < next; ++i) {
-      if (uploadable(bookmarks[i])) bookmarks[i].synced = true;
-    }
-    changed = true;
-  }
-  return true;
-}
-
-// Applies one server item. ids mirrors bookmarks so a deletion, which carries no XPath, can be matched.
-void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, std::vector<uint64_t>& ids,
-                 bool& changed) {
-  uint64_t id;
-  if (!BookmarkUtil::parseSyncId(item["id"] | "", id)) return;  // not created by a CrossPoint device
-  const auto match = std::find(ids.begin(), ids.end(), id);
-  const auto index = match - ids.begin();
-
-  if (item["deleted"].as<unsigned>() != 0) {
-    if (match == ids.end()) return;
-    bookmarks.erase(bookmarks.begin() + index);
-    ids.erase(match);
-    changed = true;
-    return;
-  }
-  // A server that predates labels sends no name; local names are then left alone.
-  const char* name = item["name"].as<const char*>();
-  if (name && strlen(name) > BookmarkEntry::MAX_NAME_LENGTH) name = nullptr;
-  const bool hasOffset = item["vo"].is<uint32_t>();
-
-  if (match != ids.end()) {
-    // Local changes were uploaded before this scan, so the server's copy is the newer one.
-    BookmarkEntry& local = bookmarks[index];
-    if (!local.synced) {
-      local.synced = true;
-      changed = true;
-    }
-    if (name && local.name != name) {
-      local.name = name;
-      changed = true;
-    }
-    if (hasOffset && !local.hasVisibleTextOffset) {
-      local.visibleTextOffset = item["vo"];
-      local.hasVisibleTextOffset = true;
-      changed = true;
-    }
-    return;
-  }
-
-  const char* xpath = item["xpath"] | "";
-  // An item whose id does not come from its XPath could never be deleted from this device.
-  if (!item["percentage"].is<float>() || !xpath[0] || strlen(xpath) > MAX_XPATH_LENGTH ||
-      BookmarkUtil::syncId(xpath) != id) {
-    return;
-  }
-  const auto listBytes = std::accumulate(bookmarks.begin(), bookmarks.end(), size_t{0},
-                                        [](size_t total, const BookmarkEntry& bookmark) {
-                                          return total + storedBytes(bookmark);
-                                        });
-  if (bookmarks.size() >= MAX_BOOKMARKS || listBytes + strlen(xpath) + 400 > MAX_LIST_BYTES) {
-    LOG_ERR("BKS", "Bookmark limit reached; remote bookmark skipped");
-    return;
-  }
-  BookmarkEntry entry;
-  entry.xpath = xpath;
-  entry.percentage = std::clamp(item["percentage"].as<float>(), 0.0f, 1.0f);
-  entry.summary = BookmarkUtil::sanitizeBookmarkSummary(item["summary"] | "");
-  entry.computedSpineIndex = item["si"].is<uint16_t>() ? item["si"].as<uint16_t>() : 0;
-  entry.computedChapterPageCount = item["pc"].is<uint16_t>() ? item["pc"].as<uint16_t>() : 0;
-  entry.computedChapterProgress = item["pp"].is<uint16_t>() ? item["pp"].as<uint16_t>() : 0;
-  if (name) entry.name = name;
-  if (hasOffset) {
-    entry.visibleTextOffset = item["vo"];
-    entry.hasVisibleTextOffset = true;
-  }
-  entry.synced = true;
-  // The server lists oldest first and the reader keeps newest first.
-  bookmarks.insert(bookmarks.begin(), std::move(entry));
-  ids.insert(ids.begin(), id);
-  changed = true;
-}
-}  // namespace
+extern "C" bool xp_bookmark_sync(const BookmarkPorts*, XpAppText previous, XpAppText account, char* buffer,
+                                 size_t size);
 
 bool bookmarkSync::run(SyncRequest& sync, const std::string& bookPath, const std::string& documentHash) {
-  const std::string url = KOREADER_STORE.getBaseUrl() + "/api/v1/bookmarks/" + documentHash;
-  // The document id is part of the scope: changing the match method points the book at another server document.
-  const std::string account = SyncRequest::account() + "#" + documentHash;
-  JsonDocument doc;
-
-  std::vector<BookmarkEntry> bookmarks;
-  BookmarkFile::SyncState state;
-  if (!BookmarkFile::load(bookPath, bookmarks, &state) &&
-      Storage.exists(BookmarkUtil::getBookmarkPath(bookPath).c_str())) {
-    // An unreadable file is not an empty list: saving the server's list over it would drop local bookmarks.
-    LOG_ERR("BKS", "Bookmark file unreadable; sync skipped");
-    return false;
+  if (!sync.ready()) return false;
+  const auto path = BookmarkUtil::getBookmarkPath(bookPath);
+  // A loss of power between the two SDK renames leaves the old file in .bak.
+  // The next writeFileAtomic restores it before staging another replacement.
+  const auto backup = path + ".bak";
+  const bool interrupted = Storage.exists(backup.c_str());
+  if (interrupted && Storage.exists(path.c_str())) return false;
+  const auto& source = interrupted ? backup : path;
+  std::string previous;
+  if (Storage.exists(source.c_str())) {
+    if (!Storage.readFileToString("BKM", source, 50000, previous)) return false;
+  } else {
+    previous = R"({"bookmarks":[]})";
   }
-  bool changed = !state.deleted.empty();
-  if (state.account != account) {
-    // The flags describe another account or document: this one must receive every bookmark and none of the deletions.
-    for (BookmarkEntry& bookmark : bookmarks) bookmark.synced = false;
-    state.deleted.clear();
-    changed = !bookmarks.empty();
-  }
-
-  // Deletions go first so a bookmark removed and added again ends up present.
-  if (!pushDeletions(sync, url, doc, state.deleted)) return false;
-  // Saved now so a failed upload below does not send acknowledged deletions again.
-  if (changed && !BookmarkFile::saveSynced(bookPath, bookmarks, account)) return false;
-  changed = false;
-  if (!pushNew(sync, url, doc, bookmarks, changed)) return false;
-  if (changed && !BookmarkFile::saveSynced(bookPath, bookmarks, account)) return false;
-  changed = false;
-
-  std::vector<uint64_t> ids;
-  ids.reserve(bookmarks.size());
-  std::transform(bookmarks.begin(), bookmarks.end(), std::back_inserter(ids),
-                 [](const BookmarkEntry& bookmark) { return BookmarkUtil::syncId(bookmark.xpath); });
-
-  // Every sync rescans the book's list from the start; lists are short.
-  uint64_t cursor = 0;
-  do {
-    if (!sync.send(url + "?limit=" + std::to_string(PAGE_SIZE) + "&cursor=" + std::to_string(cursor), doc)) {
-      return false;
-    }
-    if (!doc["cursor"].is<uint64_t>() || !doc["more"].is<bool>() || !doc["items"].is<JsonArrayConst>()) return false;
-    const uint64_t next = doc["cursor"];
-    const JsonArrayConst items = doc["items"].as<JsonArrayConst>();
-    if (items.size() > PAGE_SIZE || next < cursor || (items.size() > 0 && next == cursor) ||
-        (doc["more"].as<bool>() && items.size() == 0)) {
-      LOG_ERR("BKS", "Invalid bookmark pagination");
-      return false;
-    }
-    for (const JsonObjectConst item : items) applyRemote(item, bookmarks, ids, changed);
-    cursor = next;
-  } while (doc["more"].as<bool>());
-
-  return !changed || BookmarkFile::saveSynced(bookPath, bookmarks, account);
+  struct Context {
+    SyncRequest& request;
+    const std::string& path;
+    std::string url;
+  } ctx{sync, path, KOREADER_STORE.getBaseUrl() + "/api/v1/bookmarks/" + documentHash};
+  const BookmarkPorts ports{&ctx, xp_bookmark_digest,
+                            [](void* opaque, uint64_t cursor, size_t size) {
+                              auto& c = *static_cast<Context*>(opaque);
+                              if (size) return c.request.transfer(c.url, size).len;
+                              return c.request.transfer(c.url + "?limit=10&cursor=" + std::to_string(cursor)).len;
+                            },
+                            [](void* opaque, XpAppText bytes) {
+                              Storage.mkdir(BookmarkUtil::getBookmarksDir().c_str());
+                              return Storage.writeFileAtomic(static_cast<Context*>(opaque)->path.c_str(), bytes.data,
+                                                             bytes.len);
+                            }};
+  const auto account = SyncRequest::account() + "#" + documentHash;
+  return xp_bookmark_sync(&ports, syncText(previous), syncText(account), sync.body(), SyncRequest::BUFFER_SIZE);
 }

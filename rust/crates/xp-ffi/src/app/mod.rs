@@ -2,6 +2,7 @@ extern crate alloc;
 
 pub(crate) mod abi;
 #[allow(dead_code, unused_imports)]
+mod bookmark_sync;
 mod bookmarks;
 // App-owned clipping storage shared by reader and retiring native callers.
 pub(crate) mod ble_ports;
@@ -42,6 +43,7 @@ pub(crate) mod resources;
 mod result;
 mod runtime_ports;
 mod scene;
+mod session_log;
 mod settings;
 pub(crate) mod stable_owner;
 #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
@@ -1006,7 +1008,7 @@ impl Services<Owner> for App {
 
     fn prepare_sleep(&self, target: Target) {
         match target {
-            Target::Epub(epub) => unsafe { epub.as_ref() }.flush_session(),
+            Target::Epub(epub) => unsafe { epub.as_ref() }.prepare_sleep(),
             Target::Legacy(target) | Target::SettingsSection(target) => unsafe {
                 (self.legacy.prepare_sleep)(target.as_ptr())
             },

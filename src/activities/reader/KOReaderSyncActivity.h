@@ -40,6 +40,7 @@ class KOReaderSyncActivity final : public KOReaderUiActivity {
   // Alternating fetch/upload scratch belongs to the synchronous service call.
   KOReaderProgress scratch{};
   std::string alternateHash;
+  bool selectedAlternate = false;
   // These strings/buffers are render-owned for the complete scene lifetime.
   std::string remoteChapter;
   char localChapterFallback[32]{}, remoteValue[64]{}, localValue[64]{}, deviceValue[80]{};

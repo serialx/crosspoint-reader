@@ -303,3 +303,16 @@ __attribute__((weak)) void xp_native_page_image_log(void*, const XpPageImage*, c
   std::abort();
 }
 }
+
+// Archives without app-test also contain the native reader sync imports.
+#include <xp_epub_session.h>
+extern "C" {
+__attribute__((weak)) bool xp_bookmark_digest(XpAppText, uint8_t*) { std::abort(); }
+__attribute__((weak)) int64_t xp_reader_clock(bool*) { std::abort(); }
+__attribute__((weak)) void xp_reader_history(XpAppText, XpAppText, int64_t, bool, uint32_t, uint16_t, uint16_t) {
+  std::abort();
+}
+__attribute__((weak)) bool xp_reader_sleep_enabled() { std::abort(); }
+__attribute__((weak)) void xp_reader_sleep_book(XpAppText, const XpEpubPosition*, int32_t) { std::abort(); }
+__attribute__((weak)) void xp_reader_sleep_moved(XpAppText, XpAppText) { std::abort(); }
+}

@@ -167,7 +167,8 @@ int main() {
         assert(run(false, path, size, -1, -1, true) == run(true, path, size, -1, -1, true));
         cases += 2;
         ++healthyCases;
-        // Native negative reads access out of bounds (bug 7); never execute that oracle branch.
+        // Negative SD reads must abort the native digest as well.
+        if (size > 0) assert(run(false, path, size, -1, 0).digest.empty());
         for (int sample = 0; sample < 12; ++sample)
           for (int fault = 0; fault < 4; ++fault) {
             const auto result = run(true, path, size, fault == 0 ? sample : -1, fault == 1 ? sample : -1, false,

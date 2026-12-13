@@ -192,11 +192,12 @@ void bindResultsPhysical() {
   leaves.radio_after_paint = [] { physical("radio-after-paint", 1); };
   leaves.fonts_take_corrupt_notice = []() -> uint8_t { physical("font-notice", 1); return 0; };
   leaves.trusted_now = []() -> int64_t { physical("trusted-time"); return 1000; };
-  leaves.state_set_open_path = [](XpAppText path) { physical("set-path", 0); assert(text(path) == f().path); };
+  // Exit remembers a late first render under the manager lock. Loop publication remains unlocked.
+  leaves.state_set_open_path = [](XpAppText path) { physical("set-path", f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   static auto baseStateSave = leaves.state_save;
   leaves.state_save = [] { if (f().renderDepth == 1) baseStateSave(); else physical("state-save"); };
-  legacyBook.recents_add = [](void* book) { physical("recent-add", 0); assert(book == f().extractor); };
-  leaves.emit_open = [](XpAppText path) { physical("emit-open", 0); assert(text(path) == f().path); };
+  legacyBook.recents_add = [](void* book) { physical("recent-add", f().entered == f().exited ? 1 : 0); assert(book == f().extractor); };
+  leaves.emit_open = [](XpAppText path) { physical("emit-open", f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   static auto entryFonts = leaves.fonts_ensure_loaded;
   leaves.fonts_ensure_loaded = [] { if (!f().renderDepth) entryFonts(); else { borrowedUse("fonts-reload"); assert(f().renderDepth == 1); } };
   leaves.settings_save = [] { borrowedUse("settings-save"); ++results.settingsSaved; };

@@ -188,7 +188,7 @@ uint8_t paintReleaseOwner(unsigned screen, const XpUiScene* scene, const XpUiPai
   halClock.reset();
   display.pixels.fill(0xa7);
   const auto prior = display.pixels;
-  const auto kind = screen >= XP_SIMPLE_DIALOG ? XpSimpleScreen(XP_SIMPLE_DIALOG) : XpSimpleScreen(screen);
+  const auto kind = XpSimpleScreen(screen);
   const char* title = kind == XP_SIMPLE_KEYBOARD ? "Keyboard" : nullptr;
   freezingReleaseResources = true;
   auto* owner = static_cast<release_fixture::SimpleBands*>(

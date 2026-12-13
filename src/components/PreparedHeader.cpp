@@ -82,6 +82,7 @@ class HomeHeaderTarget final : public RecordingUiTarget {
 }  // namespace
 #endif
 
+// cppcheck-suppress constParameterPointer // HomeHeaderTarget::text writes the fitted title through this command.
 void PreparedHeader::paint(const GfxRenderer& renderer, XpUiCommand* cut) const {
   const auto fonts = uiScaleSpec();
 #if XP_UI_PREPARED_TEXT

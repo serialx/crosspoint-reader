@@ -190,9 +190,16 @@ void finish() {
   }
   if (!std::strcmp(screen, "Files dense") || !std::strcmp(screen, "Library") || !std::strcmp(screen, "Home") ||
       !std::strcmp(screen, "Cover Grid") || !std::strcmp(screen, "File picker") || !std::strcmp(screen, "Settings") ||
-      !std::strcmp(screen, "Settings section") || !std::strcmp(screen, "Chapter picker")) {
+      !std::strcmp(screen, "Settings section") || !std::strcmp(screen, "Chapter picker") ||
+      !std::strcmp(screen, "Message popup") || !std::strcmp(screen, "Confirmation") ||
+      !std::strcmp(screen, "StartupMessage")) {
     assert(admitted.size() < 512 && std::set<Key>(paint.begin(), paint.end()) == admitted);
     std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
+  }
+  if (!std::strcmp(screen, "Keyboard")) {
+    std::set<Key> expected(paint.begin(), paint.end());
+    expected.emplace(SMALL_FONT_ID, 0, ' ');
+    assert(expected == admitted);
   }
   if (cases == 0) std::printf("%s: admitted=%zu painted=%zu\n", screen, admitted.size(), paint.size());
   ++cases;

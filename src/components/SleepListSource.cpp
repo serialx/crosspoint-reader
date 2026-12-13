@@ -157,6 +157,7 @@ struct SleepList {
       }
     }
     frame->replay(receipt, !underlay);
+    UiPlanMetrics metrics(renderer.getFontMap().raw());
     return frame->prepare(paint, freeze, true) &&
            (!readerDialog || frame->prepareSavedReaderDialog(*readerDialog, selection)) &&
            frame->reproducesOriginal() && ListBandPresentation::deliver(std::move(frame), nullptr, nullptr, &pixels);

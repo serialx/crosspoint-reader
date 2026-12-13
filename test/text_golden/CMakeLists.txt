@@ -307,6 +307,7 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_test(NAME SdGlyphKeyboard COMMAND AppScreenOwners 0 guard)
   add_test(NAME SdGlyphSettings COMMAND AppScreenOwners 1 guard)
   add_test(NAME SdGlyphDialog COMMAND AppScreenOwners 3 guard)
+  add_test(NAME SdGlyphMessage COMMAND AppScreenOwners 4 guard)
   include(retained/Retained.cmake)
   add_test(NAME HomeListBands COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/home_band_pixels.py
     ${CMAKE_BINARY_DIR}/home_ui/rust-bins/debug/home-view $<TARGET_FILE:HomeListBands>)

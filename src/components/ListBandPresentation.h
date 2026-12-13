@@ -46,6 +46,8 @@ class RowCuts {
   static bool label(const XpUiCommand& c);
 
  public:
+  static int measure(GfxRenderer& renderer, RowCuts* cuts, uint32_t handle, const char* text, int font, uint8_t bold,
+                     uint8_t lines, int16_t width);
   void read(const XpUiCommand* commands, unsigned length);
   bool has(uint32_t handle) { return find(handle) != nullptr; }
   void forget(uint32_t handle);

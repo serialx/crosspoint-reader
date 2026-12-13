@@ -336,6 +336,15 @@ struct SimpleBands {
     // The owner resolves the original labels, key definitions, and mapped footer clip during capture.
     return r.resource && frame.stamp(r.resource, r.context, c, clip);
   }
+  bool prepare(XpSimpleScreen screen) {
+    const XpUiPaint bindings{this, nullptr, nullptr, valid, nullptr};
+    const bool collect = screen == XP_SIMPLE_SETTINGS_ROOT || screen == XP_SIMPLE_KEYBOARD ||
+                         screen == XP_SIMPLE_DIALOG || screen == XP_SIMPLE_MESSAGE;
+    UiPlanMetrics metrics(collect ? renderer.getFontMap().raw() : nullptr);
+    // Keyboard tips measure spaces before recording the next frame.
+    if (metrics.active() && screen == XP_SIMPLE_KEYBOARD) frame.pageFontPixels(SMALL_FONT_ID, " ", 1);
+    return frame.prepare(bindings, freeze, true);
+  }
 };
 
 #ifndef XP_HOME_BAND_TEST
@@ -392,6 +401,7 @@ struct MessagePresentation {
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
     if (!frame) return false;
     frame->replay(message.receipt);
+    UiPlanMetrics metrics(renderer.getFontMap().raw());
     XpUiPaint paint{p, nullptr, nullptr,
                     [](void*, uint32_t id, uint32_t gen) -> uint8_t { return id == 1 && gen == 1; }, nullptr};
     if (!frame->prepare(
@@ -678,8 +688,7 @@ extern "C" bool xp_native_keyboard_rows(void* raw, const char* title, const XpUi
   owner->headerId = 1;
   owner->title = title;
   owner->frame.replay(replay.original, false);
-  const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  return owner->frame.prepare(bindings, SimpleBands::freeze, true) && owner->frame.reproducesOriginal() &&
+  return owner->prepare(XP_SIMPLE_KEYBOARD) && owner->frame.reproducesOriginal() &&
          owner->frame.releaseDetachedRows(replay.pixels);
 }
 
@@ -786,9 +795,7 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
     default:
       return nullptr;
   }
-  const XpUiPaint bindings{owner.get(), nullptr, nullptr, SimpleBands::valid, nullptr};
-  UiPlanMetrics metrics(screen == XP_SIMPLE_SETTINGS_ROOT ? renderer.getFontMap().raw() : nullptr);
-  if (!owner->frame.prepare(bindings, SimpleBands::freeze, true) || !owner->frame.install()) return nullptr;
+  if (!owner->prepare(screen) || !owner->frame.install()) return nullptr;
 #ifndef XP_HOME_BAND_TEST
   if (screen == XP_SIMPLE_SETTINGS_ROOT && owner->frame.homeTitle) {
     auto& cut = *owner->frame.homeTitle;

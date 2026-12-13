@@ -8,6 +8,7 @@
 #include <xp_dialog.h>
 #include <xp_ffi.h>
 #include <xp_network_owner.h>
+#include <xp_simple_screen.h>
 #include <xp_ui_keyboard.h>
 
 #include "OwnerFixture.h"
@@ -228,7 +229,11 @@ int main(int argc, char** argv) {
   resources.buffer_allocate = [](XpAppMemoryDomain, size_t bytes) { return static_cast<uint8_t*>(calloc(1, bytes)); };
   resources.buffer_release = [](XpAppMemoryDomain, uint8_t* data) { free(data); };
   resources.paint_scene = [](const XpUiScene* s, const XpUiPaint* p) -> uint8_t {
-    return releaseBands ? paintReleaseOwner(static_cast<unsigned>(screen), s, p, guard) : paintAppFallback(s, p);
+    if (!releaseBands) return paintAppFallback(s, p);
+    const XpSimpleScreen kind = screen == Screen::Message    ? XP_SIMPLE_MESSAGE
+                                : screen == Screen::Interval ? XP_SIMPLE_DIALOG
+                                                             : static_cast<XpSimpleScreen>(screen);
+    return paintReleaseOwner(kind, s, p, guard);
   };
   resources.refresh = [](uint8_t) {
     checkAppPublicationBeforeRefresh();
@@ -275,6 +280,7 @@ int main(int argc, char** argv) {
       runReleaseOwner(renderer, [&] {
         const char* name = screen == Screen::Keyboard   ? "Keyboard"
                            : screen == Screen::Settings ? "Settings"
+                           : screen == Screen::Message  ? "StartupMessage"
                                                         : "Confirmation";
         sdGuard::begin(renderer, name, renderer.getScreenWidth());
         render();

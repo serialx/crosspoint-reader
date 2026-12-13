@@ -839,24 +839,10 @@ void LibraryListActivity::render(RenderLock&& lock) {
     return;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath()) {
-    UiPlanMetrics metrics(renderer.getFontMap().raw());
-    if (!metrics.active()) {
-      renderBandList(freezeResource, &frame.receipt, withPresentationRows);
-      return;
-    }
-    RowCuts cuts;
-    if (renderer.presentationSource() == &frame.receipt.source)
-      cuts.read(frame.commands.buffer().commands, frame.receipt.commands);
-    renderer.forgetPresentation(&frame.receipt.source);
-    XpUiScene scene{};
-    if (!buildRows(scene, &cuts)) {
-      rejectRustScene();
-      return;
-    }
-    if (tryBandList(scene, freezeResource, &frame.receipt, withPresentationRows, WindowScreen::List, &cuts))
-      cuts.save(frame.commands.buffer().commands, scene.command_count);
-    else
-      paintRustScene(scene);
+    renderRowList(frame.commands, frame.receipt, freezeResource, withPresentationRows,
+                  [](RustActivityAdapter& owner, XpUiScene& scene, RowCuts* cuts) {
+                    return static_cast<LibraryListActivity&>(owner).buildRows(scene, cuts);
+                  });
     return;
   }
 #endif
@@ -1171,20 +1157,15 @@ XpUiHomeRows LibraryListActivity::rows(RowContext& context) {
             if (!s) return -1;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
             auto* cuts = static_cast<RowContext*>(p)->cuts;
-            if (cuts && lines == 2) {
-              if (const int height = cuts->height(h, f, b, width)) return height;
-            }
-#endif
+            return RowCuts::measure(self.renderer, cuts, h, s, f, b, lines, width);
+#else
             fui::GfxRendererTarget target(self.renderer);
             target.setFont(0, f);
             fui::TextStyle style;
             style.bold = b;
             style.maxLines = lines;
-            const int height = fui::measureWrappedText(target, s, style, width).height;
-#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
-            if (cuts && lines == 2) cuts->measured(h, f, b, width, height);
+            return fui::measureWrappedText(target, s, style, width).height;
 #endif
-            return height;
           },
           [](void* p, int32_t f) -> int32_t { return static_cast<RowContext*>(p)->owner.renderer.getLineHeight(f); },
           nullptr,

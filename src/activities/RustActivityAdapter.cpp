@@ -2,6 +2,8 @@
 
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
 #include <Memory.h>
+
+#include "reader/ReaderChromeListActivity.h"
 #endif
 
 #include "components/RustInputSnapshot.h"
@@ -231,6 +233,28 @@ bool RustActivityAdapter::captureDialogUnderlay(const PresentationSource* source
   auto& activity = *static_cast<RustActivityAdapter*>(source->owner);
   return record.describe &&
          captureSuspendedList(activity.renderer, record.commands, record.receipt, record.describe, out);
+}
+
+void RustActivityAdapter::renderRowList(ReaderChromeCommands& commands, ListBandPresentation::Receipt& receipt,
+                                        ListBandPresentation::Freeze freeze, PresentationSource::Replay replay,
+                                        bool (*build)(RustActivityAdapter&, XpUiScene&, RowCuts*)) {
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
+  if (!metrics.active()) {
+    renderBandList(freeze, &receipt, replay);
+    return;
+  }
+  RowCuts cuts;
+  if (renderer.presentationSource() == &receipt.source) cuts.read(commands.buffer().commands, receipt.commands);
+  renderer.forgetPresentation(&receipt.source);
+  XpUiScene scene{};
+  if (!build(*this, scene, &cuts)) {
+    rejectRustScene();
+    return;
+  }
+  if (tryBandList(scene, freeze, &receipt, replay, WindowScreen::List, &cuts))
+    cuts.save(commands.buffer().commands, scene.command_count);
+  else
+    paintRustScene(scene);
 }
 
 void RustActivityAdapter::forgetListPresentation() {

@@ -144,7 +144,8 @@ struct Fixture {
         std::string_view(name) == "Library" || std::string_view(name) == "Home" ||
         std::string_view(name) == "Cover Grid" || std::string_view(name) == "File picker" ||
         std::string_view(name) == "Font picker" || std::string_view(name) == "Chapter picker" ||
-        std::string_view(name) == "Settings section" || std::string_view(name) == "Status picker")
+        std::string_view(name) == "Settings section" || std::string_view(name) == "Status picker" ||
+        std::string_view(name) == "Message popup")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
     if (!frame.prepare(bindings(), capture)) {

@@ -7,6 +7,7 @@
 #include "UITheme.h"
 #include "components/OptionPopup.h"
 #endif
+#include <FreeInkUIGfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <xp_simple_screen.h>
@@ -103,6 +104,22 @@ XpUiRect ListBandPresentation::inside(XpUiRect clip, XpUiRect rect) {
   if (rect.w <= 0 || rect.h <= 0 || right <= left || bottom <= top) return clip;
   return {static_cast<int16_t>(left), static_cast<int16_t>(top), static_cast<int16_t>(right - left),
           static_cast<int16_t>(bottom - top)};
+}
+
+int RowCuts::measure(GfxRenderer& renderer, RowCuts* cuts, uint32_t handle, const char* text, int font, uint8_t bold,
+                     uint8_t lines, int16_t width) {
+  if (lines != 2) cuts = nullptr;
+  if (cuts) {
+    if (const int height = cuts->height(handle, font, bold, width)) return height;
+  }
+  freeink::ui::GfxRendererTarget target(renderer);
+  target.setFont(0, font);
+  freeink::ui::TextStyle style;
+  style.bold = bold;
+  style.maxLines = lines;
+  const int height = freeink::ui::measureWrappedText(target, text, style, width).height;
+  if (cuts) cuts->measured(handle, font, bold, width, height);
+  return height;
 }
 
 bool RowCuts::label(const XpUiCommand& c) {
@@ -649,9 +666,7 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
   OwnedPlan plan(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
   // A custom UI face can need new glyphs even when the popup uses its primary font.
   if (renderer.isSdCardFont(UI_12_FONT_ID)) {
-    UiPlanMetrics metrics(
-        length == 1 && (popups->kind == Popup::Kind::Options || popups->kind == Popup::Kind::SavedOptions) ? fonts
-                                                                                                           : nullptr);
+    UiPlanMetrics metrics(fonts);
     if (!plan || !xp_font_screen_scan_pixels(fonts)) return false;
     if (metrics.active() && listPlan) includeHeaderMetrics();
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);

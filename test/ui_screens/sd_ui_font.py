@@ -20,7 +20,16 @@ def check_group(args, settings, group):
     files.extend(prepare(case, group['fixture']))
     files.append((args.family, '/.fonts'))
     script = case / 'steps'
-    script.write_text('\n'.join(['timeout:60'] + steps_for(group, 'x3')) + '\n')
+    steps = ['timeout:60']
+    for step in steps_for(group, 'x3'):
+        if group['id'] in ('library', 'status-cache', 'library-search'):
+            # Avoid key repeat during SD font painting and let consecutive inputs settle.
+            if step in ('press:up', 'press:down', 'press:left', 'press:right'):
+                step += ':75'
+            if step.startswith('press:') and steps[-1].startswith('press:'):
+                steps.append('wait-quiet:1')
+        steps.append(step)
+    script.write_text('\n'.join(steps) + '\n')
     run = case / 'run'
     command = [args.cli, 'run', args.build, '--machine', 'x3', '--qemu', args.qemu,
                '--qemu-arg=-global', '--qemu-arg=uc8279.uc8253=off', '--sleep', 'off',

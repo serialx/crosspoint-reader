@@ -13,10 +13,67 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from gen_i18n import load_translations, find_used_string_keys
+from gen_i18n import _translation_blobs, find_used_string_keys, generate_rust, load_translations
 
 
 class GeneratedIds(unittest.TestCase):
+    def test_all_lookups(self):
+        languages, names, _, keys, translations, _ = load_translations(str(ROOT / "lib/I18n/translations"))
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            # Use the firmware lookup, including its unknown-ID and language fallbacks.
+            lookup = (ROOT / "rust/crates/xp-core/src/i18n.rs").read_text()
+            (out / "main.rs").write_text(lookup + """
+use std::io::Write;
+
+fn main() {
+    let mut output = std::io::stdout().lock();
+    for lang in (0..LANGUAGE_COUNT).chain([u8::MAX]) {
+        for id in (0..=STRING_COUNT as u16).chain([u16::MAX]) {
+            let (data, offsets) = language_strings(lang);
+            let bytes = match offsets.get(id as usize) {
+                Some(&offset) => {
+                    let blob = if offset & 0x8000 == 0 { data } else { STRINGS_EN };
+                    CStr::from_bytes_until_nul(&blob[(offset & 0x7fff) as usize..]).unwrap().to_bytes_with_nul()
+                }
+                None => UNKNOWN,
+            };
+            assert_eq!(get(lang, id), bytes.as_ptr().cast());
+            output.write_all(bytes).unwrap();
+        }
+    }
+}
+""")
+            for builtin in (None, {"EN", "FR", "DE"}, {"EN"}):
+                with self.subTest(builtin=builtin):
+                    generate_rust(languages, names, keys, translations, str(out / "i18n_generated.rs"),
+                                  builtin=builtin)
+                    subprocess.run(["rustc", "--edition=2021", "-Adead_code", "main.rs"], cwd=out,
+                                   env=dict(os.environ, OUT_DIR=directory), check=True)
+                    actual = subprocess.check_output([str(out / "main")])
+                    position = 0
+                    for i, code in enumerate(languages + ["unknown"]):
+                        index = i if i < len(languages) and (builtin is None or code in builtin) else 0
+                        for key in keys + ["unknown", "max"]:
+                            text = translations[key][index] if key in translations else "???"
+                            expected = text.encode() + b"\0"
+                            self.assertEqual(actual[position:position + len(expected)], expected, (code, key))
+                            position += len(expected)
+                    self.assertEqual(position, len(actual))
+
+    def test_pooling_and_limit(self):
+        values = {"EN": [b"ending\0", b"ing\0"], "FR": [b"ing\0", b"fin\0", b"fin\0"],
+                  "DE": [b"fin\0"]}
+        self.assertEqual(_translation_blobs(values), {"EN": b"ending\0fin\0", "FR": b"", "DE": b""})
+        # A shared candidate that no longer fits must stay local.
+        values["EN"] = [b"x" * 32766 + b"\0"]
+        blobs = _translation_blobs(values)
+        self.assertEqual(len(blobs["EN"]), 32767)
+        self.assertEqual(blobs["DE"], b"fin\0")
+        values["FR"] = [b"y" * 32767 + b"\0"]
+        with self.assertRaisesRegex(ValueError, "Language FR: .*15-bit offset limit"):
+            _translation_blobs(values)
+
     def test_ids_and_strings(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

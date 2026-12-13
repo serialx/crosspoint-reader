@@ -32,6 +32,7 @@ Examples:
 """
 
 import codecs
+from collections import Counter
 import sys
 import os
 import re
@@ -502,12 +503,48 @@ def generate_keys_header(
     _write_file(output_path, lines, verbose)
 
 
-def _rust_literal(text: str, c_string: bool = False) -> str:
-    # Preserve the existing generator's C escape interpretation, including
-    # escaped backslashes, before writing unambiguous Rust byte escapes.
-    data = codecs.escape_decode("".join(escape_cpp_string(text)).encode("ascii"))[0]
-    escaped = "".join(f"\\x{byte:02x}" for byte in data)
-    return 'c"' + escaped + '"' if c_string else 'b"' + escaped + '\\x00"'
+def _string_bytes(text: str) -> bytes:
+    # Preserve the existing generator's C escape interpretation before measuring offsets.
+    return codecs.escape_decode("".join(escape_cpp_string(text)).encode("ascii"))[0]
+
+
+def _rust_bytes(data: bytes) -> str:
+    return "".join(f"\\x{byte:02x}" for byte in data)
+
+
+MAX_BLOB_SIZE = 0x7FFF
+
+
+def _without_suffixes(strings: Set[bytes]) -> List[bytes]:
+    # In reverse-byte order, a suffix immediately precedes its first extension.
+    ordered = sorted(strings, key=lambda text: text[::-1])
+    return [text for i, text in enumerate(ordered)
+            if i + 1 == len(ordered) or not ordered[i + 1].endswith(text)]
+
+
+def _translation_blobs(values: Dict[str, List[bytes]]) -> Dict[str, bytes]:
+    unique = {code: _without_suffixes(set(strings)) for code, strings in values.items()}
+    english = b"".join(unique["EN"])
+    counts = Counter(text for code, strings in unique.items() if code != "EN"
+                     for text in strings if text not in english)
+    # Spend spare English offsets on the largest duplicate byte savings first.
+    candidates = [text for text, count in counts.items() if count > 1]
+    shared = set(unique["EN"])
+    remaining = MAX_BLOB_SIZE - len(english)
+    for text in sorted(candidates, key=lambda t: (-len(t) * (counts[t] - 1), t)):
+        if len(text) <= remaining:
+            shared.add(text)
+            remaining -= len(text)
+    english = b"".join(_without_suffixes(shared))
+
+    blobs = {"EN": english}
+    for code, strings in unique.items():
+        if code != "EN":
+            blobs[code] = b"".join(text for text in strings if text not in english)
+        if len(blobs[code]) > MAX_BLOB_SIZE:
+            raise ValueError(f"Language {code}: blob size ({len(blobs[code])} bytes) exceeds "
+                             f"15-bit offset limit ({MAX_BLOB_SIZE})")
+    return blobs
 
 
 def generate_rust(
@@ -534,33 +571,23 @@ def generate_rust(
                             for i, code in enumerate(languages)]),
     ]:
         lines += ["#[no_mangle]", f"pub static {symbol}: [CStrPtr; {len(languages)}] = ["]
-        lines += [f"    CStrPtr({_rust_literal(value, c_string=True)}.as_ptr())," for value in values]
+        lines += [f'    CStrPtr(c"{_rust_bytes(_string_bytes(value))}".as_ptr()),' for value in values]
         lines += ["];", ""]
 
-    en_strings = [translations[key][0] for key in string_keys]
-    en_offsets: List[int] = []
-    for lang_idx, code in enumerate(languages):
-        if code not in compiled:
-            continue
-        offsets: List[int] = []
-        blob_strings: List[str] = []
-        current_offset = 0
-        for i, key in enumerate(string_keys):
-            text = translations[key][lang_idx]
-            if lang_idx != 0 and text == en_strings[i]:
-                offsets.append(en_offsets[i] | 0x8000)
+    values = {
+        code: [_string_bytes(translations[key][i]) + b"\0" for key in string_keys]
+        for i, code in enumerate(languages) if code in compiled
+    }
+    blobs = _translation_blobs(values)
+    for code, strings in values.items():
+        offsets = []
+        for text in strings:
+            shared = blobs["EN"].find(text)
+            if shared >= 0:
+                offsets.append(shared if code == "EN" else shared | 0x8000)
             else:
-                offsets.append(current_offset)
-                current_offset += len(text.encode("utf-8")) + 1
-                blob_strings.append(text)
-        if current_offset > 0x7FFF:
-            raise ValueError(f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                             "15-bit offset limit (32767)")
-        if lang_idx == 0:
-            en_offsets = list(offsets)
-        # C++ appended an implicit terminator after the explicit separators.
-        blob = "".join(text + "\0" for text in blob_strings) if blob_strings else "\0"
-        lines += [f"static STRINGS_{code}: &[u8] = {_rust_literal(blob)};",
+                offsets.append(blobs[code].index(text))
+        lines += [f'static STRINGS_{code}: &[u8] = b"{_rust_bytes(blobs[code])}";',
                   f"static OFFSETS_{code}: [u16; STRING_COUNT] = ["]
         for i in range(0, len(offsets), 12):
             lines.append("    " + ", ".join(str(o) for o in offsets[i:i + 12]) + ",")
@@ -634,7 +661,7 @@ def _print_language_table(
         f"\n  Total: {total}  |  Used in code: {used}  |  Never used: {len(unused_keys)}"
     )
     print(
-        f"  Flash: {dedup_size:>7,} B strings (deduped)  +  {offset_table_size:>6,} B offset tables"
+        f"  Before pooling and filtering: {dedup_size:>7,} B strings  +  {offset_table_size:>6,} B offset tables"
         f"  =  {current_total:>7,} B"
     )
 

@@ -35,6 +35,11 @@ pub trait Io {
     fn mkdir(&self, path: &[u8]);
     fn remove(&self, path: &[u8]) -> bool;
     fn rename(&self, from: &[u8], to: &[u8]) -> bool;
+    // Both paths include a trailing NUL so rollback needs no allocation.
+    fn rename_prepared(&self, from: &[u8], to: &[u8]) -> bool {
+        self.rename(&from[..from.len() - 1], &to[..to.len() - 1])
+    }
+    fn moved(&self, _from: &[u8], _to: &[u8], _old: &[u8], _new: &[u8]) {}
     fn path_hash(&self, path: &[u8]) -> u64;
     fn epoch_seconds(&self) -> i64;
     fn random(&self, out: &mut [u8]);

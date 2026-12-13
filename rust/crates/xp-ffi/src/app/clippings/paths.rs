@@ -11,6 +11,7 @@ use xp_core::book::{cache_key, residual::extension};
 
 #[derive(Clone, Copy)]
 enum State {
+    #[cfg(any(test, feature = "app-test"))]
     Clippings,
     All,
 }
@@ -23,6 +24,35 @@ enum Phase {
     Check,
     Move,
     Rollback,
+}
+
+struct Rename {
+    from: Vec<u8>,
+    to: Vec<u8>,
+}
+
+impl Rename {
+    fn new(from: &[u8], to: &[u8], suffix: &[u8]) -> Result<Self> {
+        Ok(Self {
+            from: append(&[from, suffix, b"\0"])?,
+            to: append(&[to, suffix, b"\0"])?,
+        })
+    }
+    fn source(&self) -> &[u8] {
+        &self.from[..self.from.len() - 1]
+    }
+    fn target(&self) -> &[u8] {
+        &self.to[..self.to.len() - 1]
+    }
+    fn present(&self, io: &impl Io) -> Result<bool> {
+        if self.from == self.to {
+            return Ok(false);
+        }
+        if io.exists(self.target()) {
+            return Err(());
+        }
+        Ok(io.exists(self.source()))
+    }
 }
 
 struct Directory<F> {
@@ -94,14 +124,11 @@ impl<I: Io, const B: usize> Store<I, B> {
         {
             return Ok(());
         }
-        let cache = |book: &[u8]| {
-            let mut buf = [0; cache_key::MAX_LEN];
-            append(&[
-                b"/.crosspoint",
-                cache_key::key(self.io.path_hash(book), xtc, &mut buf),
-            ])
-        };
-        self.move_path(&cache(from)?, &cache(to)?, phase)?;
+        self.move_path(
+            &self.cache_path(from, xtc)?,
+            &self.cache_path(to, xtc)?,
+            phase,
+        )?;
         if !xtc {
             let old = persistence::path(from).map_err(|_| ())?;
             let new = persistence::path(to).map_err(|_| ())?;
@@ -229,11 +256,110 @@ impl<I: Io, const B: usize> Store<I, B> {
         Ok(())
     }
 
+    fn move_file(&self, from: &[u8], to: &[u8]) -> Result<()> {
+        let xtc = extension(from, b".xtc") || extension(from, b".xtch");
+        let reflow =
+            extension(from, b".epub") || extension(from, b".txt") || extension(from, b".md");
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(SUFFIXES.len() + 7)
+            .map_err(|_| ())?;
+        let mut plan = |step: Rename| -> Result<()> {
+            if step.present(&self.io)? {
+                steps.push(step);
+            }
+            Ok(())
+        };
+        if reflow {
+            let old = persistence::path(from).map_err(|_| ())?;
+            let new = persistence::path(to).map_err(|_| ())?;
+            // A backup may be the only readable generation after an interrupted save.
+            for suffix in [b"".as_slice(), b".bak", b".tmp"] {
+                plan(Rename::new(&old, &new, suffix)?)?;
+            }
+        }
+        if reflow || xtc {
+            for suffix in [b".key".as_slice(), b".rights", b".meta.json"] {
+                plan(Rename::new(from, to, suffix)?)?;
+            }
+        }
+        let old = self.store_path(from, b"epub")?;
+        let new = self.store_path(to, b"epub")?;
+        for suffix in SUFFIXES {
+            plan(Rename::new(&old, &new, suffix)?)?;
+        }
+        let mut optional = None;
+        let cache_index = steps.len();
+        if reflow || xtc {
+            let cache = Rename::new(
+                &self.cache_path(from, xtc)?,
+                &self.cache_path(to, xtc)?,
+                b"",
+            )?;
+            if cache.present(&self.io)? {
+                if !self
+                    .io
+                    .exists(&append(&[cache.source(), b"/progress.bin"])?)
+                    && !self
+                        .io
+                        .exists(&append(&[cache.source(), b"/progress.bin.tmp"])?)
+                {
+                    optional = Some(cache_index);
+                }
+                steps.push(cache);
+            }
+        }
+        // The book commits last. No path construction is allowed after this point.
+        let book = Rename::new(from, to, b"")?;
+        let mut skipped = None;
+        for (index, step) in steps.iter().chain(core::iter::once(&book)).enumerate() {
+            if self.io.rename_prepared(&step.from, &step.to) {
+                continue;
+            }
+            if Some(index) == optional {
+                skipped = Some(index);
+                continue;
+            }
+            for (i, done) in steps[..index].iter().enumerate().rev() {
+                if Some(i) != skipped && !self.io.rename_prepared(&done.to, &done.from) {
+                    self.error(
+                        format_args!("Book move rollback failed: "),
+                        &[done.target()],
+                    );
+                }
+            }
+            return Err(());
+        }
+        if reflow || xtc {
+            let (old, new) = steps.get(cache_index).map_or((&[][..], &[][..]), |cache| {
+                (
+                    cache.source(),
+                    if skipped.is_some() {
+                        cache.source()
+                    } else {
+                        cache.target()
+                    },
+                )
+            });
+            self.io.moved(from, to, old, new);
+        }
+        Ok(())
+    }
+
+    fn cache_path(&self, book: &[u8], xtc: bool) -> Result<Vec<u8>> {
+        let mut buf = [0; cache_key::MAX_LEN];
+        append(&[
+            b"/.crosspoint",
+            cache_key::key(self.io.path_hash(book), xtc, &mut buf),
+        ])
+    }
+
+    #[cfg(any(test, feature = "app-test"))]
     pub fn move_book(&self, from: &[u8], to: &[u8]) -> bool {
         self.move_with_state(from, to, State::Clippings)
     }
 
-    pub fn move_network_book(&self, from: &[u8], to: &[u8]) -> bool {
+    pub fn move_book_with_state(&self, from: &[u8], to: &[u8]) -> bool {
         self.move_with_state(from, to, State::All)
     }
 
@@ -250,6 +376,9 @@ impl<I: Io, const B: usize> Store<I, B> {
             };
             root.is_directory()
         };
+        if !directory && matches!(state, State::All) {
+            return self.move_file(from, to).is_ok();
+        }
         let mut workspace = if directory {
             // This workspace is temporary; the name buffer must not occupy the task stack.
             let layout = core::alloc::Layout::new::<Workspace<I::File>>();

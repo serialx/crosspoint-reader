@@ -244,6 +244,8 @@ int main() {
     using Adapter = clipping_fixture::StorageAdapter;
     return ClippingTestStorage::getInstance().rename(Adapter::text(from).c_str(), Adapter::text(to).c_str());
   };
+  leaves.recents_update_path = [](XpAppText, XpAppText, XpAppText, XpAppText) {};
+  leaves.state_open_path = []() -> XpAppText { return {}; };
   clipping_fixture::StorageAdapter storage(leaves, resources);
   storage.quietLog = true;
   storage.io = [] { assert(!retirement_fixture::modelDepth); };

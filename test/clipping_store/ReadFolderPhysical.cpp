@@ -13,7 +13,8 @@ unsigned renderDepth;
 bool recording;
 std::string failFrom, currentPath, sourceStore, targetStore, targetCache;
 std::vector<std::string> events;
-const std::string source = "/book.epub", destination = "/read/book.epub", cache = "/cache";
+const std::string source = "/book.epub", destination = "/read/book.epub",
+                  cache = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(source));
 XpAppText wire(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 std::string text(XpAppText s) { return {reinterpret_cast<const char*>(s.data), s.len}; }
 std::string label(const std::string& path) {
@@ -139,32 +140,31 @@ int main(int argc, char** argv) {
   assert(xp_epub_test_read_folder_move(owner, wire(source), wire(destination), wire(cache)));
   recording = false;
   std::vector<std::string> expected;
+  const bool bookMoved = mode == "success" || mode == "other-state" || mode == "cache";
   if (mode != "collision") {
-    expected = {"rename store read-store 1",
-                std::string("rename journal read-journal ") + (mode == "clip" ? "0" : "1")};
-    if (mode == "clip")
-      expected.push_back("rename read-store store 1");
-    else {
-      expected.push_back(std::string("rename book read-book ") + (mode == "book" ? "0" : "1"));
-      if (mode == "book") {
-        expected.push_back("rename read-store store 1");
-        expected.push_back("rename read-journal journal 1");
-      } else {
-        expected.push_back(std::string("rename key read-key ") + (mode == "key" ? "0" : "1"));
-        if (mode != "key")
-          expected.push_back(std::string("rename rights read-rights ") + (mode == "rights" ? "0" : "1"));
-        if (mode == "key" || mode == "rights") {
-          if (mode == "rights") expected.push_back("rename read-key key 1");
-          expected.push_back("rename read-book book 1");
-        } else {
-          expected.push_back(std::string("rename cache new-cache ") + (mode == "cache" ? "0" : "1"));
-          expected.push_back(mode == "cache" ? "recent cache" : "recent new-cache");
-          expected.push_back("state-read");
-          if (mode != "other-state") {
-            expected.push_back("state-set");
-            expected.push_back("state-save");
-          }
-        }
+    std::vector<std::pair<std::string, std::string>> done;
+    for (const auto& [from, to] :
+         std::vector<std::pair<std::string, std::string>>{{source + ".key", destination + ".key"},
+                                                          {source + ".rights", destination + ".rights"},
+                                                          {sourceStore, targetStore},
+                                                          {sourceStore + ".deleted", targetStore + ".deleted"},
+                                                          {cache, targetCache},
+                                                          {source, destination}}) {
+      expected.push_back("rename " + label(from) + " " + label(to) + (failFrom == from ? " 0" : " 1"));
+      if (failFrom != from)
+        done.emplace_back(from, to);
+      else if (from != cache) {
+        for (auto it = done.rbegin(); it != done.rend(); ++it)
+          expected.push_back("rename " + label(it->second) + " " + label(it->first) + " 1");
+        break;
+      }
+    }
+    if (bookMoved) {
+      expected.push_back(mode == "cache" ? "recent cache" : "recent new-cache");
+      expected.push_back("state-read");
+      if (mode != "other-state") {
+        expected.push_back("state-set");
+        expected.push_back("state-save");
       }
     }
   }
@@ -172,19 +172,14 @@ int main(int argc, char** argv) {
     for (const auto& event : events) std::fprintf(stderr, "%s\n", event.c_str());
   }
   assert(events == expected);
-  const bool storeMoved = mode != "clip" && mode != "book" && mode != "collision";
-  const bool bookMoved = storeMoved && mode != "key" && mode != "rights";
-  assert(bytes(storeMoved ? targetStore : sourceStore) == storeBytes);
-  assert(bytes((storeMoved ? targetStore : sourceStore) + ".deleted") == journal);
+  assert(bytes(bookMoved ? targetStore : sourceStore) == storeBytes);
+  assert(bytes((bookMoved ? targetStore : sourceStore) + ".deleted") == journal);
   assert(fake::files.count(source) == unsigned(!bookMoved) && fake::files.count(destination) == unsigned(bookMoved));
   assert(bytes((bookMoved ? destination : source) + ".key") == std::vector<uint8_t>({'k', 'e', 'y'}));
   assert(bytes((bookMoved ? destination : source) + ".rights") == std::vector<uint8_t>({'r', 'i', 'g', 'h', 't', 's'}));
   assert(currentPath == (mode == "other-state" ? "/other.epub" : bookMoved ? destination : source));
   assert(bytes((bookMoved && mode != "cache" ? targetCache : cache) + "/page") ==
          std::vector<uint8_t>({'c', 'a', 'c', 'h', 'e', 'd'}));
-  // Native sidecar failure restores the book but leaves the moved clipping state.
-  // Preserve and expose this inherited path association; never discard its bytes.
-  if (mode == "key" || mode == "rights") assert(!fake::files.count(sourceStore) && fake::files.count(targetStore));
   xp_epub_test_read_folder_destroy(owner);
   assert(!renderDepth && !retirement_fixture::modelDepth && storage.files.empty());
   std::printf("read-folder physical %s: exact transaction and reader ordering\n", mode.c_str());

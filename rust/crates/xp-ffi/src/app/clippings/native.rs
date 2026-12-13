@@ -144,6 +144,17 @@ impl Io for Native {
         };
         unsafe { (self.leaves.path_rename)(from.wire(), to.wire()) != 0 }
     }
+    fn rename_prepared(&self, from: &[u8], to: &[u8]) -> bool {
+        unsafe {
+            (self.leaves.path_rename)(
+                abi::Text::from_terminated(from),
+                abi::Text::from_terminated(to),
+            ) != 0
+        }
+    }
+    fn moved(&self, from: &[u8], to: &[u8], old: &[u8], new: &[u8]) {
+        super::epub::read_folder::book_moved(self.leaves, from, to, old, new);
+    }
     fn path_hash(&self, path: &[u8]) -> u64 {
         unsafe { (self.leaves.native_path_hash)(abi::Text::from_bytes(path)) }
     }

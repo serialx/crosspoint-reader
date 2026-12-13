@@ -1609,7 +1609,6 @@ Legacy.create xp_store_load
 Legacy.create xp_store_mutate
 Legacy.create xp_store_output
 Legacy.create xp_store_output_finish
-Legacy.create xp_store_prefix
 Legacy.create xp_store_prune
 Legacy.create xp_store_rows_load
 Legacy.create xp_store_rows_save

@@ -247,15 +247,11 @@ returns with zero render-lock depth; the full-loop fixture also tracks failed
 try-lock scopes. These assertions stay enabled in both logging configurations.
 
 
-The frozen read-folder policy trace uses the named private `LegacyReadFolder`
-adapter for its historical atomic move boundary. Its 100-case manifest and bytes
-stay unchanged. The separate `clipping_read_folder_physical_*` cases invoke the
-real App store and reader route without this adapter and assert exact rename,
-rollback, sidecar, cache and state ordering, bytes and handle release. Inherited
-key/rights failure leaves moved clipping files at the destination while restoring
-the book path; this behavior is explicitly tested rather than silently changed.
-The switch packet records six child fixture generations plus this separate seam
-so architecture review can assess the retained fixture layering.
+The frozen read-folder trace still checks its 40 classification and destination
+cases. The old move trace describes a separate transaction that could strand
+clippings. The physical tests now cover the shared move through the App store.
+Run `clipping_read_folder_physical_*` for ordering and handle release and
+`book_move_transaction` for conflicts, rollback, interruption and protected keys.
 
 The polling reduction keeps the frozen input-consumption and full-loop traces.
 `input_session_rust.inc` requires exactly one service-table fetch for the session

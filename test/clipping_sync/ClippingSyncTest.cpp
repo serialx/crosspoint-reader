@@ -278,6 +278,8 @@ int main() {
   runtime.render_owned_by_current_task_retire_p18 = []() -> uint8_t { return syncOwnsLock; };
   runtime.render_unlock = syncGive;
   leaves.log_enabled = [](uint8_t) -> uint8_t { return 0; };
+  leaves.recents_update_path = [](XpAppText, XpAppText, XpAppText, XpAppText) {};
+  leaves.state_open_path = []() -> XpAppText { return {}; };
   clipping_fixture::StorageAdapter storage(leaves, resources);
   storage.quietLog = true;
   resources.path_exists = [](XpAppText name) -> uint8_t {

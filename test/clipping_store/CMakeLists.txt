@@ -40,3 +40,10 @@ target_include_directories(ClippingFacadePhysical PRIVATE
   ${REPO_ROOT}/test ${REPO_ROOT}/test/reader_lifecycle
   ${REPO_ROOT}/src ${REPO_ROOT}/lib/Memory ${REPO_ROOT}/lib/Serialization ${REPO_ROOT}/lib/Utf8)
 add_test(NAME clipping_facade_physical COMMAND ClippingFacadePhysical)
+
+add_executable(BookMove BookMove.cpp ${REPO_ROOT}/lib/Epub/BookKey.cpp)
+target_compile_options(BookMove PRIVATE -UNDEBUG)
+target_link_libraries(BookMove PRIVATE crosspoint_test_common)
+target_include_directories(BookMove PRIVATE ../book_io/stubs ${REPO_ROOT}/lib/Epub ${REPO_ROOT}/lib/Memory
+  ../chapter_html_slim_parser/stubs ${REPO_ROOT}/test ${REPO_ROOT}/test/reader_lifecycle)
+add_test(NAME book_move_transaction COMMAND BookMove)

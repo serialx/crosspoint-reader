@@ -46,7 +46,7 @@ mod progress_mapping;
 #[allow(dead_code)]
 mod progress_native;
 mod projection;
-mod read_folder;
+pub(super) mod read_folder;
 mod recovery;
 mod rejected_input;
 mod render;
@@ -91,8 +91,6 @@ pub(super) struct EpubSession {
     clipping_fixture: test_support::clipping_store::Fixture,
     #[cfg(feature = "app-test")]
     legacy_children: core::cell::Cell<Option<test_support::legacy_children::LegacyChildren>>,
-    #[cfg(feature = "app-test")]
-    legacy_read_folder: core::cell::Cell<Option<test_support::read_folder::LegacyReadFolder>>,
     path: UnsafeCell<Text>,
     #[cfg(feature = "app-test")]
     book_factory: session_book::Factory,
@@ -257,8 +255,6 @@ impl EpubSession {
             core::ptr::addr_of_mut!((*ptr).child_hooks).write(None);
             #[cfg(feature = "app-test")]
             core::ptr::addr_of_mut!((*ptr).legacy_children).write(core::cell::Cell::new(None));
-            #[cfg(feature = "app-test")]
-            core::ptr::addr_of_mut!((*ptr).legacy_read_folder).write(core::cell::Cell::new(None));
             #[cfg(feature = "app-test")]
             core::ptr::addr_of_mut!((*ptr).menu_hooks).write(None);
             #[cfg(feature = "app-test")]

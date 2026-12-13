@@ -22,32 +22,23 @@ bool SdCardFontSystem::supportsUiFont(const SdSystemFamily& family) {
   return family.vector ? CROSSPOINT_VECTOR_FONTS : (family.sizes[0] & required) == required;
 }
 
-#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
+#if CROSSPOINT_VECTOR_FONTS
 bool SdCardFontSystem::recoverUiFont(const GfxRenderer& renderer) {
-  bool failed = xp_sd_ui_failed(renderer.getFontMap().raw());
-#if FREEINK_UC8253_RESIDENT_ONLY
-  failed |= uiPlanFailed_;
-#endif
-  if (!failed || !uiFamily_[0]) return false;
-  LOG_ERR("SDFS", "UI paint failed in %s; using built-in fonts", uiFamily_);
+  if (!xp_sd_ui_failed(renderer.getFontMap().raw())) return false;
+  LOG_ERR("SDFS", "UI glyph load failed in %s; using built-in fonts", uiFamily_);
   return applyUiFont(renderer, "");
 }
 #endif
 
 bool SdCardFontSystem::applyUiFont(const GfxRenderer& renderer, const char* name) {
-#if FREEINK_UC8253_RESIDENT_ONLY
-  uiPlanFailed_ = false;
-#endif
-#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
-  monitorUi_.store(false, std::memory_order_relaxed);
+#if CROSSPOINT_VECTOR_FONTS
+  uiVector_.store(false, std::memory_order_relaxed);
 #endif
   constexpr int32_t ids[] = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID};
   if (xp_sd_bind_ui(renderer.getFontMap().raw(), name, ids)) {
 #if CROSSPOINT_VECTOR_FONTS
     const auto family = registry_.findFamily(name);
-    monitorUi_.store(family && family->vector, std::memory_order_relaxed);
-#elif FREEINK_UC8253_RESIDENT_ONLY
-    monitorUi_.store(name[0] != 0, std::memory_order_relaxed);
+    uiVector_.store(family && family->vector, std::memory_order_relaxed);
 #endif
     if (name != uiFamily_) std::snprintf(uiFamily_, sizeof(uiFamily_), "%s", name);
     return true;
@@ -58,11 +49,8 @@ bool SdCardFontSystem::applyUiFont(const GfxRenderer& renderer, const char* name
 }
 
 void SdCardFontSystem::releaseForStorage(const GfxRenderer& renderer) {
-#if FREEINK_UC8253_RESIDENT_ONLY
-  uiPlanFailed_ = false;
-#endif
-#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
-  monitorUi_.store(false, std::memory_order_relaxed);
+#if CROSSPOINT_VECTOR_FONTS
+  uiVector_.store(false, std::memory_order_relaxed);
 #endif
   xp_sd_release_for_storage(renderer.getFontMap().raw());
   uiFamily_[0] = 0;

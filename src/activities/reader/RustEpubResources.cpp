@@ -730,38 +730,34 @@ struct ToolbarPlan {
       plan.reset();
       plan.reset(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), available));
       if (!plan) return false;
+      if (!(attempt ? xp_font_screen_pin_resident(fonts) : xp_font_screen_scan_pixels(fonts))) return false;
       const auto generation = fontTableGeneration.load(std::memory_order_acquire);
       if (actions && actions->messages[0]) {
-        if (!xp_font_screen_pin_resident(fonts)) return false;
-        {
-          GfxRenderer::RecordScope record(renderer, *plan);
-          for (unsigned i = 0; i < 2 && actions->messages[i]; ++i) {
-            const auto bounds = BaseTheme::popupBounds(renderer, actions->messages[i]);
-            BaseTheme::paintPopup(renderer, actions->messages[i], bounds);
-            if (actions->progress[i] != ReaderActionLabels::noProgress)
-              BaseTheme::paintPopupProgress(renderer, bounds, actions->progress[i]);
-          }
+        GfxRenderer::RecordScope record(renderer, *plan);
+        for (unsigned i = 0; i < 2 && actions->messages[i]; ++i) {
+          const auto bounds = BaseTheme::popupBounds(renderer, actions->messages[i]);
+          BaseTheme::paintPopup(renderer, actions->messages[i], bounds);
+          if (actions->progress[i] != ReaderActionLabels::noProgress)
+            BaseTheme::paintPopupProgress(renderer, bounds, actions->progress[i]);
         }
-        if (!xp_font_screen_end(fonts) || !xp_ui_plan_ready(plan.get())) return false;
       }
-      if (!xp_font_screen_scan_pixels(fonts)) return false;
       bool ready;
       {
         GfxRenderer::RecordScope record(renderer, *plan, &resources);
         ready = renderer.drawUiScene(scene);
       }
-      const auto pixels = xp_font_screen_load_pixels(fonts, false);
-      if (pixels == XP_FONT_SCREEN_RELOADED && !attempt) continue;
-      if (pixels != XP_FONT_SCREEN_RESIDENT || !ready || !xp_ui_plan_ready(plan.get())) return false;
       if (dialog) {
-        if (!xp_font_screen_pin_resident(fonts)) return false;
-        {
-          GfxRenderer::RecordScope record(renderer, *plan);
-          dialog->paintFrozenDialog(renderer, selection);
-        }
-        if (!xp_font_screen_end(fonts)) return false;
+        GfxRenderer::RecordScope record(renderer, *plan);
+        dialog->paintFrozenDialog(renderer, selection);
       }
-      return xp_ui_plan_ready(plan.get()) && generation == fontTableGeneration.load(std::memory_order_acquire);
+      if (!attempt) {
+        const auto pixels = xp_font_screen_load_pixels(fonts, false);
+        if (pixels == XP_FONT_SCREEN_RELOADED) continue;
+        if (pixels != XP_FONT_SCREEN_RESIDENT) return false;
+      } else if (!xp_font_screen_end(fonts)) {
+        return false;
+      }
+      return ready && xp_ui_plan_ready(plan.get()) && generation == fontTableGeneration.load(std::memory_order_acquire);
     }
     return false;
   }

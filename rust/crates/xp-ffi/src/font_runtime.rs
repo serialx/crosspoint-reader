@@ -158,11 +158,20 @@ fn physical() -> &'static Physical {
 pub(crate) mod screen {
     use super::*;
 
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    pub(crate) unsafe fn report_miss(cp: u32, id: i32, style: u32) {
+        xp_native_font_cache_diagnostic(ptr::null(), 14, cp, id as u32, style, 0);
+    }
+
     /// Observe the original draw, including measurement and visual-order text.
     /// Return true only while replay borrows the already resident glyph tables.
     pub(crate) unsafe fn observe(owner: *const Owner, font: i32, style: u8, text: &[u8]) -> bool {
         let cache = &*(*owner).cache.get();
+        let ui = Owner::bitmap_ui(owner, font);
         if cache.checking_pixels() {
+            if ui && !cache.scanning_pixels() {
+                return true;
+            }
             let data = Owner::data(owner, font, style);
             let face = crate::font_sd::control(owner).face(font);
             if data.is_null()
@@ -191,7 +200,12 @@ pub(crate) mod screen {
             {
                 let mut compat = Compat(owner);
                 let resolved = compat.resolve_style(font, style & 3);
-                cache.record_resolved(font, text, resolved | (style & 128), physical());
+                let record = if ui {
+                    xp_core::font::runtime::FontCacheOwner::record_ui
+                } else {
+                    xp_core::font::runtime::FontCacheOwner::record_resolved
+                };
+                record(cache, font, text, resolved | (style & 128), physical());
                 if (*data).ligature_pair_count != 0 {
                     let table = xp_core::font::Font::new(&*data);
                     let mut pos = 0;
@@ -200,13 +214,13 @@ pub(crate) mod screen {
                         if joined != cp {
                             let mut bytes = [0; 4];
                             let n = xp_core::utf8::encode(joined, &mut bytes);
-                            cache.record_resolved(font, &bytes[..n], resolved, physical());
+                            record(cache, font, &bytes[..n], resolved, physical());
                         }
                     }
                 }
                 // Metrics fall back to M and replacement. U+02BB can alias U+2018.
                 // Truncation may start using an ellipsis only after widths become available.
-                cache.record_resolved(font, "M�‘…".as_bytes(), resolved, physical());
+                record(cache, font, "M�‘…".as_bytes(), resolved, physical());
             }
         }
         cache.screen_resident()
@@ -229,17 +243,6 @@ pub(crate) mod screen {
         observe(owner, font, style, CStr::from_ptr(text).to_bytes())
     }
 
-    unsafe fn reject_ui(_owner: *const Owner) {
-        #[cfg(all(
-            feature = "sd-font-catalog",
-            any(feature = "display-uc8253", feature = "app-test"),
-            not(feature = "vector-fonts")
-        ))]
-        if (*_owner).builtin_ui[0].id != 0 {
-            (*_owner).catalog.ui_failed.set(true);
-        }
-    }
-
     // BaseTheme and the reader status bar measure individual glyphs outside text runs.
     // The UI binding order is small, body, title (SdCardFontSystem::applyUiFont).
     unsafe fn record_ui_metrics(_owner: *const Owner) {
@@ -247,7 +250,7 @@ pub(crate) mod screen {
         for (slot, text) in [(0, b"0"), (2, b"H")] {
             let id = (*_owner).builtin_ui[slot].id;
             if id != 0 {
-                (*(*_owner).cache.get()).record_resolved(id, text, 0, physical());
+                (*(*_owner).cache.get()).record_ui(id, text, 0, physical());
             }
         }
     }
@@ -269,7 +272,11 @@ pub(crate) mod screen {
     pub unsafe extern "C" fn xp_font_screen_seal(owner: *const Owner) -> bool {
         let sealed = (*(*owner).cache.get()).seal_screen(|font, request| {
             let style = request.styles.trailing_zeros() as u8;
-            if Compat(owner).prewarm(font, Backend::Sd, request) < 0 {
+            let missed = Compat(owner).prewarm(font, Backend::Sd, request);
+            if Owner::bitmap_ui(owner, font) {
+                return true;
+            }
+            if missed < 0 {
                 return false;
             }
             let data = Owner::data(owner, font, style);
@@ -289,8 +296,6 @@ pub(crate) mod screen {
         });
         if sealed {
             guard_sd_misses(owner, true);
-        } else {
-            reject_ui(owner);
         }
         sealed
     }
@@ -313,6 +318,7 @@ pub(crate) mod screen {
         if !(*(*owner).cache.get()).begin_pixel_scan() {
             return false;
         }
+        record_ui_metrics(owner);
         guard_sd_misses(owner, true);
         true
     }
@@ -356,18 +362,19 @@ pub(crate) mod screen {
             cache.end_screen();
             return ScreenPixels::Resident;
         }
-        record_ui_metrics(owner);
         let loaded = cache.take_pixel_scan()
             && cache.seal_screen(|id, mut request| {
-                request.accumulate = true;
-                request.load_kern_lig = load_kerning;
-                crate::font_sd::prewarm(owner, id, request).is_some_and(|misses| misses >= 0)
+                // UI runs are self-contained. Like upstream ensureSdGlyphsResident,
+                // they do not need a kerning table or a union with the previous list.
+                let ui = Owner::bitmap_ui(owner, id);
+                request.accumulate = !ui;
+                request.load_kern_lig = load_kerning && !ui;
+                crate::font_sd::prewarm(owner, id, request).is_some_and(|misses| misses >= 0 || ui)
             });
         cache.end_screen();
         if loaded {
             ScreenPixels::Reloaded
         } else {
-            reject_ui(owner);
             ScreenPixels::Failed
         }
     }
@@ -396,7 +403,11 @@ pub(crate) mod screen {
         for index in 0..registry.len() {
             let id = registry.at(index).unwrap().id;
             if let Some(face) = crate::font_sd::control(owner).face(id) {
-                valid &= face.set_screen_replay(active);
+                if !face.set_screen_replay(active)
+                    && (!Owner::bitmap_ui(owner, id) || (*(*owner).cache.get()).scanning_pixels())
+                {
+                    valid = false;
+                }
             }
         }
         valid
@@ -410,9 +421,6 @@ pub(crate) mod screen {
         let valid =
             (!cache.screen_resident() || guard_sd_misses(owner, false)) && cache.pixels_valid();
         cache.end_screen();
-        if !valid {
-            reject_ui(owner);
-        }
         valid
     }
 }
@@ -773,7 +781,12 @@ pub(crate) unsafe fn miss(
     source: *mut BitmapSource,
 ) -> Bitmap {
     let primary = slot;
-    let slot = if resolved.is_null() {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    let check_pixels =
+        (*(*owner).cache.get()).checking_pixels() && !(*primary.read()).glyph_miss_ctx.is_null();
+    #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+    let check_pixels = false;
+    let slot = if resolved.is_null() || check_pixels {
         fonts::paint_slot(owner, primary, cp)
     } else {
         primary
@@ -782,7 +795,7 @@ pub(crate) unsafe fn miss(
         return Bitmap::MISS;
     }
     let fallback = ptr::addr_of_mut!((*draw).glyph);
-    let glyph = if !resolved.is_null() {
+    let glyph = if !resolved.is_null() && slot == primary {
         resolved
     } else if (*draw).kind == Kind::Bilinear as u8 {
         crate::font::xp_font_lookup(slot.read(), cp)

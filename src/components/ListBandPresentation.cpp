@@ -4,9 +4,6 @@
 #ifndef XP_HOME_BAND_TEST
 #include <esp_memory_utils.h>
 
-#if FREEINK_UC8253_RESIDENT_ONLY
-#include "SdCardFontSystem.h"
-#endif
 #include "UITheme.h"
 #include "components/OptionPopup.h"
 #include "fontIds.h"
@@ -21,13 +18,6 @@ extern HalDisplay display;
 #include <utility>
 
 namespace {
-bool rejectUiPlan() {
-#if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_HOME_BAND_TEST)
-  sdFontSystem.rejectUiPlan();
-#endif
-  return false;
-}
-
 constexpr int bandRows = residentpanel::bandRows;
 
 #ifndef XP_HOME_BAND_TEST
@@ -286,12 +276,7 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
     } else if (!xp_font_screen_end(fonts)) {
       return false;
     }
-    if (truncated) {
-      LOG_ERR("FBF", "List stopped at a refused item");
-#if FREEINK_UC8253_RESIDENT_ONLY && !defined(XP_HOME_BAND_TEST)
-      if (renderer.isSdCardFont(UI_12_FONT_ID)) return false;
-#endif
-    }
+    if (truncated) LOG_ERR("FBF", "List stopped at a refused item");
     if (!ready || !xp_ui_plan_ready(listPlan.get()) ||
         fontTableGeneration.load(std::memory_order_acquire) != fontGeneration)
       return false;
@@ -310,7 +295,7 @@ bool ListBandPresentation::freezeResources(Freeze capture, void* owner) {
   }
   LOG_ERR("FBF", "Cannot record list");
   complete = false;
-  return rejectUiPlan();
+  return false;
 }
 
 bool ListBandPresentation::paintRows(uint8_t* dest, int first, int rows) {
@@ -440,10 +425,10 @@ bool ListBandPresentation::reservePopupPlans(unsigned length) {
 bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, unsigned index) {
   // Adding an overlay preserves the verified prefix below it.
   if (checkedPopups > index) checkedPopups = UINT_MAX;
-  if (!reservePopupPlans(index + 1)) return rejectUiPlan();
+  if (!reservePopupPlans(index + 1)) return false;
   popupPlans[index].reset();
   const size_t used = planBytes();
-  if (used >= 24 * 1024) return rejectUiPlan();
+  if (used >= 24 * 1024) return false;
   const size_t budget = 24 * 1024 - used;
   const auto* fonts = renderer.getFontMap().raw();
   auto paint = [&](XpUiPlan& plan) {
@@ -480,26 +465,31 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
   OwnedPlan plan(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
   // A custom UI face can need new glyphs even when the popup uses its primary font.
   if (renderer.isSdCardFont(UI_12_FONT_ID)) {
-    if (!plan || !xp_font_screen_scan_pixels(fonts)) return rejectUiPlan();
+    if (!plan || !xp_font_screen_scan_pixels(fonts)) return false;
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
     paint(*plan);
+    const bool stable = scanned == fontGeneration && scanned == fontTableGeneration.load(std::memory_order_acquire);
     const auto admission = xp_font_screen_load_pixels(fonts, true);
-    if (admission == XP_FONT_SCREEN_FAILED) return rejectUiPlan();
+    if (admission == XP_FONT_SCREEN_FAILED) return false;
+    // The underlay owns copies of SD pixels. Only the popup's own prewarm may
+    // advance the generation between the two captures.
+    if (stable && admission == XP_FONT_SCREEN_RELOADED) {
+      fontGeneration = fontTableGeneration.load(std::memory_order_acquire);
+    }
     if (admission == XP_FONT_SCREEN_RESIDENT) {
-      if (fontTableGeneration.load(std::memory_order_acquire) != scanned || !xp_ui_plan_ready(plan.get()))
-        return rejectUiPlan();
+      if (fontTableGeneration.load(std::memory_order_acquire) != scanned || !xp_ui_plan_ready(plan.get())) return false;
       popupPlans[index] = std::move(plan);
       return true;
     }
     plan.reset();
     plan.reset(xp_ui_plan_create(residentpanel::width(), residentpanel::height(), budget));
   }
-  if (!plan || !xp_font_screen_pin_resident(fonts)) return rejectUiPlan();
+  if (!plan || !xp_font_screen_pin_resident(fonts)) return false;
   const auto generation = fontTableGeneration.load(std::memory_order_acquire);
   paint(*plan);
   if (!xp_font_screen_end(fonts) || generation != fontTableGeneration.load(std::memory_order_acquire) ||
       !xp_ui_plan_ready(plan.get()))
-    return rejectUiPlan();
+    return false;
   popupPlans[index] = std::move(plan);
   return true;
 }

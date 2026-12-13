@@ -32,7 +32,7 @@ def check_group(args, settings, group):
         result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
     (run / 'card.img').unlink(missing_ok=True)
     text = (run / 'log.txt').read_text(errors='replace')
-    failure = re.search(r'Cannot record list|Cannot build or paint Home|Screen glyph missing|'
+    failure = re.search(r'Cannot record list|Cannot build or paint Home|Screen glyph missing|UI pixel miss|'
                         r'UI font .*failed|using built-in|end failed|List stopped at a refused item|'
                         r'Guru Meditation|panic.ed|assert failed', text)
     if failure or result.returncode:

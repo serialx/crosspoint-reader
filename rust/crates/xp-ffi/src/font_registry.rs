@@ -68,6 +68,16 @@ pub union QueryResult {
 }
 
 impl Owner {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    pub(crate) unsafe fn bitmap_ui(owner: *const Self, id: i32) -> bool {
+        #[cfg(feature = "sd-font-catalog")]
+        if id != 0 && (*owner).builtin_ui.iter().any(|e| e.id == id) {
+            return crate::font_sd::control(owner).face(id).is_some();
+        }
+        let _ = (owner, id);
+        false
+    }
+
     pub(crate) unsafe fn slot(owner: *const Self, id: i32, style: u8) -> *const *const FontData {
         (*owner).registry.slot(id, style)
     }
@@ -238,11 +248,27 @@ unsafe fn glyph_slot(
         return primary;
     };
     let builtin = saved.slot(style);
-    if primary.is_null()
-        || builtin.is_null()
-        || builtin.read().is_null()
-        || crate::font::xp_font_coverage(primary.read(), cp)
-    {
+    if primary.is_null() || builtin.is_null() || builtin.read().is_null() {
+        return primary;
+    }
+    if crate::font::xp_font_coverage(primary.read(), cp) {
+        // File coverage alone cannot supply pixels during a pinned band paint.
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if !coverage_only && (*(*owner).cache.get()).screen_resident() {
+            let data = primary.read();
+            if let Some(face) = crate::font_sd::control(owner).face(id) {
+                let index = (*data).glyph_miss_ctx.addr() & 3;
+                let glyph = crate::font::xp_font_resident_glyph(data, cp);
+                if (glyph.is_null() || face.screen_glyph_bitmap(index, data, glyph).is_none())
+                    && face.resident_overflow(index, cp).is_none()
+                {
+                    if (*(*owner).cache.get()).scanning_pixels() {
+                        (*(*owner).cache.get()).reject_pixels();
+                    }
+                    return builtin;
+                }
+            }
+        }
         return primary;
     }
     if crate::font::xp_font_coverage(builtin.read(), cp) {
@@ -251,19 +277,8 @@ unsafe fn glyph_slot(
     if coverage_only || matches!(cp, 0x2588 | 0x25a0) {
         return primary;
     }
-    if cp == 0x02bb {
-        if crate::font::xp_font_coverage(primary.read(), 0x2018) {
-            return primary;
-        }
-        if crate::font::xp_font_coverage(builtin.read(), 0x2018) {
-            return builtin;
-        }
-    }
-    if crate::font::xp_font_coverage(builtin.read(), 0xfffd) {
-        builtin
-    } else {
-        primary
-    }
+    // Explicit UI families omit codepoints absent from both faces.
+    ptr::null()
 }
 
 pub(crate) unsafe fn paint_slot(
@@ -278,7 +293,17 @@ pub(crate) unsafe fn paint_slot(
         }
         if let Some(entry) = (*owner).registry.find(saved.id) {
             if let Some(style) = entry.slots.iter().position(|&s| s == slot) {
-                return glyph_slot(owner, saved.id, style as u8, cp, false);
+                let selected = glyph_slot(owner, saved.id, style as u8, cp, false);
+                #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+                if !selected.is_null()
+                    && selected != slot
+                    && (*(*owner).cache.get()).screen_resident()
+                    && !(*(*owner).cache.get()).scanning_pixels()
+                    && crate::font::xp_font_coverage(slot.read(), cp)
+                {
+                    crate::font_runtime::screen::report_miss(cp, saved.id, style as u32);
+                }
+                return selected;
             }
         }
     }
@@ -502,6 +527,15 @@ pub unsafe extern "C" fn xp_font_registry_source(
         #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
         if (*(*owner).cache.get()).checking_pixels() {
             (*out).bitmap_len = face.screen_bitmap_len(style, font).unwrap_or_else(|| {
+                #[cfg(feature = "sd-font-catalog")]
+                if !(*(*owner).cache.get()).scanning_pixels()
+                    && (*owner)
+                        .builtin_ui
+                        .iter()
+                        .any(|e| e.id != 0 && Owner::data(owner, e.id, style as u8) == font)
+                {
+                    return 0;
+                }
                 (*(*owner).cache.get()).reject_pixels();
                 0
             });

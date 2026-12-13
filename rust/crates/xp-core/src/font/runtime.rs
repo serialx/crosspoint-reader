@@ -192,6 +192,11 @@ struct Scan {
     warned: bool,
     mode: ScanMode,
 }
+// A scan key uses 21 codepoint bits, two style bits and two font bits.
+// Until sorting, the spare bits rank UI requests by distance into a label.
+const KEY_BITS: u32 = 25;
+const KEY_MASK: u32 = (1 << KEY_BITS) - 1;
+const _: () = assert!(GROUPS <= 1 << (KEY_BITS - 21));
 impl Scan {
     fn reset(&mut self) {
         self.count = 0;
@@ -199,7 +204,7 @@ impl Scan {
         self.warned = false;
         self.groups.fill(0);
     }
-    unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical) {
+    unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical, ui: bool) {
         if text.is_empty() || text[0] == 0 {
             return;
         }
@@ -214,6 +219,7 @@ impl Scan {
                 self.font_count += 1;
                 slot
             }
+            None if ui => return,
             None => {
                 if matches!(
                     self.mode,
@@ -225,6 +231,7 @@ impl Scan {
             }
         };
         let group = slot * 4 + usize::from(style & 3);
+        let mut rank = 0u32;
         let mut position = 0;
         while let Some(cp) = crate::utf8::next(text, &mut position) {
             if cp == 0 {
@@ -235,8 +242,28 @@ impl Scan {
             } else {
                 cp
             };
-            let packed = ((slot as u32) << 23) | (u32::from(style & 3) << 21) | cp;
-            if self.codepoints[..usize::from(self.count)].contains(&packed) {
+            let mut packed = ((slot as u32) << 23) | (u32::from(style & 3) << 21) | cp;
+            let keys = &mut self.codepoints[..usize::from(self.count)];
+            if ui {
+                // Width probes see the entire filename before the visible prefix
+                // is known. Keep prefixes across rows ahead of clipped suffixes.
+                let key = packed | (rank << KEY_BITS);
+                rank = (rank + 1).min(u32::MAX >> KEY_BITS);
+                if let Some(old) = keys.iter_mut().find(|k| **k & KEY_MASK == packed) {
+                    *old = (*old).min(key);
+                    continue;
+                }
+                if keys.len() == CODEPOINTS {
+                    let last = keys.iter_mut().max().unwrap();
+                    if *last >> KEY_BITS > key >> KEY_BITS {
+                        self.groups[((*last & KEY_MASK) >> 21) as usize] -= 1;
+                        self.groups[group] += 1;
+                        *last = key;
+                    }
+                    continue;
+                }
+                packed = key;
+            } else if keys.contains(&packed) {
                 continue;
             }
             if usize::from(self.count) == CODEPOINTS {
@@ -260,7 +287,11 @@ impl Scan {
     }
     fn prepare(&mut self) -> usize {
         self.mode = ScanMode::None;
-        self.codepoints[..usize::from(self.count)].sort_unstable();
+        let keys = &mut self.codepoints[..usize::from(self.count)];
+        for key in keys.iter_mut() {
+            *key &= KEY_MASK;
+        }
+        keys.sort_unstable();
         usize::from(self.count)
     }
     fn batch(&mut self, group: usize, start: &mut usize) -> Option<(i32, Prewarm<'_>)> {
@@ -539,7 +570,14 @@ impl FontCacheOwner {
     /// # Safety
     /// Canonical style; scan mutation excludes every active batch/scan loan.
     pub unsafe fn record_resolved(&self, font: i32, text: &[u8], style: u8, io: &Physical) {
-        (*self.scan.get()).record(font, text, style, io);
+        (*self.scan.get()).record(font, text, style, io, false);
+    }
+
+    /// A UI face has a flash fallback for requests beyond the scan capacity.
+    /// # Safety
+    /// Same serialized scan contract as record_resolved.
+    pub unsafe fn record_ui(&self, font: i32, text: &[u8], style: u8, io: &Physical) {
+        (*self.scan.get()).record(font, text, style, io, true);
     }
     /// # Safety
     /// Same contract as begin. No cache/decoder/scan reference crosses compat;

@@ -70,8 +70,6 @@ foreach(side parent candidate)
   target_compile_options(sdfont_system_${side} PRIVATE -UNDEBUG)
   if(side STREQUAL "parent")
     target_compile_definitions(sdfont_system_${side} PRIVATE XP_SYSTEM_PARENT)
-  else()
-    target_compile_definitions(sdfont_system_${side} PRIVATE FREEINK_UC8253_RESIDENT_ONLY=1)
   endif()
 endforeach()
 add_test(NAME SdFontSystemSwitch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/system_check.py

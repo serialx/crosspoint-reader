@@ -46,11 +46,8 @@ class SdCardFontSystem {
   /// without waiting for the reader activity to run ensureLoaded().
   void refreshRegistry() { registry_.discover(); }
   static bool supportsUiFont(const SdSystemFamily& family);
-#if FREEINK_UC8253_RESIDENT_ONLY
-  void rejectUiPlan() { uiPlanFailed_ = true; }
-#endif
-#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
-  bool monitorsUiFont() const { return monitorUi_.load(std::memory_order_relaxed); }
+#if CROSSPOINT_VECTOR_FONTS
+  bool usesUiVector() const { return uiVector_.load(std::memory_order_relaxed); }
   bool recoverUiFont(const GfxRenderer& renderer);
 #endif
   const char* activeUiFontName() const { return uiFamily_; }
@@ -61,11 +58,8 @@ class SdCardFontSystem {
   void runEffects(GfxRenderer& renderer, bool begin);
   SdSystemCatalog registry_;
   char uiFamily_[128]{};
-#if FREEINK_UC8253_RESIDENT_ONLY
-  bool uiPlanFailed_ = false;
-#endif
-#if CROSSPOINT_VECTOR_FONTS || FREEINK_UC8253_RESIDENT_ONLY
-  std::atomic<bool> monitorUi_{false};
+#if CROSSPOINT_VECTOR_FONTS
+  std::atomic<bool> uiVector_{false};
 #endif
 };
 

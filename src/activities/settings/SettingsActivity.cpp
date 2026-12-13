@@ -590,7 +590,7 @@ void SettingsActivity::openUiFontPicker() {
     const auto family = catalog.family(i);
     if (!family || !SdCardFontSystem::supportsUiFont(*family)) continue;
     options.emplace_back(family->name, family->length);
-    if (options.back() == sdFontSystem.activeUiFontName()) current = static_cast<int>(options.size()) - 1;
+    if (options.back() == SETTINGS.uiFontFamilyName) current = static_cast<int>(options.size()) - 1;
   }
   optionPopup.show(StrId::STR_UI_FONT, std::move(options), current, [this](int idx) {
     const char* name = idx == 0 ? "" : optionPopup.optionLabel(idx);
@@ -637,7 +637,7 @@ void SettingsActivity::openSleepTimeoutPicker() {
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::UiFont) {
-    const char* name = sdFontSystem.activeUiFontName();
+    const char* name = SETTINGS.uiFontFamilyName;
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
   }
   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);

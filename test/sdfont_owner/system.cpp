@@ -174,6 +174,7 @@ extern "C" bool xp_native_sd_directory_next(XpSdFileSlot* p, char* name, bool* d
 extern "C" bool xp_native_sd_path_exists(const char* path) { return Storage.exists(path); }
 extern "C" bool xp_native_sd_inspect(const char*, uint16_t*, bool*) { return false; }
 extern "C" size_t heap_caps_get_largest_free_block(uint32_t) { return systemtest::largest(); }
+extern "C" void xp_native_font_cache_diagnostic(const void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 extern "C" void xp_native_sd_diagnostic(const char*, uint32_t, const uint32_t*, uint32_t, uint32_t, bool, const char*) {
 }
 extern "C" uint8_t xp_native_sd_font_load(void* raw, int32_t id) {
@@ -197,7 +198,15 @@ static void checkUiBinding() {
   SdCardFontSystem system;
   const auto ids = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID};
   auto* owner = graphics.getFontMap().raw();
-  const void* builtin = nullptr;
+  const uint8_t pixel = 0x80;
+  const EpdGlyph glyph{1, 1, 16, 0, 1, 1, 0};
+  const EpdUnicodeInterval intervals[] = {{'A', 'A', 0}, {0xac00, 0xac00, 0}, {0xfffd, 0xfffd, 0}};
+  EpdFontData data{};
+  data.bitmap = &pixel;
+  data.glyph = &glyph;
+  data.intervals = intervals;
+  data.intervalCount = 3;
+  const void* builtin = &data;
   for (int id : ids) {
     XpRegisteredFont entry{id, {&builtin}, 0, 0};
     assert(xp_font_registry_update(owner, XP_FONT_REGISTER, &entry));
@@ -226,25 +235,32 @@ static void checkUiBinding() {
   select("", 14);
   system.ensureLoaded(graphics);
   verify(true);
-  assert(!system.recoverUiFont(graphics));
+  std::strcpy(SETTINGS.uiFontFamilyName, "F0");
   const auto savesBeforeFailure = systemtest::saves;
-  // The face covers U+AC00, but its pixels were never scanned.
+  const auto slot = xp_font_registry_query(owner, XP_FONT_SLOT, UI_12_FONT_ID, 0, nullptr).slot;
+  XpFontGlyphContext context{owner, slot};
+  const auto provider = xp_font_registry_provider(owner);
+  auto checkFallback = [&](uint32_t cp) {
+    XpTextmGlyph metrics{};
+    assert(provider.glyph(provider.context, UI_12_FONT_ID, cp, 0, &metrics));
+    assert(metrics.width == 1);
+    XpGlyphDraw draw{};
+    XpGlyphSource source{};
+    const auto bits = xp_font_glyph_miss(&context, cp, nullptr, &draw, &source);
+    assert(bits.len == 1 && bits.data == &pixel);
+  };
+  // Covered but not loaded, absent from SD, and absent from both.
   assert(xp_font_screen_pin_resident(owner));
-  assert(!xp_font_screen_page_pixels(owner, UI_12_FONT_ID, "가", 1));
-  assert(!xp_font_screen_end(owner));
-  assert(system.recoverUiFont(graphics));
-  verify(false);
-  assert(!system.recoverUiFont(graphics));
-  assert(system.applyUiFont(graphics, "F0"));
-  assert(!system.recoverUiFont(graphics));
-  system.rejectUiPlan();
-  assert(system.recoverUiFont(graphics));
+  assert(xp_font_screen_page_pixels(owner, UI_12_FONT_ID, "가A", 1));
+  checkFallback(0xac00);
+  checkFallback('A');
+  XpTextmGlyph missing{};
+  assert(!provider.glyph(provider.context, UI_12_FONT_ID, 0x1f984, 0, &missing));
+  assert(xp_font_screen_end(owner));
+  assert(!std::strcmp(system.activeUiFontName(), "F0"));
+  assert(!std::strcmp(SETTINGS.uiFontFamilyName, "F0"));
   assert(systemtest::saves == savesBeforeFailure);
-  assert(!system.monitorsUiFont());
-  assert(!system.recoverUiFont(graphics));
-  verify(false);
-  assert(system.applyUiFont(graphics, "F0"));
-  assert(!system.recoverUiFont(graphics));
+  verify(true);
   assert(system.applyUiFont(graphics, ""));
   verify(false);
   assert(!system.applyUiFont(graphics, "Missing"));

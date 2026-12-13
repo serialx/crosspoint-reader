@@ -74,6 +74,25 @@ impl EpubSession {
         }
         {
             let _access = self.lock_resources();
+            #[cfg(all(
+                feature = "sd-font-catalog",
+                feature = "display-uc8253",
+                not(feature = "app-test")
+            ))]
+            unsafe {
+                // Retire the previous list's SD bitmaps before EPUB allocates its inflate window.
+                let fonts: *const crate::font_registry::Owner =
+                    self.resources.font_owner.get().cast();
+                for entry in (*fonts).builtin_ui {
+                    if entry.id != 0 {
+                        crate::font_sd::clear(
+                            fonts,
+                            entry.id,
+                            xp_core::font::runtime::ClearKind::Resident,
+                        );
+                    }
+                }
+            }
             #[cfg(feature = "sd-font-catalog")]
             self.ensure_fonts();
             #[cfg(not(feature = "sd-font-catalog"))]

@@ -2594,6 +2594,9 @@ extern "C" void xp_native_font_cache_diagnostic(const void* font, uint32_t event
     case 13:
       LOG_DBG("FCM", "prewarmCache: %d glyph(s) not cached for style %d", static_cast<int>(a), static_cast<int>(b));
       break;
+    case 14:
+      LOG_DBG("FCM", "UI pixel miss U+%04X font=%d style=%u", a, static_cast<int>(b), c);
+      break;
   }
 }
 

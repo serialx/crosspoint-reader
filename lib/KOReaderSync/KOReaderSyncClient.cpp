@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "KOReaderCredentialStore.h"
+#include "KOReaderXPath.h"
 #include "SyncBridge.h"
 int KOReaderSyncClient::lastHttpCode = 0;
 namespace {
@@ -96,6 +97,7 @@ void set(void* raw, uint32_t field, XpSyncValue v) {
       break;
     case XP_SYNC_PROTOCOL_PROGRESS:
       p.progress = string();
+      normalizeEpubBodies(p.progress);
       break;
     case XP_SYNC_PROTOCOL_PERCENTAGE:
       p.percentage = v.real;
@@ -132,6 +134,7 @@ void set(void* raw, uint32_t field, XpSyncValue v) {
       break;
     case XP_SYNC_PROTOCOL_XPATH:
       p.position->xpath = string();
+      normalizeEpubBodies(p.position->xpath);
       break;
     default:
       break;  // Input-only model fields have no response setter.
@@ -192,16 +195,16 @@ void diagnostic(void* raw, uint32_t event, int32_t value) {
       LOG_DBG("KOSync", "No credentials configured");
       break;
     case XP_SYNC_HTTP_DIAG_AUTH:
-      LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", c.url.c_str(), (unsigned)ESP.getFreeHeap());
+      LOG_DBG("KOSync", "Authenticating (heap: %u)", (unsigned)ESP.getFreeHeap());
       break;
     case XP_SYNC_HTTP_DIAG_CREATE:
-      LOG_DBG("KOSync", "Creating account: %s (heap: %u)", c.url.c_str(), (unsigned)ESP.getFreeHeap());
+      LOG_DBG("KOSync", "Creating account (heap: %u)", (unsigned)ESP.getFreeHeap());
       break;
     case XP_SYNC_HTTP_DIAG_GET:
-      LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", c.url.c_str(), (unsigned)ESP.getFreeHeap());
+      LOG_DBG("KOSync", "Getting progress (heap: %u)", (unsigned)ESP.getFreeHeap());
       break;
     case XP_SYNC_HTTP_DIAG_UPDATE:
-      LOG_DBG("KOSync", "Updating progress: %s (heap: %u)", c.url.c_str(), (unsigned)ESP.getFreeHeap());
+      LOG_DBG("KOSync", "Updating progress (heap: %u)", (unsigned)ESP.getFreeHeap());
       break;
     case XP_SYNC_HTTP_DIAG_LOW_HEAP:
       LOG_ERR("KOSync",
@@ -209,7 +212,7 @@ void diagnostic(void* raw, uint32_t event, int32_t value) {
               c.free, 35000u, c.block, 20000u);
       break;
     case XP_SYNC_HTTP_DIAG_BAD_URL:
-      LOG_ERR("KOSync", "Bad URL: %s", c.url.c_str());
+      LOG_ERR("KOSync", "Bad URL");
       break;
     case XP_SYNC_HTTP_DIAG_AUTH_RESPONSE:
       LOG_DBG("KOSync", "Auth response: %d", value);
@@ -230,10 +233,10 @@ void diagnostic(void* raw, uint32_t event, int32_t value) {
               c.output->position->pageNumber, c.output->position->totalPages, static_cast<unsigned>(value));
       break;
     case XP_SYNC_HTTP_DIAG_PROGRESS:
-      LOG_DBG("KOSync", "Got progress: %.2f%% at %s", c.output->percentage * 100, c.output->progress.c_str());
+      LOG_DBG("KOSync", "Got progress: %.2f%%", c.output->percentage * 100);
       break;
     case XP_SYNC_HTTP_DIAG_REQUEST_BODY:
-      LOG_DBG("KOSync", "Request body: %s", c.body.c_str());
+      LOG_DBG("KOSync", "Request body prepared");
       break;
     case XP_SYNC_HTTP_DIAG_UPDATE_RESPONSE:
       LOG_DBG("KOSync", "Update progress response: %d", value);

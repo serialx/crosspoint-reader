@@ -216,6 +216,7 @@ impl EpubSession {
             );
         }
         self.activity_log(false);
+        self.remember_book();
         unsafe { self.leaves.font_release(self.resources.font_owner) };
         self.log_memory(false);
         self.flush_session();

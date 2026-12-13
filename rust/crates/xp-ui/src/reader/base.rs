@@ -316,6 +316,7 @@ impl Engine {
     }
     fn exit(&self) {
         self.op(Command::BaseExit);
+        self.remember();
         self.op(Command::ReleaseFonts);
         self.op(Command::LogExit);
         self.flush();

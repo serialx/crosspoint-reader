@@ -239,6 +239,7 @@ impl EpubSession {
         if self.model(|state| state.history.depth > 0) {
             self.save_links(&access);
         }
+        self.remember_book();
         self.drop_book(&access);
         self.sync_heap_log(&access, false);
         let wire = abi::XpEpubSavedProgress {

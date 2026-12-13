@@ -7,6 +7,7 @@
 #include "../../hal_fake_strict.h"
 
 namespace fake {
+inline bool negativeRead = false;
 inline size_t fileSize = 0;
 inline int failSeek = -1;
 inline bool openOk = true;
@@ -28,8 +29,9 @@ class HalFile {
     offset = n;
     return int(n) != fake::failSeek;
   }
-  size_t read(uint8_t* p, size_t n) {
+  int read(uint8_t* p, size_t n) {
     hal_fake::requireImpl(hasImpl, "read", "");
+    if (fake::negativeRead) return -1;
     n = std::min(n, fake::readLimit);
     fake::fileTrace.push_back("read:" + std::to_string(n));
     for (size_t i = 0; i < n; ++i) p[i] = uint8_t((offset + i) * 17 + (offset + i) / 256);

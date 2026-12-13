@@ -429,6 +429,7 @@ void SettingsUiActivity::render(RenderLock&& lock) {
       auto& self = *static_cast<SettingsUiActivity*>(owner);
       switch (command.resource) {
         case 0x80000001u:
+          if (self.kind == XP_UI_SETTINGS_SECTION) frame.popupUnderlay = ListBandPresentation::PopupUnderlay::Settings;
           return frame.screenHeader(command, clip, self.headerTitle(), self.headerTrailing(), true);
         case 0x80000002u:
           return frame.footer(command, clip, self.footerLabels());

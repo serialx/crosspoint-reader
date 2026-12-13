@@ -181,7 +181,7 @@ class ListBandPresentation {
                     const freeink::Icon* actionIcon = nullptr, const HeaderSample* frozen = nullptr);
   const HeaderSample& headerSample();
   bool captureHeader(Paint paint, void* owner, const XpUiCommand& command, XpUiRect clip, Release release = nullptr);
-  enum class PopupUnderlay : uint8_t { Standard, StatusDigits, Bookmarks };
+  enum class PopupUnderlay : uint8_t { Standard, StatusDigits, Bookmarks, Settings };
   PopupUnderlay popupUnderlay = PopupUnderlay::Standard;
   void includeHeaderMetrics();
   bool pageFontPixels(int font, const char* text, uint8_t styles);

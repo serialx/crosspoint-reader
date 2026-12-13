@@ -722,7 +722,10 @@ bool ListBandPresentation::recordPopups(const Popup* popups, unsigned length, un
     const auto scanned = fontTableGeneration.load(std::memory_order_acquire);
     paint(*plan);
     const bool stable = scanned == fontGeneration && scanned == fontTableGeneration.load(std::memory_order_acquire);
-    const auto mode = popupUnderlay == PopupUnderlay::Bookmarks ? XP_PIXELS_OVER_LIST : XP_PIXELS_KERNING;
+    const bool keepList =
+        popupUnderlay == PopupUnderlay::Bookmarks ||
+        (popupUnderlay == PopupUnderlay::Settings && length == 1 && popups[0].kind == Popup::Kind::Options);
+    const auto mode = keepList ? XP_PIXELS_OVER_LIST : XP_PIXELS_KERNING;
     const auto admission = xp_font_screen_load_pixels(fonts, mode, stable ? plan.get() : nullptr);
     if (admission != XP_FONT_SCREEN_BOUND && admission != XP_FONT_SCREEN_DEGRADED) return false;
     if (admission == XP_FONT_SCREEN_DEGRADED)

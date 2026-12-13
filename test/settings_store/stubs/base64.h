@@ -1,7 +1,8 @@
 #pragma once
 #include <Arduino.h>
-#include <cstring>
 #include <mbedtls/base64.h>
+
+#include <cstring>
 namespace base64 {
 inline String encode(const uint8_t* p, size_t n) {
   size_t size = 0;

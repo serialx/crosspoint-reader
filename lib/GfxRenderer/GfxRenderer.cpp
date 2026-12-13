@@ -2319,12 +2319,6 @@ void GfxRenderer::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* scratch
   display.writeGrayscalePlaneStrip(lsbPlane, scratch, static_cast<uint16_t>(yStart), static_cast<uint16_t>(numRows));
 }
 
-bool GfxRenderer::supportsStripGrayscale() const { return grayscaleCapabilities().stripUploads; }
-
-bool GfxRenderer::combinesGrayscaleBase() const {
-  return grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined;
-}
-
 #if !FREEINK_BAND_ONLY
 void GfxRenderer::freeBwBufferChunks() {
   for (auto& bwBufferChunk : bwBufferChunks) {

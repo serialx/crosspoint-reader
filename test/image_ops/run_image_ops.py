@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory(prefix="crosspoint-image-ops-") as directory:
                         "-c", str(source), "-o", str(obj)], check=True)
         objects.append("-Clink-arg=" + str(obj))
     binary = Path(directory) / "bands"
+    # Let the C++ driver link the runtime selected when compiling the objects.
     subprocess.run(["rustc", "--edition=2021", "--cfg", 'feature="s3-images"', str(HERE / "bands.rs"), "-O",
-                    "-Clinker=" + CXX[0], *objects, "-o", str(binary)], check=True)
+                    "-Clinker=" + CXX[0], "-Cdefault-linker-libraries=yes",
+                    *("-Clink-arg=" + arg for arg in CXX[1:]), *objects, "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

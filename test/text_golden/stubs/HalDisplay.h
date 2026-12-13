@@ -98,6 +98,7 @@ class HalDisplay {
   }
   void displayGrayscaleBase(RefreshMode, bool) {}
   bool displayGrayscaleBase(GrayscaleMode mode, RefreshMode, bool) { return mode == GrayscaleMode::Absolute; }
+  bool displayRetainedGrayscaleOverlay(int, int, int, int, bool) { return false; }
   void preconditionGrayscale() {}
   void preconditionGrayscale(uint16_t, uint16_t, uint16_t, uint16_t) {}
   void copyGrayscaleLsbBuffers(const uint8_t*) {}

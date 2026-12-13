@@ -457,7 +457,11 @@ typedef struct {
   void (*tilt_context)(XpHalTiltContext* out);
 #endif
   uint8_t (*battery_capacity_step)(void);
+#ifdef XP_APP_TEST
   void (*fading_fix)(uint8_t enabled);
+#else
+  void (*display_poll)(uint8_t fading_fix, uint8_t idle_due);
+#endif
   void (*memory_diagnostic)(void);
   uint8_t (*console_service)(uint8_t pending_screenshot);
   void (*screenshot)(void);

@@ -5,6 +5,7 @@ use xp_ui::app::input::HomeAction;
 pub(super) struct State {
     pub allow_sleep_at: u32,
     last_activity: Option<u32>,
+    last_input: u32,
     last_memory: u32,
     maximum_loop: u32,
     gauge_pending: bool,
@@ -19,6 +20,7 @@ impl Default for State {
         Self {
             allow_sleep_at: 0,
             last_activity: None,
+            last_input: 0,
             last_memory: 0,
             maximum_loop: 0,
             gauge_pending: true,
@@ -43,7 +45,10 @@ fn elapsed(app: &App, since: u32) -> u32 {
     now(app).wrapping_sub(since)
 }
 fn sleep(app: &App, timeout: bool) {
-    unsafe { (app.runtime.sleep_enter)(u8::from(timeout)) };
+    unsafe {
+        app.runtime.frontlight_set(0);
+        (app.runtime.sleep_enter)(u8::from(timeout));
+    }
 }
 
 fn toggle_light(app: &App, settings: &mut abi::Settings) {
@@ -103,6 +108,19 @@ fn slide_switch(
     unsafe { (app.runtime.diagnostic)(12, u32::from(on), 0) };
 }
 
+fn poll_display(app: &App, state: &mut State, input: bool, blocked: bool, fading_fix: u8) {
+    if input {
+        state.last_input = now(app);
+    }
+    #[cfg(not(feature = "app-test"))]
+    unsafe {
+        let idle_due = blocked && elapsed(app, state.last_input) >= 30_000;
+        (app.runtime.display_poll)(fading_fix, u8::from(idle_due));
+    }
+    #[cfg(feature = "app-test")]
+    let _ = (blocked, fading_fix);
+}
+
 fn iteration(app: &App, state: &mut State) {
     let started = now(app);
     let mut settings = app.settings();
@@ -122,9 +140,14 @@ fn iteration(app: &App, state: &mut State) {
         wifi_on: 0,
     };
     let remote_acted = unsafe { app.runtime.ble_tick(&scene) } != 0;
+    let input = frame.any_pressed != 0
+        || frame.any_released != 0
+        || frame.touch_activity != 0
+        || remote_acted;
     if current.exclusive_storage != 0 {
         app.activity_loop();
         let prevent_sleep = unsafe { facts() }.prevent_sleep != 0;
+        poll_display(app, state, input, prevent_sleep, settings.fading_fix);
         unsafe {
             app.runtime.power_saving(u8::from(!prevent_sleep));
             (app.runtime.delay_ms)(if prevent_sleep { 10 } else { 50 });
@@ -149,20 +172,20 @@ fn iteration(app: &App, state: &mut State) {
             state.gauge_pending = unsafe { (app.runtime.battery_capacity_step)() } != 0;
         }
     }
-    unsafe { (app.runtime.fading_fix)(settings.fading_fix) };
+    #[cfg(feature = "app-test")]
+    unsafe {
+        (app.runtime.fading_fix)(settings.fading_fix)
+    };
     if elapsed(app, state.last_memory) >= 10_000 {
         unsafe { (app.runtime.memory_diagnostic)() };
         state.last_memory = now(app);
     }
     state.console_pending = unsafe { (app.runtime.console_service)(state.console_pending) };
+    let prevent_sleep = unsafe { facts() }.prevent_sleep != 0;
+    let user_input = input || tilt_activity;
+    poll_display(app, state, user_input, prevent_sleep, settings.fading_fix);
     let last_activity = state.last_activity.get_or_insert_with(|| now(app));
-    if frame.any_pressed != 0
-        || frame.any_released != 0
-        || frame.touch_activity != 0
-        || tilt_activity
-        || remote_acted
-        || unsafe { facts() }.prevent_sleep != 0
-    {
+    if user_input || prevent_sleep {
         *last_activity = now(app);
         unsafe { app.runtime.power_saving(0) };
     }
@@ -239,6 +262,8 @@ fn iteration(app: &App, state: &mut State) {
     let activity_started = now(app);
     app.activity_loop();
     let activity_duration = elapsed(app, activity_started);
+    // Synchronous transfers can outlast the sleep timeout.
+    *last_activity = last_activity.wrapping_add(activity_duration);
     let duration = elapsed(app, started);
     if duration > state.maximum_loop {
         state.maximum_loop = duration;

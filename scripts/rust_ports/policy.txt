@@ -1215,3 +1215,4 @@ import xp_reader_sleep_enabled # Sleep handoff copies any borrowed path or posit
 import xp_reader_sleep_book # Sleep handoff copies any borrowed path or position before returning. No callbacks.
 import xp_reader_sleep_moved # Sleep handoff copies any borrowed path or position before returning. No callbacks.
 owned xp_reader_sleep_book xp_sync_base_url sync # Copy the selected server into the short-lived account snapshot.
+physical Runtime.display_poll xp_display_execute xp_display_execute_source # Controller idle finishes outstanding panel transfers through the locked driver.

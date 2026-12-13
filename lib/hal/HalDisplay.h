@@ -40,6 +40,10 @@ class HalDisplay {
   void setReaderRefresh(bool reading) { einkDisplay.setReaderRefresh(reading); }
   void setOverlayFullTone(bool fullTone) { einkDisplay.setOverlayFullTone(fullTone); }
   void imageGrayLevels(uint8_t levels[4]) const { einkDisplay.imageGrayLevels(levels); }
+  void refreshVcom() { einkDisplay.refreshVcom(); }
+  bool displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool restore) {
+    return einkDisplay.displayRetainedGrayscaleOverlay(x, y, w, h, restore);
+  }
   void controllerIdle() { einkDisplay.controllerIdle(); }
 
   // Constructor with pin configuration

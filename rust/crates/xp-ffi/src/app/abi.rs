@@ -671,7 +671,10 @@ pub struct Runtime {
     #[cfg(not(feature = "app-test"))]
     pub tilt_context: unsafe extern "C" fn(*mut crate::hal::tilt::Context),
     pub battery_capacity_step: unsafe extern "C" fn() -> u8,
+    #[cfg(feature = "app-test")]
     pub fading_fix: unsafe extern "C" fn(u8),
+    #[cfg(not(feature = "app-test"))]
+    pub display_poll: unsafe extern "C" fn(u8, u8),
     pub memory_diagnostic: unsafe extern "C" fn(),
     pub console_service: unsafe extern "C" fn(u8) -> u8,
     pub screenshot: unsafe extern "C" fn(),

@@ -21,6 +21,8 @@ struct EInkDisplay {
     for (int i = 0; i < 4; ++i) levels[i] = i * 85;
   }
   void setOverlayFullTone(bool full) { printf("full tone %d\n", full); }
+  void refreshVcom() {}
+  bool displayRetainedGrayscaleOverlay(uint16_t, uint16_t, uint16_t, uint16_t, bool) { return false; }
   void controllerIdle() { puts("controller idle"); }
   void setDisplayX3() { puts("display x3"); }
   void begin() { puts("display begin"); }

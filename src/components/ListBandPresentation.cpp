@@ -470,6 +470,8 @@ bool ListBandPresentation::recordList(Freeze freeze, void* owner) {
   const auto used = planBytes();
   if (!freeze || used >= 24 * 1024) return false;
   const auto* fonts = renderer.getFontMap().raw();
+  // Owners with layout dependencies may already hold this capture.
+  UiPlanMetrics metrics(fonts);
   struct Resources {
     ListBandPresentation& frame;
     Freeze freeze;

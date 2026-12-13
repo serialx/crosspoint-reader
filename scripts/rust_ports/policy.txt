@@ -1315,3 +1315,5 @@ owned xp_native_keyboard_rows xp_native_title_width textm # Measure a synchronou
 owned xp_native_simple_band_prepare xp_native_title_width textm # Measure a synchronous title prefix up to the first ink overflow.
 owned xp_native_toolbar_prepare xp_native_title_width textm # Measure a synchronous title prefix up to the first ink overflow.
 owned xp_native_wifi_handoff xp_native_title_width textm # Measure a synchronous title prefix up to the first ink overflow.
+owned xp_native_home_band_prepare xp_font_files_begin ui_plan # Lend the screen fonts to synchronous plan measurement under the render lock.
+owned xp_native_home_band_prepare xp_font_files_cancel ui_plan # Release unbound metric records before returning to the caller.

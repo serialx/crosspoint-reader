@@ -97,7 +97,8 @@ struct MenuPresentation {
     const XpUiScene scene{root.commands, nullptr, nullptr, 1, root.receipt.commands, 0, 0, XP_UI_NONE, 0};
     auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
     if (!frame) return false;
-    UiPlanMetrics metrics(root.rows.network ? nullptr : renderer.getFontMap().raw());
+    UiPlanMetrics metrics(root.rows.network ? renderer.getFontMap().raw() : nullptr);
+    metrics.measureSpace(UI_10_FONT_ID);
     frame->replay(root.receipt);
     return frame->prepare(root.rows.bindings(), MenuRows::freeze, true) && frame->reproducesOriginal() &&
            ListBandPresentation::deliver(std::move(frame), use, context, detached);

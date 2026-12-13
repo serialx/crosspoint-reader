@@ -280,6 +280,7 @@ int main(int argc, char** argv) {
       runReleaseOwner(renderer, [&] {
         const char* name = screen == Screen::Keyboard   ? "Keyboard"
                            : screen == Screen::Settings ? "Settings"
+                           : screen == Screen::Network  ? "Network"
                            : screen == Screen::Message  ? "StartupMessage"
                                                         : "Confirmation";
         sdGuard::begin(renderer, name, renderer.getScreenWidth());

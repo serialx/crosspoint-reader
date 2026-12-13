@@ -338,9 +338,7 @@ struct SimpleBands {
   }
   bool prepare(XpSimpleScreen screen) {
     const XpUiPaint bindings{this, nullptr, nullptr, valid, nullptr};
-    const bool collect = screen == XP_SIMPLE_SETTINGS_ROOT || screen == XP_SIMPLE_KEYBOARD ||
-                         screen == XP_SIMPLE_DIALOG || screen == XP_SIMPLE_MESSAGE || screen == XP_SIMPLE_PERCENT;
-    UiPlanMetrics metrics(collect ? renderer.getFontMap().raw() : nullptr);
+    UiPlanMetrics metrics(screen == XP_SIMPLE_KEYBOARD ? renderer.getFontMap().raw() : nullptr);
     // Keyboard tips measure spaces before recording the next frame.
     if (screen == XP_SIMPLE_KEYBOARD) metrics.measureSpace(SMALL_FONT_ID);
     return frame.prepare(bindings, freeze, true);
@@ -706,6 +704,9 @@ void* xp_native_simple_band_prepare(XpSimpleScreen screen, const void* value, si
 #endif
   auto owner = makeUniqueNoThrow<SimpleBands>(renderer, *scene, *resources);
   if (!owner) return nullptr;
+  // Network descriptions measure spaces between words before recording the next frame.
+  UiPlanMetrics network(screen == XP_SIMPLE_NETWORK_MODES ? renderer.getFontMap().raw() : nullptr);
+  network.measureSpace(UI_10_FONT_ID);
   switch (screen) {
     case XP_SIMPLE_KEYBOARD:
 #ifndef XP_HOME_BAND_TEST

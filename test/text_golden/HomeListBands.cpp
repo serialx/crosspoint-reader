@@ -140,14 +140,7 @@ struct Fixture {
   void check(const XpUiScene& scene, const char* name, ListBandPresentation::Freeze capture = freeze) {
     sdGuard::begin(renderer, name, renderer.getScreenWidth());
     resetClock();
-    if (std::string_view(name) == "Files" || std::string_view(name) == "Files dense" ||
-        std::string_view(name) == "Library" || std::string_view(name) == "Home" ||
-        std::string_view(name) == "Cover Grid" || std::string_view(name) == "File picker" ||
-        std::string_view(name) == "Font picker" || std::string_view(name) == "Chapter picker" ||
-        std::string_view(name) == "Settings section" || std::string_view(name) == "Status picker" ||
-        std::string_view(name) == "Message popup" || std::string_view(name) == "Toolbar" ||
-        std::string_view(name) == "Reader menu" || std::string_view(name) == "Bookmarks" ||
-        std::string_view(name) == "Clippings" || std::string_view(name) == "End of book" ||
+    if (std::string_view(name) == "Toolbar" || std::string_view(name) == "Reader menu" ||
         std::string_view(name) == "Menu percent")
       assert(xp_font_files_begin(renderer.getFontMap().raw()));
     ListBandPresentation frame(renderer, scene);
@@ -368,7 +361,7 @@ void committedHeader(Fixture& f) {
   SETTINGS.clockShowInHeader = true;
 }
 
-void splash(Fixture& f) {
+void splash(Fixture& f, bool guard = false) {
   f.boot = true;
   f.labels = {{XP_UI_BOOT_VERSION, "1.2.3"}, {XP_UI_BOOT_TITLE, "CrossPoint"}, {XP_UI_BOOT_SUBTITLE, "Booting…"}};
   XpUiCommand commands[5]{};
@@ -387,7 +380,10 @@ void splash(Fixture& f) {
                                 }};
   XpUiScene scene{};
   assert(xp_ui_boot_view(&layout, &metrics, &buffer, &scene));
-  f.compare(scene, true);
+  if (guard)
+    f.check(scene, "Boot");
+  else
+    f.compare(scene, true);
   f.boot = false;
 }
 
@@ -689,6 +685,25 @@ void chapterCuts(Fixture& f) {
   }
 }
 
+void fullBatch(Fixture& f) {
+  // The clipped dense fixture now fits below the cap. Exercise it with 512 visible keys.
+  XpUiCommand commands[33]{};
+  commands[0].kind = XP_UI_CLEAR;
+  for (int row = 0; row < 32; ++row) {
+    auto& c = commands[row + 1];
+    c.kind = XP_UI_TEXT_HANDLE;
+    c.rect = {8, int16_t(24 * row), 492, 24};
+    c.font = UI_10_FONT_ID;
+    c.generation = 1;
+    c.resource = row + 1;
+    c.max_lines = 1;
+    auto& text = f.labels[c.resource];
+    text.clear();
+    for (int i = 0; i < 16; ++i) utf8AppendCodepoint(0xac00 + row * 16 + i, text);
+  }
+  f.check({commands, nullptr, nullptr, 1, 33, 0, 0, XP_UI_FAST, 0}, "Full batch");
+}
+
 void dense(Fixture& f) {
   // Same 72-syllable names as ui_screens/pretendard.py.
   XpUiCommand commands[13]{};
@@ -921,6 +936,7 @@ void guardScreens(Fixture& f, const char* path) {
     r.setOrientation(orientation);
     r.setClipRect(0, 0, r.getScreenWidth(), r.getScreenHeight());
     if (orientation == GfxRenderer::Portrait) {
+      fullBatch(f);
       dense(f);
       rowCuts(r);
       homeTitleCuts(f);
@@ -943,6 +959,13 @@ void guardScreens(Fixture& f, const char* path) {
       sdGuard::expectPaint(':');
       sdGuard::expectPaint('%');
     }
+    for (const char* title : {"Wi-Fi Networks", "Display QR"}) {
+      f.testTitle = title;
+      f.trailing = title[0] == 'W' ? "1/14" : nullptr;
+      f.check({header, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0}, "Header");
+    }
+    f.testTitle = f.trailing = nullptr;
+    splash(f, true);
     home(f, path, r.getScreenWidth());
     lists(f);
     overlays(f);

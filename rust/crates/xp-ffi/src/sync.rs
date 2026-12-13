@@ -168,10 +168,7 @@ pub extern "C" fn xp_sync_xpath_target(total: usize, progress: f32) -> usize {
     };
     ceiling.min(total).max(1)
 }
-use xp_core::sync::{
-    credentials,
-    json::Model,
-};
+use xp_core::sync::{credentials, json::Model};
 /// # Safety
 /// Span is readable; prefix is writable. Returned span borrows input or static storage.
 #[no_mangle]

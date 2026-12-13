@@ -34,7 +34,6 @@ mod inflate;
 mod json;
 mod json_slice;
 mod json_value;
-mod saved_json;
 mod library;
 mod page;
 mod page_render;
@@ -43,6 +42,7 @@ mod pkg;
 #[cfg(feature = "display-uc8253")]
 mod placement;
 mod png;
+mod saved_json;
 #[cfg(feature = "display-uc8253")]
 mod ui_plan;
 

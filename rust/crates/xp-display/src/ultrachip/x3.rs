@@ -79,12 +79,7 @@ impl Uc8279X3 {
             bus.data_span(&row[1..]);
         }
     }
-    fn plane(
-        &self,
-        bus: &mut impl Bus,
-        cmd: u8,
-        source: &mut dyn Source,
-    ) -> Result<(), u32> {
+    fn plane(&self, bus: &mut impl Bus, cmd: u8, source: &mut dyn Source) -> Result<(), u32> {
         crate::frame::x3_resident_plane(bus, cmd, source, |bus, band| bus.reverse_band(band))?;
         bus.cmd(0x11);
         Ok(())

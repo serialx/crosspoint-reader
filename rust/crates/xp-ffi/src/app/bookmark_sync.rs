@@ -137,11 +137,7 @@ impl List {
             ids.push(digest(hash, rows[i].xpath.bytes())?);
             synced[i] = same && item.member(b"sy").kind == Kind::Bool(true);
         }
-        Some(Self {
-            rows,
-            ids,
-            synced,
-        })
+        Some(Self { rows, ids, synced })
     }
     fn item(&self, index: usize, w: &mut Output<'_>) -> core::fmt::Result {
         let row = &self.rows[index];

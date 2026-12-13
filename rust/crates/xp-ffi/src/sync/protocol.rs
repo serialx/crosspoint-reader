@@ -145,10 +145,16 @@ fn write_request(method: u32, m: &Model, t: &Transport) -> Result<(), Error> {
         let root = Json::parse(raw, MAX_DEPTH).or_else(|error| {
             // The metadata activity reads at most 2 KiB. Only the released sidecar
             // template needs a writable copy for its zero-padded integer IDs.
-            if raw.len() > 2048 || !raw.windows(2).any(|p| p[0] == b'0' && p[1].is_ascii_digit()) {
+            if raw.len() > 2048
+                || !raw
+                    .windows(2)
+                    .any(|p| p[0] == b'0' && p[1].is_ascii_digit())
+            {
                 return Err(error);
             }
-            legacy.try_reserve_exact(raw.len()).map_err(|_| Error::Sink)?;
+            legacy
+                .try_reserve_exact(raw.len())
+                .map_err(|_| Error::Sink)?;
             legacy.extend_from_slice(raw);
             crate::plugin::sidecar::parse(&mut legacy)
         });

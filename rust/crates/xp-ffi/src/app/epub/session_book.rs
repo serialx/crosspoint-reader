@@ -37,6 +37,8 @@ pub(super) enum Pending {
     },
 }
 
+const CACHE_ROOT: &[u8] = b"/.crosspoint";
+
 pub(super) fn find_cache_path(
     path: &Text,
     leaves: &'static abi::XpEpubLeaves,
@@ -51,7 +53,7 @@ pub(super) fn find_cache_path(
     let mut legacy = Text::default();
     let mut buf = [0; cache_key::MAX_LEN];
     legacy
-        .assign_parts(&[b"/.crosspoint", cache_key::key(hash, false, &mut buf)])
+        .assign_parts(&[CACHE_ROOT, cache_key::key(hash, false, &mut buf)])
         .ok()?;
     let physical = unsafe { leaves.clipping_physical.as_ref() };
     #[cfg(feature = "app-test")]
@@ -70,7 +72,7 @@ pub(super) fn find_cache_path(
     let mut key = [0; cache_key::IDENTIFIED_MAX];
     current
         .assign_parts(&[
-            b"/.crosspoint",
+            CACHE_ROOT,
             cache_key::identified(hash, identity.unwrap_or_default(), &mut key),
         ])
         .ok()?;
@@ -488,13 +490,15 @@ pub(super) unsafe fn add_recent(
     };
     let mut value = unsafe { queries::book_view(raw) };
     let cache = unsafe { queries::cache_bytes(raw) };
-    let mut cover = [0; 64];
-    let suffix = b"/thumb_[HEIGHT].bmp";
-    let length = cache.len() + suffix.len();
-    assert!(length < cover.len());
-    cover[..cache.len()].copy_from_slice(cache);
-    cover[cache.len()..length].copy_from_slice(suffix);
-    value.cover = app_abi::Text::from_bytes(&cover[..length]);
+    const CACHE_MAX: usize = CACHE_ROOT.len() + xp_core::book::cache_key::IDENTIFIED_MAX;
+    const SUFFIX: &[u8] = b"/thumb_[HEIGHT].bmp";
+    let mut cover = [0; CACHE_MAX + SUFFIX.len() + 1];
+    if cache.len() <= CACHE_MAX {
+        let length = cache.len() + SUFFIX.len();
+        cover[..cache.len()].copy_from_slice(cache);
+        cover[cache.len()..length].copy_from_slice(SUFFIX);
+        value.cover = app_abi::Text::from_bytes(&cover[..length]);
+    }
     unsafe { super::stores::add(leaves, resources, &value) };
 }
 

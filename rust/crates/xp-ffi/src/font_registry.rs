@@ -251,6 +251,33 @@ pub(crate) unsafe fn glyph_slot(
     if primary.is_null() || builtin.is_null() || builtin.read().is_null() {
         return primary;
     }
+    // Layout needs only the record. Files checks pixel residency once per
+    // distinct visible glyph after clipping.
+    #[cfg(feature = "display-uc8253")]
+    if !coverage_only && (*(*owner).cache.get()).file_metrics() {
+        let data = primary.read();
+        if let Some(record) = crate::font::xp_font_resident_glyph(data, cp).as_ref() {
+            // A reload can replace the previous screen's mini during binding.
+            if cp == 32 {
+                if let Some(face) = crate::font_sd::control(owner).face(id) {
+                    face.admit_space((*data).glyph_miss_ctx.addr() & 3, *record);
+                }
+            }
+            return primary;
+        }
+        if let Some(face) = crate::font_sd::control(owner).face(id) {
+            let index = (*data).glyph_miss_ctx.addr() & 3;
+            if face.resident_overflow(index, cp).is_some()
+                || crate::font_sd::metrics::glyph(face, index, cp).is_some()
+            {
+                return primary;
+            }
+            if crate::font::xp_font_coverage(data, cp) {
+                face.note_screen_miss(index, cp);
+                return builtin;
+            }
+        }
+    }
     if crate::font::xp_font_coverage(primary.read(), cp) {
         // File coverage alone cannot supply pixels during a pinned band paint.
         #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
@@ -262,14 +289,6 @@ pub(crate) unsafe fn glyph_slot(
                 if (glyph.is_null() || face.screen_glyph_bitmap(index, data, glyph).is_none())
                     && face.resident_overflow(index, cp).is_none()
                 {
-                    #[cfg(feature = "display-uc8253")]
-                    if (*(*owner).cache.get()).file_metrics() {
-                        if crate::font_sd::metrics::glyph(face, index, cp).is_some() {
-                            return primary;
-                        }
-                        face.note_screen_miss(index, cp);
-                        return builtin;
-                    }
                     if (*(*owner).cache.get()).scanning_pixels() {
                         (*(*owner).cache.get()).reject_pixels();
                     }

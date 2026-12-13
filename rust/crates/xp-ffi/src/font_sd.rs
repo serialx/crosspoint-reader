@@ -411,7 +411,11 @@ pub(crate) mod metrics {
             file.close(true);
             return None;
         }
-        Some(w.records.insert_metric(offset, bytes))
+        let glyph = w.records.insert_metric(offset, bytes);
+        if cp == 32 {
+            face.admit_space(style, glyph.read());
+        }
+        Some(glyph)
     }
 }
 unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {

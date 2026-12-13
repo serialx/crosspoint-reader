@@ -286,6 +286,25 @@ impl<'a> FaceOwner<'a> {
         let s = self.parsed().style(style as u8)?;
         s.offsets[1].checked_add(unsafe { s.index(cp) }?.checked_mul(16)?)
     }
+    // A blank space is a complete glyph without a bitmap. Use only a vacant
+    // overflow slot so measurement cannot evict a glyph borrowed by layout.
+    pub fn admit_space(&mut self, style: usize, glyph: crate::font::raw::Glyph) {
+        if glyph.data_length != 0 || self.resident_overflow(style, 32).is_some() {
+            return;
+        }
+        let face = unsafe { self.face.as_mut() };
+        if face.overflow_count as usize == face.overflow.len() {
+            return;
+        }
+        face.overflow[face.overflow_count as usize] = pool::Overflow {
+            glyph,
+            bitmap: ptr::null_mut(),
+            codepoint: 32,
+            style: style as u8,
+        };
+        face.overflow_count += 1;
+        face.overflow_next = face.overflow_count % face.overflow.len() as u32;
+    }
     pub fn resident_overflow(&self, style: usize, cp: u32) -> Option<&crate::font::raw::Glyph> {
         let face = unsafe { self.face.as_ref() };
         face.overflow[..face.overflow_count as usize]

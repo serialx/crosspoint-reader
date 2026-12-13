@@ -538,6 +538,17 @@ void dense(Fixture& f) {
     xp_font_files_cancel(owner);
     sdGuard::failAfterReads(-1);
   }
+  // Pretendard's space advances the pen but has no ink in the visible plan.
+  sdGuard::blankSpace(true);
+  f.labels[1] = "01 short name.epub";
+  const XpUiScene shortList{commands, nullptr, nullptr, 1, 2, 0, 0, XP_UI_FAST, 0};
+  f.check(shortList, "Files");
+  sdGuard::forbidReads(true);
+  assert(xp_font_files_begin(owner));
+  ListBandPresentation warm(f.renderer, shortList);
+  assert(warm.prepare(f.bindings(), Fixture::freeze));
+  sdGuard::forbidReads(false);
+  sdGuard::blankSpace(false);
 }
 
 void cuts(GfxRenderer& renderer) {

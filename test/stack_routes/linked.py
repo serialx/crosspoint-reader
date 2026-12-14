@@ -456,6 +456,26 @@ def aliases(directory, frames):
             for pc in pcs if pc in addresses and name not in names}
 
 
+def outlined_tail(body):
+    """Identify a function consisting only of a jump to a shared body."""
+    target = r"([0-9a-f]+) <(OUTLINED_FUNCTION_\d+)>"
+    prefix = r"[0-9a-f]+:\s+[0-9a-f]+\s+"
+    jump = re.fullmatch(prefix + r"j\s+" + target, body.strip())
+    if jump:
+        return jump.groups()
+    pair = re.fullmatch(
+        prefix + r"auipc\s+(\w+),0x[0-9a-f]+\s*\n" +
+        prefix + r"(?:jr|jalr)\s+(?:zero,)?-?\d+\(\1\) # " + target, body.strip())
+    return pair.groups()[1:] if pair else None
+
+
+def helper_path(caller, callee, graph, frames):
+    """Choose the largest linked one-hop alternative when an edge was split."""
+    paths = ([middle] for middle in graph.get(caller, ())
+             if middle not in (caller, callee) and callee in graph.get(middle, ()))
+    return max(paths, key=lambda path: (frames[path[0]]["fixed_frame"], path), default=[])
+
+
 def outlined_path(caller, callee, graph, frames):
     """Count the largest physical path through shared LLVM bodies, including tails."""
     def visit(node, seen):
@@ -504,7 +524,15 @@ def routes(cfg, directory, inspection, leaves, calls, wifi=None):
         head = re.match(r"([0-9a-f]+) <(.+)>:", lines[0]) if lines else None
         if not head:
             continue
-        for line in lines[1:]:
+        for index, line in enumerate(lines[1:], 1):
+            if "OUTLINED_FUNCTION_" in line and "jalr" in line:
+                pair = "\n".join(lines[index-1:index+1])
+                outline = outlined_tail(pair)
+                if outline:
+                    address, name = outline
+                    require(by_address.get(int(address, 16)) == name, f"unknown shared body {name}")
+                    tails.setdefault(head[2], set()).add(name)
+                    tail_lines.setdefault((head[2], name), []).append(pair)
             if re.search(r"\b(?:jalr|jr)\s+(?!ra\b|t0\b)\w+$", line):
                 indirect.setdefault(head[2], []).append(line.strip())
             if not re.search(r"\b(j|jr|jx)\b", line):
@@ -559,6 +587,8 @@ def routes(cfg, directory, inspection, leaves, calls, wifi=None):
                 expanded.extend(max(options, key=charge))
                 continue
             attested = attestations.get((a, b))
+            if not attested:
+                expanded.extend(helper_path(a, b, graph, frames))
             if attested:
                 alternatives = []
                 for mid in [[], *callbacks.get((a, b), [])]:

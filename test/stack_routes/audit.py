@@ -164,15 +164,14 @@ if scratch_drop not in by_name:
             i = steps.index(scratch_drop)
             assert steps[i + 1] == "heap_caps_free"
             caller = steps[i - 1]
-            if caller.endswith("book_owner::cache::Toc>"):
-                body = blocks[caller].split("\n", 1)[1]
-                match = re.fullmatch(r"[0-9a-f]+:\s+[0-9a-f]+\s+j\s+([0-9a-f]+) <(OUTLINED_FUNCTION_\d+)>\s*", body)
-                if match:
-                    assert by_name[match[2]]["address"] == match[1]
-                    proof.setdefault("outlined toc", {})[name] = body
-                    caller = match[2]
-                    steps.insert(i, caller)
-                    i += 1
+            body = blocks[caller].split("\n", 1)[1]
+            tail = linked.outlined_tail(body)
+            if tail:
+                address, caller = tail
+                assert by_name[caller]["address"] == address
+                proof.setdefault("outlined drops", {})[name] = body
+                steps.insert(i, caller)
+                i += 1
             drop, = [symbol for symbol in vector_drops if drop_edge(caller, symbol)]
             proof["scratch drop"][name] = dict(
                 incoming=drop_edge(caller, drop),
@@ -773,7 +772,7 @@ for original, checked, patch in (
                     target = proof["scratch drop"][label]["incoming"]["callee"]["name"]
                 if target != canonical_drop:
                     assert chain[i + 1] == "heap_caps_free"
-                    if label in proof.get("outlined toc", {}):
+                    if label in proof.get("outlined drops", {}):
                         chain.insert(i, proof["scratch drop"][label]["incoming"]["caller"])
                         i += 1
                     incoming = drop_edge(chain[i - 1], target)
@@ -1330,6 +1329,16 @@ for name, route in spec["routes"].items():
 qualify_current(spec, by_name, blocks, att, work, proof)
 wifi = json.loads((DATA / "wifi.json").read_text())["prefixes"]
 for chain in wifi.values():
+    # The optimizer can inline with_shaping while retaining its FnOnce body.
+    for i, step in enumerate(chain):
+        if step.startswith("xp_core::textm::native::with_shaping::") and step not in by_name:
+            closure = step.split(", ", 1)[1][:-1]
+            parent, child = chain[i-1], chain[i+1]
+            helper, = {c["name"] for c in by_name[parent]["calls"]
+                       if c["name"].startswith("<" + closure + " as core::ops::function::FnOnce<")}
+            proof.setdefault("shaping closure", {})[step] = [
+                instruction_edge(parent, helper), instruction_edge(helper, child)]
+            chain[i] = helper
     for a, b in zip(chain, chain[1:]):
         if b.startswith("xp_ui::network::wifi_owner::view::bindings::paint::"):
             source = "rust/crates/xp-ui/src/network/wifi_owner/view.rs:386-403"

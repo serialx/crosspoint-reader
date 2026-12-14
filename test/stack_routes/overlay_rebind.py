@@ -4,6 +4,34 @@ import json
 import re
 import subprocess
 
+import linked
+
+
+def inline_binding(bind, stream):
+    """Prove the stream value jumps past the null case to the owner/stream stores."""
+    line = r"([0-9a-f]+):\s+[0-9a-f]+\s+"
+    instructions = re.findall(line + r"([^\n]+)", bind)
+    for i, (_, op) in enumerate(instructions):
+        value = re.fullmatch(r"addi\s+(\w+),\1,-?\d+ # \w+ <" + re.escape(stream) + ">", op)
+        if not value:
+            continue
+        assert i and value[1] != "a0"
+        assert re.fullmatch(rf"lui\s+{value[1]},0x[0-9a-f]+", instructions[i-1][1])
+        jump = re.match(r"j\s+([0-9a-f]+) <", instructions[i+1][1])
+        assert jump
+        start = next(j for j, (pc, _) in enumerate(instructions) if pc == jump[1])
+        assert start == i + 3 and re.fullmatch(rf"li\s+{value[1]},0", instructions[i+2][1])
+        high, low, owner, callback = [op for _, op in instructions[start:start+4]]
+        base = re.fullmatch(r"lui\s+(\w+),0x[0-9a-f]+", high)
+        assert base and base[1] not in ("a0", value[1])
+        reg = base[1]
+        address = re.match(rf"addi\s+{reg},{reg},-?\d+ # (\w+) <", low)
+        first = re.fullmatch(rf"sw\s+a0,(\d+)\({reg}\)", owner)
+        second = re.fullmatch(rf"sw\s+{value[1]},(\d+)\({reg}\)", callback)
+        assert address and first and second and int(second[1]) == int(first[1]) + 4
+        return address[1], second[1], bind
+    raise AssertionError("no linked stream assignment")
+
 
 def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options):
     # Resolve the actual physical frame and preserve the source-selected native transition binding.
@@ -44,6 +72,8 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             "edges": {},
             "routes": [],
         }
+        graph = {name: {edge["name"] for edge in entry["calls"]} for name, entry in by_name.items()}
+        frames = {name: {"fixed_frame": entry["frame"]} for name, entry in by_name.items()}
         for name, row in spec["routes"].items():
             steps = row["segments"]
             if install not in steps:
@@ -52,14 +82,16 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             assert steps[i - 1] == drain
             successor = steps[i + 1]
             e = proof["inlined_install"]["edges"]
-            if successor not in e:
-                e[successor] = (
-                    dict(old, entry_instruction=instruction_edge(drain, enter))
-                    if successor == old["callee"]
-                    else instruction_edge(drain, successor)
-                )
+            middle = []
+            if successor == old["callee"]:
+                e[successor] = dict(old, entry_instruction=instruction_edge(drain, enter))
+            else:
+                if successor not in graph[drain]:
+                    middle = linked.helper_path(drain, successor, graph, frames)
+                chain = [drain, *middle, successor]
+                e[successor] = [instruction_edge(a, b) for a, b in zip(chain, chain[1:])]
             proof["inlined_install"]["routes"].append(name)
-            steps.pop(i)
+            steps[i:i+1] = middle
     old_decoder = (
         "<xp_core::png::Decoder>::decode::<xp_ffi::png::Services, xp_ffi::png::xp_png_render::{closure#0}>"
     )
@@ -427,19 +459,22 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             setter = "xp_ffi::page_render::images::set_extractor"
             bind = blocks[binder]
             start = re.search(r"addi\s+a1,a1,-?\d+ # \w+ <" + stream + r">", bind)
-            assert start and f"<{setter}>" in bind[start.end():].split("li\ta1,0")[0]
-            # The setter saves the callback in a callee-saved register while clearing old page IDs.
-            body = blocks[setter]
-            saved = re.search(r"mv\s+(s\d+),a1", body)
-            assert saved
-            write = re.search(r"sw\s+" + saved[1] + r",(\d+)\((\w+)\)", body[saved.end():])
-            assert write
-            alias = re.search(r"mv\s+" + write[2] + r",(s\d+)", body[saved.end():][:write.start()])
-            assert alias
-            store = base(body, alias[1])
-            slot = write[1]
-            dispatch = instruction_edge(binder, setter)["instructions"][0]
-            setup = " / ".join((start[0], dispatch, saved[0], alias[0], write[0]))
+            if setter not in blocks:
+                store, slot, setup = inline_binding(bind, stream)
+            else:
+                assert start and f"<{setter}>" in bind[start.end():].split("li\ta1,0")[0]
+                # The setter saves the callback in a callee-saved register while clearing old page IDs.
+                body = blocks[setter]
+                saved = re.search(r"mv\s+(s\d+),a1", body)
+                assert saved
+                write = re.search(r"sw\s+" + saved[1] + r",(\d+)\((\w+)\)", body[saved.end():])
+                assert write
+                alias = re.search(r"mv\s+" + write[2] + r",(s\d+)", body[saved.end():][:write.start()])
+                assert alias
+                store = base(body, alias[1])
+                slot = write[1]
+                dispatch = instruction_edge(binder, setter)["instructions"][0]
+                setup = " / ".join((start[0], dispatch, saved[0], alias[0], write[0]))
         load = re.search(r"lw\s+(\w+)," + slot + r"\((\w+)\)", blocks[extract])
         assert load and base(blocks[extract][:load.start()], load[2]) == store
         call = re.search(r"jalr\s+" + load[1] + r"\n", blocks[extract][load.end():])

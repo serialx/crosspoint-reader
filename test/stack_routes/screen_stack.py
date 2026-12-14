@@ -493,7 +493,10 @@ def audit(out, reference, mode):
             linked(*path)
             linked(*ending)
             # textm.rs:477 passes the shaped visual run to prepare.
-            shaping, = [n for n in image.outgoing(draw) if "::with_shaping::" in n]
+            shaping, = [n for n in image.outgoing(draw)
+                        if "::with_shaping::" in n or
+                        (n.startswith("<xp_ffi::textm::native_draw<true, ") and
+                         " as core::ops::function::FnOnce<" in n)]
             path.append(image.edge(draw, shaping))
             image.indirect(shaping, callback, "a3", image.initializer(parent, callback))
             observation, extra = best(OBSERVE)

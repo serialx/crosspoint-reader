@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 #[path = "../../xp-ffi/src/app/stable_owner.rs"]
 mod stable_owner;
 mod app {

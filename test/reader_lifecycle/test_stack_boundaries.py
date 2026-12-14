@@ -17,7 +17,7 @@ BOUNDARIES = {
 
 
 def check(source, name):
-    pattern = rf'#\[inline\(never\)\]\s+pub(?:\([^)]*\))?\s+(?:unsafe\s+)?fn {name}\('
+    pattern = rf'#\[inline\(never\)\]\s+(?:#\[optimize\(speed\)\]\s+)?pub(?:\([^)]*\))?\s+(?:unsafe\s+)?fn {name}\('
     assert len(re.findall(pattern, source)) == 1, ('missing stack boundary', name)
 
 

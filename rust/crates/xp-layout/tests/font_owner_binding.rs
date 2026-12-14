@@ -1,4 +1,5 @@
 //! Exercise the Rust owner and historical manager front door with two registry owners.
+#![feature(optimize_attribute)]
 #![allow(dead_code)]
 #[path = "../../xp-ffi/src/font.rs"]
 #[allow(unexpected_cfgs)]

@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 #![allow(dead_code)]
 #[path = "../../rust/crates/xp-ffi/src/hal/mod.rs"]
 mod hal;

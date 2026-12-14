@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 //! Exact production manager/registry/cache with fake physical leaves for Miri.
 #![cfg(test)]
 #![allow(dead_code, unexpected_cfgs)]

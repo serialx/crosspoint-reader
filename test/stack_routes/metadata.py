@@ -183,7 +183,15 @@ for side in ("candidate",):
                 )
         else:
             parse = find(r"xp_ffi::plugin::sidecar::parse")
-            members = find(r"<xp_ffi::json::Value>::unique_members::<xp_ffi::plugin::metadata_mask::\{closure#0\}>")
+            # plugin.rs:1012 and json_value.rs:87. Inlined uniqueness checks
+            # must still enumerate members and compare their keys.
+            targets = {call["name"] for call in calls[mask]}
+            helpers = [n for n in targets if n.startswith("<xp_ffi::json::Value>::unique_members::<")]
+            if helpers:
+                members, = helpers
+            else:
+                members = "<xp_ffi::json::Value>::members"
+                edges.append(witness(mask, "<xp_ffi::json::Value>::same_key"))
             for label, target in [("sidecar parser", parse), ("sidecar fields", members)]:
                 edges.append(witness(mask, target))
                 branches[label] = route(*path, mask, target)

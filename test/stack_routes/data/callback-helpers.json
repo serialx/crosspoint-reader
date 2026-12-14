@@ -1,0 +1,167 @@
+[
+  [
+    "<xp_core::page::probe::Probe<<xp_ffi::app::epub::page_owner::Page>::load::{closure#0}>>::record",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::read"
+    ]
+  ],
+  [
+    "<xp_display::uc8253::Uc8253>::plane::<&xp_ffi::display::DisplayBus>",
+    "freeink::(anonymous namespace)::busTable(freeink::(anonymous namespace)::BusContext&)::{lambda(void*, unsigned char, unsigned char const*, unsigned long, unsigned short, unsigned char, unsigned char)#1}::_FUN(void*, unsigned char, unsigned char const*, unsigned long, unsigned short, unsigned char, unsigned char)",
+    [
+      "<&xp_ffi::display::DisplayBus as xp_display::Bus>::plane"
+    ]
+  ],
+  [
+    "<xp_ffi::app::App>::definition_exit",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)",
+    [
+      "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::activity_log"
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::preview::Reader<xp_ffi::app::clippings_native::Handle>>::next",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::clippings_native::Handle as xp_ffi::app::clippings::io::File>::read"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::cache::Cursor>::string",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::book_owner::cache::Cursor>::read"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::cache::Cursor>::string",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::book_owner::cache::Cursor>::read",
+      "<xp_ffi::app::epub::book_owner::File>::read_count",
+      "<xp_ffi::app::epub::book_owner::File>::read_result"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::ops::write",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::write"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::bookmark_view::BookmarkRows<xp_ffi::app::bookmarks::keyboard_name::KeyboardName<xp_ffi::app::keyboard::NativeMemory>> as xp_ui::reader_chrome::list::Resources>::height",
+    "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)",
+    [
+      "xp_ffi::app::epub::children::list::height"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::chapter_view::ChapterRows as xp_ui::reader_chrome::list::Resources>::height",
+    "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)",
+    [
+      "xp_ffi::app::epub::children::list::height"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ui::reader_chrome::list::Resources>::height",
+    "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)",
+    [
+      "xp_ffi::app::epub::children::list::height"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::definition_text::OwnedText>::assign",
+    "<xp_ffi::app::epub::children::definition_text::OwnedText>::assign::release",
+    [
+      "<xp_ffi::app::epub::children::definition_text::OwnedText as core::ops::drop::Drop>::drop"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::menu_view::MenuRows as xp_ui::reader_chrome::list::Resources>::height",
+    "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)",
+    [
+      "xp_ffi::app::epub::children::list::height"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::record",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::read"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::record",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::read",
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::read"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Writer>::write_value",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Writer>::write",
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::write"
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::write",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)",
+    [
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::write"
+    ]
+  ],
+  [
+    "<xp_ffi::http_transfer::text::Text>::assign",
+    "httptransfer::(anonymous namespace)::resizeText(XpHttpMutableText*, unsigned int)",
+    [
+      "xp_ffi::http_transfer::text::assign"
+    ]
+  ],
+  [
+    "<xp_ui::keyboard::Layouts>::row",
+    "KeyboardEntryActivity::layouts()::{lambda(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)#1}::_FUN(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)",
+    [
+      "<xp_ui::keyboard::Layouts>::device_row"
+    ]
+  ],
+  [
+    "<xp_ui::utility::owner::storage::Storage<xp_ffi::app::dialog::NativeMemory>>::clear",
+    "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned char*)#1}::_FUN(unsigned char, unsigned char*)",
+    [
+      "<xp_ffi::app::dialog::NativeMemory as xp_ui::utility::owner::storage::Memory>::release"
+    ]
+  ],
+  [
+    "core::ptr::drop_glue::<xp_ffi::app::epub::book_owner::BookCache>",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)",
+    [
+      "<xp_ffi::app::epub::book_owner::File>::close"
+    ]
+  ],
+  [
+    "xp_ffi::app::clippings::codec::read::<2, xp_ffi::app::clippings_native::Handle>",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::clippings_native::Handle as xp_ffi::app::clippings::io::File>::read"
+    ]
+  ],
+  [
+    "xp_ffi::app::clippings::transaction::copy_text::<xp_ffi::app::clippings_native::Handle, xp_ffi::app::clippings_native::Handle>",
+    "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+    [
+      "<xp_ffi::app::clippings_native::Handle as xp_ffi::app::clippings::io::File>::read"
+    ]
+  ],
+  [
+    "xp_layout::para::paragraph_extract::layout_inner",
+    "xp_sd_font_prepare_chapter",
+    [
+      "xp_layout::para::paragraph_extract::layout_pass"
+    ]
+  ]
+]

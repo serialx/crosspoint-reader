@@ -1,0 +1,2210 @@
+{
+  "(anonymous namespace)::cancelRejectedDialog(Activity&, std::function<void (ActivityResult const&)>&)": {
+    "source": "src/activities/Activity.cpp:30",
+    "targets": [
+      "std::_Function_handler<void (ActivityResult const&), LibraryListActivity::promptDeleteBookByPath(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), LibraryListActivity::promptRemoveRecentBook(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)"
+    ]
+  },
+  "(anonymous namespace)::progress(void*, unsigned int, unsigned int)": {
+    "source": "src/network/HttpDownloader.cpp:26",
+    "targets": [
+      "std::_Function_handler<void (unsigned int, unsigned int), CatalogActivity::downloadFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::vector<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >, std::allocator<std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const*, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*)::{lambda(unsigned int, unsigned int)#2}>::_M_invoke(std::_Any_data const&, unsigned int&&, unsigned int&&)",
+      "std::_Function_handler<void (unsigned int, unsigned int), FontDownloadActivity::downloadFamily(FontDownloadActivity::ManifestFamily&)::{lambda(unsigned int, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned int&&, unsigned int&&)"
+    ]
+  },
+  "(anonymous namespace)::sink(void*, XpHttpBytes)": {
+    "source": "src/network/HttpDownloader.cpp:25",
+    "targets": [
+      "std::_Function_handler<bool (unsigned char const*, unsigned int), freeink::opds::OpdsClient::authenticate(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)",
+      "std::_Function_handler<bool (unsigned char const*, unsigned int), freeink::opds::OpdsClient::fetchFeed(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsFeedParser&)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)",
+      "std::_Function_handler<bool (unsigned char const*, unsigned int), freeink::opds::OpdsClient::fetchPublication(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsPublication&)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)",
+      "std::_Function_handler<bool (unsigned char const*, unsigned int), freeink::opds::OpdsClient::resolveIndirect(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, bool&)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)"
+    ]
+  },
+  "(anonymous namespace)::writeNormalizedXhtml(std::basic_string_view<char, std::char_traits<char> >, HalFile&)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)": {
+    "source": "src/util/DictHtmlPages.cpp:23",
+    "targets": [
+      "HalFile::write(unsigned char const*, unsigned int)"
+    ]
+  },
+  "<core::fmt::Formatter>::pad_integral": {
+    "source": "core/src/fmt/mod.rs:1826",
+    "targets": [
+      "<xp_ffi::app::epub::render_resources::logging::Message as core::fmt::Write>::write_char",
+      "<xp_ffi::app::epub::render_resources::logging::Message as core::fmt::Write>::write_str",
+      "<xp_ffi::app::settings::LogBuffer as core::fmt::Write>::write_char",
+      "<xp_ffi::app::settings::LogBuffer as core::fmt::Write>::write_str"
+    ]
+  },
+  "<xp_core::epub::cache::Cache>::build": {
+    "source": "rust/crates/xp-core/src/epub/cache.rs:57",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::writer::Streams>::io::write"
+    ]
+  },
+  "<xp_core::epub::cache::Cache>::build_records::{closure#1}": {
+    "source": "rust/crates/xp-core/src/epub/cache.rs:60",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::writer::Streams>::io::write"
+    ]
+  },
+  "<xp_core::image::Pipeline>::new::<xp_ffi::image::Callbacks>": {
+    "source": "rust/crates/xp-ffi/src/image.rs:18",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::diagnostic"
+    ]
+  },
+  "<xp_core::image::cache::PixelCacheWriter>::advance::<xp_ffi::image::Callbacks>": {
+    "source": "rust/crates/xp-ffi/src/image.rs:18",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::write"
+    ]
+  },
+  "<xp_core::image::cache::PixelCacheWriter>::advance::<xp_ffi::png::Services>": {
+    "source": "rust/crates/xp-ffi/src/png.rs:39",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::write"
+    ]
+  },
+  "<xp_core::page::probe::Probe<<xp_ffi::app::epub::page_owner::Page>::load::{closure#0}>>::record": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner.rs:173",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_core::png::Decoder>::input::<xp_ffi::png::Services>": {
+    "source": "rust/crates/xp-ffi/src/png.rs:27",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::read"
+    ]
+  },
+  "<xp_core::sdfont::pool::Cache>::fetch_advances": {
+    "source": "rust/crates/xp-core/src/sdfont/pool.rs:280",
+    "targets": [
+      "xp_ffi::font_sd::diagnostic",
+      "xp_ffi::font_sd::open",
+      "xp_ffi::font_sd::read"
+    ]
+  },
+  "<xp_core::sdfont::pool::Resident>::build_kern": {
+    "source": "rust/crates/xp-core/src/sdfont/pool.rs:303",
+    "targets": [
+      "xp_ffi::font_sd::diagnostic"
+    ]
+  },
+  "<xp_core::sdfont::pool::Resident>::free_mini": {
+    "source": "rust/crates/xp-core/src/sdfont/pool.rs:352",
+    "targets": [
+      "xp_native_sd_free"
+    ]
+  },
+  "<xp_core::textm::native::Face as xp_core::textm::FontFace>::glyph": {
+    "source": "rust/crates/xp-core/src/textm/native.rs:431",
+    "targets": [
+      "xp_ffi::font_registry::glyph"
+    ]
+  },
+  "<xp_display::uc8253::Uc8253>::display_finish::<&xp_ffi::display::DisplayBus>": {
+    "source": "rust/crates/xp-ffi/src/display.rs:183",
+    "targets": [
+      "freeink::(anonymous namespace)::busTable(freeink::(anonymous namespace)::BusContext&)::{lambda(void*, unsigned long)#1}::_FUN(void*, unsigned long)"
+    ]
+  },
+  "<xp_display::uc8253::Uc8253>::plane::<&xp_ffi::display::DisplayBus>": {
+    "source": "rust/crates/xp-ffi/src/display.rs:108",
+    "targets": [
+      "freeink::(anonymous namespace)::busTable(freeink::(anonymous namespace)::BusContext&)::{lambda(void*, unsigned char, unsigned char const*, unsigned long, unsigned short, unsigned char, unsigned char)#1}::_FUN(void*, unsigned char, unsigned char const*, unsigned long, unsigned short, unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_display::ultrachip::x3::Uc8279X3>::finish_bw::<&xp_ffi::display::DisplayBus>": {
+    "source": "rust/crates/xp-ffi/src/display.rs:183",
+    "targets": [
+      "freeink::(anonymous namespace)::busTable(freeink::(anonymous namespace)::BusContext&)::{lambda(void*, unsigned long)#1}::_FUN(void*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::enter": {
+    "source": "rust/crates/xp-ffi/src/app/mod.rs:834",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#2}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiUtilityLayout*)#1}::_FUN(XpUiUtilityLayout*)"
+    ]
+  },
+  "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::exit": {
+    "source": "rust/crates/xp-ffi/src/app/mod.rs:878",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#4}::_FUN(void*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned char*)#1}::_FUN(unsigned char, unsigned char*)"
+    ]
+  },
+  "<xp_ffi::app::App>::activity_loop": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#3}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::App>::definition_exit": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:161",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::App>::definition_input": {
+    "source": "rust/crates/xp-ffi/src/app/definition.rs:45",
+    "targets": [
+      "(anonymous namespace)::appRuntime()::{lambda(unsigned char)#5}::_FUN(unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::App>::definition_selection_failed": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:16",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#3}::_FUN(XpDefinitionPayloadStorage*)"
+    ]
+  },
+  "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:48",
+    "targets": [
+      "CLIPPING_PHYSICAL::{lambda(void*)#3}::_FUN(CLIPPING_PHYSICAL)",
+      "CLIPPING_PHYSICAL::{lambda(void*, unsigned long)#2}::_FUN(CLIPPING_PHYSICAL, unsigned long)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::move_book_with_state": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:88",
+    "targets": [
+      "CLIPPING_PHYSICAL::{lambda(void*)#2}::_FUN(void*)",
+      "CLIPPING_PHYSICAL::{lambda(void*, unsigned char*)#6}::_FUN(CLIPPING_PHYSICAL, void*)",
+      "CLIPPING_PHYSICAL::{lambda(void*, unsigned char*, unsigned long)#7}::_FUN(CLIPPING_PHYSICAL, void*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::queue_remove": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:69",
+    "targets": [
+      "CLIPPING_PHYSICAL::{lambda(void*, unsigned long)#2}::_FUN(void*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::read_into": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:57",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings::preview::Reader<xp_ffi::app::clippings_native::Handle>>::next": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:48",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings_native::Handle as xp_ffi::app::clippings::io::File>::write": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:51",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::open": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:117",
+    "targets": [
+      "CLIPPING_PHYSICAL::{lambda(XpAppText, XpClippingOpenMode)#1}::_FUN(XpAppText, XpClippingOpenMode)"
+    ]
+  },
+  "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::remove": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:151",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText)#2}::_FUN(XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::rename": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:157",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppText)#3}::_FUN(XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::dialog::NativeMemory as xp_ui::utility::owner::storage::Memory>::allocate": {
+    "source": "rust/crates/xp-ffi/src/app/dialog.rs:41",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned int)#1}::_FUN(unsigned char, unsigned int)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::book_format_log": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_render.rs:176",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::book_initial_section": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::book_loading_log::receive": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::book_format_log"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::bookmark_returned": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:300",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#8}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::current_toc_index": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "<xp_ffi::app::epub::section_owner::toc::TocQuery>::select"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::drop_book": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#1}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::insert_clipping": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:300",
+    "targets": [
+      "CLIPPING_PHYSICAL::{lambda()#8}::_FUN()",
+      "CLIPPING_PHYSICAL::{lambda(unsigned char*, unsigned long)#9}::_FUN(CLIPPING_PHYSICAL, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::loop_reader": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::prewarm_finish"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::read_bookmarks": {
+    "source": "rust/crates/xp-ffi/src/app/epub/persistence.rs:140",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, void*)#1}::_FUN(XpAppText, void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::render": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::book_loading_log",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#11}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#8}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::show_failure_choices": {
+    "source": "rust/crates/xp-ffi/src/app/epub/recovery.rs:90",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::update_bookmark_flag": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:276",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()"
+    ]
+  },
+  "<xp_ffi::app::epub::EpubSession>::with_chapter_title::title": {
+    "source": "rust/crates/xp-ffi/src/app/epub/view_values.rs:225",
+    "targets": [
+      "xp_ffi::app::epub::book::with_text::receive::<&mut <xp_ffi::app::epub::EpubSession>::render_overlay_to::{closure#1}, ()>"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::BookCache>::load": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner.rs:202",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::Protection>::stream": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/protection.rs:360",
+    "targets": [
+      "freeink::content::readerProtectionStream(void*, void*, unsigned char, XpAppText, unsigned char (*)(void*, unsigned char const*, unsigned int), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::cache::Cursor>::string": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/cache.rs:87",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::inflate::Inflater>::read_at_most": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/inflate.rs:247",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::zip::Extract>::services::read"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::load_page": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/writer/io.rs:92",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)",
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::ops::write": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/writer/io.rs:78",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::zip::Archive>::next": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner.rs:173",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::zip::Extract>::services::read": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/zip.rs:397",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::book_owner::zip::Extract>::services::write": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/zip.rs:458",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::package::document::Context>::call::write",
+      "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::write",
+      "xp_native_page_image_write"
+    ]
+  },
+  "<xp_ffi::app::epub::bookmark_storage::Storage as xp_ffi::app::bookmarks::persistence::Storage>::mkdir": {
+    "source": "rust/crates/xp-ffi/src/app/epub/bookmark_storage.rs:27",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText)#3}::_FUN(XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::input_bookmarks": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/bookmark_actions.rs:195",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#4}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, long*, long*)#1}::_FUN(unsigned char, long*, long*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpEpubPopupInput*)#1}::_FUN(void*, XpEpubPopupInput*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::render_bookmarks": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/bookmark_activity.rs:124",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#6}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#8}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::show_options": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:300",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#10}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#6}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::bookmark_view::BookmarkRows<xp_ffi::app::bookmarks::keyboard_name::KeyboardName<xp_ffi::app::keyboard::NativeMemory>> as xp_ui::reader_chrome::list::Resources>::height": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/list.rs:358",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::bookmark_view::BookmarkRows<xp_ffi::app::bookmarks::keyboard_name::KeyboardName<xp_ffi::app::keyboard::NativeMemory>> as xp_ui::reader_chrome::list::Resources>::window": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/bookmark_window.rs:58",
+    "targets": [
+      "<xp_ffi::app::epub::children::bookmark_activity::GuardedToc as xp_ffi::app::epub::children::bookmark_window::Toc>::subtitle"
+    ]
+  },
+  "<xp_ffi::app::epub::children::chapter_view::ChapterRows as xp_ui::reader_chrome::list::Resources>::height": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/list.rs:358",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::chapter_view::ChapterRows as xp_ui::reader_chrome::list::Resources>::window": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/chapter_view.rs:207",
+    "targets": [
+      "<xp_ffi::app::epub::children::chapter_book::GuardedBook as xp_ffi::app::epub::children::chapter_view::ChapterBook>::label"
+    ]
+  },
+  "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ffi::app::epub::children::list::Rows>::paint_special": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:397",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText)#2}::_FUN(XpUiRect, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpUiRect, XpUiRect, unsigned char)#1}::_FUN(unsigned char, XpUiRect, XpUiRect, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ui::reader_chrome::list::Resources>::height": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/list.rs:358",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ui::reader_chrome::list::Resources>::window": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/clipping_view.rs:119",
+    "targets": [
+      "<<xp_ffi::app::epub::children::owned::Clippings>::render_clippings::{closure#0}::{closure#0} as core::ops::function::FnOnce<(i32, &mut xp_ffi::app::epub::children::clipping_window::Row)>>::call_once::{shim:vtable#0}"
+    ]
+  },
+  "<xp_ffi::app::epub::children::commands::Commands>::reserve": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:241",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned int)#1}::_FUN(unsigned char, unsigned int)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionOwner as core::ops::drop::Drop>::drop": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_owned.rs:213",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#1}::_FUN(XpDefinitionPayloadStorage*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::input": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "(anonymous namespace)::appRuntime()::{lambda()#3}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#2}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#6}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(long*, long*)#1}::_FUN(long*, long*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpUiInput*)#1}::_FUN(unsigned char, XpUiInput*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, long*, long*)#1}::_FUN(unsigned char, long*, long*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::input_header": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_input.rs:15",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiDefinitionLayout*, long, long)#1}::_FUN(XpUiDefinitionLayout*, long, long)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::log_heap": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:191",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpEpubHeap*)#1}::_FUN(XpEpubHeap*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::navigate": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:16",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#8}::_FUN(void*)",
+      "readerLookup::payloadFind(XpDefinitionPayloadStorage*, unsigned char, XpEpubLookupStorage*, XpAppText, unsigned char*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#19}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#2}::_FUN(XpDefinitionPayloadStorage*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*, unsigned char, unsigned char)#1}::_FUN(XpDefinitionPayloadStorage*, unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::prepare": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_physical.rs:191",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*, unsigned char, unsigned char, unsigned char, XpUiRect, XpDefinitionPayloadView*)#1}::_FUN(XpDefinitionPayloadStorage*, unsigned char, unsigned char, unsigned char, XpUiRect, XpDefinitionPayloadView*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::render": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char)#2}::_FUN(unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::selection": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:16",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#8}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*, XpDefinitionSelectionRequest const*, XpUiRect)#1}::_FUN(XpDefinitionPayloadStorage*, XpDefinitionSelectionRequest const*, XpUiRect)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*, long)#1}::_FUN(XpDefinitionPayloadStorage*, long)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::selection_low_memory": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:157",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::selection_result": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_navigation.rs:99",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#3}::_FUN(XpDefinitionPayloadStorage*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpEpubHeap*)#2}::_FUN(XpEpubHeap*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_text::OwnedText>::assign": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_text.rs:32",
+    "targets": [
+      "<xp_ffi::app::epub::children::definition_text::OwnedText>::assign::release"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_view::Drawing>::draw": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_view.rs:64",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage const*, XpUiRect, long, long)#1}::_FUN(XpDefinitionPayloadStorage const*, XpUiRect, long, long)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage const*, long, long, long, long)#1}::_FUN(XpDefinitionPayloadStorage const*, long, long, long, long)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpEpubSettings*)#1}::_FUN(unsigned char, XpEpubSettings*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::definition_view::Drawing>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_view.rs:35",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::list::Drawing>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/list.rs:135",
+    "targets": [
+      "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ffi::app::epub::children::list::Rows>::paint_special",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText, unsigned char)#1}::_FUN(XpUiRect, XpAppText, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::lookup_bands::redraw::Rows>::prepare": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:208",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::lookup_view::Drawing>::draw": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/lookup_view.rs:55",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::lookup_view::Drawing>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/lookup_view.rs:35",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::menu_view::MenuRows as xp_ui::reader_chrome::list::Resources>::height": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/list.rs:358",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::ChildTarget>::activity_log": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/activity.rs:22",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char)#11}::_FUN(unsigned char)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::ChildTarget>::exit": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/activity.rs:123",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#5}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::ChildTarget>::input": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/activity.rs:333",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#19}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpEpubPopupInput*)#1}::_FUN(void*, XpEpubPopupInput*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::ChildTarget>::render": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/activity.rs:196",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiUtilityLayout*)#1}::_FUN(XpUiUtilityLayout*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#8}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Clippings>::input_clippings": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/clipping_actions.rs:239",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpEpubPopupInput*)#1}::_FUN(void*, XpEpubPopupInput*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Clippings>::open_clipping_detail": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "DefinitionPayload::constructPlain(XpDefinitionPayloadStorage*, XpAppText, unsigned long, unsigned char (*)(void*, unsigned char*, unsigned long), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Clippings>::render_clippings": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/clipping_activity.rs:40",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#8}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Clippings>::show_clipping_options": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Menu>::show_options": {
+    "source": "rust/crates/xp-ffi/src/app/epub/mod.rs:300",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#10}::_FUN()",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::owned::Toolbar>::render": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::render_overlay::{closure#0}"
+    ]
+  },
+  "<xp_ffi::app::epub::children::percent::Labels as xp_ui::utility::view::Texts>::height": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/percent.rs:175",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::percent::Labels>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/percent.rs:131",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::physical::Physical>::sample_theme": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/physical.rs:51",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiReaderTheme*, XpUiReaderThemeFacts*, unsigned char)#1}::_FUN(XpUiReaderTheme*, XpUiReaderThemeFacts*, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::qr::Drawing>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/qr.rs:50",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText const*)#1}::_FUN(XpUiRect, XpAppText const*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText)#1}::_FUN(XpUiRect, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText, unsigned char)#1}::_FUN(XpUiRect, XpAppText, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/footnote.rs:353",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::selection_owned::Footnote>::highlight::<true>": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/footnote.rs:276",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_input": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "readerLookup::discard(XpEpubLookupStorage*)",
+      "readerLookup::find(XpEpubLookupStorage*, unsigned char*)",
+      "readerLookup::index(XpEpubLookupStorage*, unsigned char*)",
+      "readerLookup::open(XpEpubLookupStorage*, unsigned char*)",
+      "readerLookup::payloadLookup(XpDefinitionPayloadStorage*, XpEpubLookupStorage*, unsigned char (*)(void*, XpAppText), void*, unsigned char*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda()#19}::_FUN()"
+    ]
+  },
+  "<xp_ffi::app::epub::children::selection_owned::LookupData>::activity_render": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/lookup_view.rs:187",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiDictionaryPopup*)#1}::_FUN(XpUiDictionaryPopup*)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::toolbar_view::Drawing>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/toolbar_view.rs:?",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned long, XpUiRect, XpUiRect)#1}::_FUN(unsigned long, XpUiRect, XpUiRect)"
+    ]
+  },
+  "<xp_ffi::app::epub::children::toolbar_view::Rows as xp_ui::reader_chrome::list::Resources>::window": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/toolbar_view.rs:83",
+    "targets": [
+      "<<xp_ffi::app::epub::EpubSession>::paint_owned_toolbar::{closure#0} as core::ops::function::FnOnce<(i32, &mut xp_ffi::app::epub::children::owned::ToolbarRow)>>::call_once::{shim:vtable#0}"
+    ]
+  },
+  "<xp_ffi::app::epub::render_resources::Slot>::release": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:241",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned char*)#1}::_FUN(unsigned char, unsigned char*)"
+    ]
+  },
+  "<xp_ffi::app::epub::render_resources::renderer::Call<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext> as xp_ui::reader::render::Renderer>::execute": {
+    "source": "rust/crates/xp-ffi/src/app/epub/render_resources/renderer.rs:408",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::render_status_bar",
+      "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::prewarm_begin",
+      "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::prewarm_finish",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned int)#1}::_FUN(unsigned char, unsigned int)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpEpubPhysicalOp const*)#1}::_FUN(XpEpubPhysicalOp const*)"
+    ]
+  },
+  "<xp_ffi::app::epub::render_resources::renderer::Call<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext> as xp_ui::reader::render::Renderer>::query": {
+    "source": "rust/crates/xp-ffi/src/app/epub/render_resources/renderer.rs:365",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char)#13}::_FUN(unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::log": {
+    "source": "rust/crates/xp-ffi/src/app/epub/section_owner/file.rs:165",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::record": {
+    "source": "rust/crates/xp-ffi/src/section_cache.rs:51",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Writer>::write_value": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/writer/io.rs:78",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::release_build": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner.rs:202",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/log.rs:20",
+    "targets": [
+      "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::release_build",
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::write": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/writer/io.rs:78",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::services::BuildServices as xp_layout::chapter::backend::ReaderServices>::probe_image": {
+    "source": "rust/crates/xp-ffi/src/app/epub/render_physical.rs:37",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "<xp_ffi::app::epub::section_owner::toc::TocQuery>::select": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:208",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "<xp_ffi::app::home::Home>::paint_frame": {
+    "source": "rust/crates/xp-ffi/src/app/home_books.rs:169",
+    "targets": [
+      "GfxRenderer::drawUiScene(XpUiScene const&, XpUiPaint const*) const"
+    ]
+  },
+  "<xp_ffi::app::home::PaintContext>::paint": {
+    "source": "rust/crates/xp-ffi/src/app/home.rs:812",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText)#1}::_FUN(XpUiRect, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::keyboard::NativeHost as xp_ui::keyboard::owner::Host>::paint::paint::<xp_ui::keyboard::owner::PaintResources<xp_ffi::app::keyboard::NativeHost>>": {
+    "source": "rust/crates/xp-ffi/src/app/keyboard.rs:206",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)"
+    ]
+  },
+  "<xp_ffi::app::keyboard::NativeMemory as xp_ui::keyboard::owner::storage::Memory>::allocate": {
+    "source": "rust/crates/xp-ffi/src/app/keyboard.rs:65",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned int)#1}::_FUN(unsigned char, unsigned int)"
+    ]
+  },
+  "<xp_ffi::app::network_modes::NativeHost as xp_ui::network::modes_owner::Host>::complete": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:210",
+    "targets": [
+      "XP_NETWORK_MODES_PHYSICAL::{lambda(void*, unsigned char, unsigned char)#6}::_FUN(XP_NETWORK_MODES_PHYSICAL, unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_ffi::app::network_modes::NativeHost as xp_ui::network::modes_owner::Host>::paint::paint": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:149",
+    "targets": [
+      "XP_NETWORK_MODES_PHYSICAL::{lambda(void*, XpUiCommand const*, XpUiRect)#3}::_FUN(XP_NETWORK_MODES_PHYSICAL, XpUiCommand const, XpUiCommand const*)"
+    ]
+  },
+  "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::log": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:179",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "<xp_ffi::book_css::Driver>::read_cache": {
+    "source": "rust/crates/xp-ffi/src/book_css.rs:164",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::css::run::operation"
+    ]
+  },
+  "<xp_ffi::dictionary::html::Writer>::append": {
+    "source": "rust/crates/xp-ffi/src/dictionary/html.rs:15",
+    "targets": [
+      "(anonymous namespace)::writeNormalizedXhtml(std::basic_string_view<char, std::char_traits<char> >, HalFile&)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)"
+    ]
+  },
+  "<xp_ffi::dictionary::html::Writer>::flush": {
+    "source": "rust/crates/xp-ffi/src/dictionary/html.rs:15",
+    "targets": [
+      "(anonymous namespace)::writeNormalizedXhtml(std::basic_string_view<char, std::char_traits<char> >, HalFile&)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)"
+    ]
+  },
+  "<xp_ffi::gif::Input as xp_gif::Read>::read": {
+    "source": "rust/crates/xp-ffi/src/gif.rs:24",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::read"
+    ]
+  },
+  "<xp_ffi::http_transfer::text::Pool>::concat": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/text.rs:116",
+    "targets": [
+      "httptransfer::(anonymous namespace)::initializeText(XpHttpTextStorageRetireP19*, unsigned int, XpHttpMutableText*)"
+    ]
+  },
+  "<xp_ffi::http_transfer::text::Pool>::copy": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/text.rs:59",
+    "targets": [
+      "httptransfer::(anonymous namespace)::initializeText(XpHttpTextStorageRetireP19*, unsigned int, XpHttpMutableText*)"
+    ]
+  },
+  "<xp_ffi::http_transfer::text::Pool>::header": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/text.rs:92",
+    "targets": [
+      "httptransfer::(anonymous namespace)::responseHeader(void*, char const*, XpHttpTextStorageRetireP19*, XpHttpMutableText*)"
+    ]
+  },
+  "<xp_ffi::http_transfer::text::Text>::assign": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/text.rs:163",
+    "targets": [
+      "httptransfer::(anonymous namespace)::resizeText(XpHttpMutableText*, unsigned int)"
+    ]
+  },
+  "<xp_ffi::page_render::images::Physical as xp_core::assets::image::Services>::extract": {
+    "source": "rust/crates/xp-ffi/src/page_render/images.rs:176",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::queries::image_stream"
+    ]
+  },
+  "<xp_ffi::web::Request>::book": {
+    "source": "rust/crates/xp-ffi/src/web.rs:250",
+    "targets": [
+      "WebFileBridge::{lambda(void*, unsigned long, char const*, char const*)#1}::_FUN(void*, unsigned long, char const*, char const*)"
+    ]
+  },
+  "<xp_gif::Codes>::refill": {
+    "source": "rust/crates/xp-core/src/gif/decoder/lib.rs:253",
+    "targets": [
+      "<xp_ffi::gif::Input as xp_gif::Read>::read"
+    ]
+  },
+  "<xp_layout::chapter::State>::call_image": {
+    "source": "rust/crates/xp-layout/src/chapter/backend.rs:323",
+    "targets": [
+      "<xp_ffi::app::epub::section_owner::services::BuildServices as xp_layout::chapter::backend::ReaderServices>::probe_image"
+    ]
+  },
+  "<xp_layout::chapter::assembly::Assembly<xp_layout::chapter::assembly::runtime::OwnedParagraph, xp_layout::chapter::assembly::runtime::Payload>>::emit_page::<xp_layout::chapter::assembly::runtime::PageSink>": {
+    "source": "rust/crates/xp-layout/src/chapter/backend.rs:132",
+    "targets": [
+      "ChapterPageAssembler::{lambda(void*, unsigned long, XpChapterSpan, XpChapterPosition)#1}::_FUN(void*, unsigned long, XpChapterSpan, XpChapterPosition)"
+    ]
+  },
+  "<xp_ui::app::Application<xp_ffi::app::Owner>>::drain::<xp_ffi::app::App>": {
+    "source": "rust/crates/xp-ui/src/app/mod.rs:264",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void (*)(void*, XpAppResultView const*), void*)#1}::_FUN(void*, void (*)(void*, XpAppResultView const*), void*)",
+      "CrossPointWebServerActivity::run(unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}": {
+    "source": "rust/crates/xp-ffi/src/app/mod.rs:247",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::child_result",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void const*)#1}::_FUN(void*, void const*)"
+    ]
+  },
+  "<xp_ui::ffi::Raster as xp_ui::draw::Sink>::paint": {
+    "source": "rust/crates/xp-ui/src/ffi.rs:132",
+    "targets": [
+      "<xp_ffi::app::epub::children::definition_view::Drawing>::draw",
+      "<xp_ffi::app::epub::children::list::Drawing>::paint",
+      "<xp_ffi::app::epub::children::lookup_view::Drawing>::draw",
+      "<xp_ffi::app::epub::children::percent::Labels>::paint",
+      "<xp_ffi::app::epub::children::qr::Drawing>::paint",
+      "<xp_ffi::app::epub::children::toolbar_view::Drawing>::paint",
+      "<xp_ffi::app::home::PaintContext>::paint",
+      "<xp_ffi::app::keyboard::NativeHost as xp_ui::keyboard::owner::Host>::paint::paint::<xp_ui::keyboard::owner::PaintResources<xp_ffi::app::keyboard::NativeHost>>",
+      "<xp_ffi::app::network_modes::NativeHost as xp_ui::network::modes_owner::Host>::paint::paint",
+      "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::paint::paint::<xp_ui::settings::root::rows::Rows<xp_ffi::app::settings::NativeHost>>",
+      "FileBrowserActivity::rustResources()::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)",
+      "GfxRenderer::uiPaint() const::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect, char const*)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect, char const*)",
+      "UpdateUiActivity::rustResources()::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)",
+      "xp_ffi::app::dialog::paint::<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost>>",
+      "xp_ui::network::wifi_owner::view::bindings::paint::<xp_ffi::app::wifi::NativeHost>"
+    ]
+  },
+  "<xp_ui::ffi::Raster as xp_ui::draw::Sink>::resource_valid": {
+    "source": "rust/crates/xp-ui/src/ffi.rs:104",
+    "targets": [
+      "<xp_ffi::app::epub::children::definition_view::Drawing>::valid",
+      "<xp_ffi::app::keyboard::NativeHost as xp_ui::keyboard::owner::Host>::paint::valid::<xp_ui::keyboard::owner::PaintResources<xp_ffi::app::keyboard::NativeHost>>",
+      "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::paint::valid::<xp_ui::settings::root::rows::Rows<xp_ffi::app::settings::NativeHost>>"
+    ]
+  },
+  "<xp_ui::home::list_ffi::Rows as xp_ui::home::rows::Resources>::height": {
+    "source": "rust/crates/xp-ui/src/home/list_ffi.rs:69",
+    "targets": [
+      "FileBrowserActivity::rows(FileBrowserActivity::RowContext&)::{lambda(void*, unsigned long, long, unsigned char, unsigned char, short)#1}::_FUN(void*, unsigned long, long, unsigned char, unsigned char, short)",
+      "LibraryListActivity::rows(LibraryListActivity::RowContext&)::{lambda(void*, unsigned long, long, unsigned char, unsigned char, short)#1}::_FUN(void*, unsigned long, long, unsigned char, unsigned char, short)"
+    ]
+  },
+  "<xp_ui::home::list_ffi::Rows as xp_ui::home::rows::Resources>::window": {
+    "source": "rust/crates/xp-ui/src/home/list_ffi.rs:48",
+    "targets": [
+      "FileBrowserActivity::rows(FileBrowserActivity::RowContext&)::{lambda(void*, unsigned short, unsigned short)#1}::_FUN(void*, unsigned short, unsigned short)"
+    ]
+  },
+  "<xp_ui::home::rows::Content as xp_ui::list::Rows>::height": {
+    "source": "rust/crates/xp-ui/src/home/rows.rs:92",
+    "targets": [
+      "<xp_ui::home::list_ffi::Rows as xp_ui::home::rows::Resources>::height",
+      "<xp_ui::home::list_ffi::Rows as xp_ui::home::rows::Resources>::window"
+    ]
+  },
+  "<xp_ui::keyboard::Layouts>::key": {
+    "source": "rust/crates/xp-ui/src/keyboard.rs:203",
+    "targets": [
+      "KeyboardEntryActivity::layouts()::{lambda(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)#1}::_FUN(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_ui::keyboard::Layouts>::row": {
+    "source": "rust/crates/xp-ui/src/keyboard.rs:177",
+    "targets": [
+      "KeyboardEntryActivity::layouts()::{lambda(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)#1}::_FUN(void*, unsigned char, unsigned char, unsigned char, unsigned char, unsigned char)"
+    ]
+  },
+  "<xp_ui::network::modes_owner::Modes<xp_ffi::app::network_modes::NativeHost>>::render": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:110",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "XP_NETWORK_MODES_PHYSICAL::{lambda(unsigned char)#5}::_FUN(unsigned char)",
+      "XP_NETWORK_MODES_PHYSICAL::{lambda(void*, XpUiSettingsLayout*)#1}::_FUN(void*, XpUiSettingsLayout*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char)#2}::_FUN(unsigned char)",
+      "xp_ui::network::modes::build"
+    ]
+  },
+  "<xp_ui::reader::render::Engine>::command": {
+    "source": "rust/crates/xp-ui/src/reader/render.rs:168",
+    "targets": [
+      "<xp_ffi::app::epub::render_resources::renderer::Call<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext> as xp_ui::reader::render::Renderer>::execute"
+    ]
+  },
+  "<xp_ui::reader::render::Engine>::tiled": {
+    "source": "rust/crates/xp-ui/src/reader/render.rs:164",
+    "targets": [
+      "<xp_ffi::app::epub::render_resources::renderer::bands::BandTurn<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext> as xp_ui::reader::render::Renderer>::query"
+    ]
+  },
+  "<xp_ui::reader_chrome::list::Content as xp_ui::list::Rows>::height": {
+    "source": "rust/crates/xp-ui/src/reader_chrome/list.rs:546",
+    "targets": [
+      "<xp_ffi::app::epub::children::bookmark_view::BookmarkRows<xp_ffi::app::bookmarks::keyboard_name::KeyboardName<xp_ffi::app::keyboard::NativeMemory>> as xp_ui::reader_chrome::list::Resources>::height",
+      "<xp_ffi::app::epub::children::bookmark_view::BookmarkRows<xp_ffi::app::bookmarks::keyboard_name::KeyboardName<xp_ffi::app::keyboard::NativeMemory>> as xp_ui::reader_chrome::list::Resources>::window",
+      "<xp_ffi::app::epub::children::chapter_view::ChapterRows as xp_ui::reader_chrome::list::Resources>::height",
+      "<xp_ffi::app::epub::children::chapter_view::ChapterRows as xp_ui::reader_chrome::list::Resources>::window",
+      "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ui::reader_chrome::list::Resources>::height",
+      "<xp_ffi::app::epub::children::clipping_view::ClippingRows as xp_ui::reader_chrome::list::Resources>::window",
+      "<xp_ffi::app::epub::children::menu_view::MenuRows as xp_ui::reader_chrome::list::Resources>::height",
+      "<xp_ffi::app::epub::children::toolbar_view::Rows as xp_ui::reader_chrome::list::Resources>::window",
+      "<xp_ui::text_settings::ffi::Adapter as xp_ui::reader_chrome::list::Resources>::height"
+    ]
+  },
+  "<xp_ui::settings::root::Root<xp_ffi::app::settings::NativeHost>>::rebuild_rows": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:60",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()"
+    ]
+  },
+  "<xp_ui::settings::root::Root<xp_ffi::app::settings::NativeHost>>::render": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:60",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char)#2}::_FUN(unsigned char)"
+    ]
+  },
+  "<xp_ui::settings::root::Root<xp_ffi::app::settings::NativeHost>>::reserve": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:47",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned char*)#1}::_FUN(unsigned char, unsigned char*)",
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned int)#1}::_FUN(unsigned char, unsigned int)"
+    ]
+  },
+  "<xp_ui::settings::settings_ffi::Services as xp_ui::settings::view::Resources>::height": {
+    "source": "rust/crates/xp-ui/src/settings/settings_ffi.rs:108",
+    "targets": [
+      "NetworkModeSelectionActivity::resources()::{lambda(void*, char const*, long, unsigned char, unsigned char, short)#1}::_FUN(void*, char const*, long, unsigned char, unsigned char, short)",
+      "SettingsUiActivity::resources()::{lambda(void*, char const*, long, unsigned char, unsigned char, short)#1}::_FUN(void*, char const*, long, unsigned char, unsigned char, short)",
+      "UpdateUiActivity::resources()::{lambda(void*, char const*, long, unsigned char, unsigned char, short)#1}::_FUN(void*, char const*, long, unsigned char, unsigned char, short)"
+    ]
+  },
+  "<xp_ui::settings::view::Content as xp_ui::list::Rows>::height": {
+    "source": "rust/crates/xp-ui/src/settings/view.rs:169",
+    "targets": [
+      "<xp_ui::settings::settings_ffi::Services as xp_ui::settings::view::Resources>::height"
+    ]
+  },
+  "<xp_ui::text_settings::ffi::Adapter as xp_ui::reader_chrome::list::Resources>::height": {
+    "source": "rust/crates/xp-ui/src/text_settings/ffi.rs:60",
+    "targets": [
+      "TextSettingsActivity::rows()::{lambda(void*, unsigned long, long, unsigned char, unsigned char, short)#1}::_FUN(void*, unsigned long, long, unsigned char, unsigned char, short)"
+    ]
+  },
+  "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Confirmation<xp_ffi::app::dialog::NativeMemory>> as xp_ui::utility::owner::labels::Source>::text": {
+    "source": "rust/crates/xp-ui/src/utility/owner/labels.rs:255",
+    "targets": [
+      "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::owner::Resources>::paint::{closure#0}",
+      "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::view::Texts>::height::{closure#0}"
+    ]
+  },
+  "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Interval> as xp_ui::utility::owner::labels::Source>::text": {
+    "source": "rust/crates/xp-ui/src/utility/owner/labels.rs:198",
+    "targets": [
+      "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::owner::Resources>::paint::{closure#0}",
+      "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::view::Texts>::height::{closure#0}"
+    ]
+  },
+  "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::owner::Resources>::paint::{closure#0}": {
+    "source": "rust/crates/xp-ffi/src/app/dialog.rs:248",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiCommand const*, XpUiRect, XpAppText)#1}::_FUN(XpUiCommand const*, XpUiRect, XpAppText)"
+    ]
+  },
+  "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::view::Texts>::height": {
+    "source": "rust/crates/xp-ui/src/utility/owner/labels.rs:279",
+    "targets": [
+      "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Confirmation<xp_ffi::app::dialog::NativeMemory>> as xp_ui::utility::owner::labels::Source>::text",
+      "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Interval> as xp_ui::utility::owner::labels::Source>::text"
+    ]
+  },
+  "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::view::Texts>::height::{closure#0}": {
+    "source": "rust/crates/xp-ffi/src/app/dialog.rs:119",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, XpAppTextLayout)#1}::_FUN(XpAppText, XpAppTextLayout)"
+    ]
+  },
+  "<xp_ui::utility::owner::storage::Storage<xp_ffi::app::dialog::NativeMemory>>::clear": {
+    "source": "rust/crates/xp-ffi/src/app/dialog.rs:48",
+    "targets": [
+      "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, unsigned char*)#1}::_FUN(unsigned char, unsigned char*)"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#2}::_FUN(void*)": {
+    "source": "src/activities/ActivityManager.cpp:183",
+    "targets": [
+      "Activity::onEnter()",
+      "Activity::onExit()",
+      "ClipSelectionActivity::onEnter()",
+      "KOReaderSyncActivity::onEnter()"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#3}::_FUN(void*)": {
+    "source": "src/activities/ActivityManager.cpp:184",
+    "targets": [
+      "CatalogUiActivity::loop()",
+      "ClipSelectionActivity::loop()",
+      "CrossPointWebServerActivity::loop()",
+      "FileBrowserActivity::loop()",
+      "LibraryListActivity::loop()",
+      "SettingsUiActivity::loop()",
+      "TextSettingsActivity::loop()",
+      "UpdateUiActivity::loop()"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#4}::_FUN(void*)": {
+    "source": "src/activities/ActivityManager.cpp:185",
+    "targets": [
+      "Activity::onExit()"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, XpAppRenderToken*)#1}::_FUN(void*, XpAppRenderToken*)": {
+    "source": "src/activities/ActivityManager.cpp:188",
+    "targets": [
+      "ClipSelectionActivity::render(RenderLock&&)",
+      "FileBrowserActivity::render(RenderLock&&)",
+      "LibraryListActivity::render(RenderLock&&)",
+      "SettingsUiActivity::render(RenderLock&&)",
+      "TextSettingsActivity::render(RenderLock&&)",
+      "UpdateUiActivity::render(RenderLock&&)"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void (*)(void*, XpAppResultView const*), void*)#1}::_FUN(void*, void (*)(void*, XpAppResultView const*), void*)": {
+    "source": "src/activities/ActivityManager.cpp:233",
+    "targets": [
+      "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::with_result::receive::<<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::with_result<<xp_ui::app::Application<xp_ffi::app::Owner>>::pop<xp_ffi::app::App>::{closure#0}>::{closure#0}>",
+      "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::with_result::receive::<<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::with_result<<xp_ui::app::Application<xp_ffi::app::Owner>>::pop<xp_ffi::app::App>::{closure#0}>::{closure#3}>"
+    ]
+  },
+  "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void const*)#1}::_FUN(void*, void const*)": {
+    "source": "src/activities/ActivityManager.cpp:236",
+    "targets": [
+      "std::_Function_handler<void (ActivityResult const&), CatalogActivity::launchSearch()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), FileBrowserActivity::deleteSelected()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), FileBrowserActivity::startRename()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), KOReaderSettingsActivity::activateIndex(int)::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), KOReaderSyncActivity::onEnter()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), LibraryListActivity::openSearch()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), LibraryListActivity::promptDeleteBookByPath(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsBookBrowserActivity::promptLcpPassphrase(bool)::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsServerListActivity::handleSelection()::{lambda(ActivityResult const&)#2}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsSettingsActivity::handleSelection()::{lambda(ActivityResult const&)#1}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsSettingsActivity::handleSelection()::{lambda(ActivityResult const&)#2}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsSettingsActivity::handleSelection()::{lambda(ActivityResult const&)#3}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsSettingsActivity::handleSelection()::{lambda(ActivityResult const&)#4}>::_M_invoke(std::_Any_data const&, ActivityResult const&)",
+      "std::_Function_handler<void (ActivityResult const&), OpdsSettingsActivity::handleSelection()::{lambda(ActivityResult const&)#5}>::_M_invoke(std::_Any_data const&, ActivityResult const&)"
+    ]
+  },
+  "ActivityManager::renderTaskTrampoline(void*)": {
+    "source": "src/activities/ActivityManager.cpp:314",
+    "targets": [
+      "ActivityManager::renderTaskLoop()"
+    ]
+  },
+  "CatalogUiActivity::applyRustEffect(XpUiEffect const&)": {
+    "source": "src/activities/CatalogUiActivity.cpp:546",
+    "targets": [
+      "OpdsBookBrowserActivity::activateIndex(int)",
+      "PluginCatalogActivity::activateIndex(int)"
+    ]
+  },
+  "CatalogUiActivity::loop()": {
+    "source": "src/activities/CatalogUiActivity.cpp:67",
+    "targets": [
+      "CatalogUiActivity::applyRustEffect(XpUiEffect const&)"
+    ]
+  },
+  "ChapterPageAssembler::completeBytes(unsigned long, XpChapterSpan, XpChapterPosition)": {
+    "source": "lib/Epub/Epub/parsers/ChapterPlatform.cpp:321",
+    "targets": [
+      "std::_Function_handler<void (std::unique_ptr<Page, std::default_delete<Page> >, unsigned short, unsigned short, unsigned long), buildDictionaryHtmlPages(GfxRenderer&, std::basic_string_view<char, std::char_traits<char> >, unsigned short, unsigned short, std::vector<std::unique_ptr<Page, std::default_delete<Page> >, std::allocator<std::unique_ptr<Page, std::default_delete<Page> > > >&)::{lambda(std::unique_ptr<Page, std::default_delete<Page> >, unsigned short, unsigned short, unsigned long)#1}>::_M_invoke(std::_Any_data const&, std::unique_ptr<Page, std::default_delete<Page> >&&, unsigned short&&, unsigned short&&, unsigned long&&)"
+    ]
+  },
+  "CrossPointWebServer::RouteHandler::handle(WebServer&, http_method, String const&)": {
+    "source": "src/network/CrossPointWebServer.cpp:760",
+    "targets": [
+      "CrossPointWebServer::RouteHandler::find(http_method, String const&)::{lambda(CrossPointWebServer&)#15}::_FUN(CrossPointWebServer&)",
+      "CrossPointWebServer::RouteHandler::find(http_method, String const&)::{lambda(CrossPointWebServer&)#16}::_FUN(CrossPointWebServer&)",
+      "CrossPointWebServer::RouteHandler::find(http_method, String const&)::{lambda(CrossPointWebServer&)#17}::_FUN(CrossPointWebServer&)"
+    ]
+  },
+  "DecodeJPEG(jpeg_image_tag*)": {
+    "source": "JPEGDEC/src/jpeg.inl:5014",
+    "targets": [
+      "(anonymous namespace)::readerJpegDraw(jpeg_draw_tag*)"
+    ]
+  },
+  "DefinitionPayload::drawHeader(GfxRenderer&, XpUiRect, int, int) const": {
+    "source": "src/activities/reader/DefinitionPayload.cpp:547",
+    "targets": [
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const",
+      "RoundedRaffTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const"
+    ]
+  },
+  "JPEGGetMoreData(jpeg_image_tag*)": {
+    "source": "JPEGDEC/src/jpeg.inl:1562",
+    "targets": [
+      "(anonymous namespace)::jpegRead(jpeg_file_tag*, unsigned char*, long)"
+    ]
+  },
+  "KeyboardEntryActivity::paintChrome(GfxRenderer&, MappedInputManager&, XpUiCommand const&, XpUiRect, XpAppText)": {
+    "source": "src/activities/util/KeyboardEntryActivity.cpp:193",
+    "targets": [
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const",
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "ListBandPresentation::footer(XpUiCommand const&, XpUiRect, MappedInputManager::Labels)::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)": {
+    "source": "src/components/ListBandChrome.cpp:23",
+    "targets": [
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "ListBandPresentation::recordList(bool (*)(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect), void*)::{lambda(void*, XpUiPlan*, XpUiCommand const*, XpUiRect, unsigned char const*, unsigned int)#1}::_FUN(void*, XpUiPlan*, XpUiCommand const*, XpUiRect, unsigned char const*, unsigned int)": {
+    "source": "src/components/ListBandPresentation.cpp:489",
+    "targets": [
+      "(anonymous namespace)::SimpleBands::freeze(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)",
+      "FileBrowserActivity::freezeResource(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)",
+      "LibraryListActivity::freezeResource(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)",
+      "SettingsUiActivity::render(RenderLock&&)::{lambda(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)#1}::_FUN(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)",
+      "TextSettingsActivity::prepareTextBands(ListBandPresentation&)::{lambda(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)#1}::_FUN(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)",
+      "UpdateUiActivity::freeze(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)"
+    ]
+  },
+  "ListBandPresentation::stamp(void (*)(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect), void*, XpUiCommand const&, XpUiRect, void (*)(void*))": {
+    "source": "src/components/ListBandPresentation.cpp:138",
+    "targets": [
+      "<xp_ffi::app::keyboard::NativeHost as xp_ui::keyboard::owner::Host>::paint::paint::<xp_ui::keyboard::owner::PaintResources<xp_ffi::app::keyboard::NativeHost>>",
+      "LibraryListActivity::freezeResource(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)",
+      "ListBandPresentation::footer(XpUiCommand const&, XpUiRect, MappedInputManager::Labels)::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)",
+      "UpdateUiActivity::rustResources()::{lambda(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)#1}::_FUN(void*, XpGlyphTarget const*, XpUiCommand const*, XpUiRect)"
+    ]
+  },
+  "NetworkModeSelectionActivity::paint(XpUiCommand const&, XpUiRect)": {
+    "source": "src/activities/network/NetworkModeSelectionActivity.cpp:109",
+    "targets": [
+      "BaseTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const",
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const",
+      "LyraTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const",
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const",
+      "freeink::ui::GfxRendererTarget::bitmap(freeink::ui::Rect, freeink::ui::BitmapRef, freeink::ui::BitmapMode, freeink::ui::Paint, freeink::ui::Rotation)"
+    ]
+  },
+  "OptionPopup::confirmSelection()": {
+    "source": "src/components/OptionPopup.h:384",
+    "targets": [
+      "std::_Function_handler<void (int), LibraryListActivity::showRecentBookOptions(int)::{lambda(int)#1}>::_M_invoke(std::_Any_data const&, int&&)",
+      "std::_Function_handler<void (int), rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::operator()(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*) const::{lambda(int)#1}>::_M_invoke(std::_Any_data const&, int&&)"
+    ]
+  },
+  "RequestHandler::process(WebServer&, http_method, String)": {
+    "source": "WebServer/src/detail/RequestHandlersImpl.h:36",
+    "targets": [
+      "CrossPointWebServer::RouteHandler::handle(WebServer&, http_method, String const&)",
+      "WebDAVHandler::handle(WebServer&, http_method, String const&)"
+    ]
+  },
+  "RustActivityAdapter::consumeRejectedInput()": {
+    "source": "src/activities/RustActivityAdapter.cpp:166",
+    "targets": [
+      "Activity::requestUpdate(bool)",
+      "FileBrowserActivity::cancelRejectedInput(XpUiInput const&)",
+      "LibraryListActivity::cancelRejectedInput(XpUiInput const&)",
+      "RustActivityAdapter::cancelRejectedInput(XpUiInput const&)",
+      "UpdateUiActivity::cancelRejectedInput(XpUiInput const&)"
+    ]
+  },
+  "RustActivityAdapter::loop()": {
+    "source": "src/activities/RustActivityAdapter.cpp:83",
+    "targets": [
+      "CatalogUiActivity::applyRustEffect(XpUiEffect const&)",
+      "UpdateUiActivity::applyRustEffect(XpUiEffect const&)",
+      "UtilityActivity::applyRustEffect(XpUiEffect const&)"
+    ]
+  },
+  "RustActivityAdapter::publishRustScene(XpUiScene const&)": {
+    "source": "src/activities/RustActivityAdapter.cpp:110",
+    "targets": [
+      "Activity::requestUpdate(bool)",
+      "LibraryListActivity::rustSceneCurrent() const",
+      "RustActivityAdapter::rustSceneCurrent() const",
+      "SettingsUiActivity::rustSceneCurrent() const",
+      "TextSettingsActivity::rustSceneCurrent() const",
+      "UpdateUiActivity::rustSceneCurrent() const"
+    ]
+  },
+  "RustActivityAdapter::renderBandList(bool (*)(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect), ListBandPresentation::Receipt*, bool (*)(void*, void (*)(void*, PresentationRows&), void*, DetachedRows*, bool), std::unique_ptr<XpUiCommand [], std::default_delete<XpUiCommand []> > const*, unsigned short const*, bool (*)(void*, XpUiCommand const&, SleepListLeaf&))": {
+    "source": "src/activities/RustActivityAdapter.cpp:289",
+    "targets": [
+      "SettingsUiActivity::buildRustScene(XpUiScene&)"
+    ]
+  },
+  "RustActivityAdapter::renderRowList(ReaderChromeCommands&, ListBandPresentation::Receipt&, bool (*)(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect), bool (*)(void*, void (*)(void*, PresentationRows&), void*, DetachedRows*, bool), bool (*)(RustActivityAdapter&, XpUiScene&, RowCuts*))": {
+    "source": "src/activities/RustActivityAdapter.cpp:250",
+    "targets": [
+      "FileBrowserActivity::render(RenderLock&&)::{lambda(RustActivityAdapter&, XpUiScene&, RowCuts*)#1}::_FUN(RustActivityAdapter&, XpUiScene&, RowCuts*)",
+      "LibraryListActivity::render(RenderLock&&)::{lambda(RustActivityAdapter&, XpUiScene&, RowCuts*)#1}::_FUN(RustActivityAdapter&, XpUiScene&, RowCuts*)"
+    ]
+  },
+  "UpdateUiActivity::applyRustEffect(XpUiEffect const&)": {
+    "source": "src/activities/settings/UpdateUiActivity.cpp:261",
+    "targets": [
+      "FontDownloadActivity::performAction(XpUiUpdateAction, long)",
+      "OtaUpdateActivity::performAction(XpUiUpdateAction, long)"
+    ]
+  },
+  "UpdateUiActivity::hints(unsigned char) const": {
+    "source": "src/activities/settings/UpdateUiActivity.cpp:446",
+    "targets": [
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "UpdateUiActivity::render(RenderLock&&)": {
+    "source": "src/activities/settings/UpdateUiActivity.cpp:105",
+    "targets": [
+      "FontDownloadActivity::releaseText()",
+      "UpdateUiActivity::buildRustScene(XpUiScene&)",
+      "UpdateUiActivity::releaseText()"
+    ]
+  },
+  "UtilityActivity::applyRustEffect(XpUiEffect const&)": {
+    "source": "src/activities/util/UtilityActivity.cpp:249",
+    "targets": [
+      "DetailsActivity::applyUtilityEffect(XpUiUtilityEffect const&)"
+    ]
+  },
+  "core::fmt::write": {
+    "source": "core/src/fmt/mod.rs:1631",
+    "targets": [
+      "<i32 as core::fmt::Display>::fmt",
+      "<u32 as core::fmt::Display>::fmt"
+    ]
+  },
+  "core::ptr::drop_glue::<xp_ffi::app::Owner>": {
+    "source": "rust/crates/xp-ffi/src/app/mod.rs:181",
+    "targets": [
+      "<xp_ffi::app::epub::children::definition_text::OwnedText>::assign::release",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#1}::_FUN(void*)",
+      "readerLookup::drop(XpEpubLookupStorage*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#1}::_FUN(XpDefinitionPayloadStorage*)"
+    ]
+  },
+  "core::ptr::drop_glue::<xp_ffi::app::epub::book_owner::BookCache>": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner.rs:202",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)"
+    ]
+  },
+  "core::ptr::drop_glue::<xp_ffi::app::epub::children::definition_owned::DefinitionOwner>": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_owned.rs:213",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpDefinitionPayloadStorage*)#1}::_FUN(XpDefinitionPayloadStorage*)"
+    ]
+  },
+  "core::ptr::drop_glue::<xp_ffi::app::epub::render_resources::renderer::Call<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>>": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:241",
+    "targets": [
+      "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::prewarm_drop",
+      "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::release_images"
+    ]
+  },
+  "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::services::BuildServices>": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:241",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)"
+    ]
+  },
+  "drawReaderHeader(GfxRenderer&, XpUiRect, XpAppText, bool)": {
+    "source": "src/activities/reader/RustReaderDrawing.cpp:111",
+    "targets": [
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const"
+    ]
+  },
+  "drawReaderUtilityFooter(GfxRenderer&, MappedInputManager const&, XpUiRect, XpAppText const*)": {
+    "source": "src/activities/reader/RustReaderDrawing.cpp:134",
+    "targets": [
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "freeink::FreeInkDisplay::displayBuffer(freeink::FreeInkDisplay::RefreshMode, bool)": {
+    "source": "freeink-sdk/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp:746",
+    "targets": [
+      "freeink::RustPanelDriver::display(freeink::EpdBus&, unsigned char const*, unsigned char const*, freeink::RefreshMode, bool)"
+    ]
+  },
+  "freeink::SecureHttpClient::emitBody(std::function<bool (unsigned char const*, unsigned int)> const&, unsigned char const*, unsigned int)": {
+    "source": "freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h:615",
+    "targets": [
+      "std::_Function_handler<bool (unsigned char const*, unsigned int), httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)"
+    ]
+  },
+  "freeink::SecureHttpClient::isAborted(std::function<bool ()> const&)": {
+    "source": "freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h:607",
+    "targets": [
+      "std::_Function_handler<bool (), httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)::{lambda()#1}>::_M_invoke(std::_Any_data const&)"
+    ]
+  },
+  "freeink::content::ProtectedBook::decryptEntryToSink(freeink::content::ByteSource&, freeink::content::Crypto&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool (*)(void*, unsigned char const*, unsigned int), void*)": {
+    "source": "freeink-sdk/libs/book/ContentProtection/src/ProtectedBook.cpp:156",
+    "targets": [
+      "freeink::content::(anonymous namespace)::SdByteSource::readAt(unsigned long long, void*, unsigned long)",
+      "freeink::content::WolfsslCrypto::aes128CbcDecrypt(unsigned char const*, unsigned char const*, unsigned char const*, unsigned int, unsigned char*)",
+      "freeink::content::WolfsslCrypto::aes256CbcDecrypt(unsigned char const*, unsigned char const*, unsigned char const*, unsigned int, unsigned char*)"
+    ]
+  },
+  "freeink::content::ProtectedBook::decryptEntryToSink(freeink::content::ByteSource&, freeink::content::Crypto&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool (*)(void*, unsigned char const*, unsigned int), void*)::{lambda(unsigned char const*, unsigned int)#1}::operator()(unsigned char const*, unsigned int) const": {
+    "source": "freeink-sdk/libs/book/ContentProtection/src/ProtectedBook.cpp:204",
+    "targets": [
+      "freeink::content::readerProtectionStream(void*, void*, unsigned char, XpAppText, unsigned char (*)(void*, unsigned char const*, unsigned int), void*)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)"
+    ]
+  },
+  "freeink::content::readerProtectionStream(void*, void*, unsigned char, XpAppText, unsigned char (*)(void*, unsigned char const*, unsigned int), void*)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)": {
+    "source": "lib/Epub/ContentProtection.cpp:189",
+    "targets": [
+      "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::write",
+      "xp_native_page_image_write"
+    ]
+  },
+  "freeink::opds::OpdsClient::authenticate(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)": {
+    "source": "freeink-sdk/libs/network/Opds/src/OpdsClient.cpp:228",
+    "targets": [
+      "OpdsHttpTransport::get(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, freeink::opds::HttpAuth const&, char const*, char const*, bool, std::function<bool (unsigned char const*, unsigned int)> const&)",
+      "OpdsHttpTransport::postForm(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, int&)"
+    ]
+  },
+  "freeink::opds::OpdsClient::fetchFeed(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsFeedParser&)": {
+    "source": "freeink-sdk/libs/network/Opds/src/OpdsClient.cpp:142",
+    "targets": [
+      "OpdsHttpTransport::get(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, freeink::opds::HttpAuth const&, char const*, char const*, bool, std::function<bool (unsigned char const*, unsigned int)> const&)"
+    ]
+  },
+  "freeink::opds::OpdsClient::fetchPublication(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsPublication&)": {
+    "source": "freeink-sdk/libs/network/Opds/src/OpdsClient.cpp:162",
+    "targets": [
+      "OpdsHttpTransport::get(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, freeink::opds::HttpAuth const&, char const*, char const*, bool, std::function<bool (unsigned char const*, unsigned int)> const&)"
+    ]
+  },
+  "freeink::opds::OpdsClient::tryRefreshToken()": {
+    "source": "freeink-sdk/libs/network/Opds/src/OpdsClient.cpp:303",
+    "targets": [
+      "OpdsHttpTransport::postForm(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, int&)"
+    ]
+  },
+  "freeink::ui::layoutText<(anonymous namespace)::layoutFlowText(GfxRenderer const&, XpUiCommand const&, networkui::Resource const&, XpUiRect (&) [2])::{lambda(char const*, freeink::ui::Rect)#1}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, (anonymous namespace)::layoutFlowText(GfxRenderer const&, XpUiCommand const&, networkui::Resource const&, XpUiRect (&) [2])::{lambda(char const*, freeink::ui::Rect)#1}&&)::{lambda(char const*, unsigned short, bool)#1}::operator()(char const*, unsigned short, bool) const": {
+    "source": "src/activities/network/NetworkUiBinding.cpp:14",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::measureText(unsigned short, char const*, freeink::ui::TextStyle) const"
+    ]
+  },
+  "freeink::ui::layoutText<freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)::{lambda(char const*, freeink::ui::Rect)#1}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)::{lambda(char const*, freeink::ui::Rect)#1}&&)::{lambda(char const*, unsigned short, bool)#1}::operator()(char const*, unsigned short, bool) const": {
+    "source": "src/activities/network/NetworkUiBinding.cpp:14",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::measureText(unsigned short, char const*, freeink::ui::TextStyle) const"
+    ]
+  },
+  "freeink::ui::layoutText<freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#1}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#1}&&)::{lambda(char const*, unsigned short, bool)#1}::operator()(char const*, unsigned short, bool) const": {
+    "source": "src/activities/network/NetworkUiBinding.cpp:14",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::text(freeink::ui::Rect, char const*, freeink::ui::TextStyle)"
+    ]
+  },
+  "freeink::ui::layoutText<freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#2}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#2}&&)::{lambda(char const*, unsigned short, bool)#1}::operator()(char const*, unsigned short, bool) const": {
+    "source": "src/activities/network/NetworkUiBinding.cpp:14",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::text(freeink::ui::Rect, char const*, freeink::ui::TextStyle)"
+    ]
+  },
+  "httptransfer::(anonymous namespace)::write(void*, XpHttpBytes)": {
+    "source": "src/network/HttpTransfer.cpp:84",
+    "targets": [
+      "HalFile::write(unsigned char const*, unsigned int)"
+    ]
+  },
+  "readerLookup::directionalHints(GfxRenderer&, MappedInputManager&, XpAppText const*)": {
+    "source": "src/activities/reader/RustReaderLookup.cpp:90",
+    "targets": [
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "readerLookup::payloadLookup(XpDefinitionPayloadStorage*, XpEpubLookupStorage*, unsigned char (*)(void*, XpAppText), void*, unsigned char*)": {
+    "source": "src/activities/reader/RustReaderLookup.cpp:69",
+    "targets": [
+      "<xp_ffi::app::epub::children::definition_owned::DefinitionOwner>::try_lookup::query"
+    ]
+  },
+  "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)#1}::_FUN(XpAppText const*)": {
+    "source": "src/activities/RustAppResources.cpp:295",
+    "targets": [
+      "BaseTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const",
+      "LyraTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const",
+      "RoundedRaffTheme::drawButtonHints(GfxRenderer&, char const*, char const*, char const*, char const*) const"
+    ]
+  },
+  "rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpUiRect, XpAppText)#1}::_FUN(XpUiRect, XpAppText)": {
+    "source": "src/activities/RustAppResources.cpp:289",
+    "targets": [
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const"
+    ]
+  },
+  "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#1}::_FUN(void*)": {
+    "source": "src/activities/reader/RustEpubResources.cpp:1342",
+    "targets": [
+      "freeink::content::(anonymous namespace)::ProtectedBookDecryptor::~ProtectedBookDecryptor()"
+    ]
+  },
+  "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::_FUN(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)": {
+    "source": "src/activities/reader/RustEpubResources.cpp:1686",
+    "targets": [
+      "xp_ffi::app::epub::children::bookmark_actions::label",
+      "xp_ffi::app::epub::settings::label_at"
+    ]
+  },
+  "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)": {
+    "source": "src/activities/reader/RustEpubResources.cpp:1568",
+    "targets": [
+      "HalFile::write(unsigned char const*, unsigned int)"
+    ]
+  },
+  "std::_Function_handler<bool (), httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)::{lambda()#1}>::_M_invoke(std::_Any_data const&)": {
+    "source": "src/network/HttpTransfer.cpp:68",
+    "targets": [
+      "xp_ffi::http_transfer::transfer::abort"
+    ]
+  },
+  "std::_Function_handler<bool (unsigned char const*, unsigned int), httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)::{lambda(unsigned char const*, unsigned int)#1}>::_M_invoke(std::_Any_data const&, unsigned char const*&&, unsigned int&&)": {
+    "source": "src/network/HttpTransfer.cpp:64",
+    "targets": [
+      "xp_ffi::http_transfer::transfer::catalog_chunk",
+      "xp_ffi::http_transfer::transfer::chunk"
+    ]
+  },
+  "std::_Function_handler<void (int), rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::operator()(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*) const::{lambda(int)#1}>::_M_invoke(std::_Any_data const&, int&&)": {
+    "source": "src/activities/reader/RustEpubResources.cpp:1688",
+    "targets": [
+      "xp_ffi::app::epub::children::bookmark_actions::choose"
+    ]
+  },
+  "std::unique_ptr<Activity, std::default_delete<Activity> >::~unique_ptr()": {
+    "source": "src/activities/ActivityManager.cpp:182",
+    "targets": [
+      "SettingsActivity::~SettingsActivity()"
+    ]
+  },
+  "vPortTaskWrapper": {
+    "source": "src/activities/ActivityManager.cpp:304",
+    "targets": [
+      "ActivityManager::renderTaskTrampoline(void*)",
+      "loopTask(void*)"
+    ]
+  },
+  "void freeink::ui::button<0u>(freeink::ui::Frame<0u>&, freeink::ui::Rect, freeink::ui::ButtonProps const&)": {
+    "source": "freeink-sdk/libs/ui/FreeInkUI/include/components/controls/button.h:58",
+    "targets": [
+      "RecordingUiTarget::text(freeink::ui::Rect, char const*, freeink::ui::TextStyle)"
+    ]
+  },
+  "void freeink::ui::button<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::ButtonProps const&)": {
+    "source": "freeink-sdk/libs/ui/FreeInkUI/include/components/controls/button.h:58",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::text(freeink::ui::Rect, char const*, freeink::ui::TextStyle)"
+    ]
+  },
+  "void freeink::ui::header<24u>(freeink::ui::Frame<24u>&, freeink::ui::Rect, freeink::ui::HeaderProps const&)": {
+    "source": "freeink-sdk/libs/ui/FreeInkUI/include/components/controls/header.h:103",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::text(freeink::ui::Rect, char const*, freeink::ui::TextStyle)"
+    ]
+  },
+  "void freeink::ui::layoutText<freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)::{lambda(char const*, freeink::ui::Rect)#1}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)::{lambda(char const*, freeink::ui::Rect)#1}&&)": {
+    "source": "freeink-sdk/libs/ui/FreeInkUI/include/FreeInkUICore.h:778",
+    "targets": [
+      "freeink::ui::GfxRendererTarget::measureText(unsigned short, char const*, freeink::ui::TextStyle) const"
+    ]
+  },
+  "xp_app_definition_open_native": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/definition_owned.rs:168",
+    "targets": [
+      "DefinitionPayload::constructNative(XpDefinitionPayloadStorage*, XpDefinitionNativeTransfer*, unsigned char*)"
+    ]
+  },
+  "xp_app_render": {
+    "source": "rust/crates/xp-ffi/src/app/sync.rs:37",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, XpAppRenderToken*)#1}::_FUN(void*, XpAppRenderToken*)"
+    ]
+  },
+  "xp_assets_qr_bitmap": {
+    "source": "rust/crates/xp-ffi/src/assets.rs:167",
+    "targets": [
+      "(anonymous namespace)::encode(void*, unsigned char const*, unsigned int, unsigned char, unsigned char*)"
+    ]
+  },
+  "xp_book_jpeg": {
+    "source": "rust/crates/xp-ffi/src/book_parser.rs:388",
+    "targets": [
+      "<xp_ffi::page_render::images::jpeg::Jpeg>::operation",
+      "<xp_ffi::page_render::images::jpeg::Probe>::diagnostic",
+      "<xp_ffi::page_render::images::jpeg::Probe>::operation"
+    ]
+  },
+  "xp_clipping_json_page": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_clippings_p18_finish_uploads": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_clippings_p18_load": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_clippings_p18_prepare_sync": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_clippings_p18_unload": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_core::book::css::parse_files": {
+    "source": "rust/crates/xp-core/src/book/css.rs:91",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::css::files::call"
+    ]
+  },
+  "xp_core::book::document::container": {
+    "source": "rust/crates/xp-core/src/book/document.rs:16",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::package::document::call"
+    ]
+  },
+  "xp_core::book::document::opf": {
+    "source": "rust/crates/xp-core/src/book/document.rs:16",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::package::document::call"
+    ]
+  },
+  "xp_core::book::load": {
+    "source": "rust/crates/xp-core/src/book/mod.rs:98",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::load::operation"
+    ]
+  },
+  "xp_core::book_io::txt::build_cache": {
+    "source": "rust/crates/xp-core/src/book_io/txt.rs:218",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::txt::build::build::control"
+    ]
+  },
+  "xp_core::book_io::zip_read::stream": {
+    "source": "rust/crates/xp-core/src/book_io/zip_read.rs:44",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::zip::Extract>::services::inflate",
+      "<xp_ffi::app::epub::book_owner::zip::Extract>::services::init",
+      "<xp_ffi::app::epub::book_owner::zip::Extract>::services::write"
+    ]
+  },
+  "xp_core::font::cache::decompress": {
+    "source": "rust/crates/xp-core/src/font/cache.rs:148",
+    "targets": [
+      "xp_core::font::runtime::diagnostic",
+      "xp_core::font::runtime::inflate"
+    ]
+  },
+  "xp_core::font::runtime::diagnostic": {
+    "source": "rust/crates/xp-core/src/font/runtime.rs:83",
+    "targets": [
+      "xp_ffi::font_runtime::diagnostic"
+    ]
+  },
+  "xp_core::png::info::<xp_ffi::png::Input>": {
+    "source": "rust/crates/xp-ffi/src/png.rs:97",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::read"
+    ]
+  },
+  "xp_core::sdfont::parser::styles::<xp_core::sdfont::io::Reader<xp_ffi::font_sd::Physical>>": {
+    "source": "rust/crates/xp-core/src/sdfont/parser.rs:173",
+    "targets": [
+      "xp_ffi::font_sd::allocate_internal"
+    ]
+  },
+  "xp_core::sdfont::pool::read_classes": {
+    "source": "rust/crates/xp-core/src/sdfont/pool.rs:317",
+    "targets": [
+      "xp_ffi::font_sd::read"
+    ]
+  },
+  "xp_core::textm::draw::walk_glyphs::<xp_core::textm::native::DrawingFace, xp_core::textm::native::Codepoints, xp_ffi::textm::draw_pixels::{closure#0}>::{closure#1}": {
+    "source": "rust/crates/xp-ffi/src/textm.rs:738",
+    "targets": [
+      "xp_font_glyph_miss"
+    ]
+  },
+  "xp_dav_handle": {
+    "source": "rust/crates/xp-ffi/src/web_jobs/dav.rs:487",
+    "targets": [
+      "(anonymous namespace)::operation(void*, unsigned long, unsigned int, unsigned int, unsigned char const*)"
+    ]
+  },
+  "xp_dictionary_definition": {
+    "source": "rust/crates/xp-ffi/src/dictionary/definition.rs:27",
+    "targets": [
+      "Dictionary::readDefinition(DictLocation const&, DictionaryBuffer&, Dictionary::LookupResult*, bool, bool*)::{lambda(void*, unsigned char)#1}::_FUN(void*, unsigned char)",
+      "Dictionary::readDefinition(DictLocation const&, DictionaryBuffer&, Dictionary::LookupResult*, bool, bool*)::{lambda(void*, unsigned long, unsigned long)#1}::_FUN(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_dictionary_html": {
+    "source": "rust/crates/xp-ffi/src/dictionary/html.rs:15",
+    "targets": [
+      "(anonymous namespace)::writeNormalizedXhtml(std::basic_string_view<char, std::char_traits<char> >, HalFile&)::{lambda(void*, unsigned char const*, unsigned int)#1}::_FUN(void*, unsigned char const*, unsigned int)"
+    ]
+  },
+  "xp_dictionary_ifo": {
+    "source": "rust/crates/xp-ffi/src/dictionary/mod.rs:30",
+    "targets": [
+      "dictionaryFile(HalFile&)::{lambda(void*, unsigned char*, unsigned int)#1}::_FUN(void*, unsigned char*, unsigned int)"
+    ]
+  },
+  "xp_dictionary_index": {
+    "source": "rust/crates/xp-ffi/src/dictionary/lifecycle.rs:79",
+    "targets": [
+      "Dictionary::indexOperation(bool, void (*)(void*), void*)::{lambda(void*, bool)#2}::_FUN(void*, bool)"
+    ]
+  },
+  "xp_dictionary_open": {
+    "source": "rust/crates/xp-ffi/src/dictionary/lifecycle.rs:23",
+    "targets": [
+      "Dictionary::open(char const*)::{lambda(void*)#3}::_FUN(void*)",
+      "Dictionary::open(char const*)::{lambda(void*)#5}::_FUN(void*)"
+    ]
+  },
+  "xp_ffi::app::bookmarks::export::write::<xp_ffi::app::clippings_native::Native, <xp_ffi::app::epub::EpubSession>::export_clipping::{closure#0}>": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:69",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpEpubCalendar*)#1}::_FUN(XpEpubCalendar*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#2}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)",
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::bookmarks::persistence::write::<xp_ffi::app::epub::bookmark_storage::Storage>": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/log.rs:32",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText, unsigned char const*, unsigned long)#1}::_FUN(XpAppText, unsigned char const*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::clippings::codec::read::<2, xp_ffi::app::clippings_native::Handle>": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:48",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::clippings::codec::write_string::<xp_ffi::app::clippings_native::Handle>": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:53",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char const*, unsigned long)#1}::_FUN(void*, unsigned char const*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::clippings::transaction::copy_text::<xp_ffi::app::clippings_native::Handle, xp_ffi::app::clippings_native::Handle>": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/native.rs:48",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::clippings_facade::with::<bool, xp_ffi::app::clippings_wire::xp_clipping_json_page::{closure#1}>": {
+    "source": "rust/crates/xp-ffi/src/app/clippings/facade.rs:29",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#1}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#3}::_FUN()"
+    ]
+  },
+  "xp_ffi::app::dialog::paint::<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost>>": {
+    "source": "rust/crates/xp-ui/src/utility/owner/labels.rs:295",
+    "targets": [
+      "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Confirmation<xp_ffi::app::dialog::NativeMemory>> as xp_ui::utility::owner::labels::Source>::text",
+      "<xp_ui::utility::owner::labels::Labels<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Interval> as xp_ui::utility::owner::labels::Source>::text"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::css::run::operation": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/css.rs:167",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, unsigned char*, unsigned long)#1}::_FUN(void*, unsigned char*, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::load::operation": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/load.rs:140",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*)#4}::_FUN(void*)",
+      "xp_core::book::css::parse_files"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::log::formatted": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/log.rs:76",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::queries::spine": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/queries.rs:124",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::book_loading_log::receive"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::queries::toc": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/log.rs:20",
+    "targets": [
+      "<xp_ffi::app::epub::EpubSession>::with_chapter_title::title",
+      "<xp_ffi::app::epub::book_owner::cache::Cursor>::string",
+      "<xp_ffi::app::epub::children::bookmark_activity::GuardedToc as xp_ffi::app::epub::children::bookmark_window::Toc>::subtitle::fill",
+      "xp_ffi::app::epub::book_owner::log::formatted",
+      "xp_ffi::app::epub::children::activity::chapter_selected",
+      "xp_ffi::app::epub::section_owner::toc::row"
+    ]
+  },
+  "xp_ffi::app::epub::book_owner::txt::build::build::control": {
+    "source": "rust/crates/xp-ffi/src/app/epub/book_owner/txt/build.rs:32",
+    "targets": [
+      "xp_ffi::app::epub::book_owner::log::formatted"
+    ]
+  },
+  "xp_ffi::app::epub::children::bookmark_actions::label": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:397",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::operator()(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*) const::{lambda(int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)#1}::operator()(int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const::{lambda(void*, XpAppText)#1}::_FUN(void*, XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::children::percent::report_overflow": {
+    "source": "rust/crates/xp-ffi/src/app/epub/children/percent.rs:429",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::input_ports::button": {
+    "source": "rust/crates/xp-ffi/src/app/epub/input_ports.rs:64",
+    "targets": [
+      "ReaderUtils::makeInputServices<true>(MappedInputManager const&)::{lambda(void*, unsigned long, unsigned char, unsigned long)#1}::_FUN(void*, unsigned long, unsigned char, unsigned long)"
+    ]
+  },
+  "xp_ffi::app::epub::render_resources::logging::log::<xp_ffi::app::epub::render::RenderContext>": {
+    "source": "rust/crates/xp-ffi/src/app/epub/render.rs:414",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::section_owner::toc::consider": {
+    "source": "rust/crates/xp-ffi/src/app/epub/section_owner/toc.rs:122",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText)#4}::_FUN(XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::section_owner::toc::row": {
+    "source": "rust/crates/xp-ffi/src/app/epub/section_owner/toc.rs:82",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText)#4}::_FUN(XpAppText)"
+    ]
+  },
+  "xp_ffi::app::epub::settings::label_at": {
+    "source": "rust/crates/xp-ffi/src/app/resources.rs:397",
+    "targets": [
+      "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*)#1}::operator()(void*, XpAppText, XpAppText, unsigned long, long, unsigned char (*)(void*, unsigned long, unsigned char (*)(void*, XpAppText), void*), void*, void (*)(void*, long), void*) const::{lambda(int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)#1}::operator()(int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const::{lambda(void*, XpAppText)#1}::_FUN(void*, XpAppText)"
+    ]
+  },
+  "xp_ffi::app::keyboard::launch": {
+    "source": "rust/crates/xp-ffi/src/app/keyboard.rs:379",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(XpAppLaunch const*)#1}::_FUN(XpAppLaunch const*)"
+    ]
+  },
+  "xp_ffi::app::network_modes::enter": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:116",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#2}::_FUN(void*)"
+    ]
+  },
+  "xp_ffi::app::network_modes::exit": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:119",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#4}::_FUN(void*)"
+    ]
+  },
+  "xp_ffi::app::network_modes::facts": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:67",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void const*, unsigned char, unsigned char)#1}::_FUN(void const*, unsigned char, unsigned char)"
+    ]
+  },
+  "xp_ffi::app::network_modes::input": {
+    "source": "rust/crates/xp-ffi/src/app/network_modes.rs:110",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()",
+      "XP_NETWORK_MODES_PHYSICAL::{lambda(long, unsigned short)#4}::_FUN(long, unsigned short)"
+    ]
+  },
+  "xp_ffi::app::settings::create_section": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:302",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(XpAppLaunch const*)#1}::_FUN(XpAppLaunch const*)"
+    ]
+  },
+  "xp_ffi::app::settings::enter": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:60",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()"
+    ]
+  },
+  "xp_ffi::app::settings::input": {
+    "source": "rust/crates/xp-ffi/src/app/settings.rs:60",
+    "targets": [
+      "(anonymous namespace)::appRuntime()::{lambda(unsigned char)#1}::_FUN(unsigned char)",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#4}::_FUN()",
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda()#5}::_FUN()"
+    ]
+  },
+  "xp_ffi::book_parser::abort": {
+    "source": "rust/crates/xp-ffi/src/book_parser.rs:70",
+    "targets": [
+      "ChapterHtmlSlimParser::PolicyContext::operation(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ffi::book_parser::begin": {
+    "source": "rust/crates/xp-ffi/src/book_parser.rs:70",
+    "targets": [
+      "ChapterHtmlSlimParser::PolicyContext::diagnostic(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ffi::book_parser::finish": {
+    "source": "rust/crates/xp-ffi/src/book_parser.rs:70",
+    "targets": [
+      "ChapterHtmlSlimParser::PolicyContext::diagnostic(void*, unsigned long, unsigned long)",
+      "ChapterHtmlSlimParser::PolicyContext::operation(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ffi::book_parser::step": {
+    "source": "rust/crates/xp-ffi/src/book_parser.rs:70",
+    "targets": [
+      "ChapterHtmlSlimParser::PolicyContext::diagnostic(void*, unsigned long, unsigned long)",
+      "ChapterHtmlSlimParser::PolicyContext::operation(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ffi::dictionary::lookup::xp_dictionary_lookup::combine": {
+    "source": "rust/crates/xp-ffi/src/dictionary/lookup.rs:42",
+    "targets": [
+      "Dictionary::lookup(char const*, DictionaryBuffer&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, Dictionary::LookupResult*)::{lambda(void*, unsigned int, bool, unsigned int*)#1}::_FUN(void*, unsigned int, bool, unsigned int*)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::add_header": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:231",
+    "targets": [
+      "httptransfer::(anonymous namespace)::addHeader(void*, XpHttpNativeText, XpHttpNativeText)",
+      "httptransfer::(anonymous namespace)::releaseText(XpHttpMutableText*)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::begin_response": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:143",
+    "targets": [
+      "httptransfer::(anonymous namespace)::close(void*, bool)",
+      "httptransfer::(anonymous namespace)::openWrite(void*, XpHttpNativeText)",
+      "httptransfer::(anonymous namespace)::releaseText(XpHttpMutableText*)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::catalog_chunk": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:578",
+    "targets": [
+      "(anonymous namespace)::sink(void*, XpHttpBytes)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::catalog_entry": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/text.rs:150",
+    "targets": [
+      "httptransfer::(anonymous namespace)::diagnostic(XpHttpDiagnostic, XpHttpBytes, XpHttpBytes, unsigned int, unsigned int)",
+      "httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::chunk": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:161",
+    "targets": [
+      "(anonymous namespace)::progress(void*, unsigned int, unsigned int)",
+      "(anonymous namespace)::sink(void*, XpHttpBytes)",
+      "httptransfer::(anonymous namespace)::resizeText(XpHttpMutableText*, unsigned int)",
+      "httptransfer::(anonymous namespace)::write(void*, XpHttpBytes)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::common_entry": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:668",
+    "targets": [
+      "httptransfer::(anonymous namespace)::diagnostic(XpHttpDiagnostic, XpHttpBytes, XpHttpBytes, unsigned int, unsigned int)",
+      "httptransfer::(anonymous namespace)::send(void*, char const*, XpHttpBytes, XpHttpAttemptCallbacks const*, XpHttpResponseFacts*)"
+    ]
+  },
+  "xp_ffi::http_transfer::transfer::configure": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/transfer.rs:256",
+    "targets": [
+      "(anonymous namespace)::headerAt(void*, unsigned int, XpHttpNativeText*, XpHttpNativeText*)",
+      "httptransfer::(anonymous namespace)::configure(void*, XpHttpSdkConfiguration const*)",
+      "httptransfer::(anonymous namespace)::releaseText(XpHttpMutableText*)"
+    ]
+  },
+  "xp_ffi::png::decode_rows": {
+    "source": "rust/crates/xp-ffi/src/png.rs:30",
+    "targets": [
+      "xp_ffi::png::render::<xp_ffi::png::Services>::{closure#0}"
+    ]
+  },
+  "xp_font_lookup": {
+    "source": "rust/crates/xp-ffi/src/font.rs:180",
+    "targets": [
+      "xp_ffi::font_sd::miss"
+    ]
+  },
+  "xp_gif::decode": {
+    "source": "rust/crates/xp-ffi/src/gif.rs:24",
+    "targets": [
+      "<xp_ffi::gif::Frame as xp_gif::Rows>::row"
+    ]
+  },
+  "xp_gif::header": {
+    "source": "rust/crates/xp-ffi/src/gif.rs:24",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::read"
+    ]
+  },
+  "xp_gif_frame": {
+    "source": "rust/crates/xp-ffi/src/gif.rs:20",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::diagnostic"
+    ]
+  },
+  "xp_hal_display_refresh": {
+    "source": "rust/crates/xp-ffi/src/hal/display.rs:57",
+    "targets": [
+      "HalDisplay::dispatch(void*, XpHalDisplayOp, unsigned long, bool, unsigned long)"
+    ]
+  },
+  "xp_keyboard_deliver": {
+    "source": "src/activities/util/KeyboardEntryActivity.cpp:244",
+    "targets": [
+      "ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void const*)#1}::_FUN(void*, void const*)"
+    ]
+  },
+  "xp_layout::para::layout_split::choose::{closure#0}": {
+    "source": "rust/crates/xp-layout/src/para/layout_split.rs:36",
+    "targets": [
+      "xp_layout::para::paragraph_layout::measure_split"
+    ]
+  },
+  "xp_layout::para::paragraph_extract::layout_inner": {
+    "source": "rust/crates/xp-layout/src/para/paragraph_extract.rs:611",
+    "targets": [
+      "xp_sd_font_prepare_chapter"
+    ]
+  },
+  "xp_native_page_image_write": {
+    "source": "lib/Epub/Epub/blocks/ImageBlock.cpp:168",
+    "targets": [
+      "HalFile::write(unsigned char const*, unsigned int)"
+    ]
+  },
+  "xp_ota_install": {
+    "source": "rust/crates/xp-ffi/src/ota.rs:49",
+    "targets": [
+      "(anonymous namespace)::fetch(void*, bool, bool (*)(void*, unsigned char const*, unsigned int), void*)"
+    ]
+  },
+  "xp_png_dimensions": {
+    "source": "rust/crates/xp-ffi/src/png.rs:97",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::read"
+    ]
+  },
+  "xp_png_render": {
+    "source": "rust/crates/xp-ffi/src/png.rs:23",
+    "targets": [
+      "<xp_ffi::page_render::images::decode::Decode>::diagnostic"
+    ]
+  },
+  "xp_settings_shell_paint": {
+    "source": "src/activities/settings/RustSettingsDrawing.cpp:80",
+    "targets": [
+      "BaseTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const",
+      "RoundedRaffTheme::drawHeader(GfxRenderer const&, Rect, char const*, char const*, bool) const"
+    ]
+  },
+  "xp_store_buffer_write": {
+    "source": "rust/crates/xp-ffi/src/settings.rs:154",
+    "targets": [
+      "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::ops::write"
+    ]
+  },
+  "xp_ui::dictionary::popup::view": {
+    "source": "rust/crates/xp-ui/src/dictionary/popup.rs:83",
+    "targets": [
+      "<xp_ffi::app::epub::children::lookup_view::Drawing as xp_ui::model::Metrics>::line_height",
+      "<xp_ffi::app::epub::children::lookup_view::Drawing as xp_ui::model::Metrics>::width"
+    ]
+  },
+  "xp_ui::keyboard_view::field": {
+    "source": "rust/crates/xp-ui/src/keyboard_view.rs:62",
+    "targets": [
+      "KeyboardEntryActivity::metricsFor(GfxRenderer&)::{lambda(void*, long)#1}::_FUN(void*, long)"
+    ]
+  },
+  "xp_ui::keyboard_view::view": {
+    "source": "rust/crates/xp-ui/src/keyboard_view.rs:67",
+    "targets": [
+      "KeyboardEntryActivity::metricsFor(GfxRenderer&)::{lambda(void*, long, unsigned char const*, unsigned long, unsigned char)#1}::_FUN(void*, long, unsigned char const*, unsigned long, unsigned char)"
+    ]
+  },
+  "xp_ui::list::view_rows": {
+    "source": "rust/crates/xp-ui/src/list.rs:194",
+    "targets": [
+      "<xp_ui::home::rows::Content as xp_ui::list::Rows>::height",
+      "<xp_ui::reader_chrome::list::Content as xp_ui::list::Rows>::height",
+      "<xp_ui::settings::view::Content as xp_ui::list::Rows>::height",
+      "<xp_ui::settings::view::Content as xp_ui::list::Rows>::paint"
+    ]
+  },
+  "xp_ui::network::wifi_owner::view::bindings::paint::<xp_ffi::app::wifi::NativeHost>": {
+    "source": "rust/crates/xp-ui/src/network/wifi_owner/view.rs:394",
+    "targets": [
+      "WifiPhysical::paint(void*, XpUiCommand const*, XpUiRect, XpWifiPaintData const*)"
+    ]
+  },
+  "xp_ui::settings::view::prepare": {
+    "source": "rust/crates/xp-ui/src/settings/view.rs:655",
+    "targets": [
+      "<xp_ui::settings::root::rows::Rows<xp_ffi::app::settings::NativeHost> as xp_ui::settings::view::Resources>::line"
+    ]
+  },
+  "xp_ui::utility::view::view": {
+    "source": "rust/crates/xp-ui/src/utility/view.rs:174",
+    "targets": [
+      "<xp_ui::utility::owner::labels::View<xp_ffi::app::dialog::NativeHost> as xp_ui::utility::view::Texts>::height"
+    ]
+  },
+  "xp_ui_koreader_sync": {
+    "source": "rust/crates/xp-ui/src/koreader/run.rs:37",
+    "targets": [
+      "KOReaderSyncActivity::service(void*, unsigned long, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ui_network_web_run": {
+    "source": "rust/crates/xp-ui/src/network/web.rs:117",
+    "targets": [
+      "CrossPointWebServerActivity::service(void*, unsigned long, unsigned long)"
+    ]
+  },
+  "xp_ui_plan_scene": {
+    "source": "rust/crates/xp-ui/src/scene.rs:326",
+    "targets": [
+      "ListBandPresentation::recordList(bool (*)(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect), void*)::{lambda(void*, XpUiPlan*, XpUiCommand const*, XpUiRect, unsigned char const*, unsigned int)#1}::_FUN(void*, XpUiPlan*, XpUiCommand const*, XpUiRect, unsigned char const*, unsigned int)"
+    ]
+  },
+  "xp_web_lifecycle": {
+    "source": "rust/crates/xp-ffi/src/web/lifecycle.rs:271",
+    "targets": [
+      "WebLifeBridge::{lambda(void*, XpWebLifeOp)#1}::_FUN(void*, XpWebLifeOp)"
+    ]
+  },
+  "xp_wifi_guard_enter_retire_n7_s1_s2_w3b": {
+    "source": "rust/crates/xp-ffi/src/http_transfer/mod.rs:14",
+    "targets": [
+      "httptransfer::(anonymous namespace)::setPowerSave(long)"
+    ]
+  }
+}

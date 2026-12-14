@@ -98,7 +98,7 @@ def input_prefixes(im, routes, linked):
 
     custom = virtual(LOOP, 164, SECTION + "::handleCustomInput()")
     popup = im.one("OptionPopup::handleInput(")
-    invoke = "std::function<void (int)>::operator()(int) const"
+    invoke = "OptionPopup::confirmSelection()"
     popup_prefix = prefix + linked(custom, popup, invoke)
     deliver = im.one("ActivityManager::begin(XpAppRuntime const&)::{lambda(void*, void const*)#1}::_FUN")
     # These children (text, language, and font settings) return a native
@@ -111,8 +111,14 @@ def input_prefixes(im, routes, linked):
     handlers = sorted(n for n in im.frame if TOGGLE + "::{lambda" in n and "::_M_invoke(" in n
                       and REBUILD in im.outgoing(n))
     assert sum("void (int)" in n for n in handlers) == 3 and len(handlers) == 6, handlers
+    picker = "SettingsActivity::openUiFontPicker()"
+    if picker in im.frame:
+        # SettingsActivity.cpp:549,582-619. Picker confirmation also rebuilds rows.
+        im.edge(TOGGLE, picker)
+        selected, = [n for n in im.frame if picker + "::{lambda" in n and "::_M_invoke(" in n and REBUILD in im.outgoing(n)]
+        handlers.append(selected)
     for handler in handlers:
-        binding = im.initializer(TOGGLE, handler)
+        binding = im.initializer(picker if picker in handler else TOGGLE, handler)
         parents = [popup_prefix] if "void (int)" in handler else delivery
         for parent in parents:
             im.indirect(parent[-1], handler, "a5" if parent[-1] == invoke else "s0", binding)
@@ -207,7 +213,15 @@ def qualify(im, physical, routes, linked, render_prefix, record, peak):
         # inline the indexed, fenced store; there is no release callee.
         site, = im.proof[caller, guard]
         prologue = im.blocks[caller].split(site, 1)[0].splitlines()[-5:]
-        offsets = [m[1] for line in prologue if (m := re.search(r"addi\s+a0,sp,(\d+)$", line))]
+        if any("mv\ta0,s3" in line for line in prologue):
+            # The loop guard's address survives the RenderLock constructor.
+            setup = [line for line in im.blocks[caller].split(site, 1)[0].splitlines()
+                     if re.search(r"\b(?:addi|lw|mv)\s+s3,", line)][-1]
+            assert "addi\ts3,sp," in setup
+            prologue.insert(0, setup)
+            offsets = [re.search(r"addi\s+s3,sp,(\d+)$", setup)[1]]
+        else:
+            offsets = [m[1] for line in prologue if (m := re.search(r"addi\s+a0,sp,(\d+)$", line))]
         assert len(offsets) == 1, (caller, "guard address", prologue)
         owner = 0 if task == "loop" else 1
         assert any(re.search(rf"li\s+a2,{owner}$", line) for line in prologue), (caller, "guard owner", prologue)

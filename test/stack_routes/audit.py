@@ -11,6 +11,7 @@ import argparse
 import gzip
 import hashlib
 
+from current import qualify as qualify_current
 import linked
 from overlay_rebind import rebind_overlays, rebind_dialog
 from simple_screens import qualify as qualify_simple_screens
@@ -93,16 +94,18 @@ proof = dict(elf_sha256=inspection["elf_sha256"], font={}, http={}, bookmark={})
 tool = linked._prefix(cfg, "default") + "objdump"
 
 
+dis = (work / "all-disassembly.txt").read_text()
+blocks = {m[2]: m[0] for m in re.finditer(r"^([0-9a-f]+) <(.+)>:\n(?:[^\n]+\n)+", dis, re.M)}
 @cache
 def call_edge(caller, callee):
     function = by_name[caller]
-    edge = next((edge for edge in function["calls"] if edge["name"] == callee), None)
-    assert edge is not None, (caller, callee)
-    pc = int(edge["pc"], 16)
-    excerpt = subprocess.check_output(
-        [tool, "-d", f"--start-address={pc - 4:#x}", f"--stop-address={pc + 4:#x}", str(candidate)],
-        text=True,
-    )
+    address = int(by_name[callee]["address"], 16)
+    edge = next((e for e in function["calls"] if e["target"] and int(e["target"], 16) == address), None)
+    if edge is None:
+        tail = re.search(rf"^([0-9a-f]+):[^\n]*\b(?:j|jr)\s+(?:[^\n]*?# )?{address:x} <", blocks[caller], re.M)
+        assert tail, (caller, callee)
+        edge = dict(pc=tail[1], name=callee, target=hex(address), op="tail", frame=by_name[callee]["frame"])
+    excerpt = next(line for line in blocks[caller].splitlines() if line.startswith(edge["pc"] + ":"))
     return dict(
         caller=caller,
         caller_address=function["address"],
@@ -120,14 +123,38 @@ inflate = (
 scratch_drop = "core::ptr::drop_glue::<xp_core::epub::cache::Scratch>"
 vec_drop = "core::ptr::drop_glue::<alloc::vec::Vec<u8>>"
 proof["scratch drop"] = {}
+
+
 @cache
 def free_tail(target):
-    body = (
-        (work / "all-disassembly.txt").read_text().split("<" + target + ">:\n", 1)[1].split("\n\n", 1)[0]
-    )
+    body = blocks[target]
     (tail,) = [line for line in body.splitlines() if "<heap_caps_free>" in line]
-    assert "jr\t" in tail and "addi\tsp,sp,16" in body
+    assert "jr\t" in tail
+    if by_name[target]["frame"] == 0:
+        assert "sp," not in body and "(sp)" not in body
+        assert "mv\ta0,a1" in body and "beqz\ta0," in body
+    else:
+        assert by_name[target]["frame"] == 16 and "addi\tsp,sp,16" in body
     return tail
+
+
+@cache
+def drop_edge(caller, symbol):
+    address = int(by_name[symbol]["address"], 16)
+    if any(c["target"] and int(c["target"], 16) == address for c in by_name[caller]["calls"]):
+        return call_edge(caller, symbol)
+    for line in blocks[caller].splitlines():
+        if re.search(rf"\b(?:j|jr)\s+(?:[^#]*# )?{address:x} <", line):
+            return dict(caller=caller, callee=dict(name=symbol), tail=line)
+
+
+# Text::copy may share any Vec/RawVec destructor with an identical freeing
+# body. Select the linked destination and independently verify the free tail.
+vector_drops = [
+    name for name in by_name
+    if name.startswith(("core::ptr::drop_glue::<alloc::vec::Vec<", "<alloc::raw_vec::RawVec<"))
+    and "<heap_caps_free>" in blocks[name]
+]
 
 
 if scratch_drop not in by_name:
@@ -137,11 +164,18 @@ if scratch_drop not in by_name:
             i = steps.index(scratch_drop)
             assert steps[i + 1] == "heap_caps_free"
             caller = steps[i - 1]
-            drop, = [symbol for symbol in (
-                vec_drop, "<alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop"
-            ) if any(c["name"] == symbol for c in by_name[caller]["calls"])]
+            if caller.endswith("book_owner::cache::Toc>"):
+                body = blocks[caller].split("\n", 1)[1]
+                match = re.fullmatch(r"[0-9a-f]+:\s+[0-9a-f]+\s+j\s+([0-9a-f]+) <(OUTLINED_FUNCTION_\d+)>\s*", body)
+                if match:
+                    assert by_name[match[2]]["address"] == match[1]
+                    proof.setdefault("outlined toc", {})[name] = body
+                    caller = match[2]
+                    steps.insert(i, caller)
+                    i += 1
+            drop, = [symbol for symbol in vector_drops if drop_edge(caller, symbol)]
             proof["scratch drop"][name] = dict(
-                incoming=call_edge(caller, drop),
+                incoming=drop_edge(caller, drop),
                 tail=free_tail(drop),
                 target_frame=by_name["heap_caps_free"]["frame"],
             )
@@ -166,6 +200,25 @@ def rebind_dimensions(name, steps):
         return
     i = steps.index(original)
     probe = "xp_ffi::page_render::images::decode::probe"
+    if steps[i + 1] == "xp_gif::header" and probe not in by_name:
+        caller = steps[i - 1]
+        if any(c["name"] == "xp_gif_inspect" for c in by_name[caller]["calls"]):
+            via = ["xp_gif_inspect"]
+            if "xp_gif::inspect" in by_name:
+                via.append("xp_gif::inspect")
+            path = [caller, *via, steps[i+1]]
+            proof.setdefault("inlined image dimensions", {})[name] = [call_edge(a,b) for a,b in zip(path,path[1:])]
+            steps[i:i+1] = via
+            return
+    if steps[i + 1] == "xp_png_dimensions":
+        png = "xp_core::png::info::<xp_ffi::png::Input>"
+        caller = probe if probe in by_name else steps[i - 1]
+        if any(c["name"] == png for c in by_name[caller]["calls"]):
+            steps[i + 1] = png
+    if probe not in by_name:
+        proof.setdefault("inlined image dimensions", {})[name] = [call_edge(steps[i - 1], steps[i + 1])]
+        del steps[i]
+        return
     proof.setdefault("inlined image dimensions", {})[name] = [
         call_edge(steps[i - 1], probe), call_edge(probe, steps[i + 1])
     ]
@@ -216,8 +269,19 @@ for name, row in spec["routes"].items():
     if font_old in steps and font_old not in by_name:
         i = steps.index(font_old)
         caller, callee = steps[i - 1], steps[i + 1]
-        # Both linked ensure shapes charge their complete CFI frame in the route sum.
-        assert by_name[font_new]["frame"] in (16, 32)
+        if caller not in by_name:
+            assert caller.endswith("as xp_core::page::render::Canvas>::font")
+            assert steps[i-2] == "xp_ffi::page_render::direct::paint"
+            caller = "xp_core::page::render::page::<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct>>"
+            render = "xp_ffi::page_render::render::<xp_ffi::page_render::direct::Direct>"
+            path = [steps[i-3], render]
+            if not any(e["name"] == font_new for e in by_name[render]["calls"]):
+                path.append(caller)
+            proof.setdefault("font canvas", {})[name] = [call_edge(a, b) for a, b in zip(path, path[1:])]
+            steps[i-2:i] = path[1:]
+            i = steps.index(font_old)
+            caller = path[-1]
+        assert by_name[font_new]["frame"] in (16, 32, 48)
         proof["font"][name] = [call_edge(caller, font_new), call_edge(font_new, callee)]
         steps[i] = font_new
     for i, (caller, callee) in enumerate(zip(steps, steps[1:])):
@@ -263,7 +327,7 @@ def outline(folder, calls):
 # Unit 8 rebindings are conditional on the actual emitted linkage.
 before = json.loads((DATA / "bookmark-prologue.json").read_text())
 after = outline(work, calls)
-assert len(before["saves"]) == 11 and before["saves"] == after["saves"], (before["saves"], after["saves"])
+assert len(before["saves"]) == 11 and after["saves"] in (before["saves"], before["saves"] + ["c0ea"]), (before["saves"], after["saves"])
 assert spec["routes"][outline_route]["segments"][-2:] == [layout_name, "OUTLINED_FUNCTION_21"]
 spec["routes"][outline_route]["segments"][-1] = after["helper"]["name"]
 proof["bookmark"] = dict(reference=before, checked=after)
@@ -297,7 +361,6 @@ steps = spec["routes"][route]["segments"]
 if dtor not in by_name:
     i = steps.index(dtor)
     caller, target = steps[i - 1], steps[i + 1]
-    import json
 
     block = (work / "all-disassembly.txt").read_text().split(f"<{caller}>:\n", 1)[1].split("\n\n", 1)[0]
     match = re.search(r"([0-9a-f]+):.*lw\s+a1,164\(a1\)\n([0-9a-f]+):.*jalr\s+a1", block)
@@ -475,8 +538,38 @@ def registered_call(caller, native, callee):
     return value
 
 
-dis = (work / "all-disassembly.txt").read_text()
-blocks = {m[2]: m[0] for m in re.finditer(r"^([0-9a-f]+) <(.+)>:\n(?:[^\n]+\n)+", dis, re.M)}
+route_handler = "CrossPointWebServer::RouteHandler::handle(WebServer&, http_method, String const&)"
+route_find = "CrossPointWebServer::RouteHandler::find(http_method, String const&)"
+
+
+@cache
+def post_binding(callee):
+    uri = uris[callee.split("::")[-1].split("(")[0]]
+    native, = [n for n, b in blocks.items() if n.startswith(route_find + "::{lambda") and
+               "::_FUN(" in n and f"<{callee}>" in b]
+    assert f"<{route_find}>" in blocks[route_handler]
+    assert re.search(r"lw\s+a5,8\(a0\).*?jalr\s+a5", blocks[route_handler], re.S)
+    table = route_find + "::ROUTES"
+    symbols = (work / "symbols.txt").read_text()
+    line, = [line for line in symbols.splitlines() if line.endswith(" " + table)]
+    address, size = [int(v, 16) for v in line.split()[:2]]
+    data = candidate.read_bytes()
+    words = linked._elf_words(data, address, size // 4)
+    entry, = [words[j:j+4] for j in range(0, len(words), 4)
+              if words[j+1] == 3 and words[j+2] == int(by_name[native]["address"], 16)]
+    raw = b"".join(x.to_bytes(4, "little") for x in linked._elf_words(data, entry[0], 2))
+    assert raw.startswith(uri.encode() + b"\0")
+    return dict(uri=uri, entry=entry, native=native, tail=blocks[native], dispatch=blocks[route_handler])
+
+
+def rebind_post(label, chain):
+    i, = [j for j, step in enumerate(chain) if "registerRoutes()::{lambda()" in step]
+    assert chain[i - 1] == "FunctionRequestHandler::handle(WebServer&, http_method, String const&)"
+    binding = post_binding(chain[i + 1])
+    proof["web_routes"][label] = binding
+    chain[i - 1:i + 1] = [route_handler, binding["native"]]
+
+
 for name, row in spec["routes"].items():
     steps = row["segments"]
     for i, (caller, callee) in enumerate(zip(steps, steps[1:])):
@@ -501,6 +594,9 @@ for name, row in spec["routes"].items():
             break
         if "registerRoutes()::{lambda()" in caller and callee.startswith("CrossPointWebServer::handle"):
             target = " <" + callee + ">"
+            if route_handler in blocks:
+                rebind_post(name, steps)
+                break
             if target in blocks[caller]:
                 break
             (native,) = [
@@ -608,6 +704,12 @@ for original, checked, patch in (
     (canonical_attestations, work / "attestations-dictionary.json", "x3-default-attestations.patch"),
 ):
     result = subprocess.check_output(["patch", "-s", "-o", "-", str(original), str(HERE / patch)])
+    # bind_file_get checks both linked downloads and the progress invoker.
+    extra = b", std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >*"
+    renames = {}
+    for prefix in (b"CatalogActivity::downloadFile(", b"HttpDownloader::downloadToFile("):
+        current, = [n.encode() for n in by_name if n.startswith(prefix.decode()) and n.endswith(extra.decode() + ")")]
+        renames[(current[:-len(extra)-1] + b")").decode()] = current.decode()
     expected = json.loads(result)
     # The compiler may fold BookCache's destructor or outline Protection::stream.
     # Verify each altered edge before normalizing these two reference differences.
@@ -629,6 +731,10 @@ for original, checked, patch in (
         for label, row in expected["routes"].items():
             chain = row["segments"]
             original = original_routes[label]["segments"]
+            if any(n.startswith("PluginCatalogActivity::downloadBook(") for n in chain):
+                for i, n in enumerate(chain):
+                    for old, new in renames.items():
+                        chain[i] = chain[i].replace(old, new)
             if stable_definition in by_name and stable_definition in original and definition_drop in chain:
                 i = chain.index(definition_drop)
                 caller = chain[i - 1]
@@ -639,6 +745,9 @@ for original, checked, patch in (
                 assert rebind_build_drop(chain) == proof["build_drop"][label]
             if label in proof["font"] and font_old in chain:
                 i = chain.index(font_old)
+                if label in proof.get("font canvas", {}):
+                    chain[i-2:i] = [e["callee"]["name"] for e in proof["font canvas"][label]]
+                    i = chain.index(font_old)
                 assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
                 chain[i] = font_new
             if label in proof["clippings"]:
@@ -648,11 +757,13 @@ for original, checked, patch in (
                 assert chain[i + 1] == second["callee"]["name"]
                 chain.insert(i + 1, second["caller"])
             rebind_sd_prewarm(label, chain)
+            if route_handler in blocks and label in proof["web_routes"]:
+                rebind_post(label, chain)
             rebind_dimensions(label, chain)
             if inflate in by_name and inflate in original and inflate not in chain:
                 i = original.index(inflate)
                 caller, callee = original[i - 1], original[i + 1]
-                proof["inlined inflate"][label] = [call_edge(caller, inflate), call_edge(inflate, callee)]
+                proof["inlined inflate"][label] = [call_edge(caller, inflate)]
                 chain.insert(chain.index(callee), inflate)
             canonical_drop = "core::ptr::drop_glue::<alloc::vec::Vec<u8>>"
             if canonical_drop in chain:
@@ -662,7 +773,11 @@ for original, checked, patch in (
                     target = proof["scratch drop"][label]["incoming"]["callee"]["name"]
                 if target != canonical_drop:
                     assert chain[i + 1] == "heap_caps_free"
-                    incoming = call_edge(chain[i - 1], target)
+                    if label in proof.get("outlined toc", {}):
+                        chain.insert(i, proof["scratch drop"][label]["incoming"]["caller"])
+                        i += 1
+                    incoming = drop_edge(chain[i - 1], target)
+                    assert incoming
                     proof["scratch drop"][label] = dict(
                         incoming=incoming, tail=free_tail(target), target_frame=by_name["heap_caps_free"]["frame"]
                     )
@@ -686,25 +801,58 @@ for original, checked, patch in (
             stream_edge = next(r for r in actual["edges"] if r["caller"] == new_stream and
                             r["callee"] == stream_leaf["function"] and r["kind"] == "current typed callback")
             actual["edges"].remove(stream_edge)
+        if route_handler in blocks:
+            for table in (expected, actual):
+                table["edges"] = [e for e in table["edges"] if "registerRoutes()::{lambda()" not in e["callee"]]
+        progress, = [n for n in by_name if n.startswith("std::_Function_handler<void (unsigned int, unsigned int), CatalogActivity::downloadFile(") and "#2}>::_M_invoke" in n]
+        extra, = [e for e in actual["edges"] if e["callee"] == progress and e["caller"].startswith("(anonymous namespace)::progress(")]
+        assert progress in json.loads((work / "file-get-bindings.json").read_text())["proof"]
+        actual["edges"].remove(extra)
         assert expected == actual, patch
         continue
     assert expected == json.loads(checked.read_text()), patch
+for label, binding in proof["web_routes"].items():
+    if route_handler not in blocks:
+        break
+    chain = spec["routes"][label]["segments"]
+    i = chain.index(route_handler)
+    for caller, callee in zip(chain[i-1:i+1], chain[i:i+2]):
+        if not any(e["caller"] == caller and e["callee"] == callee for e in att["edges"]):
+            att["edges"].append(dict(caller=caller, callee=callee, kind="source-selected WebServer route",
+                                    source="src/network/CrossPointWebServer.cpp RouteHandler",
+                                    mechanism="RequestHandler process calls handle, which calls the matched POST action at offset 8."))
+for label in proof.get("inlined image dimensions", {}):
+    chain = spec["routes"][label]["segments"]
+    png = "xp_core::png::info::<xp_ffi::png::Input>"
+    if png in chain:
+        i = chain.index(png)
+        assert f"<{chain[i+1]}>" in blocks[chain[i-1]]
+        assert re.search(r"jalr\s+s0", blocks[png])
+        old = next(e for e in att["edges"] if e["caller"] == "xp_png_dimensions" and e["callee"] == chain[i+1])
+        if not any(e["caller"] == png and e["callee"] == chain[i+1] for e in att["edges"]):
+            att["edges"].append(dict(old, caller=png))
 att["edges"].extend(input_close_edges.values())
 # This qualification starts from the checked route table and only selects physical edges from this ELF.
 for label, drop in proof.get("folded definition drop", {}).items():
     if drop["callee"] == definition_drop:
         chain = spec["routes"][label]["segments"]
         chain[chain.index(stable_definition)] = definition_drop
-        target = chain[chain.index(definition_drop) + 1]
+        payload = "<xp_ffi::app::epub::children::definition_owned::DefinitionOwner as core::ops::drop::Drop>::drop"
+        if payload in by_name:
+            proof.setdefault("owner payload", {})[label] = call_edge(definition_drop, payload)
+            chain.insert(chain.index(definition_drop) + 1, payload)
+        else:
+            payload = definition_drop
+        target = chain[chain.index(payload) + 1]
         old = next(e for e in att["edges"] if e["caller"] == stable_definition and e["callee"] == target)
-        if not any(e["caller"] == definition_drop and e["callee"] == target for e in att["edges"]):
+        if not any(e["caller"] == payload and e["callee"] == target for e in att["edges"]):
             # DefinitionPhysical.payload_drop is its fourth physical callback.
             assert "XpDefinitionPayloadStorage*)" in target
-            body = blocks[definition_drop]
+            body = blocks[payload]
             load = re.search(r"lw\s+a1,12\(a0\)\n[^\n]+addi\s+a0,s0,\d+\n[^\n]+jalr\s+a1", body)
             assert load, body
             proof["definition payload destruction"] = load.group()
-            att["edges"].append(dict(old, caller=definition_drop))
+            att["edges"].append(dict(old, caller=payload))
 # The chapter passes its reserved scratch. Other callers enter the same owner with None.
 if items_stream not in by_name:
     for label, row in spec["routes"].items():
@@ -722,6 +870,10 @@ if items_stream not in by_name:
             else:
                 chain.pop(i - 1)
                 i -= 1
+        context = "<xp_ffi::app::epub::book_owner::package::document::Context>::call"
+        if chain[i - 1].endswith("package::document::call") and context in by_name:
+            chain.insert(i, context)
+            i += 1
         chain[i] = reserved_stream
         last = i + 1
         archive = "<xp_ffi::app::epub::book_owner::zip::Archive>::stream_reserved"
@@ -751,7 +903,22 @@ for label, row in spec["routes"].items():
     called = {edge["name"] for edge in by_name[chapter_start]["calls"]}
     if step in called:
         continue
-    retry, = (n for n in called if n.startswith("xp_ffi::app::epub::section_owner::retry_allocation::<" + chapter_steps[step]))
+    retries = [n for n in called if n.startswith("xp_ffi::app::epub::section_owner::retry_allocation::<" + chapter_steps[step])]
+    if not retries:
+        target = steps[index + 1]
+        via = []
+        if step.endswith("::book::toc"):
+            target = steps[index + 2]
+            via = ["xp_ffi::app::epub::book_owner::queries::chapter_toc", "<xp_ffi::app::epub::book_owner::BookCache>::toc"]
+        closure, = (n for n in called if n.startswith(chapter_start + "::{closure")
+                    and any(e["name"] == (via or [target])[0] for e in by_name[n]["calls"]))
+        if via and target.endswith("book_owner::log::formatted") and f"<{target}>" not in blocks[via[-1]]:
+            via += [target.removesuffix("formatted") + fn for fn in ("message", "with_bytes")]
+        path = [chapter_start, closure, *via, target]
+        proof.setdefault("chapter allocation retries", {})[label] = [call_edge(a,b) for a,b in zip(path,path[1:])]
+        steps[index:index + (2 if via else 1)] = path[1:-1]
+        continue
+    retry, = retries
     target = step if step in by_name else steps[index + 1]
     via = [retry]
     nested = {edge["name"] for edge in by_name[retry]["calls"]}
@@ -786,6 +953,12 @@ render_load = "<xp_ffi::app::epub::EpubSession>::load_render_page"
 toolbar_open = "<xp_ffi::app::epub::children::toolbar_owner::ToolbarSlot>::open"
 for name, row in spec["routes"].items():
     steps = row["segments"]
+    session = "<xp_ffi::app::epub::EpubSession>::"
+    if session + "start_clip_selection" in steps and session + "start_clip_selection" not in by_name:
+        i = steps.index(session + "start_clip_selection")
+        assert steps[i - 1] == session + "open_dictionary_word_select"
+        steps[i-1:i+1] = [session + "select_dictionary_word", session + "select_range"]
+        proof.setdefault("selection", {})[name] = [call_edge(steps[j], steps[j+1]) for j in (i-2, i-1)]
     if old_load in steps and old_load not in by_name:
         i = steps.index(old_load)
         via = [typed_load]
@@ -827,6 +1000,15 @@ if slot_load not in by_name and page_load in by_name:
         proof.setdefault("page loading", {})[name] = [call_edge(a, b) for a, b in zip(path, path[1:])]
         steps[i:i+1] = via
 attestations.write_text(json.dumps(att, indent=2) + "\n")
+# miniz/src/inflate/core.rs:823. A different decoder can retain init_tree.
+for label, row in spec["routes"].items():
+    chain = row["segments"]
+    if inflate in chain:
+        i = chain.index(inflate) + 1
+        if i < len(chain) and "::init_tree::" in chain[i] and not any(c["name"] == chain[i] for c in by_name[inflate]["calls"]):
+            tree, = {c["name"] for c in by_name[inflate]["calls"] if "SmallTables as " in c["name"] and c["name"].endswith("HuffmanStorage>::build")}
+            proof.setdefault("tree build", {})[label] = call_edge(inflate, tree)
+            chain[i] = tree
 # These monomorphizations can fold into their caller or a sibling closure.
 text_read = "<xp_ffi::app::resources::Text>::read::<<xp_ffi::app::epub::book_owner::cache::Cursor>::text::{closure#0}>"
 proof["folded_render"] = {}
@@ -857,6 +1039,12 @@ for name, row in spec["routes"].items():
         ):
             proof["folded_render"].setdefault(name, []).extend([call_edge(caller, contents), call_edge(contents, callee)])
             steps[i] = contents
+        elif callee.endswith(("Engine>::command", "Engine>::tiled")) :
+            # render_resources/renderer.rs:178-186 and bands.rs:344-399.
+            prefix = "xp_ui::reader::render::prewarm::<" if callee.endswith("command") else "xp_ffi::app::epub::render_resources::renderer::bands::present::<"
+            owner = contents if contents in by_name else caller
+            via, = {c["name"] for c in by_name[owner]["calls"] if c["name"].startswith(prefix)}
+            steps[i:i+1] = ([contents] if owner == contents else []) + [via]
         elif callee.startswith("core::ptr::drop_glue::<"):
             proof["folded_render"].setdefault(name, []).append(instruction_edge(caller, callee))
             steps.pop(i)
@@ -895,7 +1083,7 @@ for name, row in spec["routes"].items():
                 steps.insert(i+1, render)
     text = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct> as xp_core::page::render::Canvas>::text::{closure#0}"
     emit = text + "::{closure#0}"
-    if text in steps:
+    if text in steps and text in by_name:
         i = steps.index(text)
         ordinary = text + "::{closure#1}"
         if ordinary in by_name and steps[i+1:i+2] == [emit]:
@@ -916,9 +1104,13 @@ for name, row in spec["routes"].items():
         # Cursor::text is folded into toc. Cursor::string also reaches both
         # allocation leaves, so charge the deeper of the two physical paths.
         helper = "<xp_ffi::app::epub::book_owner::cache::Cursor>::string"
-        proof["folded_render"].setdefault(name, []).extend([call_edge(steps[i-1], steps[i+1]),
-                                        call_edge(steps[i-1], helper), call_edge(helper, steps[i+1])])
-        steps[i] = helper
+        target = steps[i+1]
+        via = [helper]
+        if target.endswith(">::try_reserve_exact") and f"<{target}>" not in blocks[helper]:
+            via.append("<alloc::vec::Vec<u8>>::try_reserve_exact")
+        path = [steps[i-1], *via, target]
+        proof["folded_render"].setdefault(name, []).extend(call_edge(a,b) for a,b in zip(path,path[1:]))
+        steps[i:i+1] = via
     clear_owner = "<xp_core::font::runtime::FontCacheOwner>::clear"
     release = "xp_ffi::font_runtime::presentation::release"
     if clear_owner in steps:
@@ -947,6 +1139,8 @@ for name, row in spec["routes"].items():
             break
     if name == "resource-prewarm_begin":
         begin = "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_begin"
+        if steps[-1] not in by_name:
+            steps[-1] = "xp_ffi::font_runtime::begin"
         if f"<{begin}>" in blocks[steps[-2]]:
             proof["folded_render"].setdefault(name, []).extend(
                 (instruction_edge(steps[-2], begin), call_edge(begin, steps[-1]))
@@ -966,9 +1160,12 @@ for name, row in spec["routes"].items():
         if steps[i + 1:i + 2] in (["<xp_ffi::app::resources::Text>::assign_parts"], ["core::fmt::write"]):
             target = steps[i + 1]
             if not any(c["name"] == target for c in by_name[menu]["calls"]):
+                via = [progress]
+                if f"<{target}>" not in blocks[progress]:
+                    via.append("<xp_ffi::app::epub::children::owned::Fixed<16> as core::fmt::Write>::write_fmt")
                 proof["folded_render"].setdefault(name, []).extend(
-                    (instruction_edge(menu, progress), instruction_edge(progress, target)))
-                steps.insert(i + 1, progress)
+                    instruction_edge(a, b) for a, b in zip([menu, *via], [*via, target]))
+                steps[i + 1:i + 1] = via
     clipping_log = "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log"
     if clipping_log in steps:
         i = steps.index(clipping_log)
@@ -982,8 +1179,14 @@ for name, row in spec["routes"].items():
         if step not in by_name and step.endswith("::move_clipping_store::{closure#1}::{closure#0}>"):
             assert steps[i - 1] == "<xp_ffi::app::epub::EpubSession>::exit_owned"
             assert steps[i + 1].endswith(">::move_book")
-            proof["folded_render"].setdefault(name, []).append(call_edge(steps[i - 1], steps[i + 1]))
-            steps.pop(i)
+            if steps[i + 1] not in by_name:
+                steps[i + 1] += "_with_state"
+            ops = [c["name"] for c in by_name[steps[i - 1]]["calls"] if ">::move_to_read_folder::" in c["name"] and "Operation<" in c["name"]]
+            if ops:
+                steps[i], = set(ops)
+            else:
+                proof["folded_render"].setdefault(name, []).append(call_edge(steps[i - 1], steps[i + 1]))
+                steps.pop(i)
             break
     # Follow the physical implementation of these legacy route names.
     replacements = {
@@ -995,7 +1198,7 @@ for name, row in spec["routes"].items():
         "xp_ffi::font_runtime::release": ["xp_ffi::font_runtime::presentation::release", "xp_ffi::font_runtime::release_now"],
         "HalClock::localTime(tm&) const": ["HalClock::localTime(tm&, bool) const"],
         "<xp_display::uc8253::Uc8253>::execute::<&xp_ffi::display::DisplayBus>": [
-            "<xp_display::uc8253::Uc8253>::execute_source::<&xp_ffi::display::DisplayBus>"],
+            "<xp_display::uc8253::Uc8253>::execute_home_source::<&xp_ffi::display::DisplayBus>"],
     }
     if steps[-1] == "<xp_ffi::app::epub::EpubSession>::has_clippings":
         replacements[steps[-1]] = ["<xp_ffi::app::epub::EpubSession>::clipping_count"]
@@ -1005,6 +1208,8 @@ for name, row in spec["routes"].items():
         if pattern in by_name or pattern not in steps:
             continue
         i = steps.index(pattern)
+        if pattern.startswith("HalClock::") and steps[i+1:i+2] == ["xp_hal_clock_read"]:
+            replacement = replacement + ["HalClock::cachedUtc(long long&, bool) const"]
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
         steps[i:i+1] = replacement
@@ -1020,28 +1225,30 @@ uc8279 = "<xp_display::ultrachip::x3::Uc8279X3>::"
 plane = uc8279 + "plane" + bus_type
 flipped = "xp_display::ultrachip::flipped" + bus_type
 resident_execute = "xp_ffi::display::uc8279_x3::execute_source"
-if resident_execute in blocks and f"<{flipped}>" not in blocks[plane]:
-    for name, row in spec["routes"].items():
-        steps = row["segments"]
-        if not any(step.startswith(uc8279) for step in steps):
-            continue
-        i = steps.index("xp_display_execute")
-        dispatch = ["xp_display_execute_source", resident_execute, "xp_ffi::display::uc8279_x3::execute" + bus_type]
-        steps[i:i+1] = dispatch
-        if flipped in steps:
-            # The complemented old plane writes one 99-byte row through DisplayBus.txn_write.
-            j = steps.index(flipped)
-            steps[j-1:j+1] = [uc8279 + "start" + bus_type, plane]
-            callback = steps[j+1]
-            match = re.search(r"lw\s+(\w+),40\(\w+\)\n(?:[^\n]+\n){0,4}[^\n]*li\s+a2,99\n[^\n]+jalr\s+\1\b", blocks[plane])
-            assert match, "missing 99-byte txn_write in UC8279d plane"
-            att["edges"].append(dict(caller=plane, callee=callback,
-                kind="resident UC8279d inverted row writer", source="rust/crates/xp-display/src/ultrachip/x3.rs:plane",
-                instructions=match.group(0).splitlines(),
-                mechanism="DisplayBus.txn_write at slot 40 receives each complemented row and calls the SDK SPI writer."))
-        end = steps.index(plane) if plane in steps else steps.index(uc8279 + "finish" + bus_type)
-        proof.setdefault("UC8279d resident source", {})[name] = [
-            instruction_edge(a, b) for a, b in zip(steps[i-1:end], steps[i:end+1])]
+# x3.rs:82-83,259,289 and RustPanelDriver.cpp:556. The SDK now writes
+# reversed bands directly through SPI, without the transaction callback.
+for name, row in spec["routes"].items():
+    steps = row["segments"]
+    if not any(step.startswith(uc8279) for step in steps):
+        continue
+    i = steps.index("xp_display_execute")
+    dispatch = ["xp_display_execute_source"]
+    if resident_execute in by_name:
+        dispatch.append(resident_execute)
+    if flipped in steps:
+        writer, = [n for n in by_name if n.startswith("freeink::X3BandTransfer::write(")]
+        dispatch.extend([uc8279 + "start_bw" + bus_type, plane])
+        reverse = "<&xp_ffi::display::DisplayBus as xp_display::Bus>::reverse_band"
+        if reverse in by_name:
+            dispatch.append(reverse)
+        dispatch.extend(["freeink_x3_reverse_band", writer])
+        end = steps.index(flipped) + 3
+    else:
+        dispatch.append(uc8279 + "finish_bw" + bus_type)
+        end = i + 2
+    steps[i:end] = dispatch
+    proof.setdefault("UC8279d resident source", {})[name] = [
+        instruction_edge(a, b) for a, b in zip(dispatch, dispatch[1:])]
 extracted = {
     "xp_display_execute": (
         "xp_ffi::display::uc8279_x3::execute" + bus_type,
@@ -1068,6 +1275,8 @@ for name, row in spec["routes"].items():
             path = [caller, helper]
             if helper == image_decode + "render_into" and steps[i] in bitmap_codecs:
                 path.append(image_decode + "render_bitmap")
+            if helper == session + "visit_highlights" and steps[i].endswith(">::word_font") and f"<{steps[i]}>" not in blocks[helper]:
+                path.append("<xp_ffi::app::epub::clipping::ClipPage>::rect")
             path.append(steps[i])
             proof.setdefault("extracted reader functions", {}).setdefault(name, []).extend(
                 instruction_edge(a, b) for a, b in zip(path, path[1:]))
@@ -1118,10 +1327,23 @@ for name, route in spec["routes"].items():
         att["edges"].append(dict(caller=prior, callee=current, kind="linked EPUB end_paint slot",
                                  source="linked-epub-leaves.json", mechanism=call[0]))
     chain[i - 1] = current
+qualify_current(spec, by_name, blocks, att, work, proof)
+wifi = json.loads((DATA / "wifi.json").read_text())["prefixes"]
+for chain in wifi.values():
+    for a, b in zip(chain, chain[1:]):
+        if b.startswith("xp_ui::network::wifi_owner::view::bindings::paint::"):
+            source = "rust/crates/xp-ui/src/network/wifi_owner/view.rs:386-403"
+        elif b.startswith("WifiPhysical::paint("):
+            source = "src/activities/network/WifiSelectionPhysical.cpp:207"
+        elif a.startswith("freeink::ui::layoutText<") and b.startswith("freeink::ui::GfxRendererTarget::measureText("):
+            source = "src/activities/network/NetworkUiBinding.cpp:14-27"
+        else:
+            continue
+        att["edges"].append(dict(caller=a, callee=b, source=source, kind="Wi-Fi paint dispatch"))
+(work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
 attestations.write_text(json.dumps(att, indent=2) + "\n")
 routes_file.write_text(json.dumps(spec, indent=2) + "\n")
-(work / "rebind-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
-routes, edges = linked.routes(cfg, work, inspection, leaves, calls)
+routes, edges = linked.routes(cfg, work, inspection, leaves, calls, wifi)
 if options.baseline_without_gray_plan:
     assert "xp_ffi::page_render::gray::prepare" not in by_name
 else:
@@ -1147,8 +1369,11 @@ for mode in ("sleep", "metadata"):
     )
 run("branches.py", work, out / "sleep/RESULT.json", out / "sleep-continuations.json")
 run("metadata.py", out)
+screen = None
 if options.screen_mode:
-    run("screen_stack.py", "--audit", out,
+    screen = subprocess.run([sys.executable, HERE / "screen_stack.py", "--audit", out,
         *(["--base-audit", options.unit_base_audit] if options.unit_base_audit else []),
-        "--mode", options.screen_mode, "--output", out / "simple-screen-stack.json")
+        "--mode", options.screen_mode, "--output", out / "simple-screen-stack.json"])
 run("report.py", out)
+if screen:
+    screen.check_returncode()

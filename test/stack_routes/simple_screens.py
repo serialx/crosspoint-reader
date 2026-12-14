@@ -15,7 +15,7 @@ def qualify(routes, functions, blocks, call):
     proof = {}
     for name, row in routes.items():
         chain = row["segments"]
-        if finish in functions and publish in chain and chain[chain.index(publish) - 1] == original:
+        if f"<{finish}>" in blocks.get(original, "") and publish in chain and chain[chain.index(publish) - 1] == original:
             proof[name] = [call(original, finish), call(finish, publish)]
             chain.insert(chain.index(publish), finish)
         if simple not in functions or paint not in chain:

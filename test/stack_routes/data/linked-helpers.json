@@ -1,0 +1,982 @@
+[
+  [
+    "<<xp_ffi::app::epub::children::owned::Clippings>::render_clippings::{closure#0}::{closure#0} as core::ops::function::FnOnce<(i32, &mut xp_ffi::app::epub::children::clipping_window::Row)>>::call_once::{shim:vtable#0}",
+    "<xp_ffi::app::clippings::preview::Reader<xp_ffi::app::clippings_native::Handle>>::next",
+    [
+      [
+        "<xp_ffi::app::epub::children::owned::Clippings>::render_clippings::{closure#0}::{closure#0}"
+      ]
+    ]
+  ],
+  [
+    "<alloc::vec::Vec<u8>>::extend_from_slice",
+    "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>",
+    [
+      [
+        "<alloc::vec::Vec<u8> as alloc::vec::spec_extend::SpecExtend<&u8, core::slice::iter::Iter<u8>>>::spec_extend",
+        "<alloc::vec::Vec<u8>>::reserve"
+      ]
+    ]
+  ],
+  [
+    "<alloc::vec::Vec<u8>>::resize",
+    "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>",
+    [
+      [
+        "<alloc::vec::Vec<u8>>::reserve"
+      ]
+    ]
+  ],
+  [
+    "<xp_core::inflate::DecoderState<miniz_oxide::inflate::core::tables::FastTables>>::step",
+    "miniz_oxide::inflate::core::init_tree::<miniz_oxide::inflate::core::tables::FastTables>",
+    [
+      [
+        "miniz_oxide::inflate::core::decompress::<miniz_oxide::inflate::core::tables::FastTables>"
+      ]
+    ]
+  ],
+  [
+    "<xp_core::sdfont::control::Control>::unload",
+    "<xp_core::sdfont::owner::FaceOwner as core::ops::drop::Drop>::drop",
+    [
+      [
+        "core::mem::drop::<xp_core::sdfont::control::Loaded>"
+      ]
+    ]
+  ],
+  [
+    "<xp_core::sdfont::io::Files<xp_ffi::font_sd::Physical>>::read",
+    "xp_native_sd_file_read",
+    [
+      [
+        "<xp_ffi::font_sd::Physical as xp_core::sdfont::io::Physical>::read"
+      ]
+    ]
+  ],
+  [
+    "<xp_core::textm::native::Engine>::width",
+    "xp_core::textm::dimensions_stream::<xp_core::textm::native::Face, xp_core::textm::native::Codepoints>",
+    [
+      [
+        "xp_core::textm::native::with_shaping::<i32, <xp_core::textm::native::Engine>::width::{closure#1}>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::App>::definition_exit",
+    "<xp_core::font::runtime::FontCacheOwner>::clear",
+    [
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
+        "xp_ffi::font_runtime::presentation::release",
+        "xp_ffi::font_runtime::release_now"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::abi::Resources>::text_width",
+    "<xp_core::textm::native::Engine>::width",
+    [
+      [
+        "xp_native_width"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::error"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::load",
+    "heap_caps_free",
+    [
+      [
+        "core::ptr::drop_glue::<alloc::vec::Vec<[u8; 16]>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::move_book_with_state",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::error"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::move_book_with_state",
+    "heap_caps_malloc",
+    [
+      [
+        "alloc::alloc::alloc"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::persist",
+    "heap_caps_free",
+    [
+      [
+        "core::ptr::drop_glue::<alloc::vec::Vec<[u8; 16]>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::prepare_write",
+    "<alloc::raw_vec::RawVecInner>::try_reserve_exact",
+    [
+      [
+        "<alloc::vec::Vec<u32>>::try_reserve_exact"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::read_into",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::error"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::reserve",
+    "heap_caps_aligned_alloc",
+    [
+      [
+        "<xp_ffi::InternalHeap as core::alloc::global::GlobalAlloc>::alloc"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::reserve",
+    "heap_caps_free",
+    [
+      [
+        "core::ptr::drop_glue::<core::option::Option<alloc::boxed::Box<[xp_ffi::app::clippings::record::Record; 16]>>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::unload",
+    "heap_caps_free",
+    [
+      [
+        "<xp_ffi::app::clippings::record::Index<16>>::clear",
+        "core::ptr::drop_glue::<core::option::Option<alloc::boxed::Box<[xp_ffi::app::clippings::record::Record; 16]>>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "xp_ffi::app::epub::book_owner::log::with_tail"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::dialog::Target>::input",
+    "<xp_ffi::app::dialog::NativeHost as xp_ui::utility::owner::Host>::finish",
+    [
+      [
+        "<xp_ui::utility::owner::Dialog<xp_ffi::app::dialog::NativeHost, xp_ui::utility::owner::labels::Interval>>::complete"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::EpubSession>::book_initial_section",
+    "heap_caps_malloc",
+    [
+      [
+        "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start",
+        "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::{closure#7}"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::EpubSession>::bookmark_returned",
+    "<xp_ffi::app::epub::EpubSession>::read_bookmarks",
+    [
+      [
+        "<xp_ffi::app::epub::EpubSession>::load_cached_bookmarks"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::EpubSession>::bookmark_returned",
+    "<xp_ffi::app::epub::EpubSession>::update_bookmark_flag",
+    [
+      [
+        "<xp_ffi::app::epub::EpubSession>::load_cached_bookmarks"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::EpubSession>::read_bookmarks",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "<xp_ffi::app::epub::bookmark_storage::Storage as xp_ffi::app::bookmarks::persistence::Storage>::log",
+        "xp_ffi::app::epub::book_owner::log::with_tail"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::EpubSession>::start_clip_selection",
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page",
+    [
+      [
+        "<xp_ffi::app::epub::EpubSession>::select_range"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::abi::XpEpubLeaves as xp_ffi::app::epub::render_resources::PhysicalResources>::prewarm_finish",
+    "<xp_core::font::runtime::FontCacheOwner>::finish",
+    [
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_finish",
+        "xp_ffi::font_runtime::finish"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::items::Items>::stream",
+    "<xp_ffi::app::epub::book_owner::Protection>::stream",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::items::Items>::stream_reserved"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::items::Items>::stream",
+    "xp_core::book_io::zip_read::stream",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::items::Items>::stream_reserved",
+        "<xp_ffi::app::epub::book_owner::zip::Archive>::stream_reserved"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::items::Items>::stream",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::items::Items>::stream_reserved",
+        "xp_ffi::app::epub::book_owner::log::with_bytes"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::book_owner::package::document::Context>::call::write",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::package::Document>::write",
+        "xp_ffi::app::epub::book_owner::package::diagnostics::event"
+      ],
+      [
+        "<xp_ffi::app::epub::book_owner::package::Document>::write",
+        "xp_ffi::app::epub::book_owner::package::diagnostics::event",
+        "xp_ffi::app::epub::book_owner::log::with_tail"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::command_allocation_error",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "xp_ffi::app::epub::book_owner::log::with_tail"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::enter_bookmarks",
+    "<xp_ffi::app::epub::children::commands::Commands>::reserve",
+    [
+      [
+        "<xp_ffi::app::epub::children::commands::Commands>::recover"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::bookmark_owned::Bookmarks>::input_bookmarks",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::epub::children::owned::Fixed<80> as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::navigate",
+    "<xp_core::font::runtime::FontCacheOwner>::clear",
+    [
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
+        "xp_ffi::font_runtime::presentation::release",
+        "xp_ffi::font_runtime::release_now"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::definition_view::Drawing>::draw",
+    "<xp_core::font::runtime::FontCacheOwner>::finish",
+    [
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_finish",
+        "xp_ffi::font_runtime::finish"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::lookup_bands::Frame>::prepare_page",
+    "<xp_ffi::page_render::images::resident::ResidentImage>::load_for_page",
+    [
+      [
+        "<xp_ffi::page_render::images::resident::ResidentImage>::load_overlay"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::lookup_view::Drawing>::draw",
+    "<xp_core::font::runtime::FontCacheOwner>::finish",
+    [
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_finish",
+        "xp_ffi::font_runtime::finish"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::lookup_view::Drawing>::draw",
+    "xp_ffi::page_render::direct::paint_current",
+    [
+      [
+        "<xp_ffi::app::epub::children::lookup_view::Drawing>::draw::{closure#0}",
+        "<xp_ffi::app::epub::page_view::View>::paint"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::owned::ChildTarget>::enter",
+    "<xp_ffi::app::epub::children::commands::Commands>::reserve",
+    [
+      [
+        "<xp_ffi::app::epub::children::commands::Commands>::recover"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::owned::ListFrame>::build_scene",
+    "<xp_ffi::app::epub::children::commands::Commands>::reserve",
+    [
+      [
+        "<xp_ffi::app::epub::children::commands::Commands>::recover"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render",
+    "xp_ffi::page_render::direct::paint_current",
+    [
+      [
+        "<xp_ffi::app::epub::page_view::View>::paint"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::driver::BuildOwner>::abort",
+    "<xp_ffi::chapter::Chapter>::destroy",
+    [
+      [
+        "<xp_ffi::app::epub::section_owner::driver::BuildOwner>::destroy_chapter"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page",
+    "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::load_page",
+    [
+      [
+        "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page_result"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page",
+    "xp_ffi::section_cache::query::<xp_ffi::app::epub::section_owner::file::CacheFile>",
+    [
+      [
+        "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page_result"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::page_text",
+    "<alloc::raw_vec::RawVecInner>::try_reserve_exact",
+    [
+      [
+        "<alloc::vec::Vec<u8>>::try_reserve_exact"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::release_build",
+    "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::driver::BuildOwner>",
+    [
+      [
+        "core::mem::drop::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>",
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::resources::Text>::assign_parts",
+    "<alloc::raw_vec::RawVec<u8>>::grow_one",
+    [
+      [
+        "<alloc::vec::Vec<u8>>::push"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::resources::Text>::assign_parts",
+    "<alloc::raw_vec::RawVecInner>::try_reserve_exact",
+    [
+      [
+        "<alloc::vec::Vec<u8>>::try_reserve_exact"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::resources::Text>::copy",
+    "<xp_ffi::app::resources::Text>::assign_parts",
+    [
+      [
+        "<xp_ffi::app::resources::Text>::assign"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::log",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::settings::LogBuffer as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::paint::paint::<xp_ui::settings::root::rows::Rows<xp_ffi::app::settings::NativeHost>>",
+    "xp_settings_shell_paint",
+    [
+      [
+        "<xp_ffi::app::settings::NativeHost as xp_ui::settings::root::Host>::chrome"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::font_runtime::Compat as xp_core::font::runtime::SdFontCacheCompat>::clear",
+    "xp_native_sd_free",
+    [
+      [
+        "xp_ffi::font_sd::clear"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::font_runtime::Compat as xp_core::font::runtime::SdFontCacheCompat>::prewarm",
+    "<xp_core::sdfont::pool::Cache>::prewarm_span",
+    [
+      [
+        "xp_ffi::font_sd::prewarm"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::exit_current::<xp_ffi::app::App>",
+    "core::ptr::drop_glue::<xp_ffi::app::Owner>",
+    [
+      [
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::Owner>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}",
+    "<xp_ffi::app::App>::definition_result",
+    [
+      [
+        "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::deliver_result"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}",
+    "<xp_ffi::app::App>::deliver_child_result",
+    [
+      [
+        "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::deliver_result"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}",
+    "<xp_ui::settings::root::Root<xp_ffi::app::settings::NativeHost>>::rebuild_rows",
+    [
+      [
+        "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::deliver_result"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}",
+    "core::ptr::drop_glue::<xp_ffi::app::Owner>",
+    [
+      [
+        "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::Owner>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ui::app::Application<xp_ffi::app::Owner>>::pop::<xp_ffi::app::App>::{closure#0}",
+    "xp_ffi::app::keyboard::deliver",
+    [
+      [
+        "<xp_ffi::app::App as xp_ui::app::Services<xp_ffi::app::Owner>>::deliver_result"
+      ]
+    ]
+  ],
+  [
+    "FileBrowserActivity::renameSelectedFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)",
+    "pthread_mutex_init",
+    [
+      [
+        "FileBrowserActivity::loadFiles()",
+        "FileBrowserActivity::listEntry(char const*, bool) const",
+        "PersistableStore<CrossPointSettings>::getInstance()"
+      ]
+    ]
+  ],
+  [
+    "FileBrowserActivity::rows(FileBrowserActivity::RowContext&)::{lambda(void*, unsigned long, long, unsigned char, unsigned char, short)#1}::_FUN(void*, unsigned long, long, unsigned char, unsigned char, short)",
+    "freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)",
+    [
+      [
+        "RowCuts::measure(GfxRenderer&, RowCuts*, unsigned long, char const*, int, unsigned char, unsigned char, short)"
+      ]
+    ]
+  ],
+  [
+    "KOReaderSyncActivity::service(XpKoOperation, unsigned long, unsigned long)",
+    "clippingSync::run(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)",
+    [
+      [
+        "syncEngine::syncExtensions(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)"
+      ]
+    ]
+  ],
+  [
+    "LibraryListActivity::rows(LibraryListActivity::RowContext&)::{lambda(void*, unsigned long, long, unsigned char, unsigned char, short)#1}::_FUN(void*, unsigned long, long, unsigned char, unsigned char, short)",
+    "freeink::ui::measureWrappedText(freeink::ui::DrawTarget const&, char const*, freeink::ui::TextStyle, short)",
+    [
+      [
+        "RowCuts::measure(GfxRenderer&, RowCuts*, unsigned long, char const*, int, unsigned char, unsigned char, short)"
+      ]
+    ]
+  ],
+  [
+    "SDCardManager::replaceFile(char const*, char const*)",
+    "ExFatFile::rename(ExFatFile*, char const*)",
+    [
+      [
+        "FsVolume::rename(char const*, char const*)"
+      ]
+    ]
+  ],
+  [
+    "SDCardManager::replaceFile(char const*, char const*)",
+    "FatFile::rename(FatFile*, char const*)",
+    [
+      [
+        "FsVolume::rename(char const*, char const*)"
+      ]
+    ]
+  ],
+  [
+    "core::ptr::drop_glue::<xp_ffi::app::Owner>",
+    "heap_caps_free",
+    [
+      [
+        "core::ptr::drop_glue::<alloc::boxed::Box<xp_ui::network::wifi_owner::Wifi<xp_ffi::app::wifi::NativeHost>>>"
+      ]
+    ]
+  ],
+  [
+    "freeink::opds::OpdsClient::fetchFeed(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsFeedParser&)",
+    "freeink::opds::OpdsClient::authenticate(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)",
+    [
+      [
+        "freeink::opds::OpdsClient::handleUnauthorized(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int)"
+      ]
+    ]
+  ],
+  [
+    "freeink::opds::OpdsClient::fetchFeed(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, OpdsFeedParser&)",
+    "freeink::opds::OpdsClient::tryRefreshToken()",
+    [
+      [
+        "freeink::opds::OpdsClient::handleUnauthorized(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int)"
+      ]
+    ]
+  ],
+  [
+    "presentDictionaryOptions(OptionPopup const&)",
+    "OptionPopup::paintFrozen(GfxRenderer&, int) const",
+    [
+      [
+        "(anonymous namespace)::Publication::capturePage(void*, void (*)(void*, PresentationRows&), void*, DetachedRows*, bool)",
+        "OptionPopup::wrapRows(DetachedRows&, int, bool) const",
+        "(anonymous namespace)::DialogRows::prepare(OptionPopup const*)",
+        "ListBandPresentation::prepareOption(ListBandPresentation::Popup const&)",
+        "ListBandPresentation::recordPopups(ListBandPresentation::Popup const*, unsigned int, unsigned int)",
+        "ListBandPresentation::recordPopups(ListBandPresentation::Popup const*, unsigned int, unsigned int)::{lambda(XpUiPlan&)#1}::operator()(XpUiPlan&) const"
+      ]
+    ]
+  ],
+  [
+    "void OptionPopup::paintContent<false, OptionPopup, 17u>(GfxRenderer const&, int, OptionPopup const&, freeink::ui::InteractionBuffer<17u>&, OptionPopup const*)",
+    "void freeink::ui::button<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::ButtonProps const&)",
+    [
+      [
+        "freeink::ui::Rect freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)"
+      ]
+    ]
+  ],
+  [
+    "void OptionPopup::paintContent<false, OptionPopup, 17u>(GfxRenderer const&, int, OptionPopup const&, freeink::ui::InteractionBuffer<17u>&, OptionPopup const*)",
+    "void freeink::ui::layoutText<freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#1}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#1}&&)",
+    [
+      [
+        "freeink::ui::Rect freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)"
+      ]
+    ]
+  ],
+  [
+    "void OptionPopup::paintContent<false, OptionPopup, 17u>(GfxRenderer const&, int, OptionPopup const&, freeink::ui::InteractionBuffer<17u>&, OptionPopup const*)",
+    "void freeink::ui::layoutText<freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#2}>(freeink::ui::DrawTarget const&, freeink::ui::Rect, char const*, freeink::ui::TextStyle, freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)::{lambda(char const*, freeink::ui::Rect)#2}&&)",
+    [
+      [
+        "freeink::ui::Rect freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)"
+      ]
+    ]
+  ],
+  [
+    "void OptionPopup::paintContent<true, OptionPopup, 17u>(GfxRenderer const&, int, OptionPopup const&, freeink::ui::InteractionBuffer<17u>&, OptionPopup const*)",
+    "void freeink::ui::button<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::ButtonProps const&)",
+    [
+      [
+        "freeink::ui::Rect freeink::ui::optionDialog<17u>(freeink::ui::Frame<17u>&, freeink::ui::Rect, freeink::ui::OptionDialogProps const&)"
+      ]
+    ]
+  ],
+  [
+    "xp_clippings_p17_p18_delete_for_path",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::error"
+      ]
+    ]
+  ],
+  [
+    "xp_clippings_p18_finish_deletions",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "<xp_ffi::app::clippings::Store<xp_ffi::app::clippings_native::Native, 16>>::error"
+      ]
+    ]
+  ],
+  [
+    "xp_clippings_p18_next_deletion",
+    "<xp_ffi::app::clippings_native::Native as xp_ffi::app::clippings::io::Io>::log",
+    [
+      [
+        "xp_ffi::app::clippings::sync::recover_tail::<xp_ffi::app::clippings_native::Handle, xp_ffi::app::clippings_native::Native>"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::bookmarks::export::bytes",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::bookmarks::export::Fixed<11> as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::bookmarks::persistence::write::<xp_ffi::app::epub::bookmark_storage::Storage>",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "<xp_ffi::app::epub::bookmark_storage::Storage as xp_ffi::app::bookmarks::persistence::Storage>::log",
+        "xp_ffi::app::epub::book_owner::log::with_tail"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::clippings::append",
+    "<alloc::raw_vec::RawVecInner>::try_reserve_exact",
+    [
+      [
+        "<alloc::vec::Vec<u8>>::try_reserve_exact"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::dialog::create",
+    "<xp_ffi::app::dialog::NativeMemory as xp_ui::utility::owner::storage::Memory>::allocate",
+    [
+      [
+        "<xp_ui::utility::owner::storage::Text<xp_ffi::app::dialog::NativeMemory>>::copy"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::dialog::create",
+    "heap_caps_malloc",
+    [
+      [
+        "alloc::alloc::alloc_zeroed",
+        "__rustc::__rust_alloc_zeroed",
+        "<xp_ffi::InternalHeap as core::alloc::global::GlobalAlloc>::alloc"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::book_owner::package::document::call",
+    "<xp_ffi::app::epub::book_owner::items::Items>::stream",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::package::document::Context>::call"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::book_owner::package::document::call",
+    "<xp_ffi::app::epub::book_owner::package::Document>::new",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::package::document::Context>::call"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::book_owner::package::document::call",
+    "<xp_ffi::app::epub::book_owner::package::document::Context>::run",
+    [
+      [
+        "<xp_ffi::app::epub::book_owner::package::document::Context>::call"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::children::percent::report_overflow",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::epub::children::owned::Fixed<64> as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::progress_mapping::diagnostics::emit::<<xp_ffi::app::epub::progress_native::Native as xp_ffi::app::epub::progress_mapping::Source>::log::{closure#0}>",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::epub::progress_mapping::diagnostics::Message as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::render_resources::logging::log::<xp_ffi::app::epub::render::RenderContext>",
+    "core::fmt::write",
+    [
+      [
+        "<xp_ffi::app::epub::render_resources::logging::Message as core::fmt::Write>::write_fmt"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::epub::status_paint::paint_target",
+    "<xp_ffi::text_run::Run>::draw_styled",
+    [
+      [
+        "<xp_ffi::text_run::Run>::draw"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::keyboard::enter",
+    "xp_keyboard_text_lock",
+    [
+      [
+        "<xp_ui::keyboard::owner::Guard<xp_ffi::app::keyboard::NativeHost>>::new"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::keyboard::input",
+    "xp_keyboard_text_lock",
+    [
+      [
+        "<xp_ui::keyboard::owner::Guard<xp_ffi::app::keyboard::NativeHost>>::new"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::network_modes::create",
+    "heap_caps_malloc",
+    [
+      [
+        "alloc::alloc::alloc_zeroed",
+        "__rustc::__rust_alloc_zeroed",
+        "<xp_ffi::InternalHeap as core::alloc::global::GlobalAlloc>::alloc"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::app::settings::create",
+    "heap_caps_malloc",
+    [
+      [
+        "alloc::alloc::alloc_zeroed",
+        "__rustc::__rust_alloc_zeroed",
+        "<xp_ffi::InternalHeap as core::alloc::global::GlobalAlloc>::alloc"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::book_parser::finish",
+    "<xp_layout::chapter::State>::finish_assembly",
+    [
+      [
+        "xp_chapter_finish"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::font_registry::glyph",
+    "xp_ffi::font_registry::glyph_slot",
+    [
+      [
+        "xp_ffi::font_registry::glyph_data"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::font_runtime::miss",
+    "xp_core::font::cache::decompress",
+    [
+      [
+        "xp_ffi::font_runtime::bitmap"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::font_runtime::miss",
+    "xp_core::font::runtime::diagnostic",
+    [
+      [
+        "xp_ffi::font_runtime::bitmap"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::font_runtime::miss",
+    "xp_core::font::runtime::inflate",
+    [
+      [
+        "xp_ffi::font_runtime::bitmap"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::section_cache::query::<xp_ffi::app::epub::section_owner::file::CacheFile>",
+    "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::open",
+    [
+      [
+        "<xp_ffi::app::epub::section_owner::file::CacheFile as xp_ffi::section_cache::Reader>::open_read"
+      ]
+    ]
+  ],
+  [
+    "xp_ffi::textm::draw_pixels",
+    "xp_core::textm::draw::walk::<xp_core::textm::native::DrawingFace, xp_core::textm::native::Codepoints, xp_ffi::textm::draw_pixels::{closure#0}>",
+    [
+      [
+        "xp_core::textm::native::with_shaping::<(), xp_ffi::textm::native_draw<true, xp_ffi::textm::draw_pixels::{closure#0}>::{closure#0}>"
+      ]
+    ]
+  ],
+  [
+    "xp_font_frame_end",
+    "<xp_core::font::runtime::FontCacheOwner>::clear",
+    [
+      [
+        "xp_ffi::font_runtime::end"
+      ]
+    ]
+  ],
+  [
+    "xp_font_frame_end",
+    "<xp_core::font::runtime::FontCacheOwner>::finish",
+    [
+      [
+        "xp_ffi::font_runtime::end"
+      ]
+    ]
+  ],
+  [
+    "xp_layout::chapter::assembly::runtime::extract",
+    "xp_layout::para::paragraph_extract::layout_inner",
+    [
+      [
+        "xp_layout::para::paragraph_extract::layout"
+      ]
+    ]
+  ],
+  [
+    "xp_layout::para::paragraph_extract::layout_inner",
+    "xp_layout::para::paragraph_layout::split",
+    [
+      [
+        "xp_layout::para::paragraph_extract::layout_pass"
+      ]
+    ]
+  ],
+  [
+    "xp_native_space",
+    "<xp_core::textm::native::Face as xp_core::textm::FontFace>::glyph",
+    [
+      [
+        "xp_core::textm::space_width::<xp_core::textm::native::Face>"
+      ]
+    ]
+  ]
+]

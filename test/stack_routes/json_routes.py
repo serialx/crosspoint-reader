@@ -6,7 +6,8 @@ def clipping_page(spec, frames, blocks, edges, instruction):
     page = 'xp_clipping_json_page'
     if page not in frames:
         return {}
-    guard, = [name for name in frames if 'clippings_facade::with::' in name and '::xp_clipping_json_page::' in name]
+    guards_found = [name for name in frames if 'clippings_facade::with::' in name and '::xp_clipping_json_page::' in name]
+    guard, = guards_found or [page]
     apply, = [name for name in frames if 'clippings::Store<' in name and name.endswith('>>::apply_remote')]
     old = 'xp_clippings_p18_apply_remote'
     guards = {edge['callee']: edge for edge in edges if edge['caller'] == old}
@@ -26,12 +27,16 @@ def clipping_page(spec, frames, blocks, edges, instruction):
         i = chain.index(old)
         assert chain[i - 1].startswith('ClippingStoreFacade::applyRemote(')
         tail = chain[i + 1:i + 2]
-        path = [chain[i - 2], page, guard]
+        path = [chain[i - 2], page, *guards_found]
         if not tail or tail[0] not in guards:
             path.append(apply)
         receipt[label] = [instruction(a, b) for a, b in zip(path, path[1:])]
         if tail and tail[0] not in guards:
-            receipt[label].append(instruction(apply, tail[0]))
+            error = apply.removesuffix("apply_remote") + "error"
+            if tail[0].endswith("::log") and error in frames:
+                receipt[label].append(instruction(apply, error))
+                path.append(error)
+            receipt[label].append(instruction(path[-1], tail[0]))
         chain[i - 1:i + 1] = path[1:]
     assert receipt
     return receipt
@@ -46,19 +51,37 @@ def bookmark_codec(spec, frames, instruction):
     string = reader + 'string::<xp_core::json::reader::Input<hifijson::SliceLexer>, xp_ffi::json::Select>'
     unit = reader + 'string_unit::<xp_core::json::reader::Input<hifijson::SliceLexer>>'
     lexical = [select, string, unit, 'core::str::converts::from_utf8']
+    document = select.replace("::parse::", "::document::")
+    if document in frames:
+        lexical.insert(0, document)
     for label, row in spec['routes'].items():
         steps = row['segments']
+        # bookmarks/encode.rs uses with_state for both sizing and emission.
+        for i, step in enumerate(steps):
+            if '>::with_bookmarks::' in step:
+                owner, = [n for n in frames if n.startswith('xp_ffi::app::bookmarks::encode::with_state::<xp_ffi::app::bookmarks::keyboard_name::') and n.endswith('>')]
+                prefix = ['<xp_ffi::app::epub::EpubSession>::prepare_bookmarks', owner]
+                end = i + 1
+                if steps[end].startswith('xp_ffi::app::bookmarks::encode::visit::'):
+                    visit = steps[end].replace('::encode::encode<', '::encode::with_state<')
+                    if visit in frames:
+                        prefix.append(visit)
+                    end += 1
+                steps[i:end] = prefix
+                break
         for i, old in enumerate(steps):
             if old in frames:
                 continue
             tail = steps[i + 1:]
             if old.startswith('xp_ffi::app::bookmarks::encode::string::<'):
-                args = old.split('::<', 1)[1]
+                args = old.split('::<', 1)[1].replace('::encode::encode<', '::encode::with_state<')
                 args = '::<xp_ffi::app::bookmarks::Error, &mut ' + args
                 replacement = ['xp_core::json::write_string' + args, 'xp_core::json::write_content' + args]
             elif old.startswith('xp_ffi::app::bookmarks::number::'):
                 names = {'float': 'format_float', 'integer': 'integer', 'append_integer': 'append_integer'}
                 replacement = ['xp_core::json::number::' + names[n.split('::')[-1]] for n in steps[i:]]
+                if replacement[0].endswith("::format_float") and "xp_core::json::number::float" in frames:
+                    replacement.insert(0, "xp_core::json::number::float")
                 tail = []
             elif old.startswith('xp_ffi::app::bookmarks::json::elements::<'):
                 # decode is inlined in read_bookmarks. Select the corresponding
@@ -70,6 +93,8 @@ def bookmark_codec(spec, frames, instruction):
                     tail = []
                 elif tail[-1].endswith('::parse_number::parse'):
                     replacement = ['xp_ffi::app::bookmarks::decode::unsigned', '<xp_ffi::json::Value>::coerced_number']
+                    if "xp_ffi::app::bookmarks::decode::number" in frames:
+                        replacement.insert(1, "xp_ffi::app::bookmarks::decode::number")
                     tail = []
                 elif tail[-1].endswith('::json::member'):
                     replacement = ['<xp_ffi::json::Value>::member', *lexical]
@@ -78,6 +103,11 @@ def bookmark_codec(spec, frames, instruction):
                     replacement = []
             else:
                 continue
+            if tail and tail[0] == '<alloc::vec::Vec<u8>>::extend_from_slice':
+                closure = owner + '::{closure#5}'
+                if closure in frames:
+                    thunk, = [n for n in frames if n.startswith('<&mut xp_ffi::app::bookmarks::encode::with_state<') and n.endswith('::call_mut')]
+                    replacement.extend([thunk, closure])
             changed = [steps[i - 1], *replacement, *tail[:1]]
             receipt[label] = [instruction(a, b) for a, b in zip(changed, changed[1:])]
             steps[i:] = replacement + tail

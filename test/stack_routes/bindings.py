@@ -80,7 +80,13 @@ def data_for(a, b):
             if "lw\ta4,12(sp)" in three:
                 sites.append(pc(i))
             why = "Lookup.read offset 52; the caller loads this slot into the 12(sp) spill. The XpDictionaryLookup initializer in Dictionary::lookup supplies only the readDefinition thunk."
-            assert any("lw\ta0,52(a1)" in l for l in lines)
+            if "lw\ts5,52(s11)" in "\n".join(lines):
+                assert any("mv\ts11,a0" in l for l in lines)
+                if line.endswith("jalr\ts5"):
+                    sites.append(pc(i))
+                why = "XpDictionaryLookup.read at offset 52, held in s5 for both calls."
+            else:
+                assert any("lw\ta0,52(a1)" in l for l in lines)
         elif a == "xp_dictionary_definition":
             slot, reg = (36, "a2") if "lambda(void*, unsigned char)" in b else (40, "a3")
             if f"lw\t{reg},{slot}(s0)" in three and line.endswith("jalr\t" + reg):
@@ -90,7 +96,7 @@ def data_for(a, b):
             if any("lw\ta5,132(s1)" in l for l in lines[max(0, i - 12) : i]):
                 sites.append(pc(i))
             why = "The page-sink branch invokes completePageFn. The dictionary parser constructor in DictHtmlPages.cpp binds the sole page-completion lambda for this owner. The adjacent byte-sink branch is a different std::function."
-        elif a == "xp_dictionary_html" or a.endswith("html::Writer>::append"):
+        elif a == "xp_dictionary_html" or a.endswith(("html::Writer>::append", "html::Writer>::flush")):
             sites.append(pc(i))
             why = "writeNormalizedXhtml in src/util/DictHtmlPages.cpp supplies its sole HalFile output callback to xp_dictionary_html; the Writer retains the same callback."
         elif "writeNormalizedXhtml" in a and b.startswith("HalFile::write("):
@@ -112,12 +118,14 @@ def data_for(a, b):
             else:
                 raise ValueError((source, a))
             why = "DefinitionSession::input loads DefinitionPhysical.layout at offset 48 and passes it as a0. The helper retains it in s0 and calls it (definition_input.rs:13–16); RustEpubResources.cpp:1116 supplies the layout callback."
-        elif a.startswith("core::ptr::drop_glue::<") and "DefinitionOwner" in a:
+        elif "DefinitionOwner" in a and "XpDefinitionPayloadStorage*)#1" in b:
             if line.endswith("jalr\ta1") and "lw\ta1,12(a0)" in three:
                 sites.append(pc(i))
             why = "DefinitionOwner::drop (definition_owned.rs:207–216) reads DefinitionPhysical.payload_drop; the sole child_definition_payload_drop initializer is RustEpubResources.cpp:1077."
         elif a == "xp_dictionary_ifo":
             if line.endswith("jalr\ta3") and "lw\ta3,4(a1)" in three:
+                sites.append(pc(i))
+            elif line.endswith("jalr\ta4") and "lw\ta4,4(a3)" in lines[i-4] and "lw\ta0,0(a3)" in lines[i-5]:
                 sites.append(pc(i))
             elif line.endswith("jalr\ts7"):
                 # The release ELF hoists file->read into s7 before scanning its 128-byte rows.
@@ -229,10 +237,27 @@ bindings = json.loads((Path(__file__).parent / "data/sync-bindings.json").read_t
 proof = []
 for binding in bindings:
     caller, target = binding["caller"], binding["callee"]
+    if (caller == "xp_dictionary_html" or caller.endswith("html::Writer>::append")) and "<xp_ffi::dictionary::html::Writer>::flush" in funcs:
+        caller = "<xp_ffi::dictionary::html::Writer>::flush"
+    if caller.startswith("(anonymous namespace)::progress(") and "CatalogActivity::downloadFile(" in target:
+        target, = [b for a,b in edges if a == caller and "CatalogActivity::downloadFile(" in b]
+    if caller.startswith("FunctionRequestHandler::handle(") and "registerRoutes()" in target:
+        web = json.loads((root / "rebind-proof.json").read_text())["web_routes"]
+        uri = binding["mechanism"].split()[1]
+        native, = {row["native"] for row in web.values() if row["uri"] == uri}
+        caller, = {a for a,b in edges if b == native and "RouteHandler::handle(" in a}
+        record = next(row for row in web.values() if row["uri"] == uri)
+        assert record["entry"][2] == int(funcs[native]["address"],16)
+        proof.append(dict(caller=caller, kind="POST table", dispatch=record))
+        continue
     if caller == "<xp_ffi::app::epub::book_owner::Protection>::stream" and (caller, target) not in edges:
         caller = "xp_ffi::app::epub::book_owner::protection::stream"
     if caller.endswith("::definition_owned::DefinitionOwner>") and (caller, target) not in edges:
-        proof.append(inlined_definition_drop(caller, target))
+        drop = "<xp_ffi::app::epub::children::definition_owned::DefinitionOwner as core::ops::drop::Drop>::drop"
+        if (drop, target) in edges:
+            proof.append(data_for(drop, target))
+        else:
+            proof.append(inlined_definition_drop(caller, target))
     else:
         proof.append(data_for(caller, target))
 (out / "sync-binding-proof.json").write_text(json.dumps(proof, indent=2) + "\n")

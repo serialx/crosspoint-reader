@@ -141,17 +141,17 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             pngproof["paths"][name] = checked
     old_overlay = "<xp_ffi::app::epub::EpubSession>::render_overlay"
     new_overlay = old_overlay + "_to"
-    if old_overlay not in by_name and new_overlay in by_name:
+    if new_overlay in by_name:
         for name, row in spec["routes"].items():
             steps = row["segments"]
             if old_overlay in steps:
                 i = steps.index(old_overlay)
                 proof.setdefault("reader toolbar buffered painter", {})[name] = [
-                    instruction_edge(steps[i - 1], new_overlay),
+                    instruction_edge(old_overlay if old_overlay in by_name else steps[i - 1], new_overlay),
                     instruction_edge(new_overlay, steps[i + 1]),
                 ]
-                steps[i] = new_overlay
-    if old_overlay not in by_name and new_overlay in by_name:
+                steps[i:i+1] = ([old_overlay] if old_overlay in by_name else []) + [new_overlay]
+    if new_overlay in by_name:
         old, new = ">::render_overlay::{closure#1}", ">::render_overlay_to::{closure#1}"
         source = "<xp_ffi::app::epub::EpubSession>::with_chapter_title::title"
         seen = set()
@@ -161,7 +161,9 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 if old not in step:
                     continue
                 rebound = step.replace(old, new)
-                assert rebound in by_name and step not in by_name
+                if rebound not in by_name and step.endswith(">>::call_once"):
+                    rebound = new_overlay + "::{closure#1}"
+                assert rebound in by_name and step not in by_name, step
                 if steps[i - 1] == source:
                     (evidence,) = [
                         line.strip() for line in blocks[new_overlay].splitlines() if "<" + rebound + ">" in line
@@ -234,7 +236,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 else:
                     proof.setdefault("keyboard physical painter", {})[new] = instruction_edge(steps[i - 1], new)
                 steps[i] = new
-    if old_overlay not in by_name and new_overlay in by_name:
+    if new_overlay in by_name:
         from struct import unpack_from
 
         owner = "<xp_ffi::app::epub::EpubSession>"
@@ -244,7 +246,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         scene = "xp_ffi::app::scene::paint"
         (bind,) = re.findall(
             r"addi\s+a3,a3,-?\d+ # ([0-9a-f]+)[^\n]*\n(?:[^\n]*\n){0,7}[^\n]*<" + re.escape(new_overlay) + r">",
-            blocks[owner + "::render"],
+            blocks[old_overlay if old_overlay in by_name else owner + "::render"],
         )
         address = int(bind, 16)
         image = options.elf.read_bytes()
@@ -304,7 +306,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         passed = spill_dispatch(blocks[model], "a5", "a6", re.escape("<" + toolbar + ">"))
         (reg,) = set(re.findall(r"mv\s+(s\d+),a3\b", blocks[new_overlay][:2300]))
         load = re.search(
-            r"lw\s+a5,16\(" + reg + r"\)\n(?:[^\n]*\n){0,12}[^\n]*<" + re.escape(model) + ">",
+            r"lw\s+a5,16\(" + reg + r"\)[^\n]*\n(?:[^\n]*\n){0,12}[^\n]*<" + re.escape(model) + ">",
             blocks[new_overlay],
         )
         assert load
@@ -331,37 +333,29 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             if toolbar in steps and steps[steps.index(toolbar) + 1 : steps.index(toolbar) + 2] == [scene]:
                 i = steps.index(toolbar) + 1
                 steps[i:i] = [closure] if indirect_owner == toolbar else [indirect_owner, closure]
-                proof.setdefault("toolbar scene callback", {})[name] = instruction_edge(closure, scene)
+                via = [c["name"] for c in by_name[closure]["calls"] if c["name"].startswith("OUTLINED_FUNCTION_")]
+                if f"<{scene}>" not in blocks[closure]:
+                    thunk, = re.findall(r"\bj\s+[0-9a-f]+ <(OUTLINED_FUNCTION_\d+)>", blocks[closure])
+                    via = [thunk]
+                proof.setdefault("toolbar scene callback", {})[name] = [
+                    instruction_edge(a,b) for a,b in zip([closure,*via],[*via,scene])]
     native = "OptionPopup::render(GfxRenderer const&) const"
-    helpers = [
-        name for name in by_name if name.startswith("void OptionPopup::paintContent<false, OptionPopup, 17u>")
-    ]
-    if helpers:
-        (helper,) = helpers
-        for name, route in spec["routes"].items():
-            steps = route["segments"]
-            if native in steps and steps[steps.index(native) + 1].startswith("void freeink::ui::layoutText<"):
-                i = steps.index(native)
-                proof.setdefault("options layout", {})[name] = [
-                    instruction_edge(native, helper),
-                    instruction_edge(helper, steps[i + 1]),
-                ]
-                steps.insert(i + 1, helper)
-    native = "OptionPopup::render(GfxRenderer const&) const"
+    # ClipSelectionActivity.cpp:430, DictionaryPresentation.cpp:43,79 and
+    # OptionPopup.cpp:23-60,123. The frozen popup records into the plan.
     process = "OptionPopup::processRender(GfxRenderer&, MappedInputManager const&) const"
-    if helpers:
-        for name, route in spec["routes"].items():
-            steps = route["segments"]
-            if native not in steps:
-                continue
-            i = steps.index(native)
-            if steps[i + 1] != helper:
-                steps.insert(i + 1, helper)
-            if steps[i - 1] == process:
-                proof.setdefault("inlined options render", {})[name] = instruction_edge(process, helper)
-                steps.pop(i)
-                i -= 1
-            proof.setdefault("shared option content", {})[name] = instruction_edge(helper, steps[i + 2])
+    for name, route in spec["routes"].items():
+        steps = route["segments"]
+        if native not in steps:
+            continue
+        i = steps.index(native)
+        frozen = steps[i-1] == process
+        helper, = [n for n in by_name if n.startswith(
+            f"void OptionPopup::paintContent<{str(frozen).lower()}, OptionPopup, 17u>")]
+        if frozen:
+            steps[i-1:i+1] = ["presentDictionaryOptions(OptionPopup const&)",
+                              "OptionPopup::paintFrozen(GfxRenderer&, int) const", helper]
+        else:
+            steps[i] = helper
     front_labels = "MappedInputManager::mapFrontLabels(char const*, char const*, char const*, char const*)"
     instance_labels = front_labels + " const"
     if instance_labels not in by_name and front_labels in by_name:
@@ -376,8 +370,10 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
     inst = footnote + "::<true>"
     log = "rustEpubResources(GfxRenderer&, MappedInputManager&)::{lambda(unsigned char, XpAppText, XpAppText)#1}::_FUN(unsigned char, XpAppText, XpAppText)"
     if inst in by_name and footnote not in by_name:
-        (reg,) = re.findall(r"mv\s+(s\d+),a2\b", blocks[inst][:1500])
-        (jump,) = re.findall(r"[^\n]*jalr\s+" + reg + r"\n", blocks[inst])
+        (reg,) = re.findall(r"mv\s+(s\d+),a1\b", blocks[inst][:1500])
+        jumps = re.findall(r"[^\n]*jalr\s+" + reg + r"\n", blocks[inst])
+        assert len(jumps) == 2
+        jump = " / ".join(jumps)
         parent = "<xp_ffi::app::epub::children::selection_owned::Footnote>::activity_render"
         edge = instruction_edge(parent, inst)
         number = "<xp_ffi::app::epub::children::footnote::Number>::paint"
@@ -399,7 +395,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 baseline,
                 caller=inst,
                 mechanism=baseline["mechanism"]
-                + " The true specialization receives the log leaf in a2, saved in "
+                + " The true specialization receives the log leaf in a1, saved in "
                 + reg
                 + "; "
                 + jump,
@@ -472,6 +468,9 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
             helpers = [finish_entry]
             if not any(edge["name"] == target for edge in by_name[finish_entry]["calls"]):
                 helpers.append(load_book)
+            cached = "<xp_ffi::app::epub::EpubSession>::load_cached_bookmarks"
+            if target.endswith(">::read_bookmarks") and cached in by_name:
+                helpers.append(cached)
             chain = [enter, *helpers]
             if target != clipping_load:
                 chain.append(target)
@@ -534,6 +533,10 @@ def rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_e
         bindings = [
             line.strip() for line in blocks[dialog_target].splitlines() if "<" + new_callback + ">" in line
         ]
+        if not bindings:
+            bindings = [line.strip() for line in blocks[dialog_target].splitlines()
+                        if "<OUTLINED_FUNCTION_" in line and
+                        f"<{new_callback}>" in blocks[line.split("<")[-1].rstrip(">")]]
         assert len(bindings) == 2, bindings
         proof["dialog view callbacks"] = bindings
         for edge in list(att["edges"]):

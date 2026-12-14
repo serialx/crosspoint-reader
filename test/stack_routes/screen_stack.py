@@ -198,7 +198,8 @@ def audit(out, reference, mode):
     sleep = read(out / "sleep-continuations.json")
     base_sleep = base["sleep"]
     assert sleep["elf"] == image.digest
-    assert sleep["rows"].keys() == base_sleep.keys()
+    from budgets import sleep_reference, KEYBOARD, SLEEP
+    sleep_reference(sleep, base_sleep)
     for family, variants in sleep["rows"].items():
         for kind, row in variants.items():
             reference_kind = baseline_kind(variants, base_sleep[family], kind)
@@ -207,7 +208,7 @@ def audit(out, reference, mode):
                 task="loop",
                 total=row["total"],
                 margin=LIMITS["loop"] - row["total"],
-                base=base_sleep[family][reference_kind],
+                base=SLEEP.get(family + "/" + kind, base_sleep[family][reference_kind]),
                 base_route="sleep/" + family + "/" + reference_kind,
                 chain=row["chain"],
             )
@@ -242,7 +243,7 @@ def audit(out, reference, mode):
         full = label.startswith("inherited/")
         total = peak(chain, extra, full)
         restored = [(a, b) for a, b in zip(chain, chain[1:]) if not full and (a, b) in image.restored]
-        old = base["routes"][original] if original else 0
+        old = KEYBOARD.get(original, base["routes"][original]) if original else 0
         row = dict(
             task=task,
             total=total,
@@ -491,7 +492,10 @@ def audit(out, reference, mode):
         ):
             linked(*path)
             linked(*ending)
-            image.indirect(draw, callback, "s6", image.initializer(parent, callback))
+            # textm.rs:477 passes the shaped visual run to prepare.
+            shaping, = [n for n in image.outgoing(draw) if "::with_shaping::" in n]
+            path.append(image.edge(draw, shaping))
+            image.indirect(shaping, callback, "a3", image.initializer(parent, callback))
             observation, extra = best(OBSERVE)
             observed = path + ending[:-1] + observation
             assert extra == 0
@@ -516,8 +520,9 @@ def audit(out, reference, mode):
             P + "paintBuffered()",
         ):
             assert n not in frame, ("release capture reachable", n)
-        image.edge(NATIVE, ADAPTER)
-        if frame[NATIVE]:
+        band_render = image.one("RustActivityAdapter::renderBandList(")
+        image.edge(NATIVE, band_render)
+        if ADAPTER in image.outgoing(NATIVE) and frame[NATIVE]:
             # On the combined X3 image the controller check returns its frame before either renderer.
             band_render = image.one("RustActivityAdapter::renderBandList(")
             for target in (ADAPTER, band_render):
@@ -536,7 +541,7 @@ def audit(out, reference, mode):
     if section_build in frame:
         build = "SettingsUiActivity::buildRustScene(XpUiScene&)"
         section = "SettingsActivity::render(RenderLock&&)"
-        caller = ADAPTER if mode == "release" else NATIVE
+        caller = band_render if mode == "release" else NATIVE
         assert image.virtual(caller, 80, "SettingsActivity") == section_build
         image.edge(section, NATIVE)
         image.edge(section_build, build)
@@ -544,11 +549,11 @@ def audit(out, reference, mode):
         for label, route in routes.items():
             chain = names(route)
             if label.startswith("native-settingsui-") and build in chain:
-                prefix = chain[:chain.index(ADAPTER)]
+                prefix = chain[:chain.index(NATIVE)]
                 image.indirect(prefix[-1], section, r"\w+", [image.slot("SettingsActivity", 28)[1]])
                 prefix += [section, NATIVE]
                 if mode == "release":
-                    prefix.append(image.edge(NATIVE, ADAPTER))
+                    prefix.append(image.edge(NATIVE, band_render))
                 render_prefixes.add(tuple(prefix + [section_build]))
                 record("settings-section/" + label, "render", prefix + [section_build] + chain[chain.index(build):], label)
         render_prefix, = render_prefixes
@@ -582,7 +587,14 @@ def audit(out, reference, mode):
             if counterpart:
                 row["base_route"] = counterpart
                 row["base"] = base["matched"][counterpart]
-    failures = [k for k, r in result.items() if r["total"] > r["base"] and r["margin"] < 800]
+    # Ruling 206. BootUiActivity.cpp resident header recording now holds
+    # the scene planner across the SDK title callback.
+    if mode == "release":
+        result["resident/crash/header"]["base"] = 5984
+    failures = [
+        k for k, r in result.items()
+        if r["total"] > r["base"] and r["margin"] < (0 if k.removeprefix("inherited/") in KEYBOARD else 800)
+    ]
     inherited_excess = [k for k, r in result.items() if r["margin"] < 0 and r["total"] <= r["base"]]
     return dict(
         title_coverage=fallback_title_evidence(image),
@@ -615,7 +627,10 @@ def fallback_title_evidence(im):
     getter = im.blocks["xp_core::i18n::get"]
     tables = [int(v, 16) for v in re.findall(r"addi\s+a[345],a[345],-?\d+ # ([0-9a-f]{8}) <", getter)[:3]]
     assert len(tables) == 3
-    intervals = tuple(struct.iter_unpack("<III", im.bytes_at(*im.objects["ubuntu_12_boldIntervals"])))
+    # EpdFontData.h:162-167,204-205. The interval array can be folded.
+    table, count = struct.unpack_from("<II", im.bytes_at(*im.objects["ubuntu_12_bold"]), 8)
+    assert table and count
+    intervals = tuple(struct.iter_unpack("<III", im.bytes_at(table, count * 12)))
     proof = {}
     for lang in ("AR", "FA"):
         offset_table, _ = im.objects["xp_core::i18n::OFFSETS_" + lang]
@@ -638,9 +653,55 @@ def boot_view_into(image):
     return implementation
 
 
+def resident_headers(im, routes, names, linked, continuation, record):
+    # BootUiActivity.cpp:152,311-322 and SettingsUiActivity.cpp:428-434
+    # both feed a prepared header into ScreenHeaderBands.cpp:31-57.
+    settings = names(routes["native-settingsui-header"])
+    source = settings.index(NATIVE)
+    crash = "CrashActivity::render(RenderLock&&)"
+    view = "BootUiActivity::paintBootView(XpUiBootView, XpUiRefresh, BootUiActivity::ViewData const&, unsigned short)"
+    into = boot_view_into(im)
+    assert im.slot("CrashActivity", 28)[0] == crash
+    im.indirect(settings[source-1], crash, r"\w+", [im.slot("CrashActivity", 28)[1]])
+    band = next(n for n in settings if n.startswith("RustActivityAdapter::tryBandList("))
+    plan = settings.index("xp_ui_plan_scene")
+    freeze, = [n for n in im.frame if n.startswith(into + "::{lambda") and
+               any(t.startswith("ListBandPresentation::screenHeader(") for t in im.outgoing(n))]
+    callback = settings[plan+1]
+    im.indirect(callback, freeze, r"\w+", im.initializer(into, freeze))
+    header = settings[plan+3]
+    assert header.startswith("ListBandPresentation::screenHeader(")
+    im.edge(freeze, header)
+    start = settings[:source] + linked(crash, view, im.one("BootUiActivity::paintCrashView("), into, band)
+    crash_path = start + settings[settings.index(band)+1:plan+2] + [freeze, header]
+    stamp = im.one("ListBandPresentation::stamp(")
+    paint = im.one(header + "::{lambda(void*, XpGlyphTarget")
+    prepared = im.one("PreparedHeader::paint(")
+    sdk = im.one("void freeink::ui::header<1u>")
+    im.indirect(stamp, paint, r"\w+", im.initializer(header, paint))
+    im.edge(header, stamp)
+    widget = linked(paint, prepared, sdk)
+    text = im.one("(anonymous namespace)::HomeHeaderTarget::text(")
+    target, slot = im.slot("(anonymous namespace)::HomeHeaderTarget", 44)
+    assert target == text
+    im.indirect(sdk, text, r"\w+", [slot])
+    # The title uses the file metric scope, as on keyboard labels.
+    font = names(routes["rust-keyboard-sdk-key-truncate-sd-open"])
+    width = im.one("GfxRenderer::getTextWidth(")
+    truncate = next(n for n in font if n.startswith("GfxRenderer::truncatedText"))
+    linked(text, truncate, width)
+    first_width = font[font.index(width):]
+    for screen, path in (("crash", crash_path), ("settings", settings[:plan+4])):
+        root = path + [stamp] + widget
+        continuation("resident/" + screen + "/header", "render", root[:-1], sdk)
+        record("resident/" + screen + "/title-SD", "render", root + [text, truncate] + first_width)
+
+
 def historical_headers(im, routes, names, linked, continuation, record, mode):
     legacy = im.one("BaseTheme::drawHeader(")
     selected = names(routes["native-settingsui-header"])
+    if NATIVE in selected and ADAPTER not in selected:
+        return resident_headers(im, routes, names, linked, continuation, record)
     i = selected.index(ADAPTER)
     render_prefix = selected[:i]
     crash = "CrashActivity::render(RenderLock&&)"

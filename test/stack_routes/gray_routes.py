@@ -62,22 +62,20 @@ def qualify(work, routes, functions, blocks, edge):
     capture_prefix, capture_label = max(capture)
     replay_prefix, replay_label = max(replay_prefix)
     shared, shared_label = max(suffixes)
-    proof["links"] = [edge(execute, start), edge(start, prepare), edge(prepare, render), edge(execute, replay)]
+    record = "xp_ffi::page_render::direct::record"
+    proof["links"] = [edge(execute, start), edge(start, prepare), edge(prepare, record),
+                      edge(record, render), edge(execute, replay)]
     proof["shared"] = dict(route=shared_label, bytes=shared)
     replay_bytes, replay_path = pure(replay)
     # New successful glyph storage is inlined in the page text emitter or
     # called from it. Its independent bitmap lookup has no physical callbacks.
-    emitters = [n for n in functions if "page_render::Renderer<" in n and n.endswith("Canvas>::text::{closure#0}::{closure#0}")]
-    if emitters:
-        emit, = emitters
-        parent = emit.rsplit("::", 1)[0]
-    else:
-        emit, = [n for n, row in functions.items() if n.endswith("Canvas>::text::{closure#0}")
-                 and any(c["name"].endswith("GrayPlan>::add") for c in row["calls"])]
-        parent = emit
-    lookup = "<xp_core::glyph::source::BitmapSource>::resolve"
+    parent = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct>>::paint_visual"
+    emit, = [n for n in callees[parent] if any(c.endswith("GrayPlan>::add_packed") for c in callees[n])]
+    proof["links"].append(edge(parent, emit))
+    lookup = "<xp_core::glyph::source::BitmapSource>::resolve_record"
     glyph_cost, glyph_path = pure(lookup)
-    entry = next((n for n in functions if n.endswith("GrayPlan>::add")), None)
+    entries = [n for n in callees[emit] if "GrayPlan>::add_" in n]
+    assert len(entries) == 2
     capture_extra = max((sum(x["frame"] for x in r["frames"][names.index(render):names.index(parent)+1])
                          for r in routes.values() if r["task"] == "render" and
                          render in (names := [x["name"] for x in r["frames"]]) and parent in names), default=0)
@@ -85,9 +83,8 @@ def qualify(work, routes, functions, blocks, edge):
     if emit != parent:
         proof["links"].append(edge(parent, emit))
         capture_extra += functions[emit]["frame"]
-    if entry:
-        proof["links"].append(edge(emit, entry))
-        capture_extra += functions[entry]["frame"]
+    proof["links"].extend(edge(emit, entry) for entry in entries)
+    capture_extra += functions[emit]["frame"] + max(pure(n)[0] for n in entries)
     # Resident forwards only family. The other callbacks set a miss flag or
     # return a null bidi workspace and never enter the ordinary cache owner.
     family = "xp_ffi::font_registry::family"
@@ -99,7 +96,7 @@ def qualify(work, routes, functions, blocks, edge):
     snap, snap_path = pure("xp_ffi::page_render::gray::snapshot")
     proof["prepare"] = dict(prefix=capture_label,
                             total=capture_prefix + functions[start]["frame"] + functions[prepare]["frame"] +
-                            max(shared, proof["record"]["bytes"], snap), snapshot=snap_path)
+                            max(functions[record]["frame"] + max(shared, proof["record"]["bytes"]), snap), snapshot=snap_path)
     leaves = json.loads((work / "linked-epub-leaves.json").read_text())["leaves"]
     query = next(r["function"] for r in leaves if r["field"] == "render_physical_query")
     selectors = ("EspClass::getFreeHeap()", "EspClass::getMaxAllocHeap()")

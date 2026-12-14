@@ -1,21 +1,68 @@
 # Linked X3 stack audit
 
-Build the ordinary X3 `default` firmware and compare its linked stack bounds with the pinned 5caf54ee9 unit base. Both the release and the diagnostic automatically select the corresponding simple-screen checks. The audit reads RISC-V instructions, DWARF call-frame information, linked callback tables and checked route specifications. It writes the protected-route table and all changed totals to `summary.json` under the output directory.
+Build the ordinary X3 `default` firmware and compare its linked stack bounds with the integrated reference and the pinned 5caf54ee9 screen reference. Both the release and the diagnostic automatically select the corresponding simple-screen checks. The audit reads RISC-V instructions, DWARF call-frame information, linked callback tables and checked route specifications. It writes the protected-route table and all changed totals to `summary.json` under the output directory.
 
 From the firmware checkout, with PlatformIO, Python 3.11 or later, and `patch` installed, run:
 
 ```sh
 git submodule update --init --recursive
-pio run -e default
+pio run -e default -j 6
 export PATH="$HOME/.platformio/packages/toolchain-riscv32-esp/bin:$PATH"
 python3 test/stack_routes/audit.py --elf .pio/build/default/firmware.elf --out build/stack-audit
 ```
 
-An existing ordinary X3 default ELF can be supplied with `--elf`. Use `--tool-prefix /path/to/riscv32-esp-elf-` for a different toolchain installation. A successful run covers 3,838 routes and 585 sleep continuations. The integrated reference ELF is identified in `data/totals.json`. Compare the input ELF hash and route deltas recorded in the new summary. Only the qualification inputs in this directory and the firmware sources are needed.
+Use the same command with `--elf .pio/build/gh_release/firmware.elf` and a different output directory for the release build. Use `--tool-prefix /path/to/riscv32-esp-elf-` for a different toolchain installation. The current default image has 3,838 route labels and 618 sleep continuations. Release has 608 continuations. Five scan sites each lose the returning and fatal paths of a debug log (SleepActivity.cpp:539). The audit records those sites in `sleep-continuations.json` under `compiled_out`. The integrated reference ELF is identified in `data/totals.json`. Compare the input ELF hash and route deltas recorded in the new summary. Only the qualification inputs in this directory and the firmware sources are needed.
 
 The simple-screen comparison reads `data/simple-screen-base.json.gz` from this checkout. It contains the original route, sleep and matched-callback totals derived from the base ELF with SHA-256 `fd35edb216f6c273ff389b08f9da49eb13f72794c2e99f7e883424cafae734e4`. The runner checks the uncompressed input digest before comparing the live, linked candidate routes. A complete verdict for these screens is in `simple-screen-stack.json` beside the integrated `summary.json`. The `failures` array is empty on success. Inspect `inherited_excess` for unchanged routes already above their ceiling.
 
 For a comparison-enabled ELF, use the same entry point with its path and a new output directory. Run `python3 test/stack_routes/test_screen_edges.py --audit build/compare-stack-audit` on that output to check eleven deliberate omissions. Run `python3 test/stack_routes/test_screen_reference.py` to check that a changed reference allowance is rejected.
+
+## How the audit counts stack
+
+Each route starts at a task entry or a named callback. The audit looks up the linked
+address and stack frame of each function. It follows calls and jumps by address.
+When names share a single address, either name can identify the same code. The
+audit keeps the largest frame for repeated names. For an inlined function it
+checks the call to the surviving successor. It counts the caller and shared
+`OUTLINED_FUNCTION_*` bodies even on tail jumps. The sleep and screen analyses
+only remove a caller frame where they separately prove stack restoration.
+
+`current.py` maps the historical labels to the current firmware. Inspect
+`rebind-proof.json` for retired branches and release-only changes. For example,
+Activity.cpp:10–12 becomes a return with release logging. The clipping path
+builder at clippings/mod.rs:52 only joins bytes. The old file-write cost remains
+as separate padding on those routes. The selected chain's `allowance` counts
+the extra frames at the end. Actual persistence follows transaction.rs:152–180
+and codec.rs:41 to the write callback.
+
+`data/linked-helpers.json` lists allowed intermediate functions for specific
+pairs. `data/callback-helpers.json` does the same for the path to a callback.
+Every intermediate hop needs a linked instruction. The audit chooses the
+largest linked alternative. For indirect calls it also requires the source
+binding, an indirect instruction and a listed target in `data/dispatch.json`.
+The source line there identifies the dispatch or an inlined caller on
+7ced73045. The individual route evidence and target names disambiguate
+callers with several slots. Verify the source and initializer before changing
+a target. See `selected-edge-audit.json` for the instructions and
+`selected-production-chains.json` for the charges. The two Wi-Fi prefixes use
+the same checks and are saved in `wifi-prefixes.json`. The physical checker
+reads the local switch tables for json.rs:21 and the settings writer and
+requires every case address to stay inside its function.
+
+The ordinary route ceilings are 8,192 B for loop and 6,656 B for render. A
+growing route must leave 800 B under its ceiling. On the 16,384 B and 8,192 B
+task stacks the required physical reserves are 2,048 B and 1,536 B.
+Rulings 204–206 pin inherited costs in `report.py`, `budgets.py`,
+`data/sleep-reserves.json` and `screen_stack.py`. The keyboard may use only
+the space left up to 6,656 B. The two labels for the same regular BMP fatal log
+may never exceed 8,384 B. No other loop route gets that exception. A failure
+returns a nonzero status. Check both reports even when the first one fails.
+
+Run `python3 test/stack_routes/test_routes.py` for the small regression tests,
+also registered as `stack_route_guards` in the default host suite. They cover
+a folded tail behind a shared body, a deliberately oversized frame, a removed
+edge, an unknown indirect target and the reserve boundaries. The full ELF
+audit stays on demand.
 
 ## Maintaining the inputs
 

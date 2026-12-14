@@ -13,6 +13,7 @@ work, physical, out = map(Path, sys.argv[1:])
 f, g, indirect, body = graph(work)
 phys = json.loads(physical.read_text())
 rows = {}
+compiled_out = {}
 ev = {}
 dyn = {}
 site_filter = {}
@@ -27,7 +28,7 @@ def match(s):
 
 
 def maybe(s):
-    return next((n for n in f if n.startswith(s)), None)
+    return next((n for n in f if n.startswith(s) and "::{lambda" not in n), None)
 
 
 def oneprefix(prefix):
@@ -161,6 +162,7 @@ def witness(a, b):
 
 def report(label, chain):
     # Keep the cross-image presentation labels stable. The chain retains the linked function signatures.
+    label = label.replace("renderScreenReadyBmp(HalFile&, char const*, bool&)", "renderScreenReadyBmp(HalFile&)")
     label = label.replace("renderScreenReadyBmp(HalFile&, char const*)", "renderScreenReadyBmp(HalFile&)")
     label = label.replace("renderBmpFile(HalFile&, char const*, SleepActivity::BmpSource", "renderBmpFile(HalFile&, SleepActivity::BmpSource")
     chain = [n for n in chain if n]
@@ -200,7 +202,7 @@ custom = native("renderCustomSleepScreen")
 overlay = native("renderTransparentCustomSleepScreen")
 cover = match("SleepActivity::renderCoverSleepScreen(")
 clone = maybe(cover + " [clone")
-bmap = native("renderBitmapSleepScreen")
+bmap = maybe("(anonymous namespace)::showSleepBitmapBands(")
 default = native("renderDefaultSleepScreen")
 for tag, method in [
     ("default", default),
@@ -212,14 +214,14 @@ coverDispatch = entry + [cover]
 book = coverDispatch + ([clone] if clone else [])
 bookfile = maybe("SleepActivity::renderBookCoverFile(")
 coverdraw = connect(
-    coverDispatch, bmap, [n for n in [clone, bookfile, maybe("SleepActivity::renderBmpFile(")] if n]
+    coverDispatch, bookfile, [n for n in [clone] if n]
 )
 # Failed XTC/EPUB attempt: the base calls back from the cover body, candidate returns to route switch.
 old = bool(clone and entry[-1] in g[clone])
 fallback = book + [entry[-1]] if old else entry
 customBmp = maybe("SleepActivity::renderCustomSleepBmp(")
 select = match("::selectRandomSleepFile(")
-scan = match("::findNextValidSleepImage(")
+scan = match("::findNextSleepCandidate(")
 read = "HalStorage::openFileForRead(char const*, char const*, HalFile&)"
 write = read.replace("ForRead", "ForWrite")
 readOver = match("HalStorage::openFileForRead(char const*, std::__cxx11")
@@ -227,7 +229,11 @@ overlayPath = native("renderSleepOverlayPath")
 overlayFile = match("SleepActivity::renderSleepOverlayFile(HalFile&, char const*")
 overlayClone = maybe("SleepActivity::renderRegularSleepOverlay(") or maybe(overlayFile + " [clone")
 png = native("renderTransparentOverlayPng")
-draw = match("GfxRenderer::drawBitmap(Bitmap const&")
+draw = maybe("ViewerImagePresentation::readPlacedBitmap(")
+placed = maybe("PlacedSleepBitmap::read(Bitmap&")
+mono = maybe("ViewerImagePresentation::readBitmap(")
+regular_overlay = maybe("(anonymous namespace)::showSleepOverlayBitmap(")
+overlay_read = maybe("PlacedSleepBitmap::readOverlay(")
 readrow = match("Bitmap::readNextRow(unsigned char*, unsigned char*) const")
 get = match("PersistableStoreBase::readDocFromFile(")
 put = match("PersistableStoreBase::writeDocToFile(")
@@ -254,17 +260,20 @@ for caller in (png_info, png_input):
     binding(
         caller,
         png_thunk,
-        "XpPngServices.read +4, the Context read thunk installed by PngToFramebufferConverter::decodeToFramebuffer",
+        "XpPngServices.read +4, the Context read thunk installed by PngToFramebufferConverter::decodeOverlay",
     )
     site_filter[caller, png_thunk] = lambda reg, lines: any(
         re.search(r"\blw\s+" + reg + r",4\(\w+\)", line) for line in lines
     )
+dimensions = ["xp_png_dimensions"]
+if "xp_core::png::info::<xp_ffi::png::Input>" in f:
+    dimensions.append("xp_core::png::info::<xp_ffi::png::Input>")
 binding(
-    "xp_png_dimensions",
+    dimensions[-1],
     png_file_read,
     "xp_png_dimensions second native argument: readFile, preserved in s0",
 )
-site_filter["xp_png_dimensions", png_file_read] = lambda reg, lines: reg == "s0"
+site_filter[dimensions[-1], png_file_read] = lambda reg, lines: reg == "s0"
 decode_step = "xp_ffi::png::decode_rows" if "xp_ffi::png::decode_rows" in f else match(
     "<xp_core::png::Decoder>::decode::<xp_ffi::png::Services, xp_ffi::png::xp_png_render::{closure#0}>"
 )
@@ -340,7 +349,7 @@ for tag, chain in [("cover", book)]:
         "cover/parse header",
         connect(coverDispatch, "Bitmap::parseHeaders()", [v for v in [clone, bookfile] if v]),
     )
-    report("cover/image rows", coverdraw + [draw, readrow, "HalFile::read(void*, unsigned int)"])
+    report("cover/image rows", coverdraw + [bmap, draw, placed, readrow, "HalFile::read(void*, unsigned int)"])
     report("cover/missing default", fallback + [default])
 
 
@@ -352,7 +361,7 @@ def selector(label, chain):
         "Bitmap::parseHeaders()",
         "HalFile::read(void*, unsigned int)",
     ]:
-        report(label + "/scan " + target, connect(chain + [select], target, [scan]))
+        report(label + "/scan " + target, connect(chain + [select], target, [scan] + [n for n in f if "::isValidSleepCandidate(" in n]))
     report(
         label + "/state fields", chain + [select, match("CrossPointState::toJson("), "xp_store_state_save"]
     )
@@ -387,7 +396,7 @@ for lbl, prefix in [("custom", entry), ("cover -> custom", fallback)]:
             report(lbl + "/cached pixel extent", h + [extent, "HalFile::fileSize64()"])
         report(
             lbl + "/image rows " + (n or "source"),
-            h + [bmap, draw, readrow, "HalFile::read(void*, unsigned int)"],
+            h + [bmap, draw, placed, readrow, "HalFile::read(void*, unsigned int)"],
         )
     if customBmp:
         key = maybe("SleepCoverCache::makePaths(")
@@ -464,31 +473,32 @@ for lbl, start in [
     report(lbl + "/root or selected BMP open", connect(path, read, [readOver]))
     report(lbl + "/PNG exists", path + ["HalStorage::exists(char const*)"])
     report(lbl + "/PNG dimensions", path + [png, match("PngToFramebufferConverter::getDimensionsStatic(")])
-    report(lbl + "/PNG decode", path + [png, match("PngToFramebufferConverter::decodeToFramebuffer(")])
+    report(lbl + "/PNG decode", path + [png, maybe("SleepOverlayPixels::readPng(std::"), match("PngToFramebufferConverter::decodeOverlay(")])
     alpha = path + [overlayFile]
     report(
         lbl + "/alpha row",
-        alpha + [match("::renderTransparentOverlayPass("), "HalFile::read(void*, unsigned int)"],
+        alpha + [ "HalFile::read(void*, unsigned int)"],
     )
     regular = alpha + ([overlayClone] if overlayClone else [])
-    report(lbl + "/regular BMP row", regular + [bmap, draw, readrow, "HalFile::read(void*, unsigned int)"])
+    report(lbl + "/regular BMP row", regular + [regular_overlay, overlay_read, placed, readrow, "HalFile::read(void*, unsigned int)"])
     if lbl == "cover drawn + overlay":
         report(
             lbl + "/plain book if overlay missing",
-            start + [bmap, draw, readrow, "HalFile::read(void*, unsigned int)"],
+            start + [bmap, draw, placed, readrow, "HalFile::read(void*, unsigned int)"],
         )
-        gray = match("(anonymous namespace)::beginOverlayGrayPlane(")
+        # SleepActivity.cpp:1081-1100,1251-1290. A prepared cover is
+        # read once and supplied to the gray band source for both planes.
+        cover_rows = maybe("ViewerImagePresentation::readCoverRows(")
+        preparations = [n for n in f if n.startswith("(anonymous namespace)::prepareCover(")]
         for mode, gray_prefix in [
-            ("PNG", path + [png, gray]),
-            ("alpha BMP", alpha + [gray]),
-            ("regular BMP", regular + [bmap, gray]),
+            ("PNG", path + [png, maybe("(anonymous namespace)::showPngCoverBands(")]),
+            ("alpha BMP", alpha + [maybe("(anonymous namespace)::showAlphaCoverBands(")]),
+            ("regular BMP", regular + [regular_overlay, maybe("(anonymous namespace)::showRegularCoverBands(")]),
         ]:
             label = lbl + "/gray cover " + mode + " LSB and MSB"
-            rewind = "Bitmap::rewindToData() const"
-            report(label + " rewind", gray_prefix + [rewind, "HalFile::seek(unsigned int)"])
-            report(
-                label + " image rows", gray_prefix + [draw, readrow, "HalFile::read(void*, unsigned int)"]
-            )
+            gray_prefix = connect(gray_prefix, cover_rows, preparations)
+            report(label + " rewind", gray_prefix + ["Bitmap::seekUnditheredRow(int) const", "HalFile::seek(unsigned int)"])
+            report(label + " image rows", gray_prefix + [placed, readrow, "HalFile::read(void*, unsigned int)"])
 # Report the branch after a failed leaf as well as the successful row I/O.
 # Each selected log format in these rows uses integers, strings or literal text.
 for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.items())]:
@@ -496,6 +506,11 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         cursor = chain[:-1]
         if log in g[cursor[-1]]:
             report(label.split("/scan ")[0] + "/scan skipped or invalid entry log", cursor + [log])
+        else:
+            # SleepActivity.cpp:539 is LOG_DBG. Release must have the
+            # empty Activity::onEnter too (Activity.cpp:10, platformio.ini:344).
+            assert any(" 00000002 T Activity::onEnter()" in text for text in symbols)
+            compiled_out[label.split("/scan ")[0] + "/scan skipped or invalid entry log"] = cursor[-1]
     if "/state save HalStorage::writeFile(" in label:
         w = chain[: chain.index(put) + 1]
         report(label.split("/state save ")[0] + "/state write failure log", w + [log])
@@ -504,21 +519,22 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         worker = chain[: chain.index(customBmp) + 1] if customBmp else chain[: chain.index(custom) + 1]
         if log in g[worker[-1]]:
             report(origin + "/source or cache failure log", worker + [log])
-    if draw in chain and readrow in chain:
-        prefix = chain[: chain.index(draw) + 1]
-        if log in g[draw]:
-            report(label + " draw failure log", prefix + [log])
-        mono = match("GfxRenderer::drawBitmap1Bit(")
-        report(label + " 1-bit row", prefix + [mono, readrow, "HalFile::read(void*, unsigned int)"])
-        report(label + " 1-bit allocation or read failure log", prefix + [mono, log])
+    if readrow in chain:
+        # Bitmap.cpp now reports row errors directly, including monochrome.
+        prefix = chain[:chain.index(readrow)]
+        report(label + " draw failure log", prefix + [readrow, log])
+        if draw in chain:
+            prefix = chain[:chain.index(draw)] + [mono]
+        report(label + " 1-bit row", prefix + [readrow, "HalFile::read(void*, unsigned int)"])
+        report(label + " 1-bit allocation or read failure log", prefix + [readrow, log])
     if label.endswith("/PNG dimensions") or label.endswith("/PNG decode"):
         report(label + " input open", connect(chain, read, [readOver]))
         if log in g[chain[-1]]:
             report(label + " error log", chain + [log])
         if label.endswith("/PNG dimensions"):
-            stages = {"header": chain + ["xp_png_dimensions", png_file_read]}
+            stages = {"header": chain + dimensions + [png_file_read]}
         else:
-            render = chain + ["xp_png_render"]
+            render = chain + ["xp_png_overlay"]
             stages = {"info": render + [png_info, png_thunk, png_file_read], "IDAT": render + png_stream}
         for stage, prefix in stages.items():
             for action in [
@@ -536,7 +552,7 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         if log in g[overlayFile]:
             report(label + " header or buffer failure log", af + [log])
     if label.endswith("/regular BMP row"):
-        rf = chain[: chain.index(bmap)]
+        rf = chain[: chain.index(regular_overlay)]
         if log in g[rf[-1]]:
             report(label + " invalid header log", rf + [log])
     if label == "cover/Xtc::load()":
@@ -554,5 +570,5 @@ for label, chain in [(k, next(iter(v.values()))["chain"]) for k, v in list(rows.
         for helper in sorted(n for n in g[parser] if n.startswith("Bitmap::readLE")):
             for target in sorted(g[helper] & phys["roots"].keys()):
                 report(label + " -> " + helper + " -> " + target, chain + [helper, target])
-out.write_text(json.dumps(dict(elf=phys["elf_sha256"], rows=rows, edges=ev), indent=2))
+out.write_text(json.dumps(dict(elf=phys["elf_sha256"], rows=rows, compiled_out=compiled_out, edges=ev), indent=2))
 print(len(rows), "branches")

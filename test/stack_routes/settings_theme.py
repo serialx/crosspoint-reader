@@ -29,8 +29,8 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
         assert result[key]["margin"] >= 800, (key, result[key])
 
     render = "ActivityManager::renderTaskLoop()"
-    root = ["vPortTaskWrapper", render]
-    assert render_chain[:2] == root
+    root = ["vPortTaskWrapper", "ActivityManager::renderTaskTrampoline(void*)", render]
+    assert render_chain[:len(root)] == root
     link(render, DELAY)
     body = im.blocks[render]
     (flag,) = im.lines(render, r"lbu\s+a5,.*<UITheme::instance\+0x126>$")
@@ -138,9 +138,12 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
         im.bytes_at(int(a, 16), 64).split(b"\0")[0].decode()
         for a in re.findall(r"addi\s+a2,a2,-?\d+ # ([a-f0-9]+) <", im.blocks[setter])
     ]
-    assert len(formats) == 5 and all(
-        "%" not in t and ("theme" in t.lower()) for t in formats
-    ), formats
+    # UITheme.cpp:51-74. Four LOG_DBG selections and one unconditional
+    # allocation error. The release build retains only the latter.
+    expected = {"OOM: Lyra theme"}
+    if "Activity::onEnter()" in im.blocks:
+        expected.update("Using " + name + " theme" for name in ("Classic", "Lyra", "RoundedRaff", "Lyra 3 Covers"))
+    assert sorted(t.strip() for t in formats) == sorted(expected), formats
     evidence["logger formats"] = formats
     report(
         "loop/setTheme/log",

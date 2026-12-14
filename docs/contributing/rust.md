@@ -137,6 +137,12 @@ also checks for missing and extra attributes. The input in
 of indentation. For identical declarations include one row per occurrence.
 Update the row when renaming or moving a function.
 
+The generator also keeps a short list of functions selected by the X3 stack
+audit and fixes inlining for specific call boundaries. A large helper inlined
+into a caller can reserve space even on paths that never call it. Recheck
+both linked X3 builds with [the stack audit](../../test/stack_routes/README.md)
+after updating these entries. Keep the reference limits unchanged.
+
 After a compiler update or major call graph change, refresh the snapshot
 before regenerating. Profile the same actions on the baseline and size build
 in the C3 emulator. Count guest instructions per action (lane) and attribute

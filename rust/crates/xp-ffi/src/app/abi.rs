@@ -123,6 +123,7 @@ pub enum LaunchPayload {
 }
 
 impl Launch {
+    #[inline(always)]
     pub fn new(kind: LaunchKind, payload: LaunchPayload) -> Self {
         use LaunchPayload::*;
         assert!(

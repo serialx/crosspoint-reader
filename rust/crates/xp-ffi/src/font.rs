@@ -127,6 +127,7 @@ pub unsafe extern "C" fn xp_font_resident_glyph(data: *const FontData, cp: u32) 
     resident(data, cp).cast()
 }
 
+#[inline(never)]
 #[optimize(speed)]
 unsafe fn resident(data: *const FontData, cp: u32) -> *const c_void {
     Font::new(&*data)
@@ -169,6 +170,7 @@ pub unsafe extern "C" fn xp_font_cache_prewarm(
 /// Dynamic lookup may mutate the resident tables: each immutable loan ends
 /// before invoking an owner callback.
 #[no_mangle]
+#[inline(never)]
 #[optimize(speed)]
 pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *const c_void {
     if (*data).interval_count == 0 && (*data).glyph_miss_handler.is_none() {
@@ -193,6 +195,7 @@ pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *cons
     core::ptr::null()
 }
 #[no_mangle]
+#[inline(never)]
 pub unsafe extern "C" fn xp_font_coverage(data: *const FontData, cp: u32) -> bool {
     if let Some(covered) = Font::new(&*data).has_codepoint(cp) {
         return covered;
@@ -211,6 +214,7 @@ pub unsafe extern "C" fn xp_font_dynamic_kern(data: *const FontData, left: u32, 
         .map_or(0, |kern| kern((*data).glyph_miss_ctx, left, right))
 }
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_metrics(
     data: *const FontData,
     cp: u32,

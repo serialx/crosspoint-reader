@@ -158,6 +158,7 @@ impl<A: Activity> Application<A> {
         visit
     }
 
+    #[inline(never)]
     fn exit_current(&self, services: &impl Services<A>) {
         if let Some(target) = self.current() {
             services.exit(target);
@@ -167,6 +168,7 @@ impl<A: Activity> Application<A> {
         services.clear_header();
     }
 
+    #[inline(never)]
     fn exit_parents(&self, services: &impl Services<A>) {
         loop {
             let target = self.navigation.borrow().parents.last().map(A::target);
@@ -177,6 +179,7 @@ impl<A: Activity> Application<A> {
         }
     }
 
+    #[inline(never)]
     fn pop(&self, services: &impl Services<A>) {
         let guard = services.render_lock();
         let Some(target) = self.current() else {
@@ -241,6 +244,7 @@ impl<A: Activity> Application<A> {
     }
 
     /// Drain callbacks' queued transitions; radio teardown may defer the next step.
+    #[optimize(speed)]
     pub fn drain(&self, services: &impl Services<A>) -> bool {
         loop {
             let (kind, reader) = {

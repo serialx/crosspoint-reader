@@ -831,6 +831,7 @@ impl Services<Owner> for App {
     fn clear_header(&self) {
         unsafe { (self.runtime.header_back_clear)() };
     }
+    #[optimize(speed)]
     fn enter(&self, target: Target) {
         match target {
             Target::Home(home) => unsafe { home.as_ref() }.enter(),

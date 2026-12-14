@@ -372,6 +372,7 @@ fn arabic_form(cp: u32) -> bool {
 }
 
 /// Same integer evaluation order as EpdFont::getGlyphMetrics.
+#[inline(never)]
 pub fn solid_metrics(cp: u32, ascender: i32, em_advance: Option<u16>) -> Glyph {
     let ascender = if ascender > 0 { ascender } else { 8 };
     let advance = em_advance

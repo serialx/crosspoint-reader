@@ -219,6 +219,7 @@ pub fn advance_stream(
     advance_pair(face, None, visual, style, tracking, mode, transparent)
 }
 
+#[inline(never)]
 #[optimize(speed)]
 fn advance_pair<F: FontFace>(
     primary: &mut F,

@@ -84,6 +84,7 @@ impl<'a> Value<'a> {
         emit(b"\"")
     }
 
+    #[inline(never)]
     pub fn unique_members(
         self,
         mut each: impl FnMut(Self, Self) -> Result<(), Error>,

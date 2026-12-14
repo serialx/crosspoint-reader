@@ -17,6 +17,9 @@ Diagnose that failure first and repair only the affected component.
 is for first-time setup or an identified environment failure, not routine builds.
 Build output follows [compact logging](testing-debugging.md#compact-build-output).
 
+For C3 or C61, follow [Rust setup](../../docs/contributing/rust.md#toolchain-and-offline-setup)
+when rust-src or offline dependencies are missing. Fetch both locks for the selected target.
+
 ## Local Development Configuration
 
 ### platformio.local.ini (Personal Overrides)

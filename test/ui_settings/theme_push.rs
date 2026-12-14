@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 // Drive the same Application::install(push) used when a Control Center swipe suspends Settings.
 #[allow(dead_code)]
 #[path = "APPLICATION_SOURCE"]

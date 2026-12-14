@@ -334,6 +334,62 @@ fn failed_moves_do_not_prevent_later_moves_or_bitmap_rebuild() {
     }
 }
 
+// A face measured but not prewarmed for pixels (a fifth font on a page) must not
+// lend file offsets as bitmap addresses; its pixels come from the overflow load.
+#[test]
+fn metadata_only_mini_lends_no_pixels() {
+    for warm in [false, true] {
+        MEMORY.with(|m| *m.borrow_mut() = Memory::default());
+        TRACE.with(|t| *t.borrow_mut() = Trace::default());
+        TABLE_DEPTH.with(|depth| depth.set(0));
+        let shared = IntervalRegistry::new();
+        let state = state(0);
+        state.borrow_mut().bytes = growth_fixture();
+        let mut files = std::pin::pin!(io::Files::new(Physical(&state)));
+        let mut face =
+            unsafe { owner::FaceOwner::load(c"metadata", files.as_mut(), ALLOCATOR, &shared) }
+                .unwrap();
+        let generation = AtomicU32::new(0);
+        unsafe { face.bind(&generation, tagged_miss) };
+        let slot = face.font_slot(0);
+        let services = sdfont::pool::Services {
+            context: ptr::from_ref(&state).cast_mut().cast(),
+            open: growth_open,
+            close: growth_close,
+            read: growth_read,
+            alloc: growth_alloc,
+            free: growth_free,
+            heap: plenty,
+            clock: now,
+            corrupt: no_corrupt,
+            diagnostic: None,
+        };
+        unsafe {
+            face.with_cache(&services, |cache| {
+                if warm {
+                    // Leaves a retained allocation behind the metadata rebuild.
+                    cache.prewarm_span(b"AB", 1, false, false, false);
+                }
+                cache.prewarm_span(b"ABCD", 1, true, false, false);
+            });
+            let view = &*slot.read();
+            assert!(view.bitmap.is_null());
+            for i in 0..4 {
+                let glyph = &*view.glyph.add(i);
+                assert_eq!(glyph.data_length, [1, 4, 9, 16][i]);
+                assert!(face.bitmap(view, glyph).is_null());
+            }
+            for (i, cp) in (65..=68).enumerate() {
+                let loaded = face.with_cache(&services, |cache| cache.miss(0, cp));
+                assert!(!loaded.is_null());
+                assert_eq!(*face.bitmap(view, loaded), 0x80 >> i);
+            }
+        }
+        drop(face);
+        MEMORY.with(|m| assert!(m.borrow().live.is_empty()));
+    }
+}
+
 #[test]
 fn zero_depth_empty_read_succeeds_only_without_seek() {
     TABLE_DEPTH.with(|depth| depth.set(0));

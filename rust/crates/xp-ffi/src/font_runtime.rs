@@ -877,6 +877,41 @@ pub unsafe extern "C" fn xp_font_glyph_miss(
     let context = &*context.cast::<GlyphContext>();
     miss(context.owner, context.slot, cp, resolved, draw, source)
 }
+// An SD table without a bitmap (stub or metadata-only mini) has metrics only.
+// Load an inked glyph through the face's overflow, as a stub lookup does.
+// Screen checks and native test faces keep their own pixel sources in bitmap().
+unsafe fn sd_pixels(
+    owner: *const Owner,
+    font: *const FontData,
+    glyph: *const c_void,
+    fallback: *const c_void,
+    cp: u32,
+) -> *const c_void {
+    if glyph.is_null()
+        || ptr::eq(glyph, fallback)
+        || !(*font).bitmap.is_null()
+        || !(*font).groups.is_null()
+        || (*font).vector_bitmap_handler.is_some()
+        || (*font).glyph_miss_ctx.is_null()
+        || (*font).decode(glyph).data_length == 0
+    {
+        return glyph;
+    }
+    #[cfg(feature = "app-test")]
+    if crate::font_sd::is_native_test_face(owner, font) {
+        return glyph;
+    }
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if (*(*owner).cache.get()).checking_pixels() || (*(*owner).cache.get()).file_metrics() {
+        return glyph;
+    }
+    #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+    let _ = owner;
+    match (*font).glyph_miss_handler {
+        Some(load) => load((*font).glyph_miss_ctx, cp).cast(),
+        None => ptr::null(),
+    }
+}
 pub(crate) unsafe fn miss(
     owner: *const Owner,
     slot: *const *const FontData,
@@ -908,6 +943,7 @@ pub(crate) unsafe fn miss(
         crate::font::xp_font_metrics(slot.read(), cp, fallback)
     };
     let font = slot.read();
+    let glyph = sd_pixels(owner, font, glyph, fallback.cast(), cp);
     let mut result = Bitmap::MISS;
     if glyph.is_null() {
         if (*draw).kind == Kind::Normal as u8 || (*draw).kind == Kind::Rotated as u8 {

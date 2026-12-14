@@ -1940,7 +1940,8 @@ impl Cache {
         s.kern_built = kern_ok;
         s.hysteresis_pending = !metadata;
         s.mini = unsafe { zero() };
-        s.mini.bitmap = s.mini_bitmap;
+        // Metadata offsets point into the file, not into a retained allocation.
+        s.mini.bitmap = if metadata { ptr::null() } else { s.mini_bitmap };
         s.mini.glyph = s.mini_glyphs;
         s.mini.intervals = s.mini_intervals;
         s.mini.interval_count = s.interval_count;

@@ -493,6 +493,9 @@ impl<'a> FaceOwner<'a> {
                 return entry.bitmap;
             }
         }
+        if (*font).bitmap.is_null() {
+            return ptr::null();
+        }
         (*font).bitmap.add((*glyph).data_offset as usize)
     }
     pub fn font_slot(&self, style: u8) -> *const *const crate::font::raw::FontData {

@@ -99,9 +99,9 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   if (disposition) disposition->clear();
   return static_cast<DownloadError>(c.run());
 }
-HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url, const std::string& body,
-                                                         const std::string& type, const std::string& path,
-                                                         ProgressCallback callback, const bool* cancel) {
+[[gnu::noinline]] HttpDownloader::DownloadError HttpDownloader::postToFile(
+    const std::string& url, const std::string& body, const std::string& type, const std::string& path,
+    ProgressCallback callback, const bool* cancel) {
   Call c(url, XP_HTTP_TRANSFER_POST_FILE);
   c.context.progress = &callback;
   c.request.body = httptransfer::nativeText(body);

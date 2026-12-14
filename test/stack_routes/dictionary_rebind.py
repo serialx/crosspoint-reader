@@ -20,6 +20,8 @@ def rebind(spec, calls, source_attestations, output):
         edges.append(evidence)
         carried[key] = evidence
 
+    lto = any("[clone .lto_priv." in name for name in by_name)
+
     def current(old):
         if old in by_name:
             return old
@@ -56,7 +58,9 @@ def rebind(spec, calls, source_attestations, output):
                 "DictionaryBuffer&",
                 1,
             )
-        assert new in by_name, (old, new)
+        # A missing native frame must still be proved at its call site by linked.routes.
+        if not lto:
+            assert new in by_name, (old, new)
         return new
 
     combine = "xp_ffi::dictionary::lookup::xp_dictionary_lookup::combine"
@@ -82,7 +86,7 @@ def rebind(spec, calls, source_attestations, output):
                     fallback = (
                         "DefinitionPayload::convertHtmlToPlain(GfxRenderer const&, DefinitionPayload::Slot&)"
                     )
-                    if fallback in by_name:
+                    if fallback in by_name or lto:
                         new_route.append(fallback)
                 if before == "xp_dictionary_ifo" and new == "HalFile::read(void*, unsigned int)":
                     assert read_file in by_name

@@ -254,6 +254,11 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 new = keyboard_painter(step)
                 if new == step:
                     continue
+                if new not in by_name and steps[i-1] in ("xp_keyboard_draw_key", "xp_keyboard_chrome"):
+                    # The caller may contain the whole painter. Keep the source step
+                    # until the linked route verifies its inlined body.
+                    steps[i] = new
+                    continue
                 assert step not in by_name and new in by_name
                 if "::metricsFor(" in new:
                     (location,) = [

@@ -16,6 +16,9 @@ def qualify(spec, functions, blocks, att, work, proof):
 
     @cache
     def bind(a, b, source):
+        if a.startswith("void freeink::ui::button<0u>(") and a not in blocks:
+            att["edges"].append(dict(caller=a, callee=b, source=source, kind="typed callback"))
+            return
         sites = re.findall(r"^.*\b(?:jalr|jr)\s+(?!ra\b)\w+$", blocks[a], re.M)
         assert sites, (a, b)
         att["edges"].append(dict(caller=a, callee=b, source=source, kind="typed callback",
@@ -36,16 +39,17 @@ def qualify(spec, functions, blocks, att, work, proof):
     bind("vPortTaskWrapper", trampoline, "src/activities/ActivityManager.cpp:304")
     bind(trampoline, loop, "src/activities/ActivityManager.cpp:314, vtable +0")
 
-    record = one("ListBandPresentation::recordList(")
-    callback = one(record + "::{lambda(void*, XpUiPlan*")
+    callback = one("ListBandPresentation::recordList(", "::{lambda(void*, XpUiPlan*")
+    record = callback.split("::{lambda")[0]
+    owner = record if record in blocks else one("ListBandPresentation::freezeResources(")
     freeze = one("(anonymous namespace)::SimpleBands::freeze(")
     prepare = one("(anonymous namespace)::SimpleBands::prepare(")
     stamp = one("ListBandPresentation::stamp(")
-    assert f"<{callback}>" in blocks[record] and f"<{freeze}>" in blocks[prepare]
+    assert f"<{callback}>" in blocks[owner] and f"<{freeze}>" in blocks[prepare]
     bind("xp_ui_plan_scene", callback, "rust/crates/xp-ffi/src/ui_plan.rs:1557 and src/components/ListBandPresentation.cpp:486-499")
     bind(callback, freeze, "src/components/ListBandPresentation.cpp:489 and src/components/SimpleScreenPresentation.cpp:344")
     capture = ["xp_native_simple_band_prepare", prepare, one("ListBandPresentation::prepare("),
-               one("ListBandPresentation::freezeResources("), record, "xp_ui_plan_scene", callback, freeze, stamp]
+               one("ListBandPresentation::freezeResources("), *([record] if record in blocks else []), "xp_ui_plan_scene", callback, freeze, stamp]
     session = "<xp_ffi::app::epub::EpubSession>::"
     engine = "<xp_ui::reader::render::Engine>::"
     direct = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct>>::paint_visual"
@@ -67,7 +71,9 @@ def qualify(spec, functions, blocks, att, work, proof):
                 if name.startswith("freeink::ui::GfxRendererTarget::text("):
                     recorder = name.replace("freeink::ui::GfxRendererTarget", "RecordingUiTarget")
                     vtable("RecordingUiTarget", 44, recorder)
-                    assert "vtable for RecordingUiTarget+0x8" in blocks[one("KeyboardEntryActivity::paintKey(")]
+                    owner = next((n for n in functions if n.startswith("KeyboardEntryActivity::paintKey(")),
+                                 "xp_keyboard_draw_key")
+                    assert "vtable for RecordingUiTarget+0x8" in blocks[owner]
                     bind(chain[i-1], recorder, "src/activities/util/KeyboardEntryActivity.cpp:160-166, src/components/RecordingUiTarget.h:32 and FreeInkUI/include/components/controls/button.h:84,91")
                     chain.insert(i, recorder)
                     break
@@ -92,9 +98,11 @@ def qualify(spec, functions, blocks, att, work, proof):
                 assert re.search(r"\bret$", blocks[target].strip()) and not functions[target]["calls"]
                 assert any(line.startswith(functions[target]["address"] + " 00000002 ") and line.endswith(n)
                            for line in symbols)
-                bind(chain[i-1], target, "src/activities/Activity.cpp:10, release empty entry")
+                if target == "Activity::onExit()":
+                    n = target
+                bind(chain[i-1], n, "src/activities/Activity.cpp:10, release empty entry")
                 proof.setdefault("release empty entry", {})[label] = blocks[target]
-                chain[i:] = [target]
+                chain[i:] = [n]
             elif n == "KOReaderSyncActivity::onWifiSelectionComplete(bool) [clone .part.0]":
                 owner = n.split(" [clone")[0]
                 chain[i:i+1] = [] if chain[i-1] == owner else [owner]
@@ -149,7 +157,7 @@ def qualify(spec, functions, blocks, att, work, proof):
                     "Activity::onExit()",  # Activity.cpp:12
                     "XP_NETWORK_MODES_PHYSICAL::{lambda(long, unsigned short)",  # NetworkModeSelectionActivity.cpp:165
                 )):
-                    assert f"<{chain[i+1]}>" not in blocks[n]
+                    assert f"<{chain[i+1]}>" not in blocks[n if n in blocks else chain[i-1]]
                     proof.setdefault("release LOG_DBG removed", {})[label] = chain[i:]
                     del chain[i+1:]
                     break
@@ -163,7 +171,7 @@ def qualify(spec, functions, blocks, att, work, proof):
         for i, n in enumerate(chain[:-1]):
             if n.startswith("rustEpubResources(") and ">::assign(char const*, unsigned int)" in chain[i+1]:
                 # The native string assignment now calls _M_replace directly.
-                chain[i+1], = {c["name"] for c in functions[n]["calls"] if ">::_M_replace(" in c["name"]}
+                chain[i+1], = {c["name"] for c in functions[n]["calls"] if ">::_M_replace(" in c["name"] or ">::assign(char const*, unsigned int)" in c["name"]}
             if "_M_construct<char const*>" in n and chain[i+1].startswith("std::char_traits<char>::copy("):
                 chain[i+1] = one("std::__cxx11::basic_string<char,", ">::_S_copy(char*, char const*, unsigned int)")
             if n == "xp_ffi::app::clippings::append" and chain[i+1].startswith("rustEpubResources("):
@@ -402,7 +410,7 @@ def rebind_screen(chain, label, one, bind, blocks, callback, capture, stamp, pro
         return
     source = "src/components/ListBandPresentation.cpp:469-499 and " + owner + "::render"
     bind(callback, freeze, source)
-    path = prefix + prepare + capture[3:7] + [freeze]
+    path = prefix + prepare + capture[3:-2] + [freeze]
     if owner == "FileBrowserActivity":
         path.append(one("freezeListLeaf("))
     if hints in chain:
@@ -422,12 +430,12 @@ def rebind_screen(chain, label, one, bind, blocks, callback, capture, stamp, pro
         chain[i:j] = path + [one("ListBandPresentation::text(")]
     elif owner == "LibraryListActivity":
         j = next(j for j,n in enumerate(chain) if n.startswith(owner+"::paintHeader("))
-        head = one("ListBandPresentation::captureHeader(")
+        head = [one("ListBandPresentation::captureHeader(")] if any(n.startswith("ListBandPresentation::captureHeader(") for n in blocks) else []
         paint = one(owner+"::freezeResource(", "::{lambda(")
         bind(stamp, paint, source)
-        chain[i:j+1] = path + [head, stamp, paint]
+        chain[i:j+1] = path + [*head, stamp, paint]
     else:
         assert any(n.startswith("refreshSharedUiThemeTokens(") for n in chain), (label,owner,chain[i][:55])
         j = next(j for j,n in enumerate(chain) if n.startswith("refreshSharedUiThemeTokens("))
-        chain[i:j] = path + [one("ListBandPresentation::screenHeader("), one("PreparedHeader::capture("),
+        chain[i:j] = path + [one("ListBandPresentation::screenHeader("), *([one("PreparedHeader::capture(")] if any(n.startswith("PreparedHeader::capture(") for n in blocks) else []),
                             one("BaseTheme::prepareHeader(")]

@@ -96,7 +96,11 @@ def objects(lines, build_dir=None):
     local_data = set()
     obj, sections, relocs, syms, section = "", {}, defaultdict(list), {}, None
 
+    lto = fat = False
+
     def finish():
+        if lto and not fat:
+            raise ValueError(f"{obj}: native LTO requires -ffat-lto-objects")
         for index, (name, size) in sections.items():
             node = (obj, name)
             graph[node], tables[node] = set(), []
@@ -129,6 +133,7 @@ def objects(lines, build_dir=None):
             continue
         if line.startswith("File: "):
             finish()
+            lto = fat = False
             obj, sections, relocs, syms, section = (
                 line[6:].strip(),
                 {},
@@ -139,11 +144,17 @@ def objects(lines, build_dir=None):
             if build_dir is not None:
                 obj = str(Path(obj).relative_to(build_dir))
         elif match := re.match(
-            r"\s*\[\s*(\d+)\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+(\S+)", line
+            r"\s*\[\s*(\d+)\]\s+(\S+)\s+\S+\s+\S+\s+(\S+)\s+(\S+)\s+\S+\s+(\S+)", line
         ):
-            index, name, size, flags = match.groups()
+            index, name, offset, size, flags = match.groups()
             if name.startswith(".gnu.lto_"):
-                raise ValueError(f"{obj}: native LTO objects are not supported")
+                lto = True
+                # Fat objects carry the same native sections and relocations used
+                # below. Slim objects also have an empty .text, so check GCC's flag.
+                if name == ".gnu.lto_.opts":
+                    with ((build_dir or Path()) / obj).open("rb") as stream:
+                        stream.seek(int(offset, 16))
+                        fat = b"'-ffat-lto-objects'" in stream.read(int(size, 16))
             if "A" in flags:
                 sections[int(index)] = (name, int(size, 16))
         elif line.startswith("Relocation section "):

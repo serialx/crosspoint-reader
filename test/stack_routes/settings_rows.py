@@ -13,11 +13,71 @@ LOOP = "SettingsUiActivity::loop()"
 TOGGLE = SECTION + "::toggleSelectedSetting()"
 
 
+def allocation_paths(im, root, path=()):
+    """Follow every linked standard-library helper through to the allocation or throw."""
+    assert root not in path, ("recursive allocation helper", root)
+    path = (*path, root)
+    if root in (NEW, DELETE) or root.startswith("std::__throw_"):
+        yield path
+        return
+    assert not re.search(r"\b(?:jalr|jr)\s+(?!ra\b)\w+$", im.blocks[root], re.M), root
+    for child in sorted(im.outgoing(root)):
+        if child.startswith(("I18n::", "mem", "strlen")):
+            continue
+        assert child in (NEW, DELETE) or child.startswith(("void std::", "std::")), child
+        im.edge(root, child)
+        yield from allocation_paths(im, child, path)
+
+
+def outlined_rebuild(im, physical, prefix, record):
+    paths = list(allocation_paths(im, ROWS))
+    assign, = [n for n in im.outgoing(ROWS) if "::_M_fill_assign(" in n]
+    assert any("::_M_allocate(" in n for n in im.outgoing(assign)), (assign, "vector growth")
+    for pattern in (">::basic_string(std::", "::_M_assign("):
+        operation, = [n for n in im.outgoing(assign) if pattern in n]
+        assert len(im.proof[assign, operation]) == 2, (assign, operation)
+    fatal = physical["roots"][NEW]["fatal"]
+    assert fatal["chain"] == [NEW, "__cxa_throw"]
+    im.edge(NEW, "__cxa_throw")
+    assert fatal["bytes"] == im.frame[NEW] + physical["C_fatal"]
+    for owner in ("::_M_realloc_append", "::_M_fill_assign", "::_M_assign", "::_M_construct"):
+        assert any(path[-1] == NEW and any(owner in step for step in path) for path in paths), (ROWS, owner)
+    for terminal in (NEW, DELETE):
+        assert any(path[1].startswith("std::_Vector_base") and path[-1] == terminal for path in paths), (ROWS, terminal)
+    assert {path[-1] for path in paths if path[-1].startswith("std::__throw")} == {
+        "std::__throw_bad_alloc()", "std::__throw_bad_array_new_length()", "std::__throw_length_error(char const*)"}
+    for index, path in enumerate(paths):
+        root = path[-1]
+        if root in (NEW, DELETE):
+            costs = {kind: row["bytes"] for kind, row in physical["roots"][root].items()}
+        else:
+            costs = {"fatal": physical["C_fatal"]}
+        label = f"linked-{index}"
+        if root == NEW:
+            label = "descriptor-reserve-growth" if "::_M_realloc_append" in path[1] else label
+            if "::_M_fill_assign" in path[1]:
+                label = "string-vector-growth"
+                if "::_M_assign" in path[2]:
+                    label = "string-copy-growth"
+                elif any("::_M_construct" in step for step in path):
+                    label = "string-fill-growth"
+        if root == NEW and path[1].startswith("std::_Vector_base"):
+            label = "descriptor-reserve"
+        for kind, cost in costs.items():
+            if cost < im.frame[root]:
+                assert root == DELETE and kind == "fatal" and cost < 0, (root,kind,cost)
+                continue
+            record(f"settings-rows/rebuild/{label}/{kind}", "render", prefix + list(path),
+                   extra=cost - im.frame[root])
+
+
 def rebuild_bounds(im, physical, linked, prefix, record):
     linked(SCENE, ROWS)
     assign_targets = [n for n in im.outgoing(ROWS) if "::_M_fill_assign(" in n]
     assert len(assign_targets) == 1, (ROWS, "string vector assign", assign_targets)
     assign, = assign_targets
+    if NEW not in im.outgoing(ROWS):
+        return outlined_rebuild(im, physical, prefix, record)
     # reserve and push_back growth are both inlined into rebuildRowItems.
     linked(ROWS, NEW)
     assert len(im.proof[ROWS, NEW]) == 2, (ROWS, "descriptor reserve and growth", im.proof[ROWS, NEW])
@@ -89,8 +149,11 @@ def input_prefixes(im, routes, linked):
     linked(LOOP, adapter)
     virtual(adapter, 108, apply)
     virtual(apply, 128, activate)
-    toggle = prefix + [adapter, apply, *linked(activate, TOGGLE)]
-    paths = [toggle + [im.edge(TOGGLE, REBUILD)]]
+    owner = TOGGLE if TOGGLE in im.frame else activate
+    toggle = prefix + [adapter, apply, activate]
+    if owner != activate:
+        toggle.append(im.edge(activate, owner))
+    paths = [toggle + [im.edge(owner, REBUILD)]]
 
     enter = im.one("ActivityManager::begin(XpAppRuntime const&)::{lambda(void*)#2}::_FUN")
     entered = virtual(enter, 12, SECTION + "::onEnter()")
@@ -112,18 +175,19 @@ def input_prefixes(im, routes, linked):
                       and REBUILD in im.outgoing(n))
     assert sum("void (int)" in n for n in handlers) == 3 and len(handlers) == 6, handlers
     picker = "SettingsActivity::openUiFontPicker()"
-    if picker in im.frame:
+    if any(picker + "::{lambda" in n for n in im.frame):
         # SettingsActivity.cpp:549,582-619. Picker confirmation also rebuilds rows.
-        im.edge(TOGGLE, picker)
+        if picker in im.frame:
+            im.edge(owner, picker)
         selected, = [n for n in im.frame if picker + "::{lambda" in n and "::_M_invoke(" in n and REBUILD in im.outgoing(n)]
         handlers.append(selected)
     for handler in handlers:
-        binding = im.initializer(picker if picker in handler else TOGGLE, handler)
+        binding = im.initializer(picker if picker in handler and picker in im.frame else owner, handler)
         parents = [popup_prefix] if "void (int)" in handler else delivery
         for parent in parents:
             im.indirect(parent[-1], handler, "a5" if parent[-1] == invoke else "s0", binding)
             paths.append(parent + linked(handler, REBUILD))
-    expected = {entered, TOGGLE, *handlers}
+    expected = {entered, owner, *handlers}
     parents = {n for n, block in im.blocks.items() if "<" + REBUILD + ">" in block and REBUILD in im.outgoing(n)}
     assert parents == expected, ("row rebuild callers", parents.symmetric_difference(expected))
     return paths
@@ -180,6 +244,8 @@ def check_coverage(routes):
                 for op in ("acquire", "acquire-assert", "release")}
     for op in ("descriptor-reserve-growth", "string-vector-growth", "string-fill-growth", "string-copy-growth"):
         required.update(f"settings-rows/rebuild/{op}/{kind}" for kind in ("returning", "fatal"))
+    if any(k.startswith("settings-rows/rebuild/linked-") for k in routes):
+        required.update(f"settings-rows/rebuild/descriptor-reserve/{kind}" for kind in ("returning", "fatal"))
     missing = required.difference(routes)
     assert not missing, ("missing settings row continuation", sorted(missing))
 
@@ -221,13 +287,16 @@ def qualify(im, physical, routes, linked, render_prefix, record, peak):
             prologue.insert(0, setup)
             offsets = [re.search(r"addi\s+s3,sp,(\d+)$", setup)[1]]
         else:
+            for index, line in enumerate(prologue):
+                if "<RenderLock::RenderLock(" in line:
+                    prologue = prologue[index + 1:]
             offsets = [m[1] for line in prologue if (m := re.search(r"addi\s+a0,sp,(\d+)$", line))]
         assert len(offsets) == 1, (caller, "guard address", prologue)
         owner = 0 if task == "loop" else 1
         assert any(re.search(rf"li\s+a2,{owner}$", line) for line in prologue), (caller, "guard owner", prologue)
         acquire_sites[task] = [*prologue, site]
         offset = int(offsets[0])
-        ops = [rf"lbu\s+a4,{offset + 4}\(sp\)", rf"lw\s+a5,{offset}\(sp\)", r"fence\s+rw,rw",
+        ops = [rf"lbu\s+a4,{offset + 4}\(sp\)", rf"lw\s+a5,{offset}\(sp\)(?:\n[^\n]+\baddi\s+s0,sp,-?\d+)?", r"fence\s+rw,rw",
                r"add\s+a5,a5,a4", r"sb\s+zero,0\(a5\)", r"fence\s+rw,rw"]
         pattern = "\n".join(r"[^\n]+\b" + op for op in ops)
         stores = re.findall(pattern, im.blocks[caller])

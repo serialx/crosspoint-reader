@@ -115,10 +115,14 @@ def bookmark_codec(spec, frames, instruction):
     return receipt
 
 
-def file_operations(spec, instruction):
+def file_operations(spec, instruction, functions):
     receipt = {}
     for label, row in spec['routes'].items():
         steps = row['segments']
+        for i, step in enumerate(steps):
+            if step.startswith('clippingSync::run(') and step not in functions:
+                owner, = [n for n in functions if n.startswith('syncEngine::syncExtensions(')]
+                steps[i] = owner
         if 'ClippingStoreFacade::clippingAt(unsigned int, Clipping&)' in steps:
             i = steps.index('ClippingStoreFacade::clippingAt(unsigned int, Clipping&)')
             assert steps[i + 1] == 'xp_clippings_p18_copy_row'

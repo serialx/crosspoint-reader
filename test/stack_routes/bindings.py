@@ -92,14 +92,14 @@ def data_for(a, b):
             if f"lw\t{reg},{slot}(s0)" in three and line.endswith("jalr\t" + reg):
                 sites.append(pc(i))
             why = f"XpDictionaryDefinition immutable callback at offset {slot}, initialized by Dictionary::readDefinition."
-        elif a.startswith("ChapterPageAssembler::completeBytes("):
+        elif a.startswith(("ChapterPageAssembler::completeBytes(", "ChapterPageAssembler::{lambda(void*, unsigned long, XpChapterSpan,")):
             if any("lw\ta5,132(s1)" in l for l in lines[max(0, i - 12) : i]):
                 sites.append(pc(i))
             why = "The page-sink branch invokes completePageFn. The dictionary parser constructor in DictHtmlPages.cpp binds the sole page-completion lambda for this owner. The adjacent byte-sink branch is a different std::function."
         elif a == "xp_dictionary_html" or a.endswith(("html::Writer>::append", "html::Writer>::flush")):
             sites.append(pc(i))
             why = "writeNormalizedXhtml in src/util/DictHtmlPages.cpp supplies its sole HalFile output callback to xp_dictionary_html; the Writer retains the same callback."
-        elif "writeNormalizedXhtml" in a and b.startswith("HalFile::write("):
+        elif ("writeNormalizedXhtml" in a or a.startswith("serialization::fileOps(HalFile&)::")) and b.startswith("HalFile::write("):
             if line.endswith("jr\ta5") and "lw\ta5,12(a5)" in three:
                 sites.append(pc(i))
             why = vrproof(b)
@@ -137,7 +137,7 @@ def data_for(a, b):
                     assert not any(re.search(r"\b[a-z.]+\s+s7,", previous) for previous in lines[j + 1:i])
                     sites.append(pc(i))
             why = "The bounded IFO scan calls XpDictionaryFile.read at offset 4; Dictionary.cpp:43–48 supplies only dictionaryFile(ifo), whose read thunk is DictionaryIo.h:5–7."
-        elif a == "(anonymous namespace)::progress(void*, unsigned int, unsigned int)" and "_M_invoke" in b:
+        elif a.split(" [clone .lto_priv.")[0] == "(anonymous namespace)::progress(void*, unsigned int, unsigned int)" and "_M_invoke" in b:
             if line.endswith("jalr\ta5") and any("lw\ta5,12(a0)" in l for l in lines[:i]):
                 sites.append(pc(i))
             (caller,) = [n for n in funcs if n.startswith("CatalogActivity::downloadFile(")]
@@ -176,7 +176,7 @@ def data_for(a, b):
     proof.update(kind="indirect", sites=sites, binding=why)
     if a.endswith("DefinitionSession>::input_header"):
         proof["physical_layout_argument"] = result
-    if a == "(anonymous namespace)::progress(void*, unsigned int, unsigned int)":
+    if a.split(" [clone .lto_priv.")[0] == "(anonymous namespace)::progress(void*, unsigned int, unsigned int)":
         proof["get_callback_initializer"] = result
     if a in {
         "xp_ffi::app::epub::book_owner::protection::stream",
@@ -239,6 +239,16 @@ for binding in bindings:
     caller, target = binding["caller"], binding["callee"]
     if (caller == "xp_dictionary_html" or caller.endswith("html::Writer>::append")) and "<xp_ffi::dictionary::html::Writer>::flush" in funcs:
         caller = "<xp_ffi::dictionary::html::Writer>::flush"
+    if caller.startswith("ChapterPageAssembler::completeBytes(") and caller not in funcs:
+        caller, = [a for a,b in edges if b == target and a.startswith("ChapterPageAssembler::{lambda(void*, unsigned long, XpChapterSpan,")]
+    if "writeNormalizedXhtml" in caller and (caller, target) not in edges:
+        owner, = [a for a,b in edges if b == target and a.startswith("serialization::fileOps(HalFile&)::")]
+        assert any(a.startswith(caller) and b == owner for a,b in edges)
+        caller = owner
+    if "writeNormalizedXhtml" in target and (caller, target) not in edges:
+        target, = [b for a,b in edges if a == caller and b.startswith(target + " [clone .lto_priv.")]
+    if caller.startswith("(anonymous namespace)::progress(") and caller not in funcs:
+        caller, = [a for a in funcs if a.startswith(caller + " [clone .lto_priv.")]
     if caller.startswith("(anonymous namespace)::progress(") and "CatalogActivity::downloadFile(" in target:
         target, = [b for a,b in edges if a == caller and "CatalogActivity::downloadFile(" in b]
     if caller.startswith("FunctionRequestHandler::handle(") and "registerRoutes()" in target:

@@ -15,7 +15,7 @@ def check(folder):
     assert image.digest == report["elf"]
     actual = report["routes"]
     rows.check_coverage(actual)
-    required = [k for k in actual if k.startswith("settings-rows/") and k.endswith(
+    required = [k for k in actual if k.startswith("settings-rows/") and "/linked-" not in k and k.endswith(
         ("/release", "/acquire", "/acquire-assert", "/fatal", "growth/returning")
     )]
     for key in sorted(required):
@@ -29,12 +29,18 @@ def check(folder):
 
     guard = report["settings_row_guard"]["acquire"]
     assign, = [n for n in image.outgoing(rows.ROWS) if "::_M_fill_assign(" in n]
-    fill, = [n for n in image.outgoing(assign) if "std::__do_uninit_fill_n<" in n]
+    outlined = rows.NEW not in image.outgoing(rows.ROWS)
+    if outlined:
+        fill, = [n for n in image.outgoing(assign) if ">::basic_string(std::" in n]
+        allocation, = [n for n in image.outgoing(assign) if "::_M_allocate(" in n]
+    else:
+        fill, = [n for n in image.outgoing(assign) if "std::__do_uninit_fill_n<" in n]
+        allocation = rows.NEW
     cases = [
         (rows.SCENE, rows.ROWS, "dirty rebuild"),
         (rows.ROWS, assign, "vector assign"),
         (assign, fill, "string fill"),
-        (assign, rows.NEW, "string-vector growth"),
+        (assign, allocation, "string-vector growth"),
         (rows.NEW, "__cxa_throw", "allocator failure"),
         (rows.REBUILD, guard, "input guard"),
         (rows.SCENE, guard, "render guard"),
@@ -49,8 +55,14 @@ def check(folder):
     for caller, target, name in cases:
         site = image.lines(caller, r"\s(?:j|jalr?)\s+.*<" + re.escape(target) + ">$")[0]
         instructions.append((caller, site, name))
-    reserve, grow = image.lines(rows.ROWS, r"\s(?:j|jalr?)\s+.*<" + re.escape(rows.NEW) + ">$")
-    instructions.extend([(rows.ROWS, reserve, "descriptor reserve"), (rows.ROWS, grow, "descriptor growth")])
+    if outlined:
+        growth, = [n for n in image.outgoing(rows.ROWS) if "::_M_realloc_append" in n]
+        for target in (allocation, growth):
+            site, = image.lines(rows.ROWS, r"\s(?:j|jalr?)\s+.*<" + re.escape(target) + ">$")
+            instructions.append((rows.ROWS, site, "outlined descriptor allocation"))
+    else:
+        reserve, grow = image.lines(rows.ROWS, r"\s(?:j|jalr?)\s+.*<" + re.escape(rows.NEW) + ">$")
+        instructions.extend([(rows.ROWS, reserve, "descriptor reserve"), (rows.ROWS, grow, "descriptor growth")])
     for task, sites in report["settings_row_guard"]["release_sites"].items():
         store, = [s for s in sites if re.search(r"\bsb\s+zero,", s)]
         caller = actual["settings-rows/" + task + "/release"]["chain"][-1]
@@ -65,7 +77,7 @@ def check(folder):
             with patch.object(stack, "Image", return_value=image):
                 stack.audit(folder, None, report["mode"])
         except AssertionError as error:
-            assert caller in str(error), (name, error)
+            assert caller in str(error) or (outlined and rows.ROWS in str(error)), (name, error)
         else:
             raise AssertionError(("accepted missing instruction", name, site))
         finally:

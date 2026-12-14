@@ -56,17 +56,17 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
             ph["C_fatal"] - im.frame["__assert_func"] if fatal else 0,
         )
     apply = im.one("SettingsActivity::applyUiSettingChange(")
-    change = im.one("UITheme::changeTheme(")
+    change = im.one("UITheme::changeTheme(") if any(n.startswith("UITheme::changeTheme(") for n in im.blocks) else apply
     setter = im.one("UITheme::setTheme(")
     take = im.one("RenderLock::RenderLock(RenderLock::Mode)")
     give = "RenderLock::~RenderLock()"
     logger = "logPrintf(char const*, char const*, char const*, ...)"
     prefixes = [
-        [*p[:-1], *link(apply, change)]
+        [*p[:-1], apply]
         for p in input_prefixes
         if apply in im.outgoing(p[-2])
     ]
-    owners = {p[-3] for p in prefixes}
+    owners = {p[-2] for p in prefixes}
     assert len(owners) == 2 and owners == {
         n
         for n, b in im.blocks.items()
@@ -74,7 +74,12 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
     }
     for n in owners:
         link(n, apply)
-    assert im.outgoing(change) == {take, give, setter}
+    if change != apply:
+        im.edge(apply, change)
+        prefixes = [p + [change] for p in prefixes]
+        assert im.outgoing(change) == {take, give, setter}
+    else:
+        assert im.outgoing(change) >= {take, give, setter}
     evidence["blocking mode"] = im.lines(change, r"li\s+a1,0$") + im.lines(
         take, r"neg\s+a1,a1"
     )
@@ -105,7 +110,10 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
     unique = {
         n for n in roots if n.startswith(("std::unique_ptr<", "std::__uniq_ptr_impl<"))
     }
-    assert len(unique) == 3 and roots == {NEW, nothrow, logger, cover, *unique}
+    folded = nothrow not in roots
+    if folded:
+        nothrow = "malloc"
+    assert len(unique) == (2 if folded else 3) and roots == {NEW, nothrow, logger, cover, *unique}, roots
     for kind, cap in ph["roots"][NEW].items():
         report(
             "loop/setTheme/new/" + kind,
@@ -113,7 +121,8 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
             paths(setter, NEW),
             cap["bytes"] - im.frame[NEW],
         )
-    link(nothrow, "malloc")
+    if not folded:
+        link(nothrow, "malloc")
     link(NEW, "malloc")
     report(
         "loop/setTheme/nothrow",
@@ -122,16 +131,26 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
         ph["roots"][NEW]["returning"]["bytes"] - im.frame[NEW],
     )
     themes = {"BaseTheme", "LyraTheme", "RoundedRaffTheme", "Lyra3CoversTheme"}
-    assert set(re.findall(r"<vtable for (\w+)\+0x8>", im.blocks[setter])) == themes
+    if folded:
+        stores = re.findall(r"addi\s+s1,s1,-?\d+ # (\w+) <[^\n]+\n[^\n]+addi\s+a5,s1,(\d+)\n"
+                            r"(?:[^\n]+mv\s+[^\n]+\n)?[^\n]+sw\s+a5,0\(a0\)", im.blocks[setter])
+        assert {int(a, 16) + int(b) for a,b in stores} == {im.tables[t][0] + 8 for t in themes}, stores
+    else:
+        assert set(re.findall(r"<vtable for (\w+)\+0x8>", im.blocks[setter])) == themes
     for u in sorted(unique):
         for table in sorted(themes if "BaseTheme" in u else {"LyraTheme"}):
-            destructor = im.virtual(u, 4, table)
+            cleanup = [u]
+            if folded and "BaseTheme" in u:
+                helper, = im.outgoing(u)
+                assert helper.startswith("std::default_delete<BaseTheme>::operator()(")
+                cleanup.append(im.edge(u, helper))
+            destructor = im.virtual(cleanup[-1], 4, table)
             assert destructor == table + "::~" + table + "()"
             link(destructor, DELETE)
             report(
                 "loop/setTheme/dispose/" + u + "/" + table,
                 "loop",
-                [p + [u, destructor, DELETE] for p in paths(setter)],
+                [p + [*cleanup, destructor, DELETE] for p in paths(setter)],
                 ph["roots"][DELETE]["returning"]["bytes"] - im.frame[DELETE],
             )
     formats = [
@@ -209,5 +228,5 @@ def qualify(im, ph, render_chain, input_prefixes, logger_bytes, limits):
                 extended,
                 size - sum(im.frame[n] for n in chain),
             )
-    assert len(result) == 24, result.keys()
+    assert len(result) == (20 if folded else 24), result.keys()
     return {"routes": result, "evidence": evidence}

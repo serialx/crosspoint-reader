@@ -8,7 +8,7 @@ class MappedInputManager;
 
 namespace networkui {
 enum class Kind { Text, Header, Subheader, Footer, Progress, Qr, Help, Centered, Wrapped, WrappedBottom, FlowText };
-inline Kind wifiKind(uint8_t drawKind) {
+[[gnu::always_inline]] inline Kind wifiKind(uint8_t drawKind) {
   switch (static_cast<XpWifiDrawKind>(drawKind)) {
     case XP_WIFI_DRAW_TEXT:
       return Kind::Text;

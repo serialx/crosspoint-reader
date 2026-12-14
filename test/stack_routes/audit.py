@@ -544,8 +544,6 @@ route_find = "CrossPointWebServer::RouteHandler::find(http_method, String const&
 @cache
 def post_binding(callee):
     uri = uris[callee.split("::")[-1].split("(")[0]]
-    native, = [n for n, b in blocks.items() if n.startswith(route_find + "::{lambda") and
-               "::_FUN(" in n and f"<{callee}>" in b]
     assert f"<{route_find}>" in blocks[route_handler]
     assert re.search(r"lw\s+a5,8\(a0\).*?jalr\s+a5", blocks[route_handler], re.S)
     table = route_find + "::ROUTES"
@@ -554,10 +552,15 @@ def post_binding(callee):
     address, size = [int(v, 16) for v in line.split()[:2]]
     data = candidate.read_bytes()
     words = linked._elf_words(data, address, size // 4)
-    entry, = [words[j:j+4] for j in range(0, len(words), 4)
-              if words[j+1] == 3 and words[j+2] == int(by_name[native]["address"], 16)]
-    raw = b"".join(x.to_bytes(4, "little") for x in linked._elf_words(data, entry[0], 2))
-    assert raw.startswith(uri.encode() + b"\0")
+    targets = {int(row["address"], 16): name for name, row in by_name.items()
+               if name.startswith(route_find + "::{lambda") and "::_FUN(" in name}
+
+    def read_path(pointer):
+        return b"".join(x.to_bytes(4, "little") for x in linked._elf_words(data, pointer, 2))
+
+    entry, native = linked.post_action(words, uri, read_path, targets)
+    if callee in by_name:
+        assert f"<{callee}>" in blocks[native]
     return dict(uri=uri, entry=entry, native=native, tail=blocks[native], dispatch=blocks[route_handler])
 
 
@@ -566,7 +569,9 @@ def rebind_post(label, chain):
     assert chain[i - 1] == "FunctionRequestHandler::handle(WebServer&, http_method, String const&)"
     binding = post_binding(chain[i + 1])
     proof["web_routes"][label] = binding
-    chain[i - 1:i + 1] = [route_handler, binding["native"]]
+    # LTO can inline the action into its unique URI-bound thunk.
+    end = i + 1 if chain[i+1] in by_name else i + 2
+    chain[i - 1:end] = [route_handler, binding["native"]]
 
 
 for name, row in spec["routes"].items():
@@ -749,6 +754,8 @@ for original, checked, patch in (
                     i = chain.index(font_old)
                 assert proof["font"][label] == [call_edge(chain[i - 1], font_new), call_edge(font_new, chain[i + 1])]
                 chain[i] = font_new
+            if len(proof["http"].get(label, [])) == 2:
+                linked.insert_vector_check(chain, proof["http"][label])
             if label in proof["clippings"]:
                 first, second = proof["clippings"][label]
                 i = chain.index(first["caller"])
@@ -1207,7 +1214,7 @@ for name, row in spec["routes"].items():
         if pattern in by_name or pattern not in steps:
             continue
         i = steps.index(pattern)
-        if pattern.startswith("HalClock::") and steps[i+1:i+2] == ["xp_hal_clock_read"]:
+        if pattern.startswith("HalClock::") and "HalClock::cachedUtc(long long&, bool) const" in by_name and steps[i+1:i+2] == ["xp_hal_clock_read"]:
             replacement = replacement + ["HalClock::cachedUtc(long long&, bool) const"]
         path = steps[i-1:i] + replacement + steps[i+1:i+2]
         proof["folded_render"].setdefault(name, []).extend(instruction_edge(a, b) for a, b in zip(path, path[1:]))
@@ -1294,12 +1301,14 @@ if slot_drop not in by_name:
             steps[i] = section_close
 rebind_dialog(spec, by_name, blocks, att, attestations, proof, instruction_edge)
 if "xp_store_output_finish" in by_name:
-    proof["file operations"] = file_operations(spec, instruction_edge)
+    proof["file operations"] = file_operations(spec, instruction_edge, by_name)
     writer, = [n for n in by_name if n.startswith("PersistableStoreBase::writeDocToFile(")]
     for label, route in spec["routes"].items():
         chain = route["segments"]
         for i, step in enumerate(chain):
             if step.startswith("PersistableStoreBase::writeDocToFile("):
+                if chain[i-1] not in by_name:
+                    chain[i-1] = chain[i-1].removesuffix(" [clone .isra.0]")
                 proof.setdefault("persistent write", {})[label] = [
                     instruction_edge(chain[i - 1], writer), instruction_edge(writer, chain[i + 1])]
                 chain[i] = writer
@@ -1327,6 +1336,8 @@ for name, route in spec["routes"].items():
                                  source="linked-epub-leaves.json", mechanism=call[0]))
     chain[i - 1] = current
 qualify_current(spec, by_name, blocks, att, work, proof)
+import lto
+lto.qualify(spec, by_name, blocks, att, work, proof, options.tool_prefix)
 wifi = json.loads((DATA / "wifi.json").read_text())["prefixes"]
 for chain in wifi.values():
     # The optimizer can inline with_shaping while retaining its FnOnce body.

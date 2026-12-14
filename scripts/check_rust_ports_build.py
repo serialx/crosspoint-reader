@@ -1,4 +1,4 @@
-"""Validate native Rust ports on every default-X3 build, including cache hits."""
+"""Validate native Rust ports on X3 development and release builds, including cache hits."""
 
 import subprocess
 import sys
@@ -10,7 +10,10 @@ env = globals()["env"]
 # A cold Arduino core build does not compile the firmware objects. PioArduino
 # starts a separate firmware pass after the core build completes.
 compare = env.get("XP_SIMPLE_BAND_COMPARE", False)
-if (env.subst("$PIOENV") == "default" or compare) and env.subst("$ARDUINO_LIB_COMPILE_FLAG") != "Build":
+lto = env.get("XP_READER_LTO", False)
+if (env.subst("$PIOENV") == "default" or compare or lto) and env.subst("$ARDUINO_LIB_COMPILE_FLAG") != "Build":
+    if lto:
+        env.Replace(LINKFLAGS=[f for f in env["LINKFLAGS"] if f != "-fno-lto"] + ["-flto=8"])
     project = Path(env.subst("$PROJECT_DIR"))
     mode = env.GetProjectOption("custom_rust_ports", "enforce")
     if mode not in {"report", "enforce"}:

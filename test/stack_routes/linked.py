@@ -58,6 +58,27 @@ def _resolve_frame(name, frames):
     raise ConfigError(f"route step {name!r} does not resolve uniquely: {found[:4]}")
 
 
+def post_action(words, uri, read_path, targets):
+    """Resolve exactly one HTTP POST action by URI and its linked function pointer."""
+    require(len(words) % 4 == 0, "truncated POST table")
+    entries = [words[i:i+4] for i in range(0, len(words), 4)
+               if words[i+1] == 3 and read_path(words[i]).startswith(uri.encode() + b"\0")]
+    require(len(entries) == 1, f"ambiguous POST action for {uri}")
+    entry = entries[0]
+    require(entry[2] in targets, f"unknown POST action for {uri}")
+    return entry, targets[entry[2]]
+
+
+def insert_vector_check(chain, edges):
+    """Mirror the measured two-hop vector check in the pinned route."""
+    first, last = edges
+    helper = first["callee"]["name"]
+    require("::_M_check_len(" in helper and last["caller"] == helper, "mismatched vector helper")
+    index = chain.index(first["caller"]) + 1
+    require(chain[index] == last["callee"]["name"], "wrong vector error target")
+    chain.insert(index, helper)
+
+
 def _elf_words(data, address, count):
     phoff = struct.unpack_from("<I", data, 28)[0]
     phsize, phnum = struct.unpack_from("<HH", data, 42)
@@ -650,7 +671,7 @@ def routes(cfg, directory, inspection, leaves, calls, wifi=None):
         if found or callee in tails.get(caller, set()):
             row["kind"] = "current linked call/tail; full frames conservatively charged"
         elif (attested and caller in indirect and
-              callee in dispatches.get(attested.get("via", caller), {}).get("targets", [])):
+              attested.get("logical_target", callee) in dispatches.get(attested.get("via", caller), {}).get("targets", [])):
             row["source_anchor"] = dispatches[attested.get("via", caller)]["source"]
             row["sites"] = indirect[caller]
             row["kind"] = attested["kind"]

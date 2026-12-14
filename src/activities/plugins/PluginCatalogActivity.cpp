@@ -1966,7 +1966,7 @@ bool PluginCatalogActivity::loadItemDetails(const int itemIndex, ItemDetails& de
          metadataFound;
 }
 
-void PluginCatalogActivity::showItemDetails(const int itemIndex) {
+[[gnu::noinline]] void PluginCatalogActivity::showItemDetails(const int itemIndex) {
   if (itemIndex < 0 || itemIndex >= static_cast<int>(items.size())) return;
   const Item& item = items[itemIndex];
 

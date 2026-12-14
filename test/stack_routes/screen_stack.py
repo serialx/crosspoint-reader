@@ -675,15 +675,15 @@ def resident_headers(im, routes, names, linked, continuation, record):
     header = settings[plan+3]
     assert header.startswith("ListBandPresentation::screenHeader(")
     im.edge(freeze, header)
-    start = settings[:source] + linked(crash, view, im.one("BootUiActivity::paintCrashView("), into, band)
+    start = settings[:source] + linked(crash, *([view] if view in im.outgoing(crash) else []), im.one("BootUiActivity::paintCrashView("), into, band)
     crash_path = start + settings[settings.index(band)+1:plan+2] + [freeze, header]
     stamp = im.one("ListBandPresentation::stamp(")
     paint = im.one(header + "::{lambda(void*, XpGlyphTarget")
-    prepared = im.one("PreparedHeader::paint(")
+    prepared = [im.one("PreparedHeader::paint(")] if any(n.startswith("PreparedHeader::paint(") for n in im.frame) else []
     sdk = im.one("void freeink::ui::header<1u>")
     im.indirect(stamp, paint, r"\w+", im.initializer(header, paint))
     im.edge(header, stamp)
-    widget = linked(paint, prepared, sdk)
+    widget = linked(paint, *prepared, sdk)
     text = im.one("(anonymous namespace)::HomeHeaderTarget::text(")
     target, slot = im.slot("(anonymous namespace)::HomeHeaderTarget", 44)
     assert target == text
@@ -795,7 +795,11 @@ def bind_header(im, sdk, linked, indirect, excluded):
     # configureHeader only sets a leading action on touch devices. It
     # initializes no trailing action. InputManager is a constant on this X3.
     touch = "InputManager::hasTouch() const"
-    linked("HalGPIO::hasTouch() const", touch)
+    if touch in im.blocks:
+        linked("HalGPIO::hasTouch() const", touch)
+    else:
+        touch = "HalGPIO::hasTouch() const"
+        assert len(im.blocks[touch].strip().splitlines()) == 3
     assert re.findall(r"\t(li|ret)\b", im.blocks[touch]) == ["li", "ret"]
     im.lines(touch, r"li\s+a0,0$")
     excluded.add((sdk, im.one("void freeink::ui::button<1u>")))

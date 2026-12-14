@@ -574,6 +574,23 @@ class PortTests(unittest.TestCase):
         self.assertEqual(new - old, set())
         self.assertEqual(old - new, {("Filled", "retired")})
 
+    def test_release_fat_object_rejects_new_rust_call(self):
+        # Keep the native relocation and add GCC's options section.
+        with tempfile.TemporaryDirectory() as directory:
+            obj = Path(directory) / "RustBidi.cpp.o"
+            opts = b"'-flto=8' '-ffat-lto-objects'\0"
+            obj.write_bytes(opts)
+            self.native = self.native.replace(
+                "File: RustBidi.cpp.o",
+                f"File: {obj}\n  [ 3] .gnu.lto_.opts PROGBITS 00000000 000000 {len(opts):06x} 00 E 0 0 1",
+            )
+            self.assertEqual(self.run_check()[0], [])
+            self.native = self.native.replace("xp_bidi_reorder", "xp_bidi_workspace_size")
+            self.assertTrue(any("new Reader.bidi -> xp_bidi_workspace_size" in e for e in self.run_check()[0]))
+            obj.write_bytes(b"'-flto=8' '-fno-fat-lto-objects'\0")
+            with self.assertRaisesRegex(ValueError, "native LTO"):
+                self.run_check()
+
     def test_native_lto_rejected(self):
         self.native = self.native.replace(
             ".text.bidi_wrapper PROGBITS", ".gnu.lto_bidi PROGBITS"

@@ -1,9 +1,12 @@
-"""Source package references must match the installed dependency version."""
+"""Check release source references and notice inventory coverage."""
 
+from configparser import ConfigParser
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +16,116 @@ spec = importlib.util.spec_from_file_location(
 )
 release_license = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release_license)
+ROOT = release_license.PROJECT_DIR
+
+# Each of these libraries contains CrossPoint code covered by the root LICENSE.
+FIRST_PARTY_LIBS = set("""
+    AsciiText BlePageTurner BmpToBmpConverter DeviceSecret FsHelpers GfxRenderer
+    GifSupport GifToBmpConverter hal HttpHeader I18n ImageOps InflateReader
+    JpegToBmpConverter JsonParser KOReaderSync LibraryIndex Logging Memory
+    PngDiagnostics PngToBmpConverter Serialization TrustedTime Txt Utf8
+    XmlParserUtils Xtc ZipFile
+""".split())
+
+# CrossPoint crates use the root LICENSE. Ported code has independent notices
+# (RUST_PORT_NOTICES and licenses/borrowed-code.txt).
+FIRST_PARTY_CRATES = {"xp-core", "xp-display", "xp-ffi", "xp-gif", "xp-layout", "xp-ui"}
+
+
+def lib_deps(config, section):
+    """Read lib_deps via PlatformIO's section references and extends."""
+    pending = ["env", section] if section.startswith("env:") else [section]
+    while pending:
+        section = pending.pop()
+        raw = config.get(section, "lib_deps", fallback=None)
+        if raw is None:
+            parents = config.get(section, "extends", fallback="")
+            pending.extend(parent for parent in re.split(r"[,\s]+", parents) if parent)
+            continue
+        for item in raw.splitlines():
+            item = item.strip()
+            reference = re.fullmatch(r"\$\{([^}]+)\.lib_deps\}", item)
+            if reference:
+                yield from lib_deps(config, reference[1])
+            elif item:
+                yield item
+        return
+
+
+class InventoryTest(unittest.TestCase):
+    def test_every_release_environment_has_notices_for_lib_deps(self):
+        config = ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"))
+        config.read(ROOT / "platformio.ini", encoding="utf-8")
+        environments = {
+            section for section in config.sections()
+            if re.fullmatch(r"env:(?:[\w-]+-)?gh_release(?:_rc)?", section)
+        }
+        for workflow in ("release.yml", "release_candidate.yml"):
+            source = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+            sections = {
+                f"env:{name}" for name in re.findall(
+                    r"^\s*(?:- )?(?:release_env|rc_env|pio_env):\s+(\S+)", source, re.MULTILINE,
+                )
+            }
+            self.assertTrue(sections, workflow)
+            environments.update(sections)
+        for environment in sorted(environments):
+            with self.subTest(environment=environment):
+                package_names = set()
+                for dependency in lib_deps(config, environment):
+                    _, separator, sdk_path = dependency.partition("=symlink://freeink-sdk/")
+                    if separator:
+                        # The pinned FreeInk SDK notice sections cover its libraries.
+                        self.assertTrue((ROOT / "freeink-sdk" / sdk_path / "library.json").is_file(), dependency)
+                        continue
+                    package = re.split(r"\s*@|#", dependency, maxsplit=1)[0].rsplit("/", 1)[-1]
+                    package_names.add(package.removesuffix(".git"))
+                self.assertEqual(package_names, set(release_license.LIBRARY_NOTICES))
+        for filename in release_license.SDK_NOTICES:
+            self.assertTrue((ROOT / "freeink-sdk" / filename).is_file(), filename)
+
+    def test_every_local_library_has_a_reviewed_classification(self):
+        libraries = {path.name for path in (ROOT / "lib").iterdir() if path.is_dir() and not path.name.startswith(".")}
+        vendored = release_license.VENDORED_LIB_NOTICES
+        self.assertFalse(FIRST_PARTY_LIBS & vendored.keys())
+        self.assertEqual(libraries, FIRST_PARTY_LIBS | vendored.keys())
+        for paths in vendored.values():
+            for path in paths:
+                self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_locked_firmware_crates_have_notices(self):
+        # Follow the locked xp-ffi graph, a conservative union over release
+        # targets and features. Include the version so an upgrade needs review.
+        lock = tomllib.loads((ROOT / "rust/Cargo.lock").read_text(encoding="utf-8"))
+        packages = {(item["name"], item["version"]): item for item in lock["package"]}
+        self.assertEqual(len(packages), len(lock["package"]), "Duplicate package name and version")
+        pending = ["xp-ffi"]
+        visited = set()
+        third_party = set()
+        while pending:
+            dependency = pending.pop()
+            name_version = tuple(dependency.split()[:2])
+            matches = [key for key in packages if key[:len(name_version)] == name_version]
+            self.assertEqual(len(matches), 1, f"Cannot resolve locked dependency {dependency}")
+            key = matches[0]
+            if key in visited:
+                continue
+            visited.add(key)
+            package = packages[key]
+            if "source" in package or key[0] not in FIRST_PARTY_CRATES:
+                third_party.add(key)
+            pending.extend(package.get("dependencies", []))
+
+        self.assertEqual(third_party, release_license.RUST_CRATE_NOTICES.keys())
+        for (name, version), (directory, filenames) in release_license.RUST_CRATE_NOTICES.items():
+            root = ROOT / directory
+            if (root / "Cargo.toml").is_file():
+                manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+                self.assertEqual((manifest["name"], manifest["version"]), (name, version))
+            else:
+                self.assertEqual(root.name, f"{name}-{version}")
+            for filename in filenames:
+                self.assertTrue((root / filename).is_file(), root / filename)
 
 
 class SourceReferenceTest(unittest.TestCase):

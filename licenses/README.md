@@ -36,9 +36,11 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | --- | --- |
 | wolfSSL and wolfCrypt | GPL-2.0-or-later. CrossPoint selects GPLv3 for the combined firmware. |
 | Arduino-ESP32 and WebSockets | LGPL-2.1-or-later, with separate terms for some framework files. |
-| NimBLE-Arduino, PNGdec, and JPEGDEC | Apache-2.0 and the applicable upstream notices. |
-| ArduinoJson, SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. |
-| uzlib | Zlib-style terms in the source files. |
+| NimBLE-Arduino and JPEGDEC | Apache-2.0 and the applicable upstream notices. |
+| SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. QRCode is vendored at `lib/QRCode`. The Expat error strings and miniz ABI headers retain their upstream notices in source comments. |
+| Code ported from ArduinoJson 7.4.2 | MIT notice at `rust/crates/xp-core/src/json/ARDUINOJSON-LICENSE.txt`. |
+| Rust application dependencies | Original notices in `rust/vendor`, `rust/crates/xp-core/src/inflate/miniz`, and `licenses/rust/adler2-2.0.1`. |
+| Rust `core`, `alloc`, and `compiler_builtins` | Toolchain notices in `licenses/rust/sysroot`. |
 | FreeInk SDK | MIT, with separate licenses for third-party code and assets. |
 | FreeType | FreeType License in `freeink-sdk/libs/font/FreeInkFont/third_party/freetype/FTL.TXT`. |
 | stb_truetype | MIT or its public-domain alternative. |
@@ -52,6 +54,16 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 The release file includes the notices from the installed dependency versions.
 Keep original notices when you update or copy third-party code.
 If you change third-party code, identify the changes under its license terms.
+
+The adler2 notices come from the crates.io adler2 2.0.1 archive pinned in
+`rust/Cargo.lock`. The Rust runtime notices come from the Rust 1.99.0 source
+at `rust-lang/rust@b940084d7eb6a299eb4bfeb8e34901bc051e7ac4` and the ESP
+toolchain 1.97.0.0 source at `esp-rs/rust@8ea53bcd7257011cbf96f6398551bdc650b04334`.
+Both contain the same root MIT and Apache license files and the same
+`library/compiler-builtins/LICENSE.txt` for `compiler_builtins` 0.1.160.
+The Unicode notice for `core` comes from the toolchains'
+`share/doc/rust/licenses/Unicode-3.0.txt`. Recheck these files when updating
+the toolchains.
 
 ## Fonts and data
 

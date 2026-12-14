@@ -14,14 +14,53 @@ import subprocess
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 LIBRARY_NOTICES = {
     "Arduino-wolfSSL": ("LICENSING", "COPYING"),
-    "ArduinoJson": ("LICENSE.txt",),
     "JPEGDEC": ("LICENSE",),
     "NimBLE-Arduino": ("LICENSE", "NOTICE"),
-    "PNGdec": ("LICENSE",),
-    "QRCode": ("LICENSE.txt",),
     "SdFat": ("LICENSE.md",),
     "WebSockets": ("LICENSE",),
 }
+VENDORED_LIB_NOTICES = {
+    "EpdFont": ("licenses/borrowed-code.txt", "licenses/fonts.txt"),
+    "Epub": ("licenses/borrowed-code.txt", "licenses/hyphenation.txt"),
+    "MiniBidi": ("licenses/borrowed-code.txt",),
+    "OtShaper": ("licenses/borrowed-code.txt",),
+    "QRCode": ("lib/QRCode/LICENSE.txt",),
+    "expat": ("lib/expat/ExpatErrors.cpp", "lib/expat/expat.h", "lib/expat/expat_external.h"),
+    "miniz": ("lib/miniz/third_party/miniz.h",),
+}
+# These files carry their notices in C comments and are read by the comment scanner.
+SOURCE_COMMENT_NOTICES = frozenset({"expat", "miniz"})
+RUST_CRATE_NOTICES = {
+    ("adler2", "2.0.1"): ("licenses/rust/adler2-2.0.1", ("LICENSE-0BSD", "LICENSE-APACHE", "LICENSE-MIT")),
+    ("az", "1.2.1"): ("rust/vendor/az-1.2.1", ("LICENSE-APACHE", "LICENSE-MIT")),
+    ("byteorder", "1.5.0"): ("rust/vendor/byteorder-1.5.0", ("COPYING", "LICENSE-MIT", "UNLICENSE")),
+    ("embedded-graphics-core", "0.4.0"): (
+        "rust/vendor/embedded-graphics-core-0.4.0", ("LICENSE-APACHE", "LICENSE-MIT"),
+    ),
+    ("hifijson", "0.5.1"): ("rust/vendor/hifijson-0.5.1", ("LICENSE-MIT",)),
+    ("lexical-parse-float", "1.0.6"): (
+        "rust/vendor/lexical-parse-float-1.0.6", ("LICENSE.md", "LICENSE-APACHE", "LICENSE-MIT"),
+    ),
+    ("lexical-parse-integer", "1.0.6"): (
+        "rust/vendor/lexical-parse-integer-1.0.6", ("LICENSE.md", "LICENSE-APACHE", "LICENSE-MIT"),
+    ),
+    ("lexical-util", "1.0.7"): ("rust/vendor/lexical-util-1.0.7", ("LICENSE-APACHE", "LICENSE-MIT")),
+    ("miniz_oxide", "0.9.1"): (
+        "rust/crates/xp-core/src/inflate/miniz", ("LICENSE", "LICENSE-APACHE.md", "LICENSE-MIT.md", "LICENSE-ZLIB.md"),
+    ),
+}
+RUST_RUNTIME_NOTICES = (
+    "LICENSE-APACHE", "LICENSE-MIT", "Unicode-3.0.txt", "compiler-builtins-LICENSE.txt",
+)
+RUST_PORT_NOTICES = (
+    "rust/crates/xp-core/src/json/ARDUINOJSON-LICENSE.txt",
+    "rust/crates/xp-display/LICENSE.freeink",
+)
+SDK_NOTICES = (
+    "LICENSE", "NOTICE", "libs/assets/Icons/lucide/LICENSE",
+    "libs/font/FreeInkFont/third_party/freetype/LICENSE.TXT",
+    "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
+)
 
 
 def git(*args: str) -> str:
@@ -54,6 +93,10 @@ def source_reference(directory: Path) -> str:
     raise ValueError(f"Missing source package metadata: {directory}")
 
 
+def tree_notice(path: Path) -> str:
+    return section(str(path), (PROJECT_DIR / path).read_text(encoding="utf-8-sig"))
+
+
 def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     revision = git("rev-parse", "HEAD")
     sdk_revision = git("rev-parse", "HEAD:freeink-sdk")
@@ -79,6 +122,27 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     for path in sorted((PROJECT_DIR / "licenses").iterdir()):
         if path.is_file():
             text += section(f"licenses/{path.name}", path.read_text(encoding="utf-8"))
+
+    text += section(
+        "QRCode: source package",
+        "https://github.com/ricmoo/QRCode\nPlatformIO release 0.0.1, patched in lib/QRCode.",
+    )
+    text += section(
+        "adler2: source package", "https://static.crates.io/crates/adler2/adler2-2.0.1.crate",
+    )
+    for name, paths in VENDORED_LIB_NOTICES.items():
+        if name in SOURCE_COMMENT_NOTICES:
+            continue
+        for path in map(Path, paths):
+            if path.parent != Path("licenses"):
+                text += tree_notice(path)
+    for directory, filenames in RUST_CRATE_NOTICES.values():
+        for filename in filenames:
+            text += tree_notice(Path(directory) / filename)
+    for path in RUST_PORT_NOTICES:
+        text += tree_notice(Path(path))
+    for filename in RUST_RUNTIME_NOTICES:
+        text += tree_notice(Path("licenses/rust/sysroot") / filename)
 
     dependencies = PROJECT_DIR / ".pio" / "libdeps" / environment
     dependency_sources = []
@@ -112,12 +176,16 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     )
 
     sdk = PROJECT_DIR / "freeink-sdk"
-    for filename in (
-        "LICENSE", "NOTICE", "libs/assets/Icons/lucide/LICENSE",
-        "libs/font/FreeInkFont/third_party/freetype/LICENSE.TXT",
-        "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
-    ):
+    for filename in SDK_NOTICES:
         text += section(f"FreeInk SDK/{filename}", (sdk / filename).read_text())
+    bmi270 = "libs/hardware/Imu/src/Bmi270ConfigFile.h"
+    # The SDK stores the notice above the firmware blob as line comments.
+    notice = re.search(
+        r"^// Copyright .*\n(?://[^\n]*\n)+", (sdk / bmi270).read_text(), re.MULTILINE,
+    )
+    if notice is None:
+        raise ValueError(f"Missing Bosch notice in FreeInk SDK/{bmi270}")
+    text += section(f"FreeInk SDK/{bmi270}", notice.group())
     text += section(
         "FreeType credit",
         "This software is based in part on the work of the FreeType Team.",
@@ -125,9 +193,7 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
 
     # Preserve notices that vendored libraries keep in source comments.
     paths = [
-        *PROJECT_DIR.glob("lib/expat/*.[ch]"),
-        *PROJECT_DIR.glob("lib/miniz/third_party/*.[ch]"),
-        *PROJECT_DIR.glob("lib/uzlib/src/*.[ch]"),
+        *(PROJECT_DIR / path for name in SOURCE_COMMENT_NOTICES for path in VENDORED_LIB_NOTICES[name]),
         sdk / "libs/font/FreeInkFont/third_party/stb/stb_truetype.h",
         sdk / "libs/font/FreeInkFont/third_party/freetype/src/base/fthash.c",
         sdk / "libs/font/FreeInkFont/third_party/freetype/include/freetype/internal/fthash.h",

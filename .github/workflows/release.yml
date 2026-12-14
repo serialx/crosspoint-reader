@@ -96,6 +96,11 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust-esp
+        with:
+          mcu: ${{ matrix.mcu }}
+
       - name: Pin pioarduino core inside the platform penv
         env:
           PIO_ENV: ${{ github.event.release.prerelease && matrix.rc_env || matrix.release_env }}
@@ -107,11 +112,6 @@ jobs:
           pio pkg install -e "$PIO_ENV"
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           ~/.platformio/penv/bin/pio --version
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust-esp
-        with:
-          mcu: ${{ matrix.mcu }}
 
       - name: Build CrossPoint
         env:

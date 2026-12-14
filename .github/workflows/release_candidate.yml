@@ -82,12 +82,17 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
+      - name: Set up Rust
+        id: rust
+        uses: ./.github/actions/setup-rust-esp
+        with:
+          mcu: ${{ matrix.mcu }}
+
       - name: Cache PlatformIO packages
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio-v2-${{ runner.os }}-
+          key: pio-v4-${{ runner.os }}-${{ matrix.pio_env }}-${{ steps.rust.outputs.cache-key }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
 
       - name: Pin pioarduino core inside the platform penv
         run: |
@@ -98,11 +103,6 @@ jobs:
           pio pkg install -e ${{ matrix.pio_env }}
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           ~/.platformio/penv/bin/pio --version
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust-esp
-        with:
-          mcu: ${{ matrix.mcu }}
 
       - name: Build CrossPoint Release Candidate
         run: CROSSPOINT_RC_HASH="${GITHUB_SHA::7}" pio run -e ${{ matrix.pio_env }} -j1

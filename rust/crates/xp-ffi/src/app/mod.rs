@@ -545,6 +545,7 @@ impl App {
         true
     }
 
+    #[optimize(speed)]
     fn activity_loop(&self) {
         // Radio shutdown can defer a transition after the outgoing activity released its resources.
         // USB must keep servicing its host until it relinquishes exclusive storage.
@@ -1025,6 +1026,7 @@ impl Services<Owner> for App {
     }
 }
 
+#[optimize(speed)]
 unsafe extern "C" fn facts() -> abi::Facts {
     let Some(app) = app() else {
         return unsafe { core::mem::zeroed() };
@@ -1051,6 +1053,7 @@ unsafe extern "C" fn facts() -> abi::Facts {
     }
 }
 
+#[optimize(speed)]
 unsafe extern "C" fn home_action() -> u8 {
     app().map_or(HomeAction::Ignore as u8, |app| {
         app.input.borrow().action() as u8
@@ -1174,6 +1177,7 @@ pub unsafe extern "C" fn xp_app_init(
 }
 
 #[no_mangle]
+#[optimize(speed)]
 pub extern "C" fn xp_app_loop() {
     if let Some(app) = app() {
         driver::run(app);

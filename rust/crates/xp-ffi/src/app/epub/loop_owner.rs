@@ -79,6 +79,7 @@ impl EpubSession {
 
     // Other activities must not pay for the EPUB loop frame.
     #[inline(never)]
+    #[optimize(speed)]
     pub(in crate::app) fn loop_reader(&self) {
         #[cfg(target_os = "none")]
         self.release_disabled_vocabulary();

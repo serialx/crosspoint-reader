@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 #![no_std]
 
 pub mod bidi;
@@ -35,11 +36,13 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// CRC-32/ISO-HDLC (IEEE), matching miniz mz_crc32(0, bytes, len).
+#[optimize(speed)]
 pub fn crc32(bytes: &[u8]) -> u32 {
     crc32_extend(0, bytes)
 }
 
 /// Continue the CRC of an earlier byte range.
+#[optimize(speed)]
 pub fn crc32_extend(previous: u32, bytes: &[u8]) -> u32 {
     // Four bits per lookup keeps the read-only table at 64 bytes.
     const NIBBLES: [u32; 16] = {

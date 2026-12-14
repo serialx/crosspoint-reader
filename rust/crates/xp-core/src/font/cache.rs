@@ -102,6 +102,7 @@ unsafe fn aligned_offset(font: &FontData, group: u16, index: u32) -> u32 {
     }
     offset
 }
+#[optimize(speed)]
 unsafe fn compact(src: *const u8, dst: *mut u8, width: u8, height: u8) {
     if width == 0 || height == 0 {
         return;
@@ -182,6 +183,7 @@ unsafe fn map_group_offsets(font: &FontData, slot: &mut Slot, groups: &[u16]) {
         *offset += aligned_size(&font.glyph_at(i as usize));
     }
 }
+#[optimize(speed)]
 unsafe fn find_entry(slot: &Slot, index: u32) -> Option<usize> {
     let (mut left, mut right) = (0i32, i32::from(slot.count) - 1);
     while left <= right {
@@ -305,6 +307,7 @@ impl Cache {
     /// # Safety
     /// Same table and service contract as bitmap. At most eight prewarmed slots;
     /// each allocation is released through the same services on clear.
+    #[optimize(speed)]
     pub unsafe fn prewarm(&mut self, font: &FontData, text: &[u8], io: &Services) -> i32 {
         if font.groups.is_null() {
             return 0;

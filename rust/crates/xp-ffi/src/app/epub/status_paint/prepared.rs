@@ -17,6 +17,7 @@ struct Ink {
     bytes: Vec<u8>,
 }
 impl Ink {
+    #[optimize(speed)]
     unsafe fn take(target: &GlyphTarget) -> Option<Self> {
         let stride = target.stride as usize;
         let bits = slice::from_raw_parts(target.buffer, target.buffer_len as usize);
@@ -44,6 +45,7 @@ impl Ink {
             bytes,
         })
     }
+    #[optimize(speed)]
     unsafe fn paint(&self, target: &GlyphTarget) {
         if self.width == 0 {
             return;

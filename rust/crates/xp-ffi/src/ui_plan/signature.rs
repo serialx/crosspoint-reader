@@ -4,26 +4,31 @@ use super::*;
 pub(crate) struct Signature(u32);
 impl Signature {
     #[inline(always)]
+    #[optimize(speed)]
     fn byte(&mut self, byte: u8) {
         self.0 = (self.0 ^ u32::from(byte)).wrapping_mul(16777619);
     }
+    #[optimize(speed)]
     pub(crate) fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.byte(byte);
         }
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn coordinate(&mut self, value: i16) {
         let [lo, hi] = value.to_le_bytes();
         self.byte(lo);
         self.byte(hi);
     }
+    #[optimize(speed)]
     pub(crate) fn rect(&mut self, r: Rect) {
         self.coordinate(r.x);
         self.coordinate(r.y);
         self.coordinate(r.w);
         self.coordinate(r.h);
     }
+    #[optimize(speed)]
     pub(crate) unsafe fn coverage(&mut self, bits: *const u8, count: usize) {
         let whole = count / 8;
         // Artwork occupies most of a Home signature. Fold four bytes per loop.
@@ -43,6 +48,7 @@ impl Signature {
 }
 
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
     if !plan.replayable() {
         return seed;
@@ -69,6 +75,7 @@ pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
     hash.0
 }
 
+#[optimize(speed)]
 unsafe fn glyph(
     plan: &Plan,
     run: &Run,
@@ -101,6 +108,7 @@ unsafe fn glyph(
     (run.top + i16::from(pos.dy), bitmap)
 }
 
+#[optimize(speed)]
 unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
     if h.kind == CLEAR {
         hash.bytes(&[CLEAR, h.payload as u8]);
@@ -148,6 +156,7 @@ unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
 // Fold resolved drawing commands in paint order into every byte column they reach.
 // The existing record signature includes glyph pixels, selected layers and cover masks.
 #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+#[optimize(speed)]
 pub(crate) unsafe fn plan_columns(plan: &Plan, seed: u32, columns: &mut [u32; 99]) -> bool {
     if !plan.replayable() || plan.width != 792 || plan.height != 528 {
         return false;

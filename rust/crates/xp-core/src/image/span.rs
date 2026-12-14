@@ -33,6 +33,7 @@ enum Write {
 }
 impl Write {
     #[inline(always)]
+    #[optimize(speed)]
     fn apply(self, byte: &mut u8, bits: u8, mask: u8) {
         match self {
             Self::Set => *byte |= bits & mask,
@@ -89,6 +90,8 @@ struct Band<'a> {
 }
 
 impl Band<'_> {
+    #[inline(always)]
+    #[optimize(speed)]
     fn portrait<const REVERSE: bool>(
         &mut self,
         src: &Source<'_>,
@@ -401,6 +404,7 @@ pub fn band_range(
 }
 
 /// Returns false before writing when the placement needs the scalar writer's clipping or 16-bit offset wrap.
+#[optimize(speed)]
 pub fn paint<B: AsRef<[u8]>>(
     t: &Target,
     out: &mut [u8],

@@ -32,6 +32,7 @@ impl Default for State {
     }
 }
 
+#[optimize(speed)]
 pub(super) fn run(app: &App) {
     let mut state = app.driver.get();
     iteration(app, &mut state);
@@ -121,6 +122,7 @@ fn poll_display(app: &App, state: &mut State, input: bool, blocked: bool, fading
     let _ = (blocked, fading_fix);
 }
 
+#[optimize(speed)]
 fn iteration(app: &App, state: &mut State) {
     let started = now(app);
     let mut settings = app.settings();

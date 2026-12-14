@@ -203,6 +203,7 @@ impl GrayPlan {
     pub(crate) fn body_bottom(&self) -> i32 {
         self.index().body_bottom
     }
+    #[optimize(speed)]
     pub(super) unsafe fn add(
         &mut self,
         paint: &GlyphPaint,
@@ -527,6 +528,7 @@ impl GrayPlan {
     }
 
     #[inline(never)]
+    #[optimize(speed)]
     unsafe fn add_packed(&mut self, left: i16, top: i16, bitmap: Bitmap) {
         let count = self.index().count;
         let descriptors = self.index().descriptors;
@@ -559,6 +561,7 @@ impl GrayPlan {
     }
 
     #[inline(never)]
+    #[optimize(speed)]
     unsafe fn replay_packed(
         &self,
         t: &xp_core::glyph::GlyphTarget,
@@ -638,6 +641,7 @@ impl GrayPlan {
         snapshot().is_some_and(|target| self.replay_to(&target))
     }
 
+    #[optimize(speed)]
     pub(crate) unsafe fn replay_to(&mut self, target: &direct::Target) -> bool {
         if !self.index().valid.get() {
             return false;

@@ -10,6 +10,7 @@ pub const STAGE_BYTES: usize = 4096;
 /// as `PixelCacheWriter::pixel` would one at a time. `level(x & 3)` is called once per column in
 /// order, also for negative columns, which the row drops.
 #[inline(always)]
+#[optimize(speed)]
 pub fn pack_row(out: &mut [u8], x0: i32, x1: i32, mut level: impl FnMut(usize) -> u8) {
     let end = x1.min(out.len() as i32 * 4);
     let mut x = x0;

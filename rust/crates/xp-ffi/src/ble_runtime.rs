@@ -602,6 +602,7 @@ pub unsafe extern "C" fn xp_ble_request_connect() {
 /// # Safety
 /// The runtime must be initialized. scene must be readable for this main-task call.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_ble_tick(scene: *const Scene) -> bool {
     let s = *scene;
     let old = MAIN.scene.get();

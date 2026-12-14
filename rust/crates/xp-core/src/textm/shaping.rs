@@ -20,6 +20,7 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    #[optimize(speed)]
     pub fn consume(&mut self, cp: u32) -> bool {
         if !cfg!(feature = "complex-shaping") {
             return false;

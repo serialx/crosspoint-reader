@@ -114,6 +114,7 @@ impl Positions<'_> {
             }
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn word(&self, i: usize) -> &[u8] {
         let offset = usize::from(
             self.offsets[if self.reordered {
@@ -126,6 +127,7 @@ impl Positions<'_> {
         &bytes[..bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len())]
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn flags(&self, i: usize) -> u8 {
         let t = self
             .paragraph
@@ -177,6 +179,7 @@ fn sanitized_len(word: &[u8]) -> usize {
 // Line output scratch is only needed after break selection finishes.
 #[inline(never)]
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 unsafe fn extract(
     p: *mut Paragraph,
     m: &Metrics,
@@ -591,6 +594,7 @@ unsafe fn layout_inner(p: *mut Paragraph, m: &Metrics, o: &Options) {
         layout_pass(p, m, o);
     }
 }
+#[optimize(speed)]
 unsafe fn layout_pass(p: *mut Paragraph, m: &Metrics, o: &Options) {
     let stopped = || !o.stop.is_null() && *o.stop != 0;
     if (*p).tokens.is_empty() || o.max_lines == 0 || stopped() {

@@ -70,6 +70,7 @@ pub fn resolve_font_id(registry: &impl FontRegistry, id: i32, logical: &[u32], s
     }
     resolve_stream(registry, id, logical.iter().copied(), style)
 }
+#[optimize(speed)]
 pub fn resolve_stream(
     registry: &impl FontRegistry,
     id: i32,
@@ -105,6 +106,7 @@ pub enum MeasureMode {
 pub fn to_pixel(fp: i32) -> i32 {
     fp.wrapping_add(8) >> 4
 }
+#[optimize(speed)]
 pub fn tracking_between(left: u32, right: u32, tracking: i8) -> i32 {
     if (shaping::glyph(left).is_some() && shaping::glyph(right).is_some())
         || left == 0
@@ -117,6 +119,7 @@ pub fn tracking_between(left: u32, right: u32, tracking: i8) -> i32 {
     }
 }
 #[inline(always)]
+#[optimize(speed)]
 fn pair_kern(face: &mut impl FontFace, left: u32, right: u32, style: u8) -> i32 {
     if shaping::glyph(left).is_some() || shaping::glyph(right).is_some() {
         0
@@ -139,6 +142,7 @@ fn solid(cp: u32) -> bool {
 
 /// Like getGlyphMetrics: synthesize a solid only when the font lacks it.
 /// The optional M lookup has the same miss/cache side effects as glyph().
+#[optimize(speed)]
 pub fn glyph_metrics(face: &mut impl FontFace, cp: u32, style: u8) -> Option<Glyph> {
     if !solid(cp) || face.has_codepoint(cp, style) {
         return face.glyph(cp, style);
@@ -159,6 +163,7 @@ pub fn glyph_metrics(face: &mut impl FontFace, cp: u32, style: u8) -> Option<Gly
 }
 
 #[inline(always)]
+#[optimize(speed)]
 fn apply_ligatures(
     face: &impl FontFace,
     mut cp: u32,
@@ -202,6 +207,7 @@ pub fn text_advance_x(
         transparent,
     )
 }
+#[optimize(speed)]
 pub fn advance_stream(
     face: &mut impl FontFace,
     visual: impl Iterator<Item = u32> + Clone,
@@ -213,6 +219,7 @@ pub fn advance_stream(
     advance_pair(face, None, visual, style, tracking, mode, transparent)
 }
 
+#[optimize(speed)]
 fn advance_pair<F: FontFace>(
     primary: &mut F,
     mut companion: Option<&mut F>,
@@ -363,6 +370,7 @@ pub fn compressed_line_height(face: &impl FontFace, compression: f32) -> i32 {
 pub fn text_dimensions(face: &mut impl FontFace, visual: &[u32], style: u8) -> (i32, i32) {
     dimensions_stream(face, visual.iter().copied(), style)
 }
+#[optimize(speed)]
 pub fn dimensions_stream(
     face: &mut impl FontFace,
     visual: impl Iterator<Item = u32> + Clone,
@@ -371,6 +379,7 @@ pub fn dimensions_stream(
     dimensions_until(face, visual, style, i32::MAX, None)
 }
 #[inline(always)]
+#[optimize(speed)]
 fn dimensions_until<I: Iterator<Item = u32> + Clone>(
     face: &mut impl FontFace,
     mut visual: I,

@@ -15,6 +15,7 @@ pub fn parse_f32(bytes: &[u8]) -> Option<f32> {
     f32::from_lexical(bytes).ok()
 }
 
+#[optimize(speed)]
 pub fn cjk(cp: u32) -> bool {
     matches!(cp, 0x1100..=0x11FF | 0x3000..=0x303F | 0x3040..=0x309F | 0x30A0..=0x30FF | 0x3130..=0x318F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xD7B0..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF01..=0xFF60 | 0xFF65..=0xFFEF | 0x20000..=0x2A6DF | 0x2A700..=0x2B73F)
 }
@@ -23,6 +24,7 @@ pub fn hangul(cp: u32) -> bool {
     matches!(cp, 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xFFA0..=0xFFDC)
 }
 #[inline(never)]
+#[optimize(speed)]
 pub fn combining(cp: u32) -> bool {
     matches!(cp, 0x0300..=0x036F | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
@@ -61,6 +63,7 @@ pub fn punctuation(cp: u32) -> bool {
 pub fn apostrophe(cp: u32) -> bool {
     matches!(cp, 0x27 | 0x2018 | 0x2019)
 }
+#[optimize(speed)]
 pub fn explicit(cp: u32) -> bool {
     matches!(
         cp,
@@ -1199,6 +1202,7 @@ static COMPOSE: &[[u16; 3]] = &[
     [0x1EE7, 0x031B, 0x1EED],
 ];
 
+#[optimize(speed)]
 pub fn compose_pair(base: u32, mark: u32) -> Option<u32> {
     if (0x1100..=0x1112).contains(&base) && (0x1161..=0x1175).contains(&mark) {
         return Some(0xac00 + (base - 0x1100) * 588 + (mark - 0x1161) * 28);

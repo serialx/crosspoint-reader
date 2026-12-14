@@ -112,6 +112,7 @@ impl Kind {
     }
 
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn widths(self) -> &'static [u8] {
         match self {
             Self::U8 | Self::ElementTag | Self::WordFontFlag => &[1],
@@ -130,6 +131,7 @@ impl Kind {
         }
     }
 
+    #[optimize(speed)]
     pub fn size(self) -> usize {
         self.widths().iter().map(|&n| usize::from(n)).sum()
     }
@@ -156,6 +158,7 @@ pub enum Error {
 
 /// Encode atomically: insufficient output never changes its bytes.
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
     let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
     let size = kind.size();
@@ -173,6 +176,7 @@ pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
 
 /// Accepts exactly what `decode` accepts after `encode`: each value truncated to its field width.
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 pub fn validate_encoded(record: &Record) -> Result<(), Error> {
     let kind = Kind::from_raw(record.kind).ok_or(Error::Invalid)?;
     let mut stored = Record {
@@ -240,6 +244,7 @@ pub fn decode(kind: Kind, input: &[u8]) -> Result<(Record, usize), Error> {
     decode_detailed(kind, input, &mut Diagnostic::default())
 }
 
+#[optimize(speed)]
 pub fn decode_detailed(
     kind: Kind,
     input: &[u8],
@@ -266,6 +271,7 @@ pub fn decode_detailed(
 }
 
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 fn validate(record: &Record, detail: &mut Diagnostic) -> Result<(), Error> {
     use DiagnosticEvent as D;
     let v = &record.values;
@@ -356,6 +362,7 @@ pub fn validate_arena_detailed(
     validate_line(words, focus, text_bytes, 0, data, detail)
 }
 
+#[optimize(speed)]
 pub fn validate_line(
     words: u16,
     focus: bool,

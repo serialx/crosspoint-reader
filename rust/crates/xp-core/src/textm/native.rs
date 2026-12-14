@@ -98,6 +98,7 @@ impl Engine {
     }
     // The hit test stays inline in every metric accessor; the refill is shared and out of line.
     #[inline(always)]
+    #[optimize(speed)]
     fn index(&self, id: i32) -> usize {
         // SAFETY: `new`'s contract; no family loan is live across this read.
         unsafe {
@@ -117,6 +118,7 @@ impl Engine {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(speed)]
     fn refill(&self, id: i32) -> usize {
         unsafe {
             let cache = &mut *self.cache.get();
@@ -138,10 +140,12 @@ impl Engine {
             i
         }
     }
+    #[optimize(speed)]
     fn family_value<T>(&self, id: i32, f: impl FnOnce(&Family) -> T) -> T {
         let i = self.index(id);
         unsafe { f((*self.cache.get()).families[i].assume_init_ref()) }
     }
+    #[optimize(speed)]
     fn loan<T>(&self, id: i32, style: u8, f: impl FnOnce(Option<&Font<'_>>) -> T) -> T {
         self.family_value(id, |family| {
             let view = &family.styles[usize::from(style & 3)];
@@ -239,6 +243,7 @@ impl Engine {
         (variant != 0 && variant != id && self.exists(variant)).then_some(variant)
     }
 
+    #[optimize(speed)]
     fn visual_advance(
         &self,
         id: i32,
@@ -279,6 +284,7 @@ impl Engine {
             )
         })
     }
+    #[optimize(speed)]
     fn with_flash<T>(
         &self,
         id: i32,
@@ -303,6 +309,7 @@ impl Engine {
         })
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub fn gap(&self, id: i32, left: u32, right: u32, style: u8) -> i32 {
         // SD layout with a nonzero table entry: space_advance's result from one family lookup.
         let table = self.family_value(id, |family| {
@@ -326,6 +333,7 @@ impl Engine {
         })
         .unwrap_or_else(|| super::space_advance(&mut self.face(id), left, right, style))
     }
+    #[optimize(speed)]
     pub fn width(&self, id: i32, text: &[u8], style: u8, direction: i32) -> i32 {
         let resolved = self.resolve(id, text, style);
         if !self.exists(resolved) {
@@ -389,6 +397,7 @@ pub struct Codepoints<'a>(pub &'a [u8]);
 impl Iterator for Codepoints<'_> {
     type Item = u32;
     #[inline]
+    #[optimize(speed)]
     fn next(&mut self) -> Option<u32> {
         let &lead = self.0.first()?;
         if lead < 0x80 {
@@ -418,6 +427,7 @@ fn glyph(g: crate::font::raw::Glyph) -> Glyph {
     }
 }
 impl FontFace for Face<'_> {
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
         let result = self.engine.loan(self.id, style, |f| {
             f.map_or(GlyphResult::Missing, |f| f.glyph(cp))
@@ -441,6 +451,7 @@ impl FontFace for Face<'_> {
             unsafe { (p.coverage)(p.context, self.id, cp, style) != 0 }
         })
     }
+    #[optimize(speed)]
     fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
         let result = self.engine.loan(self.id, style, |f| {
             f.map_or(Some(0), |f| f.kerning(left, right))
@@ -450,6 +461,7 @@ impl FontFace for Face<'_> {
             unsafe { (p.kern)(p.context, self.id, left, right, style) }
         })
     }
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, style: u8) -> u32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.ligature(left, right)))
@@ -464,12 +476,14 @@ impl FontFace for Face<'_> {
             .family_value(self.id, |f| f.resolved[usize::from(style & 3)])
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn advance(&self, cp: u32, style: u8) -> u16 {
         self.engine.loan(self.id, style, |f| {
             f.and_then(|f| f.advance(cp)).unwrap_or(0)
         })
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn ascender(&self, style: u8) -> i32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.data().ascender))
@@ -505,6 +519,7 @@ impl super::FontRegistry for Engine {
 // Used only inside a synchronous walk after excluding all mutating handlers.
 struct FlashFace<'a>(&'a Font<'a>);
 impl FontFace for FlashFace<'_> {
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, _: u8) -> Option<Glyph> {
         match self.0.glyph(cp) {
             GlyphResult::Resident(g) | GlyphResult::Synthetic(g) => Some(glyph(g)),
@@ -517,6 +532,7 @@ impl FontFace for FlashFace<'_> {
     fn kerning(&mut self, left: u32, right: u32, _: u8) -> i8 {
         self.0.kerning(left, right).unwrap_or(0)
     }
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
         self.0.ligature(left, right)
     }
@@ -541,6 +557,7 @@ pub(crate) fn bidi_workspace_byte(b: u8) -> bool {
     (0xd6..=0xdb).contains(&b)
 }
 
+#[optimize(speed)]
 pub fn needs_bidi_workspace(text: &[u8], direction: i32) -> bool {
     direction == 1
         || text
@@ -550,12 +567,14 @@ pub fn needs_bidi_workspace(text: &[u8], direction: i32) -> bool {
 }
 
 #[cfg(feature = "complex-shaping")]
+#[optimize(speed)]
 pub fn needs_shaping(bytes: &[u8]) -> bool {
     bytes
         .windows(2)
         .any(|s| matches!(s, [0xe0, 0xa4..=0xb7] | [0xf3, 0xb0..=0xbf] | [0xf4, _]))
 }
 
+#[optimize(speed)]
 pub fn with_font_visual<T>(
     provider: &Provider,
     font: i32,
@@ -569,6 +588,7 @@ pub fn with_font_visual<T>(
     })
 }
 
+#[optimize(speed)]
 pub fn with_shaping<T>(
     provider: &Provider,
     font: i32,
@@ -584,6 +604,7 @@ pub fn with_shaping<T>(
     f(bytes)
 }
 
+#[optimize(speed)]
 pub fn with_visual<T>(
     provider: &Provider,
     text: &[u8],
@@ -645,11 +666,13 @@ impl<'a> DrawingFace<'a> {
         self.frozen = Some(engine);
     }
     #[inline]
+    #[optimize(speed)]
     fn loan<T>(&self, query: impl FnOnce(&Font<'_>) -> T) -> T {
         query(&unsafe { Font::new(&**self.slot) })
     }
 }
 impl FontFace for DrawingFace<'_> {
+    #[optimize(speed)]
     fn glyph_pointer(&self, cp: u32) -> *const core::ffi::c_void {
         if cp == self.glyph_cp {
             self.glyph_ptr
@@ -658,6 +681,7 @@ impl FontFace for DrawingFace<'_> {
         }
     }
     #[inline(never)]
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
         let mut lookup = self.loan(|font| font.glyph_with_pointer(cp));
         if let (GlyphResult::NotResident, Some(engine)) = (lookup.0, self.frozen) {
@@ -686,6 +710,7 @@ impl FontFace for DrawingFace<'_> {
         })
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
         self.loan(|font| font.kerning(left, right))
             .unwrap_or_else(|| {
@@ -694,6 +719,7 @@ impl FontFace for DrawingFace<'_> {
             })
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
         self.loan(|font| font.ligature(left, right))
     }

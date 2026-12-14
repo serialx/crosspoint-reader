@@ -271,6 +271,7 @@ pub unsafe extern "C" fn xp_native_advance(
 /// # Safety
 /// See xp_native_advance.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_native_width(
     p: *const Provider,
     id: i32,
@@ -451,6 +452,7 @@ pub unsafe extern "C" fn xp_native_draw(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 unsafe fn native_draw<const BUFFERED: bool>(
     provider: *const Provider,
     id: i32,
@@ -539,6 +541,7 @@ type Observer = unsafe extern "C" fn(*mut c_void, *const textm::draw::Placement)
 // All table loans end before miss; the returned bytes are painted before another
 // font operation. The callback may rebuild source, so never lend the whole paint.
 #[inline(always)]
+#[optimize(speed)]
 pub(crate) unsafe fn paint_glyph(
     paint: *mut GlyphPaint,
     context: *mut c_void,
@@ -591,6 +594,7 @@ unsafe fn placement_draw(
     }
 }
 #[inline(always)]
+#[optimize(speed)]
 pub(crate) unsafe fn resolve_glyph(
     paint: *mut GlyphPaint,
     context: *mut c_void,
@@ -703,6 +707,7 @@ pub unsafe extern "C" fn xp_native_draw_pixels(
     );
 }
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 pub(crate) unsafe fn draw_pixels(
     provider: *const Provider,
     id: i32,
@@ -750,6 +755,7 @@ pub(crate) unsafe fn draw_pixels(
 }
 #[cfg(feature = "display-uc8253")]
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_ui_plan_text(
     plan: &mut crate::ui_plan::Plan,
     provider: *const Provider,

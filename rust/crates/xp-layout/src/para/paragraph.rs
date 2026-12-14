@@ -146,6 +146,7 @@ impl Paragraph {
         field!(lines_after, -1);
         field!(allocator, allocator);
     }
+    #[optimize(speed)]
     pub fn word(&self, index: usize) -> &[u8] {
         self.tokens
             .get(index)
@@ -161,6 +162,7 @@ impl Paragraph {
     pub(super) fn first_line_caps(&self) -> bool {
         !self.paragraph_emitted && self.block.first_line_caps != 0
     }
+    #[optimize(speed)]
     pub fn style(&self, index: usize) -> u8 {
         self.tokens.get(index).map_or(0, |t| {
             (t.style & !128)
@@ -311,6 +313,7 @@ impl Paragraph {
         }
     }
     #[allow(clippy::too_many_arguments)] // Preserves the existing token/metric operation.
+    #[optimize(speed)]
     pub fn add_word(
         &mut self,
         word: &[u8],

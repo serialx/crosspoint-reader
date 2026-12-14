@@ -44,6 +44,7 @@ struct Arena {
     pending: u16,
 }
 impl Arena {
+    #[optimize(speed)]
     fn put<T: Copy>(&mut self, tail: &mut Tail, value: T, budget: usize) -> Option<u16> {
         const {
             assert!(align_of::<T>() <= align_of::<Slab>() && size_of::<T>() <= PAGE);
@@ -72,6 +73,7 @@ impl Arena {
     }
     // Offsets refer to the last type written. Pending and Descriptor share
     // one slot. No page can move or be freed during replay.
+    #[optimize(speed)]
     unsafe fn get<T: Copy>(&self, offset: u16) -> T {
         let at = usize::from(offset);
         self.pages
@@ -84,6 +86,7 @@ impl Arena {
             .cast::<T>()
             .read()
     }
+    #[optimize(speed)]
     unsafe fn change<T: Copy>(&mut self, offset: u16, value: T) {
         let at = usize::from(offset);
         self.pages[at / PAGE]
@@ -195,6 +198,7 @@ pub struct Plan {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<Plan>() == 148);
 
+#[optimize(speed)]
 fn clipped(r: Clip, viewport: Rect) -> Option<Rect> {
     let x = r.left.max(i32::from(viewport.x));
     let y = r.top.max(i32::from(viewport.y));
@@ -207,6 +211,7 @@ fn clipped(r: Clip, viewport: Rect) -> Option<Rect> {
         h: (bottom - y) as i16,
     })
 }
+#[optimize(speed)]
 fn as_clip(r: Rect) -> Clip {
     Clip {
         left: i32::from(r.x),
@@ -229,6 +234,7 @@ impl Plan {
         self.owned_overhead += 8;
         true
     }
+    #[optimize(speed)]
     fn clip_index(&mut self, rect: Rect) -> Option<u16> {
         let mut id = self.last_clip;
         while id != END {
@@ -248,6 +254,7 @@ impl Plan {
         )?;
         Some(self.last_clip)
     }
+    #[optimize(speed)]
     fn append(&mut self, header: Header) -> Option<()> {
         let at = self.arena.put(&mut self.records, header, self.budget)?;
         if self.last == END {
@@ -285,6 +292,7 @@ impl Plan {
             _ => r,
         }
     }
+    #[optimize(speed)]
     fn shape(&mut self, cmd: &Command, clip: Clip, orientation: u8) -> Option<()> {
         if orientation > 3 || cmd.paint > 3 || cmd.corners > 16 {
             return None;
@@ -392,6 +400,7 @@ impl Drop for Plan {
     }
 }
 impl Plan {
+    #[optimize(speed)]
     unsafe fn descriptor(&mut self, bitmap: Bitmap, borrow: bool) -> Option<u16> {
         let n = extent(bitmap);
         // A preview can mix copied page glyphs and flash labels. Search only compatible storage.
@@ -454,6 +463,7 @@ impl Plan {
         self.copied_glyphs = id;
         Some(())
     }
+    #[optimize(speed)]
     unsafe fn pending_descriptor(
         &mut self,
         id: i32,
@@ -496,6 +506,7 @@ impl Plan {
     ) -> Option<()> {
         self.place(d, bits, borrow, target, None)
     }
+    #[optimize(speed)]
     pub(crate) unsafe fn place(
         &mut self,
         d: &Draw,
@@ -659,6 +670,7 @@ impl Plan {
             clip,
         })
     }
+    #[optimize(speed)]
     unsafe fn draw_run(&self, h: Header, t: &GlyphTarget, bytes: &mut [u8]) {
         let run = self.arena.get::<Run>(h.payload);
         let mut surface = Surface::from_validated(t, bytes);
@@ -804,6 +816,7 @@ pub unsafe extern "C" fn xp_ui_plan_bytes(plan: &Plan) -> usize {
     size_of::<Plan>() + 8 + plan.owned_overhead + usize::from(plan.arena.count) * (PAGE + 8)
 }
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> bool {
     if !plan.replayable()
         || band.buffer.is_null()
@@ -1310,6 +1323,7 @@ unsafe fn enlarged_mask(image: Image, visible: Rect, sx: i32, sy: i32, surface: 
     }
 }
 
+#[optimize(speed)]
 pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8]) {
     let Some(v) = visible(t).and_then(|r| clipped(as_clip(image.rect), r)) else {
         return;
@@ -1582,6 +1596,7 @@ impl xp_ui::draw::Sink for RecordScene<'_> {
     }
 }
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_ui_plan_scene(
     plan: *mut Plan,
     view: &xp_ui::ffi::SceneView,

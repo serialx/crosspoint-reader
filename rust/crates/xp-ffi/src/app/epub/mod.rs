@@ -266,6 +266,7 @@ impl EpubSession {
     }
 
     // Only bounded scalar work is allowed here. R cannot borrow from State.
+    #[optimize(speed)]
     fn model<R>(&self, update: impl FnOnce(&mut State) -> R) -> R {
         struct Unlock(&'static app_abi::Runtime);
         impl Drop for Unlock {

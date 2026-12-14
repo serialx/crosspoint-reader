@@ -58,6 +58,7 @@ pub(crate) struct Alphabet {
 impl Alphabet {
     // The clock and battery may change after the scan. Prepare the complete
     // alphabet and detach mutable bitmap bytes before releasing the font loan.
+    #[optimize(speed)]
     pub(crate) unsafe fn from_fonts(fonts: *const Owner, id: i32) -> Option<Box<Self>> {
         #[cfg(all(
             feature = "sd-font-catalog",

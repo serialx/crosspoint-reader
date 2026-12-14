@@ -58,6 +58,7 @@ unsafe fn release(_owner: *const Owner) {
     }
 }
 
+#[optimize(speed)]
 pub(crate) unsafe fn bind(
     owner: *const Owner,
     plan: &mut Plan,

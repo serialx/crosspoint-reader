@@ -53,6 +53,7 @@ impl<T> Drop for Array<T> {
 /// describes the token sequence; split success inserts exactly one token and updates widths.
 /// Other callbacks must not mutate it. Every queried index is in range, except
 /// ruby interval ends, which are exclusive. emit must copy the break before returning.
+#[optimize(speed)]
 pub unsafe fn optimal(c: &Callbacks, allocator: *const Allocator, page: i32, indent: i32) -> bool {
     if (*c.widths).len == 0 {
         return true;

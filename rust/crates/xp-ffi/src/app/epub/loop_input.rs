@@ -2,6 +2,7 @@ use super::{book::with_book_text, projection::RemoteShortcut, state::Overlay, Ep
 use xp_ui::reader::input;
 
 impl EpubSession {
+    #[optimize(speed)]
     pub(super) fn book_touch_turn(&self) -> input::Turn {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.base_hooks {

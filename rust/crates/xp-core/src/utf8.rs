@@ -1,6 +1,7 @@
 //! The firmware decoder's byte-consumption rules, including malformed UTF-8.
 
 /// Returns a codepoint and advances `position`; NUL and end do not advance.
+#[optimize(speed)]
 pub fn next(bytes: &[u8], position: &mut usize) -> Option<u32> {
     let start = *position;
     let lead = *bytes.get(start)?;
@@ -137,6 +138,7 @@ pub fn compose(
     true
 }
 /// Input excludes the terminator; output never grows and preserves uncomposed raw bytes.
+#[optimize(speed)]
 pub fn compose_in_place(bytes: &mut [u8]) -> usize {
     use crate::text::{combining, compose_pair};
     let mut read = 0;

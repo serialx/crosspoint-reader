@@ -28,6 +28,7 @@ pub enum Error {
 }
 pub type Result<T> = core::result::Result<T, Error>;
 
+#[optimize(speed)]
 fn range(bytes: &[u8], start: usize, len: usize) -> Result<&[u8]> {
     bytes
         .get(start..start.checked_add(len).ok_or(Error::Invalid)?)
@@ -37,6 +38,7 @@ fn u16_at(bytes: &[u8], at: usize) -> Result<u16> {
     let b = range(bytes, at, 2)?;
     Ok(u16::from_le_bytes([b[0], b[1]]))
 }
+#[optimize(speed)]
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
     let b = range(bytes, at, 4)?;
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -44,6 +46,7 @@ fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
 fn put(bytes: &mut [u8], at: usize, value: usize) {
     bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
 }
+#[optimize(speed)]
 pub fn c_len(bytes: &[u8]) -> usize {
     bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())
 }
@@ -77,12 +80,14 @@ impl<'a> Reader<'a, '_> {
         self.take(size)
             .inspect_err(|_| self.detail.set(event, a, 0))
     }
+    #[optimize(speed)]
     fn record(&mut self, kind: Kind) -> Result<section::Record> {
         let b = self.take(kind.size())?;
         section::decode_detailed(kind, b, self.detail)
             .map(|(r, _)| r)
             .map_err(|_| Error::Invalid)
     }
+    #[optimize(speed)]
     fn string(&mut self) -> Result<&'a [u8]> {
         let len = self.record(Kind::U32)?.values[0] as usize;
         self.take(len)
@@ -101,6 +106,7 @@ pub struct Info {
 
 // The same scanner performs the sizing pass and fills indexes after capacity
 // has been checked. It never allocates or follows a pointer from the input.
+#[optimize(speed)]
 fn scan(bytes: &[u8], mut index: Option<&mut [u8]>, detail: &mut Diagnostic) -> Result<Info> {
     if bytes.len() > u32::MAX as usize || bytes.len() > isize::MAX as usize {
         return Err(Error::Invalid);
@@ -420,6 +426,7 @@ impl<'a> Page<'a> {
     fn footer(&self, at: usize) -> Result<usize> {
         Ok(u32_at(self.arena, at)? as usize)
     }
+    #[optimize(speed)]
     pub fn position(&self, index: u16) -> Result<(i16, i16, u16)> {
         if index >= self.element_count() {
             return Err(Error::Invalid);
@@ -432,6 +439,7 @@ impl<'a> Page<'a> {
             u16::from(bytes[0]),
         ))
     }
+    #[optimize(speed)]
     pub fn element(&self, index: u16) -> Result<Element<'a>> {
         if index >= self.element_count() {
             return Err(Error::Invalid);

@@ -17,6 +17,7 @@ pub struct Entry {
 }
 
 impl Entry {
+    #[optimize(speed)]
     pub fn slot(&self, style: u8) -> *const *const FontData {
         let index = match style & 3 {
             3 if !self.slots[3].is_null() => 3,
@@ -73,12 +74,15 @@ impl Registry {
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
+    #[optimize(speed)]
     pub fn find(&self, id: i32) -> Option<Entry> {
         self.entry(id).copied()
     }
+    #[optimize(speed)]
     fn entry(&self, id: i32) -> Option<&Entry> {
         self.entries[..self.count].iter().find(|e| e.id == id)
     }
+    #[optimize(speed)]
     pub fn slot(&self, id: i32, style: u8) -> *const *const FontData {
         self.entry(id)
             .map_or(ptr::null(), |entry| entry.slot(style))

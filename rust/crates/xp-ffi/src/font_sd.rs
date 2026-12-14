@@ -295,6 +295,7 @@ unsafe fn with_pool<R>(
     with_pool_read(face, invalidate, read, operation)
 }
 
+#[optimize(speed)]
 unsafe fn with_pool_read<R>(
     face: &mut FaceOwner<'_>,
     invalidate: bool,
@@ -386,6 +387,7 @@ pub(crate) mod metrics {
             drop(Box::from_raw(table.cast::<Workspace>().as_ptr()));
         }
     }
+    #[optimize(speed)]
     pub unsafe fn glyph(face: &mut FaceOwner<'_>, style: usize, cp: u32) -> Option<*const Glyph> {
         let offset = face.metric_offset(style, cp)?;
         if face.take_metric_request() {
@@ -421,6 +423,7 @@ pub(crate) mod metrics {
         Some(glyph)
     }
 }
+#[optimize(speed)]
 unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
     let (mut face, style) = FaceOwner::from_context(context);
     #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
@@ -712,6 +715,7 @@ pub(crate) unsafe fn bitmap(font: *const FontData, glyph: *const Glyph) -> *cons
         .bitmap(font, glyph)
 }
 
+#[optimize(speed)]
 unsafe fn prepare<'a>(
     owner: *const Owner,
     id: i32,
@@ -804,6 +808,7 @@ unsafe fn bytes<'a>(data: *const u8, length: usize) -> &'a [u8] {
 /// # Safety
 /// Spans and their NUL-separated word bytes are borrowed for this serialized call.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_sd_font_prepare_spans(
     context: *mut c_void,
     id: i32,
@@ -858,6 +863,7 @@ pub unsafe extern "C" fn xp_sd_font_prepare_chapter(
 /// # Safety
 /// Descriptor arrays and their bytes are borrowed until return; extra is null.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_sd_font_prepare(
     owner: *const Owner,
     id: i32,

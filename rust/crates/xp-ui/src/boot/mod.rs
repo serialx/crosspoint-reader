@@ -329,6 +329,8 @@ pub fn xtc_band(
     xtc_region(t, frame, byte, w, h, depth, pass, xs, ys, &mut |_, _, _| {})
 }
 
+#[inline(never)]
+#[optimize(speed)]
 fn xtc_bytes(
     t: &xp_core::glyph::GlyphTarget,
     frame: &mut [u8],

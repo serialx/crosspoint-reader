@@ -153,6 +153,7 @@ impl Status {
         }
     }
 
+    #[optimize(speed)]
     unsafe fn pack(&self, dst: *mut u8, black: bool) {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let t = &self.target.glyphs;
@@ -203,6 +204,7 @@ impl Status {
                 .map_or(0, |mask| digest(mask).rotate_left(1))
     }
 
+    #[optimize(speed)]
     fn overlay(&self, band: &mut [u8], y: usize, rows: usize) {
         let panel_geometry = crate::app::epub::band_geometry::BandGeometry::current();
         let (left, row_bytes, first, end) = self.region();

@@ -56,6 +56,7 @@ impl App {
         }
     }
 
+    #[optimize(speed)]
     pub(super) fn input_polled(&self, defer: bool) {
         let frame = self.snapshot(false, false, false);
         let settings = self.settings();

@@ -180,6 +180,7 @@ impl Header {
     }
 
     #[inline(never)]
+    #[optimize(speed)]
     unsafe fn freeze_title(
         &mut self,
         leaves: &XpEpubLeaves,

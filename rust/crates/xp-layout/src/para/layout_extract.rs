@@ -45,6 +45,7 @@ impl Line {
 /// indices into [start,start+count). Line initialized for count words. paragraph
 /// output is writable/disjoint. Borrowed arrays remain valid until line destruction.
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 pub unsafe fn sources(
     line: &mut Line,
     store: &WordStore,

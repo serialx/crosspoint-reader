@@ -45,6 +45,7 @@ pub enum Mode {
     Placeholders,
 }
 
+#[optimize(speed)]
 pub fn page(
     page: Page<'_>,
     canvas: &mut impl Canvas,
@@ -261,6 +262,7 @@ struct RenderWord<'a> {
 }
 impl<'a> RenderLine<'a> {
     #[inline(always)]
+    #[optimize(speed)]
     fn new(line: Line<'a>, section: i32) -> Result<Self> {
         let n = usize::from(line.count);
         let packed = line.packed_data()?;
@@ -300,6 +302,7 @@ impl<'a> RenderLine<'a> {
             rtl: style[21] != 0,
         })
     }
+    #[optimize(speed)]
     fn word(&self, i: u16) -> Result<RenderWord<'a>> {
         let i = usize::from(i);
         let start = usize::from(read16(self.offsets, i));
@@ -353,10 +356,12 @@ impl<'a> RenderLine<'a> {
     }
 }
 #[inline]
+#[optimize(speed)]
 fn read16(data: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([data[i * 2], data[i * 2 + 1]])
 }
 
+#[optimize(speed)]
 pub fn line(line: Line<'_>, c: &mut impl Canvas, section: i32, x: i32, y: i32) -> Result<()> {
     let data = RenderLine::new(line, section)?;
     let font = c.font(data.font, section);

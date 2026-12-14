@@ -766,6 +766,7 @@ pub(crate) unsafe fn record_text(owner: *const Owner, font: i32, text: *const c_
 }
 /// # Safety
 /// Owner is initialized and serialized against mutation.
+#[optimize(speed)]
 pub(crate) unsafe fn scanning(owner: *const Owner) -> u8 {
     u8::from((&*(*owner).cache.get()).scanning())
 }

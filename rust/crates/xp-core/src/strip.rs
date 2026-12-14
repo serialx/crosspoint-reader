@@ -32,11 +32,13 @@ impl<'a> Strip<'a> {
         };
         self.bytes[..(self.target.stride * self.target.rows) as usize].fill(clear);
     }
+    #[optimize(speed)]
     pub fn surface(&mut self) -> Surface<'_> {
         // Construction validated the immutable descriptor and exclusive loan.
         unsafe { Surface::from_validated(&self.target, self.bytes) }
     }
     /// Physical band expressed in the logical coordinate system, clipped to the canvas.
+    #[optimize(speed)]
     pub fn visible(&self) -> Rectangle {
         let t = &self.target;
         let (left, top, width, height) = match t.orientation {
@@ -274,6 +276,7 @@ impl DrawTarget for GrayStrip<'_> {
     }
 }
 /// Logical rectangle to physical row interval; empty rectangles have no coverage.
+#[optimize(speed)]
 pub fn row_bounds(t: &GlyphTarget, r: Clip) -> (i32, i32) {
     if r.left >= r.right || r.top >= r.bottom {
         return (t.height, 0);

@@ -97,6 +97,7 @@ pub(crate) struct Writer<'a> {
     pub pos: usize,
 }
 impl Writer<'_> {
+    #[optimize(speed)]
     pub fn bytes(&mut self, data: &[u8]) -> Result<()> {
         let end = self.pos.checked_add(data.len()).ok_or(Error::Invalid)?;
         if let Some(ref mut out) = self.data {
@@ -108,6 +109,7 @@ impl Writer<'_> {
         Ok(())
     }
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub fn record(&mut self, kind: Kind, values: &[u32]) -> Result<()> {
         let mut record = Record {
             kind: kind as u32,
@@ -129,6 +131,7 @@ impl Writer<'_> {
 }
 
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     let n = l.offsets.len();
     let focus = !l.boundaries.is_empty();
@@ -262,6 +265,7 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     Ok(())
 }
 #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 pub(crate) fn element(w: &mut Writer<'_>, x: i16, y: i16, content: &Content<'_>) -> Result<()> {
     let x = x as u32;
     let y = y as u32;

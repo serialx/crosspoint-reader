@@ -99,6 +99,7 @@ impl State {
     }
     // Keep the event frame separate from the XML driver on the 8 KiB render stack.
     #[inline(never)]
+    #[optimize(speed)]
     pub fn characters(&mut self, text: &[u8]) {
         if self.stopped || self.oom {
             return;
@@ -306,6 +307,7 @@ impl State {
             self.make_pages(false);
         }
     }
+    #[optimize(speed)]
     pub fn flush_word(&mut self) {
         if !self.paragraph_exists() {
             self.word_len = 0;

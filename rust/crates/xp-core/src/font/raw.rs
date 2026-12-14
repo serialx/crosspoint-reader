@@ -116,6 +116,7 @@ impl FontData {
     /// # Safety
     /// The index belongs to this live font table.
     #[inline]
+    #[optimize(speed)]
     pub unsafe fn record(&self, index: usize) -> *const core::ffi::c_void {
         if !self.compact {
             unsafe { self.glyph.add(index).cast() }
@@ -127,6 +128,7 @@ impl FontData {
     /// # Safety
     /// This is a live record of this face, or a full glyph from its callback.
     #[inline]
+    #[optimize(speed)]
     pub unsafe fn decode(&self, record: *const core::ffi::c_void) -> Glyph {
         if !self.compact {
             return unsafe { record.cast::<Glyph>().read() };

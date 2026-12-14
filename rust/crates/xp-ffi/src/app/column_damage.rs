@@ -33,6 +33,7 @@ pub(super) struct Window {
 
 // The prepared presentation holds the render lock and freezes all operands.
 #[no_mangle]
+#[optimize(speed)]
 unsafe extern "C" fn xp_app_column_damage(
     history: Option<&mut History>,
     screen: u8,

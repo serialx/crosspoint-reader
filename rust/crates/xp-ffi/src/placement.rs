@@ -33,6 +33,7 @@ const _: () = assert!(core::mem::size_of::<Position>() == 6);
 impl Bitmap {
     #[inline(never)]
     /// Bitmap coverage must remain readable for its complete packed extent.
+    #[optimize(speed)]
     pub(crate) unsafe fn draw(&self, surface: &mut Surface<'_>, p: &Position, scale: i32) {
         let (x, y) = (i32::from(p.left), i32::from(p.top));
         let (w, h) = (i32::from(self.width), i32::from(self.height));

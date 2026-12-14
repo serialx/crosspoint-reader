@@ -62,6 +62,7 @@ pub struct Draw {
     pub solid: u8,
 }
 #[inline(always)]
+#[optimize(speed)]
 fn clip_axis(base: i32, step: i32, lower: i32, upper: i32, start: &mut i32, end: &mut i32) {
     if step > 0 {
         *start = (*start).max(lower - base);
@@ -72,6 +73,7 @@ fn clip_axis(base: i32, step: i32, lower: i32, upper: i32, start: &mut i32, end:
     }
 }
 #[inline(always)]
+#[optimize(speed)]
 fn clip_rect(frame: Frame, bounds: Clip, clip: &mut Clip) {
     if frame.dx_x != 0 {
         clip_axis(
@@ -115,6 +117,7 @@ impl GlyphTarget {
         cfg!(feature = "paired-gray") && self.strip == 2
     }
 
+    #[optimize(speed)]
     pub fn valid(&self) -> bool {
         self.width > 0
             && self.width <= 65535
@@ -145,6 +148,7 @@ impl GlyphTarget {
             .all(|v| (-1_000_000..=1_000_000).contains(v))
     }
     #[inline]
+    #[optimize(speed)]
     fn rotate(&self, x: i32, y: i32) -> (i32, i32) {
         match self.orientation {
             0 => (y, self.height - 1 - x),
@@ -174,10 +178,12 @@ impl<'a> Surface<'a> {
     /// # Safety
     /// target satisfies valid() and buffer covers target.buffer_len bytes.
     /// Geometry and the exclusive buffer loan remain unchanged for the draw.
+    #[optimize(speed)]
     pub unsafe fn from_validated(target: &'a GlyphTarget, buffer: &'a mut [u8]) -> Self {
         Self { target, buffer }
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn paint(&mut self, destination: i32, ink: u8, levels: u8, clear: bool) {
         if self.target.paired() {
             let msb = if levels == 4 { 6 } else { levels };
@@ -204,6 +210,7 @@ impl<'a> Surface<'a> {
         }
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn physical_frame(&self, frame: Frame) -> Frame {
         let (x, y) = self.target.rotate(frame.x, frame.y);
         let (xx, xy) = self
@@ -234,6 +241,7 @@ impl<'a> Surface<'a> {
         self.draw_placed_bitmap::<false>(bytes, x, y, width, height, two_bit);
     }
 
+    #[optimize(speed)]
     fn ink(&self, two_bit: bool, state: bool) -> (u8, bool) {
         let t = self.target;
         let plane = if t.absolute != 0 { 0 } else { t.plane };
@@ -283,6 +291,7 @@ impl<'a> Surface<'a> {
         );
     }
     /// Coverage is continuous across rows. The caller has applied glyph bearings.
+    #[optimize(speed)]
     pub fn placed_ink(
         &mut self,
         bytes: &[u8],
@@ -315,6 +324,7 @@ impl<'a> Surface<'a> {
             black,
         );
     }
+    #[optimize(speed)]
     fn bitmap<const PACKED: bool, const PLACED: bool>(
         &mut self,
         bitmap: &[u8],
@@ -495,6 +505,7 @@ impl<'a> Surface<'a> {
         }
         self.paint((py - t.origin_y) * t.stride * 8 + px, 1, 2, state);
     }
+    #[optimize(speed)]
     pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, state: bool) {
         #[cfg(feature = "paired-gray")]
         if self.target.paired() {
@@ -557,6 +568,7 @@ impl<'a> Surface<'a> {
         }
     }
     /// Light-gray CSS background, using the renderer's logical 2x2 pattern.
+    #[optimize(speed)]
     pub fn shade(&mut self, x: i32, y: i32, width: i32, height: i32) {
         self.patterned_fill::<false, false>(x, y, width, height);
     }
@@ -567,6 +579,7 @@ impl<'a> Surface<'a> {
     pub fn highlight(&mut self, x: i32, y: i32, width: i32, height: i32) {
         self.patterned_fill::<false, true>(x, y, width, height);
     }
+    #[optimize(speed)]
     fn patterned_fill<const CHECKER: bool, const PRESERVE: bool>(
         &mut self,
         x: i32,
@@ -804,6 +817,7 @@ impl<'a> Surface<'a> {
 }
 // Callers bound pos to the glyph extent validated by Surface::draw.
 #[inline(always)]
+#[optimize(speed)]
 fn raw(bitmap: &[u8], pos: i32, two: bool) -> u8 {
     if two {
         (unsafe { *bitmap.get_unchecked((pos >> 2) as usize) } >> (6 - (pos & 3) * 2)) & 3
@@ -812,6 +826,7 @@ fn raw(bitmap: &[u8], pos: i32, two: bool) -> u8 {
     }
 }
 #[inline(always)]
+#[optimize(speed)]
 fn exchange(tile: u64, shift: u32, mask: u64) -> u64 {
     let swap = (tile ^ (tile >> shift)) & mask;
     tile ^ swap ^ (swap << shift)
@@ -836,6 +851,7 @@ static LSB: [u8; 256] = selectors(0x4);
 static MSB: [u8; 256] = selectors(0x6);
 // Choose the source depth once per tile. A narrow final column still uses the same transpose.
 #[inline(always)]
+#[optimize(speed)]
 fn gather<const TWO: bool>(
     bitmap: &[u8],
     mut source: i32,
@@ -853,6 +869,7 @@ fn gather<const TWO: bool>(
 }
 /// Left-align up to eight selected pixels from a continuously packed glyph.
 #[inline(always)]
+#[optimize(speed)]
 fn coverage<const MASK: bool>(
     bitmap: &[u8],
     source: i32,
@@ -890,6 +907,7 @@ fn sample(bitmap: &[u8], pos: i32, two: bool) -> i32 {
     i32::from(if two { r } else { r * 3 })
 }
 #[inline(always)]
+#[optimize(speed)]
 fn apply(byte: &mut u8, mask: u8, clear: bool) {
     if clear {
         *byte &= !mask;

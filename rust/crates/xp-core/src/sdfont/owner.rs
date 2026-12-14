@@ -68,6 +68,7 @@ impl FirstPageRecords {
         ptr::addr_of_mut!((*records).seek_after_hit).write(false);
     }
     // Files measures rows in sequence. Keep the current row across repeated width probes.
+    #[optimize(speed)]
     fn find(&self, offset: u32) -> Option<&Record> {
         self.entries[..usize::from(self.len)]
             .iter()
@@ -329,6 +330,7 @@ impl<'a> FaceOwner<'a> {
         face.overflow_count += 1;
         face.overflow_next = face.overflow_count % face.overflow.len() as u32;
     }
+    #[optimize(speed)]
     pub fn resident_overflow(&self, style: usize, cp: u32) -> Option<&crate::font::raw::Glyph> {
         let face = unsafe { self.face.as_ref() };
         face.overflow[..face.overflow_count as usize]
@@ -432,6 +434,7 @@ impl<'a> FaceOwner<'a> {
     }
     /// # Safety
     /// Family and source loans end before any subsequent face/cache mutation.
+    #[optimize(speed)]
     pub unsafe fn metric_view(&mut self, family: &mut crate::textm::native::Family) {
         let resolved = self.with_cache(&unused_services(), |cache| {
             core::array::from_fn::<_, 4, _>(|style| cache.resolve(style))
@@ -518,6 +521,7 @@ impl<'a> FaceOwner<'a> {
     /// # Safety
     /// Physical services remain live for this operation and do not reenter. No
     /// glyph/source loan may survive another pool mutation or owner destruction.
+    #[optimize(speed)]
     pub unsafe fn with_cache<R>(
         &mut self,
         services: &pool::Services,

@@ -45,6 +45,7 @@ pub struct Font<'a> {
 }
 
 // A null optional table is absent even when a failed load retained its count.
+#[optimize(speed)]
 unsafe fn table<'a, T>(ptr: *const T, count: usize) -> &'a [T] {
     if ptr.is_null() || count == 0 {
         &[]
@@ -53,6 +54,7 @@ unsafe fn table<'a, T>(ptr: *const T, count: usize) -> &'a [T] {
     }
 }
 
+#[optimize(speed)]
 fn lower_bound<T>(values: &[T], before: impl Fn(&T) -> bool) -> usize {
     let (mut base, mut count) = (0, values.len());
     while count != 0 {
@@ -68,6 +70,7 @@ fn lower_bound<T>(values: &[T], before: impl Fn(&T) -> bool) -> usize {
     }
     base
 }
+#[optimize(speed)]
 fn interval_index(intervals: &[Interval], cp: u32) -> Option<usize> {
     if cp < 0x80 {
         if let Some(iv) = intervals.first() {
@@ -104,6 +107,7 @@ impl<'a> Font<'a> {
     /// pointer/count pair in `view`. Coverage must describe the complete font,
     /// and advance entries must use SdCardFont::AdvanceEntry's sorted layout.
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub unsafe fn from_sd(view: &'a SdView) -> Self {
         Self {
             data: unsafe { &*view.data },
@@ -124,6 +128,7 @@ impl<'a> Font<'a> {
     }
 
     /// Exact interval lookup, without replacement or loading.
+    #[optimize(speed)]
     pub fn glyph_index(&self, cp: u32) -> Option<usize> {
         interval_index(
             unsafe { table(self.data.intervals, self.data.interval_count as usize) },
@@ -150,6 +155,7 @@ impl<'a> Font<'a> {
 
     /// Raw 12.4 advance, including a cached zero. None is a table miss.
     /// GfxRenderer treats zero as a slow-path trigger for non-combining glyphs.
+    #[optimize(speed)]
     pub fn advance(&self, cp: u32) -> Option<u16> {
         let i = self.advances.partition_point(|entry| entry.codepoint < cp);
         self.advances
@@ -159,6 +165,7 @@ impl<'a> Font<'a> {
     }
 
     #[inline(always)]
+    #[optimize(speed)]
     pub fn glyph(&self, cp: u32) -> GlyphResult {
         self.glyph_with_pointer(cp).0
     }
@@ -166,6 +173,7 @@ impl<'a> Font<'a> {
     /// The pointer is borrowed from this loan and must be consumed before any
     /// cache mutation. Metrics remain a value for callers that need no bitmap.
     #[inline(always)]
+    #[optimize(speed)]
     pub fn glyph_with_pointer(&self, cp: u32) -> (GlyphResult, *const core::ffi::c_void) {
         if let Some(index) = self.glyph_index(cp) {
             let ptr = unsafe { self.data.record(index) };
@@ -217,6 +225,7 @@ impl<'a> Font<'a> {
     }
 
     /// Raw signed 4.4 kerning. None requests the dynamic callback face.
+    #[optimize(speed)]
     pub fn kerning(&self, left: u32, right: u32) -> Option<i8> {
         if (left >= 0x1100 && crate::text::cjk(left))
             || (right >= 0x1100 && crate::text::cjk(right))
@@ -279,6 +288,7 @@ impl<'a> Font<'a> {
         }
     }
 
+    #[optimize(speed)]
     pub fn ligature(&self, left: u32, right: u32) -> u32 {
         if left > 0xffff || right > 0xffff || arabic_form(left) || arabic_form(right) {
             return 0;
@@ -318,6 +328,7 @@ impl<'a> Font<'a> {
     }
 }
 
+#[optimize(speed)]
 unsafe fn kern_class(
     split: bool,
     packed: *const KernClass,

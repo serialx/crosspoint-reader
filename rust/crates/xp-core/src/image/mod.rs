@@ -779,6 +779,7 @@ impl Pipeline {
 
     /// The cache levels of one `render_line` row, packed; one copy for every sink type.
     #[inline(never)]
+    #[optimize(speed)]
     fn cache_line(&mut self, y: i32, out_y: i32, width: i32) {
         if !self.cache.active {
             return;
@@ -917,6 +918,7 @@ fn color_to_gray(line: &mut [u8], pixels: &[u8], transparent: Option<u32>) {
 
 /// `frame::dither` with a row offset from `dither_deltas`, or the plain JPEG/GIF levels.
 #[inline(always)]
+#[optimize(speed)]
 fn quantize(gray: u8, delta: i32, dither: bool) -> u8 {
     if dither {
         ((gray as i32 + delta).clamp(0, 255) >> 6) as u8

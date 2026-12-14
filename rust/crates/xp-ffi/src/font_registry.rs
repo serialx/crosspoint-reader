@@ -78,6 +78,7 @@ impl Owner {
         false
     }
 
+    #[optimize(speed)]
     pub(crate) unsafe fn slot(owner: *const Self, id: i32, style: u8) -> *const *const FontData {
         (*owner).registry.slot(id, style)
     }
@@ -189,6 +190,7 @@ unsafe fn xp_shape_visual(
     xp_native_shape(storage, &mut source, text.as_ptr(), text.len(), length)
 }
 
+#[optimize(speed)]
 unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
     let owner = context.cast::<Owner>();
     let Some(entry) = (*owner).registry.find(id) else {
@@ -223,6 +225,7 @@ unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
 }
 
 #[cfg(any(test, feature = "sd-font-catalog"))]
+#[optimize(speed)]
 pub(crate) unsafe fn glyph_slot(
     owner: *const Owner,
     id: i32,
@@ -486,6 +489,7 @@ mod include_ids {
 /// # Safety
 /// Owner, font slots and native context obey the serialized synchronous provider contract.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_registry_provider(owner: *const c_void) -> Provider {
     let owner = owner.cast::<Owner>();
     Provider {
@@ -667,6 +671,7 @@ pub unsafe extern "C" fn xp_font_registry_update(
 /// # Safety
 /// `owner` is initialized and shared; `out` is exclusive, disjoint output storage.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_registry_query(
     owner: *const Owner,
     query: u32,

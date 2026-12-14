@@ -166,6 +166,7 @@ fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
         }
         return;
     }
+    #[optimize(speed)]
     fn sift<T>(values: &mut [T], mut root: usize, key: &impl Fn(&T) -> u32) {
         while root < values.len() / 2 {
             let mut child = root * 2 + 1;
@@ -377,6 +378,7 @@ impl Resident {
             && u64::from(self.offsets[6]) + u64::from(g.data_offset) + u64::from(g.data_length)
                 <= u64::from(file_size)
     }
+    #[optimize(speed)]
     pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
         let mut lo = 0usize;
         let mut hi = self.header.interval_count as usize;
@@ -551,6 +553,7 @@ impl Cache {
     /// # Safety
     /// The facade lends valid, exclusively owned cache slots and paired services.
     /// All referenced arrays must remain live for the complete operation.
+    #[optimize(speed)]
     pub unsafe fn advance(&self, style: usize, cp: u32) -> Option<u16> {
         let values = unsafe {
             table(
@@ -878,6 +881,7 @@ impl Cache {
     /// # Safety
     /// Same exclusive cache loan as build_advances. collect only visits borrowed
     /// codepoints and cannot mutate or reenter this cache.
+    #[optimize(speed)]
     pub unsafe fn build_advances_from(
         &mut self,
         mut limit: usize,
@@ -1544,6 +1548,7 @@ impl Cache {
         unsafe { (*self.stats).total_ms = (io.clock)().wrapping_sub(start) };
         missed
     }
+    #[optimize(speed)]
     unsafe fn prewarm_style(
         &mut self,
         style: usize,

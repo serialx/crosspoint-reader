@@ -29,6 +29,7 @@ impl EpubSession {
     }
 
     #[cfg(not(feature = "app-test"))]
+    #[optimize(speed)]
     fn input_sources(&self) -> &'static Services {
         self.input_services
             .get_or_init(|| unsafe { &*(self.leaves.input_sources)() })
@@ -36,6 +37,7 @@ impl EpubSession {
 }
 
 #[cfg(not(feature = "app-test"))]
+#[optimize(speed)]
 unsafe fn query(context: *mut core::ffi::c_void) -> (&'static Services, QueryContext) {
     let sources = (&*context.cast::<EpubSession>()).input_sources();
     (
@@ -49,6 +51,7 @@ unsafe fn query(context: *mut core::ffi::c_void) -> (&'static Services, QueryCon
 }
 
 #[cfg(not(feature = "app-test"))]
+#[optimize(speed)]
 unsafe extern "C" fn button(
     context: *mut core::ffi::c_void,
     mask: u32,
@@ -70,6 +73,7 @@ unsafe extern "C" fn button(
 }
 
 #[cfg(not(feature = "app-test"))]
+#[optimize(speed)]
 unsafe extern "C" fn read(context: *mut core::ffi::c_void, kind: u8) -> u32 {
     use xp_ui::reader::input::Query;
     let (sources, mut query) = query(context);

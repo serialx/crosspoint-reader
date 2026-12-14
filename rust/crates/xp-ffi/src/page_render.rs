@@ -96,6 +96,7 @@ impl<R: Resources> Renderer<'_, R> {
         }
         self.scan_len = 0;
     }
+    #[optimize(speed)]
     fn record(&mut self, font: i32, style: u8, visual: &[u8]) {
         if self.scan_font != font || self.scan_style != style {
             self.flush_scan();
@@ -144,6 +145,7 @@ impl<R: Resources> Renderer<'_, R> {
         }
         !self.slot.is_null()
     }
+    #[optimize(speed)]
     fn paint_visual(&mut self, t: &Text<'_>, font: i32, visual: &[u8]) {
         let mut baseline = self.ascent(font);
         if font != t.font {
@@ -373,6 +375,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
         }
         self.paint_visual(t, font, visual);
     }
+    #[optimize(speed)]
     fn text(&mut self, t: &Text<'_>) {
         #[cfg(feature = "reader-strips")]
         self.record_command(page_plan::Command::text(*t));
@@ -576,6 +579,7 @@ impl<R: Resources> Canvas for Renderer<'_, R> {
     }
 }
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 unsafe fn render<R: Resources>(
     arena: *const u8,
     len: usize,

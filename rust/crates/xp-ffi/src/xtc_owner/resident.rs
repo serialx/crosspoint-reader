@@ -19,6 +19,7 @@ pub struct Resident {
 /// The owner and its HAL file are exclusively borrowed. A non-null generation
 /// points to a writable seed, disjoint from the owner, for the source identity.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_xtc_resident_load(
     storage: *mut XpXtcOwnerStorage,
     index: u32,
@@ -99,6 +100,7 @@ pub unsafe extern "C" fn xp_xtc_resident_load(
 /// # Safety
 /// The page is resident and alive. The target owns this band's disjoint writable span.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_xtc_resident_paint(page: &Resident, t: &GlyphTarget, pass: u8) -> bool {
     if !t.valid() || t.buffer.is_null() || t.strip == 0 || pass > 2 {
         return false;

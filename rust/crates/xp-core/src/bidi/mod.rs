@@ -98,6 +98,7 @@ pub enum Status {
     InvalidArgument = -2,
 }
 
+#[optimize(speed)]
 fn range_type(cp: u32, table: &[(u32, u32, u8)], fallback: u8) -> u8 {
     let i = table.partition_point(|row| row.1 < cp);
     table
@@ -105,6 +106,7 @@ fn range_type(cp: u32, table: &[(u32, u32, u8)], fallback: u8) -> u8 {
         .filter(|row| row.0 <= cp)
         .map_or(fallback, |row| row.2)
 }
+#[optimize(speed)]
 pub fn class(cp: u32) -> u8 {
     range_type(cp, CLASSES, ON)
 }
@@ -202,6 +204,7 @@ fn shape(line: &[Character], out: &mut [Character]) {
     }
 }
 
+#[optimize(speed)]
 pub fn detect_paragraph_level(text: &[u8], fallback: i32, depth: i32) -> i32 {
     let mut pos = 0;
     for _ in 0..depth {

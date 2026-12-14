@@ -127,6 +127,7 @@ pub unsafe extern "C" fn xp_font_resident_glyph(data: *const FontData, cp: u32) 
     resident(data, cp).cast()
 }
 
+#[optimize(speed)]
 unsafe fn resident(data: *const FontData, cp: u32) -> *const c_void {
     Font::new(&*data)
         .glyph_index(cp)
@@ -168,6 +169,7 @@ pub unsafe extern "C" fn xp_font_cache_prewarm(
 /// Dynamic lookup may mutate the resident tables: each immutable loan ends
 /// before invoking an owner callback.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *const c_void {
     if (*data).interval_count == 0 && (*data).glyph_miss_handler.is_none() {
         return core::ptr::null();

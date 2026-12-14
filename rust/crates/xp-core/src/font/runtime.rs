@@ -203,6 +203,7 @@ impl Scan {
         self.warned = false;
         self.groups.fill(0);
     }
+    #[optimize(speed)]
     unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical, ui: bool) {
         if text.is_empty() || text[0] == 0 {
             return;
@@ -751,6 +752,7 @@ unsafe fn prewarm(
 
 // SD prewarm must not pay for the built-in cache's call/service frame.
 #[inline(never)]
+#[optimize(speed)]
 unsafe fn prewarm_builtin(
     cache: &mut Cache,
     decoder: &mut Decoder,

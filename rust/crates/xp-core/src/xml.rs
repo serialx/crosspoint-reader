@@ -432,6 +432,7 @@ impl Parser {
         true
     }
 
+    #[optimize(speed)]
     fn scan_token(&mut self) -> Result<bool, (u32, usize)> {
         loop {
             let plain = match self.token_kind {
@@ -734,6 +735,7 @@ impl Parser {
 
     // Events borrow the parser, which the Iterator trait cannot express.
     #[allow(clippy::should_implement_trait)]
+    #[optimize(speed)]
     pub fn next(&mut self) -> Event<'_> {
         if self.phase == Phase::Failed {
             return self.event();

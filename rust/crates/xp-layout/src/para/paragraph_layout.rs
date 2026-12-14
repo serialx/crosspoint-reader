@@ -90,6 +90,7 @@ impl Metrics {
     }
     #[allow(clippy::too_many_arguments)] // Preserves the existing token/metric operation.
     #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub fn gap(
         &self,
         font: i32,
@@ -410,6 +411,7 @@ unsafe extern "C" fn allows(raw: *mut c_void, i: usize) -> u8 {
     let t = (*c.paragraph).tokens.get(i).unwrap_or_default();
     u8::from(t.flags & 1 == 0 || t.flags & 2 != 0)
 }
+#[optimize(speed)]
 unsafe extern "C" fn gap(raw: *mut c_void, i: usize) -> i32 {
     let c = &*raw.cast::<Breaking>();
     let p = &*c.paragraph;
@@ -551,6 +553,7 @@ unsafe extern "C" fn split(raw: *mut c_void, i: usize, available: i32, fallback:
 }
 /// # Safety
 /// Paragraph is exclusively borrowed for breaking. Renderer callbacks cannot reenter it.
+#[optimize(speed)]
 pub unsafe fn breaks(
     p: *mut Paragraph,
     m: &Metrics,

@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 #![no_std]
 
 //! Bounded scenes. Owners lend storage; a failed build never becomes paintable.

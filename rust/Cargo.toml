@@ -27,4 +27,16 @@ opt-level = 3
 opt-level = "z"
 
 [profile.release.package.xp-layout]
-opt-level = 2
+opt-level = "z"
+
+[profile.release.package.xp-ffi]
+opt-level = "z"
+
+[profile.release.package.xp-core]
+opt-level = "z"
+
+[profile.release.package.core]
+opt-level = 3
+
+[profile.release.package.alloc]
+opt-level = 3

@@ -43,6 +43,12 @@ else:
 command += ["build", "--locked", "--release", "-p", "xp-ffi", "--target", target]
 sys.path.insert(0, str(project / "scripts"))
 from rust_display_features import display_features
+from rust_sysroot import library
+
+try:
+    library([] if riscv else ["+esp"])
+except (OSError, subprocess.CalledProcessError) as error:
+    fail(f"{error}; check the Rust setup in docs/contributing/rust.md")
 
 defines = env.ParseFlags(env.get("BUILD_FLAGS", [])).get("CPPDEFINES", [])
 toolchain_package = "toolchain-riscv32-esp" if riscv else "toolchain-xtensa-esp-elf"
@@ -80,10 +86,8 @@ if mcu == "esp32s3":
     if has_psram and not disabled:
         features.append("s3-images")
 command += ["--features", ",".join(features)]
-if mcu == "esp32s3":
-    # Building the sysroot needs registry crates, even with only local dependencies.
-    command += ["-Zbuild-std=core,alloc"]
-else:
+command += ["-Zbuild-std=core,alloc"]
+if riscv:
     command += ["--offline"]
 
 process_env = os.environ.copy()
@@ -98,14 +102,15 @@ for name in ("FREEINK_UC8279X4_GRAY_SPEED", "FREEINK_UC8279X4_QUALITY_COVERAGE_P
     else:
         process_env[name] = value
 if riscv:
+    process_env["RUSTC_BOOTSTRAP"] = "1"
     # Preserve offline Rust backtraces in non-flashed DWARF before filtering EH.
-    flag = "-Cllvm-args=--force-dwarf-frame-section"
+    flags = ["-Cllvm-args=--force-dwarf-frame-section", "-Ctarget-feature=+relax"]
     if "CARGO_ENCODED_RUSTFLAGS" in process_env:
         process_env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
-            value for value in (process_env["CARGO_ENCODED_RUSTFLAGS"], flag) if value
+            value for value in (process_env["CARGO_ENCODED_RUSTFLAGS"], *flags) if value
         )
     else:
-        process_env["RUSTFLAGS"] = process_env.get("RUSTFLAGS", "") + " " + flag
+        process_env["RUSTFLAGS"] = process_env.get("RUSTFLAGS", "") + " " + " ".join(flags)
 process_env["CARGO_TARGET_DIR"] = str(target_dir)
 # Setup is explicit: rustup must not fetch a missing pinned toolchain during pio.
 process_env["RUSTUP_AUTO_INSTALL"] = "0"
@@ -115,9 +120,8 @@ except (OSError, subprocess.CalledProcessError) as error:
     fail(f"{error}; install the required toolchain first (docs/contributing/rust.md)")
 
 library_dir = target_dir / target / "release"
-# Prebuilt C3 core/alloc retain unwind metadata through LTO despite panic=abort.
 # Keep Cargo's archive intact; only its LTO object is filtered in the link copy.
-# Prebuilt compiler_builtins keep their original EH metadata.
+# Other archive members keep their original EH metadata.
 if riscv:
     package = "framework-arduino-c61-skeleton-lib" if mcu == "esp32c61" else "framework-arduinoespressif32-libs"
     framework = Path(env.PioPlatform().get_package_dir(package))

@@ -79,6 +79,18 @@
       "<xp_ffi::page_render::images::decode::Decode>::read"
     ]
   },
+  "<xp_core::sdfont::pool::Cache>::clear_advances": {
+    "source": "rust/crates/xp-ffi/src/font_sd.rs:327",
+    "targets": [
+      "xp_native_sd_free"
+    ]
+  },
+  "<xp_core::sdfont::pool::Cache>::clear_overflow": {
+    "source": "rust/crates/xp-ffi/src/font_sd.rs:327",
+    "targets": [
+      "xp_native_sd_free"
+    ]
+  },
   "<xp_core::sdfont::pool::Cache>::fetch_advances": {
     "source": "rust/crates/xp-core/src/sdfont/pool.rs:280",
     "targets": [
@@ -91,6 +103,12 @@
     "source": "rust/crates/xp-core/src/sdfont/pool.rs:303",
     "targets": [
       "xp_ffi::font_sd::diagnostic"
+    ]
+  },
+  "<xp_core::sdfont::pool::Resident>::free_ligatures": {
+    "source": "rust/crates/xp-ffi/src/font_sd.rs:327",
+    "targets": [
+      "xp_native_sd_free"
     ]
   },
   "<xp_core::sdfont::pool::Resident>::free_mini": {

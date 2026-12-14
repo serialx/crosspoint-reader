@@ -7,6 +7,31 @@ from functools import cache
 from linked import _elf_words, aliases
 
 
+def sd_free_helper(label, blocks):
+    """Check the Services.free load in the cache or its resident caller."""
+    method, = [fn for tag, fn in (
+        ("-ligatures-", "Resident>::free_ligatures"),
+        ("-pool-0-", "Cache>::clear_overflow"),
+        ("-pool-1-", "Cache>::clear_advances"),
+        ("-pool-2-", "Resident>::free_mini"),
+    ) if tag in label]
+    helper = "<xp_core::sdfont::pool::" + method
+    clear = blocks["xp_ffi::font_sd::clear"]
+    assert f"<{helper}>" in clear
+    # Services starts at sp+40. LLVM may outline its initializer.
+    init = [clear] + [blocks[n] for n in re.findall(r"jal\s+t0,\w+ <(OUTLINED_FUNCTION_\d+)>", clear)]
+    assert re.search(r"addi\s+\w+,sp,40\b", clear)
+    assert any(re.search(r"addi\s+(\w+),\1,-?\d+ # \w+ <xp_native_sd_free>\n"
+                         r"(?:[^\n]*\n){0,6}[^\n]*sw\s+\1,60\(sp\)", body) for body in init)
+    if method.startswith("Resident"):
+        assert re.search(r"lw\s+a1,60\(sp\)\n(?:[^\n]*\n){0,3}[^\n]*<" + re.escape(helper) + ">", clear)
+        load = r"mv\s+(\w+),a1\n"
+    else:
+        load = r"lw\s+(\w+),20\(\w+\)\n"
+    assert re.search(load + r"[\s\S]*?\bjalr\s+\1\b", blocks[helper])
+    return helper
+
+
 def qualify(spec, functions, blocks, att, work, proof):
     @cache
     def one(prefix, contains=""):
@@ -299,6 +324,13 @@ def qualify(spec, functions, blocks, att, work, proof):
                 choose = "xp_layout::para::layout_split::choose::{closure#0}"
                 bind(choose, n, "rust/crates/xp-layout/src/para/paragraph_layout.rs:split, measurement callback")
                 chain.insert(i, choose)
+            elif (a.endswith("SdFontCacheCompat>::clear")
+                  and n in ("xp_native_sd_free", "<xp_core::sdfont::pool::Resident>::free_mini")
+                  and "clear_overflow>" in blocks["xp_ffi::font_sd::clear"]):
+                clear = "xp_ffi::font_sd::clear"
+                helper = sd_free_helper(label, blocks)
+                bind(helper, "xp_native_sd_free", "rust/crates/xp-ffi/src/font_sd.rs:327, scoped Services.free")
+                chain[i:i + int(n == helper)] = [clear, helper]
             elif a.endswith("SdFontCacheCompat>::clear") and n.endswith(">::free_mini"):
                 chain[i] = "xp_ffi::font_sd::clear"
             elif a == "xp_ffi::font_sd::metrics::glyph" and n.endswith(">>::read") and f"<{chain[i+1]}>" in blocks[a]:

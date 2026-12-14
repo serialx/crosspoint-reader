@@ -71,6 +71,11 @@
         "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
         "xp_ffi::font_runtime::presentation::release",
         "xp_ffi::font_runtime::release_now"
+      ],
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
+        "xp_ffi::font_runtime::release",
+        "xp_ffi::font_runtime::release_now"
       ]
     ]
   ],
@@ -199,6 +204,10 @@
       [
         "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start",
         "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::start::{closure#7}"
+      ],
+      [
+        "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::open::{closure#1}",
+        "<xp_ffi::InternalHeap as core::alloc::global::GlobalAlloc>::alloc"
       ]
     ]
   ],
@@ -328,6 +337,11 @@
         "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
         "xp_ffi::font_runtime::presentation::release",
         "xp_ffi::font_runtime::release_now"
+      ],
+      [
+        "<xp_ffi::app::epub::abi::XpEpubLeaves>::font_release",
+        "xp_ffi::font_runtime::release",
+        "xp_ffi::font_runtime::release_now"
       ]
     ]
   ],
@@ -407,6 +421,15 @@
     ]
   ],
   [
+    "<xp_ffi::app::epub::section_owner::driver::BuildOwner>::allocate",
+    "heap_caps_malloc",
+    [
+      [
+        "alloc::alloc::alloc"
+      ]
+    ]
+  ],
+  [
     "<xp_ffi::app::epub::section_owner::owner::ReaderSection>::load_page",
     "<xp_ffi::app::epub::book_owner::writer::io::FileSlot>::load_page",
     [
@@ -440,6 +463,16 @@
       [
         "core::mem::drop::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>",
         "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>"
+      ]
+    ]
+  ],
+  [
+    "<xp_ffi::app::epub::section_owner::toc::TocQuery>::select",
+    "xp_ffi::app::epub::book_owner::log::formatted",
+    [
+      [
+        "xp_ffi::app::epub::book_owner::log::message",
+        "xp_ffi::app::epub::book_owner::log::with_bytes"
       ]
     ]
   ],

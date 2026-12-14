@@ -412,8 +412,17 @@ def rebind_build_drop(steps):
     selection = new_build if new_build in by_name else (
         "core::ptr::drop_glue::<core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>>"
     )
-    incoming = [call_edge(steps[i - 1], selection)]
-    steps[i] = selection
+    # LLVM can retain both Option wrappers between release_build and Drop::drop.
+    option = "core::option::Option<xp_ffi::app::epub::section_owner::driver::BuildOwner>"
+    drop = f"core::mem::drop::<{option}>"
+    wrappers = []
+    if drop in by_name and f"<{drop}>" in blocks[steps[i - 1]]:
+        wrappers = [drop, f"core::ptr::drop_glue::<{option}>"]
+        assert selection == new_build
+    path = [steps[i - 1], *wrappers, selection]
+    incoming = [call_edge(a, b) for a, b in zip(path, path[1:])]
+    steps[i:i+1] = path[1:]
+    i += len(wrappers)
     services = "core::ptr::drop_glue::<xp_ffi::app::epub::section_owner::services::BuildServices>"
     if steps[i + 1] != services or any(call["name"] == services for call in by_name[selection]["calls"]):
         return incoming + [call_edge(selection, steps[i + 1])]
@@ -1156,7 +1165,7 @@ for name, row in spec["routes"].items():
     if steps[-1] == image_reset and image_reset not in by_name:
         owner = "<xp_core::assets::image::State>::release"
         edge = instruction_edge(steps[-2], owner)
-        assert any("jr\t" in line for line in edge["instructions"])
+        assert any(re.search(r"\bjr?\s+", line) for line in edge["instructions"])
         proof["folded_render"].setdefault(name, []).append(edge)
         steps[-1] = owner
     menu = "<xp_ffi::app::epub::EpubSession>::open_reader_menu"

@@ -715,11 +715,34 @@ pub(crate) unsafe fn bitmap(font: *const FontData, glyph: *const Glyph) -> *cons
         .bitmap(font, glyph)
 }
 
+// Both FFI entry points borrow their descriptors and bytes until prepare returns.
+#[derive(Clone)]
+enum Segments<'a> {
+    Spans(core::slice::Iter<'a, xp_layout::para::paragraph::Span>),
+    Texts(&'a pool::Texts, core::ops::Range<usize>),
+}
+
+impl<'a> Iterator for Segments<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        // Each index comes from the length supplied with the borrowed arrays.
+        unsafe {
+            match self {
+                Self::Spans(spans) => spans.next().map(|span| bytes(span.data, span.len as usize)),
+                Self::Texts(texts, indices) => indices
+                    .next()
+                    .map(|i| bytes(*texts.segments.add(i), *texts.lengths.add(i))),
+            }
+        }
+    }
+}
+
 #[optimize(speed)]
 unsafe fn prepare<'a>(
     owner: *const Owner,
     id: i32,
-    segments: impl Clone + Iterator<Item = &'a [u8]>,
+    segments: Segments<'a>,
     space: bool,
     hyphen: bool,
     styles: u8,
@@ -819,16 +842,15 @@ pub unsafe extern "C" fn xp_sd_font_prepare_spans(
     styles: u8,
     small: u8,
 ) {
+    let spans = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(spans, count as usize)
+    };
     prepare(
         context.cast(),
         id,
-        (if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(spans, count as usize)
-        })
-        .iter()
-        .map(|s| bytes(s.data, s.len as usize)),
+        Segments::Spans(spans.iter()),
         space != 0,
         hyphen != 0,
         styles,
@@ -874,7 +896,7 @@ pub unsafe extern "C" fn xp_sd_font_prepare(
     prepare(
         owner,
         id,
-        (0..texts.count).map(|i| bytes(*texts.segments.add(i), *texts.lengths.add(i))),
+        Segments::Texts(texts, 0..texts.count),
         texts.space,
         texts.hyphen,
         styles,

@@ -33,6 +33,22 @@ def inline_binding(bind, stream):
     raise AssertionError("no linked stream assignment")
 
 
+def sd_callbacks(dwarf, sites, prepare, fetch):
+    """Require each scoped cache operation at a linked indirect call in prepare."""
+    methods = {
+        "<xp_core::sdfont::pool::File>::open": "open",
+        "<xp_core::sdfont::pool::File>::read_sequential::<xp_core::font::raw::Glyph>": "read",
+        "<xp_core::sdfont::pool::Services>::log": "diagnostic",
+    }
+    found = {}
+    for pc, body in re.findall(r"^0x([0-9a-f]+)\n([\s\S]*?)(?=^0x|\Z)", dwarf, re.M):
+        frames = body.splitlines()[::2]
+        if pc in sites and frames[0] in methods and frames[1:2] == [fetch] and frames[-1] == prepare:
+            found["xp_ffi::font_sd::" + methods[frames[0]]] = f" Inlined at jalr {pc}: {body}"
+    assert len(found) == len(methods), found.keys()
+    return found
+
+
 def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction_edge, options):
     # Resolve the actual physical frame and preserve the source-selected native transition binding.
     install = "<xp_ui::app::Application<xp_ffi::app::Owner>>::install::<xp_ffi::app::App>"
@@ -518,6 +534,39 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
                 instruction_edge(caller, callee) for caller, callee in zip(chain, chain[1:])
             ]
             steps[i + 1:i + 1] = helpers
+    prepare = "xp_ffi::font_sd::prepare"
+    if prepare in by_name:
+        visit = prepare + "::{closure#1}"
+        fetch = "<xp_core::sdfont::pool::Cache>::fetch_advances"
+        if fetch not in by_name:
+            sites = re.findall(r"^([0-9a-f]+):[^\n]*\bjalr\s+\w+$", blocks[prepare], re.M)
+            dwarf = subprocess.check_output(
+                [options.tool_prefix + "addr2line", "-aiCf", "-e", options.elf, *sites], text=True
+            )
+            for target, method in sd_callbacks(dwarf, sites, prepare, fetch).items():
+                old, = [e for e in att["edges"] if e["caller"] == fetch and e["callee"] == target]
+                att["edges"].append(dict(old, caller=prepare, via=fetch, mechanism=old["mechanism"] + method))
+            attestations.write_text(json.dumps(att, indent=2) + "\n")
+        for name, route in spec["routes"].items():
+            steps = route["segments"]
+            for entry in ("xp_sd_font_prepare", "xp_sd_font_prepare_spans"):
+                if entry not in steps:
+                    continue
+                i = steps.index(entry)
+                path = [entry, prepare]
+                if steps[i+1] == fetch and fetch not in by_name:
+                    steps.pop(i+1)
+                else:
+                    # Both visits can reach BiDi and diagnostics. Charge the outlined visit too.
+                    if visit in by_name and steps[i+1] != fetch:
+                        path.append(visit)
+                    path.append(steps[i+1])
+                proof.setdefault("shared SD preparation", {})[name] = [
+                    instruction_edge(a, b) for a, b in zip(path, path[1:])
+                ]
+                steps.insert(i+1, prepare)
+                if visit in path:
+                    steps.insert(i+2, visit)
     for pred, middle, succ in [
         (
             clipping_parent,

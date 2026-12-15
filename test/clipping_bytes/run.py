@@ -14,7 +14,7 @@ from prepare_native import prepare
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASELINE = 'deafbe1070b58ecfee66fc03e888aeb0bfd7b098'
-SDK = 'f680234930f35af2eb31ce4bcb608348b257099c'
+SDK = 'f588436f25c226d4d9e9de53ab042d1871a885ac'
 BASELINE_SDK = '50ba72b70d7556563bb869f2b1cf0714b244c8f6'
 
 BOOK_A = b'/books/alpha.epub'

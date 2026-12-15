@@ -19,5 +19,6 @@
     "a4-uc8279c-single-fail-4": "a4-uc8279c-dual-fail-4.trace.xz",
     "a4-uc8279c-single-fail-5": "a4-uc8279c-dual-fail-5.trace.xz",
     "a4-uc8279c-single": "a4-uc8279c-single.trace.xz"
-  }
+  },
+  "buffered_sdk": "f588436f25c226d4d9e9de53ab042d1871a885ac"
 }

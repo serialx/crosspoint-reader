@@ -110,7 +110,7 @@ unsafe fn execute(
         OP_BEGIN => {
             panel.begin(bus);
             #[cfg(not(feature = "ssd1677-resident"))]
-            panel.init_history(&mut Allocator(platform.as_ref()));
+            panel.init_history(&mut Allocator(platform.as_ref()), r.arg != 0);
         }
         OP_READER_REFRESH => panel.reader(r.arg != 0),
         OP_BACKGROUND => panel.background(r.arg != 0),
@@ -201,6 +201,18 @@ unsafe fn execute_buffered(
     let turn_off = r.flags & FLAG_TURN_OFF != 0;
     let size = panel.frame_size();
     let mut result = RESULT_COMMITTED;
+    #[cfg(not(feature = "ssd1677-resident"))]
+    if matches!(
+        r.operation,
+        OP_DISPLAY
+            | OP_DISPLAY_START
+            | OP_SEED_PREVIOUS
+            | OP_GRAY_CLEANUP
+            | OP_GRAY_BASE
+            | OP_SSD_TEXT_BEGIN
+    ) {
+        panel.reserve_turn(&mut Allocator(platform.as_ref()));
+    }
     match r.operation {
         #[cfg(not(feature = "ssd1677-resident"))]
         OP_SSD_TEXT_BEGIN => {
@@ -208,6 +220,7 @@ unsafe fn execute_buffered(
                 bus,
                 optional(r.data, r.data_len, size)?.ok_or(INVALID)?,
                 refresh(r.arg).ok_or(INVALID)?,
+                r.mode != 0,
             ) {
                 result = 0;
             }
@@ -216,7 +229,13 @@ unsafe fn execute_buffered(
         OP_SSD_TEXT => {
             let text =
                 xp_display::ssd::TextSource::borrow(r.data, r.data_len, size).ok_or(INVALID)?;
-            if !panel.text(bus, text, r.arg != 0, turn_off) {
+            if !panel.text(
+                bus,
+                text,
+                r.arg != 0,
+                turn_off,
+                optional(r.lut, r.lut_len, 110)?,
+            ) {
                 result = 0;
             }
         }

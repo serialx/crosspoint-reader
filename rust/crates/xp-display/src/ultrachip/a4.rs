@@ -176,6 +176,9 @@ impl Uc8279cA4 {
             Self::frame(bus, 0x10, data, false);
         }
     }
+    pub fn restore_vcom(&self, bus: &mut impl Bus) {
+        bus.cmd_data(0x82, &[self.vcom]);
+    }
     pub fn set_vcom(&mut self, bus: &mut impl Bus, value: u8) {
         self.vcom = value;
         bus.cmd_data(0x82, &[value]);
@@ -196,7 +199,45 @@ impl Uc8279cA4 {
         data: &[u8],
         mode: u32,
     ) {
+        self.display_bw(bus, memory, data, mode, false);
+    }
+    pub fn display_bw(
+        &mut self,
+        bus: &mut impl Bus,
+        memory: &mut impl Memory,
+        data: &[u8],
+        mode: u32,
+        window: bool,
+    ) {
         let after_gray = self.has(HISTORY_VALID);
+        // An internal gray-base paint uses the ordinary FAST waveform.
+        let hold = (window || !self.has(READING))
+            && self.base.0 != data.as_ptr().cast_mut()
+            && !self.has(REDRIVE)
+            && !after_gray;
+        if hold && mode == 2 && !self.has(FIRST | GRAY_CONTROLLER | BASE_PENDING) {
+            if let Some(old) = self.base.bytes_mut(SIZE) {
+                if old == data {
+                    return;
+                }
+                if !window {
+                    let mut changed = false;
+                    for (i, (&pixel, previous)) in data.iter().zip(old.iter_mut()).enumerate() {
+                        if *previous != pixel
+                            && matches!(pixel, 0xaa | 0x55)
+                            && ((i % 96 != 0 && data[i - 1] == pixel)
+                                || (i % 96 != 95 && data[i + 1] == pixel))
+                        {
+                            *previous = !pixel;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        Self::frame(bus, 0x10, old, false);
+                    }
+                }
+            }
+        }
         self.set(OVERLAY, true);
         self.set(HISTORY_VALID, false);
         self.set(SESSION, false);
@@ -221,6 +262,14 @@ impl Uc8279cA4 {
                 }
                 if i == 3 {
                     record[2] = 0x81;
+                }
+            }
+            if fast && hold {
+                if i == 0 {
+                    record[1] = 36 + if self.has(DARK) { 1 } else { 0 };
+                }
+                if i == 4 {
+                    record = FAST[1];
                 }
             }
             bus.cmd_data(0x20 + i as u8, &record);
@@ -552,6 +601,9 @@ impl Uc8279cA4 {
                 self.show_gray3(bus, true, two);
             }
             self.show_gray3(bus, false, two);
+            if self.has(CLEANUP_PAGE) {
+                self.show_gray3(bus, false, two);
+            }
             self.set(BASE_PENDING, false);
             self.set(CLEANUP_PAGE, false);
             return;

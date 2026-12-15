@@ -122,5 +122,6 @@
     "x4pro-uc8279-68-single-fail--2": "x4pro-uc8279-67-dual-fail--2.trace.xz",
     "x4pro-uc8279-68-single-fail-0": "x4pro-uc8279-67-dual-fail--2.trace.xz",
     "x4pro-uc8279-68-single": "x4pro-uc8279-02-single.trace.xz"
-  }
+  },
+  "buffered_sdk": "f588436f25c226d4d9e9de53ab042d1871a885ac"
 }

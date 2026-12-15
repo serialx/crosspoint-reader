@@ -460,8 +460,13 @@ impl X4 {
         rect: [u16; 4],
         off: bool,
     ) -> Result<(), u32> {
-        let [x, y, w, h] = rect;
-        if self.is8179()
+        // UC8179 always scans the entire panel, even for unaligned rectangles.
+        let [x, y, w, h] = if self.is8179() {
+            [0, 0, self.width, self.height]
+        } else {
+            rect
+        };
+        if (self.is8179() && (self.composer().is_none() || self.restore_owed))
             || !x.is_multiple_of(8)
             || !w.is_multiple_of(8)
             || w == 0
@@ -498,7 +503,7 @@ impl X4 {
     ) -> Result<(), u32> {
         let mode = self.mono_mode(bus, mode);
         self.invalidate_text();
-        let paint = self.has(STATE_DIRECT_ON_PANEL);
+        let paint = self.composer().is_none() && self.has(STATE_DIRECT_ON_PANEL);
         self.set(STATE_DIRECT_ON_PANEL, false);
         if self.is8179() {
             self.restore_bw(bus);
@@ -520,12 +525,12 @@ impl X4 {
         }
         self.stream(bus, 0x13, data, false)?;
         if !fast {
-            if mode == 1 {
+            if mode == 1 && self.composer().is_none() {
                 self.stream(bus, 0x10, data, true)?;
             } else {
                 fill(bus, 0x10, self.config.controller_height, self.width / 8);
             }
-        } else if !self.is8179() && self.has(STATE_REDRIVE) {
+        } else if self.composer().is_none() && !self.is8179() && self.has(STATE_REDRIVE) {
             self.stream(bus, 0x10, data, true)?;
         }
         self.set(STATE_REDRIVE, false);
@@ -558,8 +563,37 @@ impl X4 {
             Self::bytes(bus, 0x90, &data);
         }
     }
+    fn turn_tables(&self, bus: &mut impl Bus, window: bool) {
+        if self.is8179() {
+            let mut held = [0; 42];
+            held[..6].copy_from_slice(&[0, 10, 0, 0, 0, 1]);
+            for (index, row) in PRE8179.iter().enumerate() {
+                bus.cmd(row[0]);
+                bus.data_span(if index == 4 || (window && index == 1) {
+                    &held
+                } else {
+                    &row[1..]
+                });
+            }
+        } else {
+            for (index, level) in [0, 0, 0x80, 0x40, 0].into_iter().enumerate() {
+                let mut row = [0; 49];
+                row[..7].copy_from_slice(&[1, 10 | level, 1 | level, 9 | level, 1, 1, 1]);
+                bus.cmd(0x20 + index as u8);
+                bus.data_span(&row);
+            }
+        }
+    }
     fn bw_refresh(&mut self, bus: &mut impl Bus, fast: bool, region: Option<[u16; 4]>) {
         let c = self.config;
+        let turn = fast
+            && self.composer().is_some()
+            && if self.is8179() {
+                self.reading || region.is_some()
+            } else {
+                self.reading && self.variant != 0x68
+            };
+        let psr = if turn { c.psr0 } else { c.psr0 & 0xdf };
         if self.is8179() {
             Self::bytes(bus, 0x50, &[c.cdi_active, 7]);
         } else {
@@ -568,11 +602,14 @@ impl X4 {
         Self::bytes(bus, 0xe0, &[c.ccset]);
         Self::bytes(bus, 0xe5, &[if fast { c.temp_fast } else { c.temp_full }]);
         if self.is8179() {
-            Self::bytes(bus, 0, &[c.psr0 & 0xdf, self.psr1()]);
+            Self::bytes(bus, 0, &[psr, self.psr1()]);
         }
         if fast {
             Self::bytes(bus, 3, &[self.pfs()]);
             Self::bytes(bus, 0xe1, &[c.gate_scan]);
+        }
+        if turn {
+            self.turn_tables(bus, region.is_some());
         }
         self.on(bus, self.tag(TAG_UC8179_PON, TAG_UC8279_X4_PON));
         if fast {
@@ -583,7 +620,7 @@ impl X4 {
             }
         }
         if !self.is8179() {
-            Self::bytes(bus, 0, &[c.psr0 & 0xdf, self.psr1()]);
+            Self::bytes(bus, 0, &[psr, self.psr1()]);
         }
         bus.cmd(0x12);
         wait_start(bus);

@@ -125,3 +125,5 @@ pub const TAG_SSD_PICCO_GRAY: u32 = 71;
 pub const TAG_SSD_TEXT: u32 = 72;
 pub const DIAG_SSD_RAM: u32 = 167;
 pub const DIAG_SSD_LUT: u32 = 168;
+
+pub const TAG_SSD_TURN: u32 = 73;

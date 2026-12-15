@@ -67,7 +67,11 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                     let Ok(value) = u8::try_from(r.arg) else {
                         return INVALID;
                     };
-                    p.set_vcom(bus, value);
+                    if r.mode == 2 {
+                        p.restore_vcom(bus);
+                    } else {
+                        p.set_vcom(bus, value);
+                    }
                 }
                 OP_BACKGROUND => p.background(r.arg != 0),
                 OP_READER_REFRESH => p.reader(r.arg != 0),
@@ -93,7 +97,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                     if r.mode > 2 {
                         return INVALID;
                     }
-                    p.display(
+                    p.display_bw(
                         bus,
                         &mut memory,
                         d,
@@ -102,6 +106,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                         } else {
                             r.mode
                         },
+                        r.operation == OP_DISPLAY_WINDOW,
                     );
                 }
                 OP_GRAY_BEGIN => {

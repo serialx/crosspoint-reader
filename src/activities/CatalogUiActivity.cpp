@@ -403,8 +403,8 @@ void CatalogUiActivity::render(RenderLock&&) {
       LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
       return;
     }
-    const auto paint = rustResources();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    const auto paint = rustResources();
     const bool saveError = paintState.kind == XP_UI_CATALOG_EDITOR && paintState.save_error && scene.command_count &&
                            scene.commands[scene.command_count - 1].resource == 0x80000002;
     if (display.usesBandPath() && (!paintState.save_error || saveError) && !paintState.popup) {
@@ -482,7 +482,7 @@ void CatalogUiActivity::render(RenderLock&&) {
                   int16_t(renderer.getScreenHeight() - margin.top - margin.bottom)};
       }
       downloadVisit = 0;
-      if (!drawProgressWindow(scene, paint, region)) {
+      if (!drawProgressWindow(scene, rustResources(), region)) {
         rejectRustScene();
         LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
         return;

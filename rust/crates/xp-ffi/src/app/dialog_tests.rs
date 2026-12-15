@@ -662,7 +662,7 @@ impl Services<Owner> for RustParent<'_> {
         };
         *self.result.borrow_mut() = Some(result);
     }
-    fn home(&self) -> Option<Owner> {
+    fn home(&self, _: bool) -> Option<Owner> {
         panic!("home")
     }
     fn request_update(&self) {

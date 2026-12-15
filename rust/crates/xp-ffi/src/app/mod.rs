@@ -978,8 +978,8 @@ impl Services<Owner> for App {
         }
     }
 
-    fn home(&self) -> Option<Owner> {
-        self.new_home(0, false)
+    fn home(&self, after_reader: bool) -> Option<Owner> {
+        self.new_home(0, cfg!(feature = "display-uc8279c-a4") && after_reader)
     }
     fn request_update(&self) {
         self.request(false);

@@ -57,7 +57,7 @@ impl Services<Screen> for Host {
     fn deliver_result(&self, _: bool, _: ()) {
         unreachable!()
     }
-    fn home(&self) -> Option<Screen> {
+    fn home(&self, _: bool) -> Option<Screen> {
         None
     }
     fn request_update(&self) {}

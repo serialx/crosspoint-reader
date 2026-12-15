@@ -40,6 +40,9 @@ enum class SettingAction {
   ControlsTouch,
   UiFont,
   RefreshLibrary,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -204,7 +207,7 @@ class SettingsActivity final : public SettingsUiActivity {
 
   OptionPopup optionPopup;
 #if !FREEINK_UC8253_RESIDENT_ONLY
-  bool redrawFontPopupBackground = false;
+  bool redrawPopupBackground = false;
 #endif
 
   // Row structure (label/actionValue), rebuilt only when the setting list

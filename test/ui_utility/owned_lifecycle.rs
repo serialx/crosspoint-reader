@@ -108,7 +108,7 @@ impl Services<Node> for Rc<Slots> {
         self.events.borrow_mut().push("deliver");
         *self.delivered.borrow_mut() = result;
     }
-    fn home(&self) -> Option<Node> {
+    fn home(&self, _: bool) -> Option<Node> {
         None
     }
     fn request_update(&self) {}

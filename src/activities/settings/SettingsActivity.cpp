@@ -232,6 +232,11 @@ void SettingsActivity::rebuildSettings() {
       settings.push_back(SettingInfo::Action(actionLabels[action], static_cast<SettingAction>(action)));
     }
   }
+#if FREEINK_DEVICE_EEGO_A4
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+  }
+#endif
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
   // A paint can still borrow the old strings after its scene has been built.
   rowsNeedRebuild = !paint.ownsLock() && entryReady.load(std::memory_order_relaxed);
@@ -545,6 +550,32 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: KeyboardLayoutsActivity");
         }
         break;
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay: {
+        const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+        optionPopup.showMessage(
+            tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
+            [this](int selection) {
+              if (selection != 1) return;
+              // Keep other renders off the panel until the measurement finishes.
+              RenderLock lock;
+              renderer.clearScreen();
+              GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+              const auto median = display.calibrateVcom();
+              if (median) {
+                LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
+              } else {
+                LOG_ERR("SET",
+                        "Display calibration failed; previous setting kept. On early failure, check panel response.");
+              }
+              const char* const done[] = {tr(STR_OK_BUTTON)};
+              optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
+                                      median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+              redrawPopupBackground = true;
+            });
+        break;
+      }
+#endif
       case SettingAction::UiFont:
         openUiFontPicker();
         return;
@@ -607,7 +638,7 @@ void SettingsActivity::openUiFontPicker() {
         const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
         optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
 #if !FREEINK_UC8253_RESIDENT_ONLY
-        redrawFontPopupBackground = true;
+        redrawPopupBackground = true;
 #endif
       }
     }
@@ -712,7 +743,7 @@ void SettingsActivity::render(RenderLock&& lock) {
   // Navigation publishes the section before its entry callback runs.
   if (!entryReady.load(std::memory_order_acquire)) return;
 #if !FREEINK_UC8253_RESIDENT_ONLY
-  if (std::exchange(redrawFontPopupBackground, false) && optionPopup.isActive()) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
     XpUiScene scene{};
     if (!buildRustScene(scene)) return;
     scene.refresh = XP_UI_NONE;

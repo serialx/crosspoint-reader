@@ -1136,7 +1136,7 @@ void setup() {
                             : isPersistedSleepWake ? BootResume::SplashlessWake
                                                    : BootResume::Splash;
   bool allowFastInitialReaderRefresh = false;
-  bool needsWakeRefresh = false;
+  bool cleanInitialHome = false;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
 
@@ -1151,9 +1151,9 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
-      needsWakeRefresh = !Storage.exists(SLEEP_FRAME_FILE) || !loadSleepFrameBuffer();
+      cleanInitialHome = !Storage.exists(SLEEP_FRAME_FILE) || !loadSleepFrameBuffer();
 #if !FREEINK_BAND_ONLY || (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
-      if (!needsWakeRefresh && gpio.deviceIsX3()) {
+      if (!cleanInitialHome && gpio.deviceIsX3()) {
         // begin() clears the X3 controller RAM, so restore the saved frame as
         // the baseline for the first reader paint without refreshing the panel.
 #if !FREEINK_BAND_ONLY
@@ -1168,6 +1168,9 @@ void setup() {
       break;
     case BootResume::Splash:
       activityManager.goToBoot();
+#if FREEINK_DEVICE_EEGO_A4
+      cleanInitialHome = BoardConfig::isEegoA4();
+#endif
       break;
   }
 
@@ -1203,7 +1206,7 @@ void setup() {
              APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
-    activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
+    activityManager.goHome(HomeMenuItem::NONE, cleanInitialHome);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
     const auto path = APP_STATE.openEpubPath;

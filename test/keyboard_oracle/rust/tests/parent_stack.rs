@@ -173,7 +173,7 @@ impl Services<Node> for Rc<Facts> {
     fn deliver_result(&self, _: Target, _: ()) {
         panic!("replacement delivers no result")
     }
-    fn home(&self) -> Option<Node> {
+    fn home(&self, _: bool) -> Option<Node> {
         None
     }
     fn request_update(&self) {}

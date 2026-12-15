@@ -60,7 +60,7 @@ pub trait Services<A: Activity> {
     fn with_result(&self, target: A::Target, consume: impl FnOnce(Self::Result));
     fn deliver_result(&self, parent: A::Target, result: Self::Result);
     fn failed_push_dropped(&self) {}
-    fn home(&self) -> Option<A>;
+    fn home(&self, after_reader: bool) -> Option<A>;
     fn request_update(&self);
     fn missing_pop(&self);
     fn stack_allocation_failed(&self);
@@ -188,6 +188,12 @@ impl<A: Activity> Application<A> {
         };
         let visit = self.next_visit();
         services.with_result(target, |result| {
+            let after_reader = self
+                .navigation
+                .borrow()
+                .current
+                .as_ref()
+                .is_some_and(A::is_reader);
             self.exit_current(services);
             let parent = {
                 let mut navigation = self.navigation.borrow_mut();
@@ -201,7 +207,7 @@ impl<A: Activity> Application<A> {
                 if self.pending_kind() == TransitionKind::None {
                     services.request_update();
                 }
-            } else if let Some(home) = services.home() {
+            } else if let Some(home) = services.home(after_reader) {
                 // With no current screen, native goHome enters immediately at this visit.
                 self.replace(home, services);
             }

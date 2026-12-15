@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 from graph_inventory import graph, reachable, scc
+from linked import outlined_call
 
 p = argparse.ArgumentParser()
 p.add_argument("--metadata", action="store_true")
@@ -344,7 +345,7 @@ for n in sorted(reached):
             if n.startswith("OUTLINED_FUNCTION_") and line.endswith("jr\tt0"):
                 # LLVM uses t0 as the link register for shared prologues.
                 callers = [caller for caller in reached if n in g[caller]]
-                assert callers and all(re.search(r"jal\s+t0," + f[n]["address"] + r" <", b[caller]) for caller in callers)
+                assert callers and all(outlined_call(b[caller], f[n]["address"]) for caller in callers)
                 continue
             if n == "<xp_ffi::settings::wire::Output>::quoted" and n not in sink_calls:
                 from linked import _elf_words

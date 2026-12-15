@@ -4,7 +4,7 @@ import json
 import re
 from functools import cache
 
-from linked import _elf_words, aliases
+from linked import _elf_words, aliases, require
 
 
 def sd_free_helper(label, blocks):
@@ -30,6 +30,18 @@ def sd_free_helper(label, blocks):
         load = r"lw\s+(\w+),20\(\w+\)\n"
     assert re.search(load + r"[\s\S]*?\bjalr\s+\1\b", blocks[helper])
     return helper
+
+
+def bind_reader_record(chain, i, functions):
+    caller, record, decode = chain[i-1:i+2]
+    calls = functions[caller]["calls"]
+    if any(edge["name"] == record for edge in calls):
+        return
+    require(decode in functions and any(
+        edge["name"] == decode and edge["target"]
+        and int(edge["target"], 16) == int(functions[decode]["address"], 16)
+        for edge in calls), f"Missing direct call from {caller} to {decode}")
+    chain.pop(i)
 
 
 def qualify(spec, functions, blocks, att, work, proof):
@@ -335,6 +347,9 @@ def qualify(spec, functions, blocks, att, work, proof):
                 chain[i] = "xp_ffi::font_sd::clear"
             elif a == "xp_ffi::font_sd::metrics::glyph" and n.endswith(">>::read") and f"<{chain[i+1]}>" in blocks[a]:
                 chain.pop(i)
+            elif (a == "<xp_core::page::Reader>::string" and n == "<xp_core::page::Reader>::record"
+                  and i + 1 < len(chain) and chain[i+1] == "xp_core::section::decode_detailed"):
+                bind_reader_record(chain, i, functions)
             elif n not in functions:
                 if n.startswith("xp_core::textm::native::with_shaping::") or n.endswith((">::open_dictionary_word_select", "Reader>::record", "Kind>::widths", ">>::preview", "RawVecInner>::deallocate")):
                     chain.pop(i)

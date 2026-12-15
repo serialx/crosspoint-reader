@@ -5,16 +5,17 @@ import unittest
 from pathlib import Path
 
 import linked
+from current import bind_reader_record
 from overlay_rebind import inline_binding
 from budgets import check, KEYBOARD, OVERRUN
 
 
 class Routes(unittest.TestCase):
-    def measure(self, frame=32, target="10000020 <leaf>", instruction="j", body="OUTLINED_FUNCTION_9", tail=None):
+    def measure(self, frame=32, target="10000020 <leaf>", instruction="j", body="OUTLINED_FUNCTION_9", tail=None, call=None):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
             (root / "symbols.txt").write_text("10000020 00000010 T folded\n")
-            first = tail or f"10000000: jal t0,10000010 <{body}>"
+            first = call or tail or f"10000000: jal t0,10000010 <{body}>"
             (root / "all-disassembly.txt").write_text(
                 f"10000000 <caller>:\n{first}\n\n"
                 f"10000010 <{body}>:\n10000010: {instruction} {target}\n")
@@ -23,6 +24,13 @@ class Routes(unittest.TestCase):
             frames = [dict(name=name, address=f"{0x10000000+16*i:x}", fixed_frame=size)
                       for i, (name, size) in enumerate(zip(names, [64, frame, 16]))]
             calls = [dict(name="caller", calls=[dict(name=names[1], target="0x10000010")])]
+            if call:
+                self.assertTrue(linked.outlined_call(first, frames[1]["address"]))
+                for row in frames:
+                    row.update(method="test", stack_adjustments=[])
+                linked.save_json(root / "inspection.json", dict(frames=frames))
+                (root / "firmware.elf").write_bytes(bytes(52))  # No literal-pool segments.
+                calls = linked.resolved_calls(root)
             if tail:
                 calls.clear()
             if instruction == "jalr":
@@ -46,6 +54,37 @@ class Routes(unittest.TestCase):
             self.assertEqual(self.measure(tail=tail), 112)
             with self.assertRaises(ValueError):
                 check("test", 112, self.measure(8192, tail=tail), 8192)
+
+    def test_long_outline_call_overflow(self):
+        call = ("10000000: 00000297 auipc t0,0x0\n"
+                "10000004: 010282e7 jalr t0,16(t0) # 10000010 <OUTLINED_FUNCTION_9>")
+        self.assertEqual(self.measure(call=call), 112)
+        total = self.measure(8192, call=call)
+        self.assertEqual(total, 8272)
+        with self.assertRaises(ValueError):
+            check("test", 112, total, 8192)
+        for bad in ("jalr ra,16(t0)", "jalr t0,16(t1)", "jalr t0,32(t0)"):
+            self.assertFalse(linked.outlined_call(call.replace("jalr t0,16(t0)", bad), "10000010"))
+
+    def test_inlined_record_requires_direct_decode(self):
+        caller = "<xp_core::page::Reader>::string"
+        record = "<xp_core::page::Reader>::record"
+        decode = "xp_core::section::decode_detailed"
+        chain = [caller, record, decode]
+        calls = []
+        functions = {caller: dict(calls=calls), decode: dict(address="10000020")}
+        with self.assertRaisesRegex(linked.ConfigError, "Missing direct call"):
+            bind_reader_record(chain, 1, functions)
+        calls.append(dict(name=decode, target="0x10000030"))
+        with self.assertRaisesRegex(linked.ConfigError, "Missing direct call"):
+            bind_reader_record(chain, 1, functions)
+        calls[0]["target"] = "0x10000020"
+        calls.append(dict(name=record, target="0x10000010"))
+        bind_reader_record(chain, 1, functions)
+        self.assertEqual(chain, [caller, record, decode])
+        calls.pop()
+        bind_reader_record(chain, 1, functions)
+        self.assertEqual(chain, [caller, decode])
 
     def test_omitted_helper_frame(self):
         # The input specifies caller -> leaf. The linked helper must still count.

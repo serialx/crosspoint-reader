@@ -477,6 +477,20 @@ def aliases(directory, frames):
             for pc in pcs if pc in addresses and name not in names}
 
 
+def outlined_call(body, address):
+    """Prove the outlined return through t0 has a matching link at the caller."""
+    if re.search(r"\bjal\s+t0," + address + r" <", body):
+        return True
+    pair = (r"([0-9a-f]+):\s+[0-9a-f]+\s+auipc\s+t0,0x([0-9a-f]+)\n"
+            r"([0-9a-f]+):\s+[0-9a-f]+\s+jalr\s+t0,(-?\d+)\(t0\) # " + address + r" <")
+    for pc, high, link, low in re.findall(pair, body):
+        base = int(pc, 16)
+        target = (base + (int(high, 16) << 12) + int(low)) & 0xfffffffe
+        if int(link, 16) == base + 4 and target == int(address, 16):
+            return True
+    return False
+
+
 def outlined_tail(body):
     """Identify a function consisting only of a jump to a shared body."""
     target = r"([0-9a-f]+) <(OUTLINED_FUNCTION_\d+)>"

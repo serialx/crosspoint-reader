@@ -889,6 +889,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Print per-key INFO/WARNING messages and file generation details",
     )
+    parser.add_argument("--exclude-eego-a4", action="store_true", help="Strip EEGO A4 keys on other devices")
     args = parser.parse_args()
     main(
         args.translations_dir,
@@ -897,6 +898,7 @@ if __name__ == "__main__":
         args.strip_unused,
         args.verbose,
         args.builtin_langs,
+        include_eego_a4=not args.exclude_eego_a4,
     )
 else:
     if "Import" in globals():

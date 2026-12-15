@@ -93,6 +93,7 @@ if riscv:
 process_env = os.environ.copy()
 process_env["XP_I18N_BUILTIN_LANGS"] = env.GetProjectOption("custom_i18n_builtin_langs", "all")
 process_env["XP_I18N_STRIP_UNUSED"] = "1"
+process_env["XP_I18N_EEGO_A4"] = "1" if "-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags") else "0"
 process_env["PYTHON"] = env.subst("$PYTHONEXE")
 for name in ("FREEINK_UC8279X4_GRAY_SPEED", "FREEINK_UC8279X4_QUALITY_COVERAGE_PCT"):
     value = next((str(d[1]) for d in defines

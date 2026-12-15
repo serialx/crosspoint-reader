@@ -550,14 +550,23 @@ impl<'a> Surface<'a> {
         let end = (x1 >> 3) as usize;
         let head = 0xffu8 >> (x0 & 7);
         let tail = 0xffu8 << (7 - (x1 & 7));
-        for py in y0..=y1 {
-            let row = (py - t.origin_y) as usize * t.stride as usize;
-            if start == end {
+        if y0 > y1 {
+            return;
+        }
+        let stride = t.stride as usize;
+        let mut row = (y0 - t.origin_y) as usize * stride;
+        let limit = (y1 + 1 - t.origin_y) as usize * stride;
+        if start == end {
+            while row < limit {
                 apply(&mut self.buffer[row + start], head & tail, state);
-            } else {
+                row += stride;
+            }
+        } else {
+            while row < limit {
                 apply(&mut self.buffer[row + start], head, state);
                 self.buffer[row + start + 1..row + end].fill(if state { 0 } else { 255 });
                 apply(&mut self.buffer[row + end], tail, state);
+                row += stride;
             }
         }
     }

@@ -50,9 +50,10 @@ std::string Epub::makeCachePath(const std::string& filepath, const std::string& 
          std::to_string(modificationTime);
 }
 
-std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir) {
+std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir, bool* identified) {
   bool identityRead = false;
   const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
+  if (identified) *identified = identityRead;
   const std::string legacy = pathOnlyCachePath(filepath, cacheDir);
   if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
   // An unread book gives a "_0_0" key; keep the old cache until it can be read.

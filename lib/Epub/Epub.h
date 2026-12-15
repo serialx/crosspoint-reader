@@ -82,7 +82,7 @@ class Epub {
  public:
   static std::string makeCachePath(const std::string& path, const std::string& cacheDir,
                                    const std::string& identitySourcePath, bool* identityRead = nullptr);
-  static std::string findCachePath(const std::string& path, const std::string& cacheDir);
+  static std::string findCachePath(const std::string& path, const std::string& cacheDir, bool* identified = nullptr);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   // The Rust owner outlives this facade and every shared native borrower.
   // Temporary query/render subset: docs/contributing/rust.md#reader-book-ownership.

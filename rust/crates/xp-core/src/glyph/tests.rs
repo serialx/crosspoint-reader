@@ -400,3 +400,36 @@ fn paired_text_matches_clipped_planes() {
         }
     }
 }
+
+#[test]
+fn rectangle_rows_match_pixels_across_byte_edges() {
+    for orientation in 0..4 {
+        for (origin_y, rows) in [(0, 24), (7, 9), (14, 1), (24, 0)] {
+            for state in [false, true] {
+                for (x, y, w, h) in [(-2, 3, 11, 19), (7, 0, 2, 24), (2, 4, 25, 9), (9, 2, 4, 5)] {
+                    let mut actual = [0x96; 160];
+                    let mut expected = actual;
+                    let mut t = target(&mut actual);
+                    t.width = 29;
+                    t.stride = 6;
+                    t.origin_y = origin_y;
+                    t.rows = rows;
+                    t.buffer_len = (rows * t.stride) as u32;
+                    t.orientation = orientation;
+                    t.clip.left = 1;
+                    t.clip.bottom = 20;
+                    let mut pixels = Surface::new(&t, &mut expected).unwrap();
+                    for py in y..y + h {
+                        for px in x..x + w {
+                            pixels.pixel(px, py, state);
+                        }
+                    }
+                    Surface::new(&t, &mut actual)
+                        .unwrap()
+                        .fill(x, y, w, h, state);
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
+}

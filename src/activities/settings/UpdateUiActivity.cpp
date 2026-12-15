@@ -94,10 +94,26 @@ bool UpdateUiActivity::replay(void* p, PresentationSource::Use use, void* contex
 }
 #endif
 void UpdateUiActivity::render(RenderLock&&) {
-#if !FREEINK_BAND_ONLY
   XpUiRect region{};
+#if FREEINK_BAND_ONLY
+  const auto previous = ListBandPresentation::previousProgress(renderer, completed.receipt);
 #endif
   XpUiScene scene{};
+  const auto progressRegion = [&]() -> XpUiRect {
+    const bool font = painting.kind == XP_UI_UPDATE_FONTS;
+    for (unsigned i = 0; i < scene.command_count; ++i) {
+      const auto& c = scene.commands[i];
+      if (c.resource != 0x80000003u) continue;
+      const auto& m = UITheme::getInstance().getMetrics();
+      int h = renderer.getScreenHeight() - c.rect.y;
+      if (painting.kind != XP_UI_UPDATE_OTA)
+        h = c.rect.h + renderer.getLineHeight(UI_10_FONT_ID) +
+            (font ? BaseTheme::PROGRESS_LABEL_GAP : 2 * m.verticalSpacing);
+      return {0, c.rect.y, int16_t(renderer.getScreenWidth()), int16_t(h)};
+    }
+
+    return {};
+  };
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ListBandPresentation::Receipt receipt{};
   MappedInputManager::Labels footer{};
@@ -115,6 +131,13 @@ void UpdateUiActivity::render(RenderLock&&) {
     if (!scene.commands) return;
     bands = prepareUpdateBands(scene, receipt);
     if (bands) {
+#if FREEINK_BAND_ONLY
+      if (display.supportsProgressWindow() && painting.kind != XP_UI_UPDATE_CACHE) {
+        region = progressRegion();
+        const bool repeat = painting.kind == XP_UI_UPDATE_FONTS ? painting.processed > 0 : painting.last_percent <= 100;
+        if (!region.h || !bands->progressWindow(region, previous) || !repeat) region = {};
+      }
+#endif
       for (unsigned i = 0; i < scene.command_count; ++i) {
         if (scene.commands[i].resource == 0x80000002u) footer = hintLabels(scene.commands[i].font);
       }
@@ -129,17 +152,7 @@ void UpdateUiActivity::render(RenderLock&&) {
       }
       const bool font = painting.kind == XP_UI_UPDATE_FONTS;
       const bool repeat = font ? painting.processed > 0 : painting.last_percent <= 100;
-      for (unsigned i = 0; repeat && i < scene.command_count; ++i) {
-        const auto& c = scene.commands[i];
-        if (c.resource != 0x80000003u) continue;
-        const auto& m = UITheme::getInstance().getMetrics();
-        int h = renderer.getScreenHeight() - c.rect.y;
-        if (painting.kind != XP_UI_UPDATE_OTA)
-          h = c.rect.h + renderer.getLineHeight(UI_10_FONT_ID) +
-              (font ? BaseTheme::PROGRESS_LABEL_GAP : 2 * m.verticalSpacing);
-        region = {0, c.rect.y, int16_t(renderer.getScreenWidth()), int16_t(h)};
-        break;
-      }
+      if (repeat) region = progressRegion();
 #if FREEINK_DEVICE_EEGO_A4
       if (!font && painting.kind != XP_UI_UPDATE_CACHE && painting.last_percent <= 100) {
         if (region.h && next.last_percent / 10 == painting.last_percent / 10) {
@@ -173,12 +186,10 @@ void UpdateUiActivity::render(RenderLock&&) {
     case XP_UI_NONE:
       break;
     case XP_UI_FAST:
-#if !FREEINK_BAND_ONLY
       if (region.h) {
         renderer.displayWindow(region.x, region.y, region.w, region.h);
         break;
       }
-#endif
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       break;
     case XP_UI_HALF:

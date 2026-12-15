@@ -125,8 +125,13 @@ class ListBandPresentation {
     bool operationDigest : 1 = false;
     bool listWindows : 1 = false;
     mutable Popup popups[2]{};
-    mutable uint32_t popupDigest = 0;
+    // A popup replaces the progress window's outside-pixel signature.
+    mutable uint32_t popupOrOutsideDigest = 0;
   };
+#if FREEINK_BAND_ONLY
+  static uint32_t previousProgress(const GfxRenderer& renderer, const Receipt& receipt);
+  bool progressWindow(XpUiRect region, uint32_t previous);
+#endif
   using Raster = bool (*)(void*, const XpGlyphTarget&);
   bool prepareRaster(Raster paint, void* owner, Release release, uint8_t* sharedStrip = nullptr);
   enum class WindowScreen : uint8_t { None, PopupUnderlay, List, Keyboard, ReaderMenu, Popup, Toolbar };

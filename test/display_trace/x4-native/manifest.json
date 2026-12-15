@@ -1,5 +1,5 @@
 {
-  "sdk": "ebbd3f59a2d3488bc64797193b599ef754ec8fe1",
+  "sdk": "f588436f25c226d4d9e9de53ab042d1871a885ac",
   "facade": "f680234930f35af2eb31ce4bcb608348b257099c",
   "cases": {
     "c3-uc8179-dual-fail--1": "c3-uc8179-dual-fail--1.trace.xz",
@@ -122,6 +122,5 @@
     "x4pro-uc8279-68-single-fail--2": "x4pro-uc8279-67-dual-fail--2.trace.xz",
     "x4pro-uc8279-68-single-fail-0": "x4pro-uc8279-67-dual-fail--2.trace.xz",
     "x4pro-uc8279-68-single": "x4pro-uc8279-02-single.trace.xz"
-  },
-  "buffered_sdk": "f588436f25c226d4d9e9de53ab042d1871a885ac"
+  }
 }

@@ -366,17 +366,7 @@ static inline void rotateCoordinates(const GfxRenderer::Orientation orientation,
   }
 }
 
-// Output of screenRectToAlignedMemRect: a rectangle in panel-memory
-// coordinates whose x and width are guaranteed to be multiples of 8 (the
-// SDK's EInkDisplay::displayWindow alignment requirement). `valid == false`
-// means the input was empty or fully outside the panel.
-struct AlignedMemRect {
-  uint16_t x = 0;
-  uint16_t y = 0;
-  uint16_t w = 0;
-  uint16_t h = 0;
-  bool valid = false;
-};
+using AlignedMemRect = GfxRenderer::AlignedMemRect;
 
 // Translate a screen-coordinate rectangle (the coordinate system used by
 // fillRect / drawText / the rest of the renderer's public API) into a
@@ -1803,18 +1793,24 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   display.displayBuffer(refreshMode, fadingFix);
 }
 
+AlignedMemRect GfxRenderer::alignedWindow(int x, int y, int width, int height) const {
+  return screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+}
+
 void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
-#if FREEINK_BAND_ONLY
-  // SYNC-45: an UltraChip window needs a committed generation and a replayable OLD plane.
-  displayBuffer(HalDisplay::FAST_REFRESH);
-#else
   if (promotedRefreshPending_) {
     displayBuffer();
     return;
   }
-  const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
-  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
+  const auto mem = alignedWindow(x, y, width, height);
+#if FREEINK_BAND_ONLY
+  if (!mem.valid || !display.supportsProgressWindow()) {
+    displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
+  }
+  publishPresentation(nullptr);
 #endif
+  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {

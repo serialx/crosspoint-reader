@@ -381,10 +381,17 @@ bool CalibreConnectActivity::replay(void* raw, PresentationSource::Use use, void
 }
 #endif
 void CalibreConnectActivity::render(RenderLock&&) {
-#if !FREEINK_BAND_ONLY
   XpUiRect region{};
+#if FREEINK_BAND_ONLY
+  const auto previous = ListBandPresentation::previousProgress(renderer, presented.receipt);
 #endif
   bool painted = false;
+  const auto progressRegion = [&]() -> XpUiRect {
+    const auto& m = UITheme::getInstance().getMetrics();
+    const int y = m.topPadding + m.headerHeight + m.tabBarHeight + 12 * m.verticalSpacing +
+                  2 * renderer.getTextHeight(UI_12_FONT_ID) + 3 * renderer.getLineHeight(UI_10_FONT_ID);
+    return {0, int16_t(y), int16_t(renderer.getScreenWidth()), int16_t(renderer.getScreenHeight() - y)};
+  };
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   std::unique_ptr<ListBandPresentation> bands;
@@ -423,6 +430,12 @@ void CalibreConnectActivity::render(RenderLock&&) {
       scene.refresh = XP_UI_NONE;
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
       if (bands) {
+#if FREEINK_BAND_ONLY
+        if (display.supportsProgressWindow() && renderingState.phase == XP_UI_CALIBRE_RUNNING) {
+          region = progressRegion();
+          if (!bands->progressWindow(region, previous)) region = {};
+        }
+#endif
         for (unsigned i = 0; i < scene.command_count; ++i)
           if (scene.commands[i].resource == XP_UI_CALIBRE_PROGRESS)
             BaseTheme::logProgressBar(renderingState.received, renderingState.total);
@@ -434,10 +447,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
 #if !FREEINK_BAND_ONLY
         const auto visit = renderingState.phase == XP_UI_CALIBRE_RUNNING ? activityManager.visit() : 0;
         if (visit && visit == serverScreenVisit) {
-          const auto& m = UITheme::getInstance().getMetrics();
-          const int y = m.topPadding + m.headerHeight + m.tabBarHeight + 12 * m.verticalSpacing +
-                        2 * renderer.getTextHeight(UI_12_FONT_ID) + 3 * renderer.getLineHeight(UI_10_FONT_ID);
-          region = {0, int16_t(y), int16_t(renderer.getScreenWidth()), int16_t(renderer.getScreenHeight() - y)};
+          region = progressRegion();
         }
         painted = drawProgressWindow(scene, rustResources(), region);
         serverScreenVisit = painted ? visit : 0;
@@ -454,13 +464,12 @@ void CalibreConnectActivity::render(RenderLock&&) {
     }
     std::string().swap(paintingUploadLabel);
   }
-#if !FREEINK_BAND_ONLY
-  if (painted && region.h)
-    renderer.displayWindow(region.x, region.y, region.w, region.h);
-  else
-#endif
-      if (painted)
-    renderer.displayBuffer();
+  if (painted) {
+    if (region.h)
+      renderer.displayWindow(region.x, region.y, region.w, region.h);
+    else
+      renderer.displayBuffer();
+  }
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (bands) {
     bands->publishRecord();

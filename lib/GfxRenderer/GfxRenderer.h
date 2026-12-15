@@ -466,6 +466,19 @@ class GfxRenderer {
       HalDisplay::GrayscaleMode mode = HalDisplay::GrayscaleMode::Overlay) const;
   // Compatibility queries for Overlay mode.
   bool supportsAsyncGrayscaleBase() const;
+  // Output of screenRectToAlignedMemRect: a rectangle in panel-memory
+  // coordinates whose x and width are guaranteed to be multiples of 8 (the
+  // SDK's EInkDisplay::displayWindow alignment requirement). `valid == false`
+  // means the input was empty or fully outside the panel.
+  struct AlignedMemRect {
+    uint16_t x = 0;
+    uint16_t y = 0;
+    uint16_t w = 0;
+    uint16_t h = 0;
+    bool valid = false;
+  };
+
+  AlignedMemRect alignedWindow(int x, int y, int width, int height) const;
   void displayWindow(int x, int y, int width, int height) const;
   void invertScreen() const;
   void clearScreen(uint8_t color = 0xFF) const;

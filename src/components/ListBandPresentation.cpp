@@ -4,6 +4,7 @@
 #ifndef XP_HOME_BAND_TEST
 #include <esp_memory_utils.h>
 
+#include "ProgressWindow.h"
 #include "UITheme.h"
 #include "components/OptionPopup.h"
 #endif
@@ -577,6 +578,10 @@ uint32_t ListBandPresentation::feed(void* ctx, uint8_t* dest, uint16_t first, ui
   if (dest != self.strip() || !rows || rows > bandRows || first + rows > residentpanel::height() ||
       (firstBand && (first != residentpanel::first() || rows != residentpanel::firstRows())) ||
       ((!firstBand || self.statusLayers) && !self.paintRows(dest, first, rows))) {
+#if FREEINK_BAND_ONLY && !defined(XP_HOME_BAND_TEST)
+    // Let the X4 owner close the transaction and retry a failed window.
+    if (display.supportsProgressWindow()) return XP_DISPLAY_INVALID;
+#endif
     display.abandonResidentText();
     return XP_DISPLAY_INVALID;
   }
@@ -808,6 +813,23 @@ bool ListBandPresentation::presentMessage(const char* message) {
   return ready;
 }
 
+#if FREEINK_BAND_ONLY
+uint32_t ListBandPresentation::previousProgress(const GfxRenderer& renderer, const Receipt& receipt) {
+  if (!display.supportsProgressWindow()) return 0;
+  return ProgressWindow::previous(renderer.displayedSource(), receipt);
+}
+
+bool ListBandPresentation::progressWindow(XpUiRect region, uint32_t previous) {
+  if (!recording || !display.supportsProgressWindow() || popupCount) return false;
+  const auto window = renderer.alignedWindow(region.x, region.y, region.w, region.h);
+  const auto signature = ProgressWindow::outside(window, residentpanel::stride(), residentpanel::height(), bandRows,
+                                                 [this](int first, int rows) { return preparedBand(first, rows); });
+  recording->popupOrOutsideDigest = signature;
+  if (!signature && !preparedBand(residentpanel::first(), residentpanel::firstRows())) display.abandonResidentText();
+  return signature && previous == signature;
+}
+#endif
+
 bool ListBandPresentation::restorePopups() {
   popupsDeferred = false;
   if (!original) return false;
@@ -815,7 +837,7 @@ bool ListBandPresentation::restorePopups() {
     if (!capturePopup(original->popups[popupCount], popupCount)) return false;
     ++popupCount;
   }
-  return !publishPopup || popupCount == 0 || checkPixels(original->popupDigest);
+  return !publishPopup || popupCount == 0 || checkPixels(original->popupOrOutsideDigest);
 }
 
 bool ListBandPresentation::submitPopup(const PopupRequest& request) {
@@ -867,7 +889,7 @@ bool ListBandPresentation::submitPopup(const PopupRequest& request) {
   request.refresh(renderer);
   if (completedRows == residentpanel::height() && complete && (request.options || esp_ptr_in_drom(next.message))) {
     original->popups[index] = next;
-    original->popupDigest = commit.pixelDigest;
+    original->popupOrOutsideDigest = commit.pixelDigest;
     if (publishPopup) renderer.publishPresentation(&original->source);
   }
   LOG_INF("FBF", "%s popup bands=%u", request.options ? "Option" : "Action", calls);

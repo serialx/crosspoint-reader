@@ -379,9 +379,15 @@ bool CatalogUiActivity::replay(void* owner, PresentationSource::Use use, void* c
 }
 #endif
 void CatalogUiActivity::render(RenderLock&&) {
-#if !FREEINK_BAND_ONLY
   XpUiRect region{};
+#if FREEINK_BAND_ONLY
+  const auto previous = ListBandPresentation::previousProgress(renderer, presented.receipt);
 #endif
+  const auto progressRegion = [&]() -> XpUiRect {
+    const auto margin = catalogContentMargin();
+    return {0, margin.top, int16_t(renderer.getScreenWidth()),
+            int16_t(renderer.getScreenHeight() - margin.top - margin.bottom)};
+  };
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath() && renderCatalogPopup()) return;
@@ -458,6 +464,12 @@ void CatalogUiActivity::render(RenderLock&&) {
         rejectRustScene();
         return;
       }
+#if FREEINK_BAND_ONLY
+      if (display.supportsProgressWindow() && paintState.mode == XP_UI_CATALOG_DOWNLOADING) {
+        region = progressRegion();
+        if (!bands->progressWindow(region, previous)) region = {};
+      }
+#endif
       if (saveError) {
         renderer.displayBuffer(HalDisplay::FAST_REFRESH);
         LOG_INF("FBF", "OPDS save-error popup bands=%u", bands->bands());
@@ -477,9 +489,7 @@ void CatalogUiActivity::render(RenderLock&&) {
     {
       const auto visit = paintState.mode == XP_UI_CATALOG_DOWNLOADING ? activityManager.visit() : 0;
       if (visit && downloadVisit == visit) {
-        const auto margin = catalogContentMargin();
-        region = {0, margin.top, int16_t(renderer.getScreenWidth()),
-                  int16_t(renderer.getScreenHeight() - margin.top - margin.bottom)};
+        region = progressRegion();
       }
       downloadVisit = 0;
       if (!drawProgressWindow(scene, rustResources(), region)) {
@@ -492,11 +502,9 @@ void CatalogUiActivity::render(RenderLock&&) {
 #endif
     publishRustScene(scene);
   }
-#if !FREEINK_BAND_ONLY
   if (region.h)
     renderer.displayWindow(region.x, region.y, region.w, region.h);
   else
-#endif
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (bands) {

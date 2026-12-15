@@ -82,7 +82,12 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
 }
 
 void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen) {
-#if !FREEINK_BAND_ONLY
+#if FREEINK_BAND_ONLY
+  if (supportsProgressWindow()) {
+    einkDisplay.displayWindow(x, y, w, h, turnOffScreen);
+    return;
+  }
+#else
   // X4 UC8279 limits the scan. UC8179 Pro/Classic and A4 hold unchanged pixels.
   const auto controller = getController();
   if ((controller == Controller::UC8279 && !gpio.deviceIsX3()) ||

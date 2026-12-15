@@ -297,6 +297,9 @@ add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER
   "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)
 
+add_executable(progress_window progress_window/ProgressWindowTest.cpp)
+add_test(NAME progress_window COMMAND progress_window)
+
 xp_test_lanes()
 get_property(suite_dirs DIRECTORY PROPERTY SUBDIRECTORIES)
 foreach(dir IN LISTS suite_dirs)

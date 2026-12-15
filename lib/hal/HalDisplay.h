@@ -9,6 +9,11 @@ class HalDisplay {
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
 #if FREEINK_BAND_ONLY
+  bool supportsProgressWindow() const {
+    return BoardConfig::usesUltraChipX4BandPath() && getController() == Controller::UC8279;
+  }
+#endif
+#if FREEINK_BAND_ONLY
   static constexpr bool usesBandPath() { return true; }
 #else
   bool usesBandPath() const;

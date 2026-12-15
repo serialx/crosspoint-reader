@@ -40,7 +40,6 @@ const STATE_BASE_VALID: u16 = 1 << 0;
 const STATE_ABSOLUTE_PLANES: u16 = 1 << 1;
 const STATE_ABSOLUTE_INPUT: u16 = 1 << 2;
 const STATE_DIRECT_PASS: u16 = 1 << 3;
-const STATE_DIRECT_ON_PANEL: u16 = 1 << 4;
 const STATE_DIRECT_CONFIGURED: u16 = 1 << 5;
 const STATE_SCREEN_ON: u16 = 1 << 6;
 const STATE_NEED_FULL: u16 = 1 << 7;
@@ -289,7 +288,6 @@ impl X4 {
         self.reset_text();
         self.pending_base = false;
         self.set(STATE_PENDING, false);
-        self.set(STATE_DIRECT_ON_PANEL, false);
         self.set(STATE_DIRECT_PASS, false);
         self.set(STATE_NEED_FULL, true);
         self.set(STATE_OLD_VALID, false);
@@ -479,8 +477,14 @@ impl X4 {
             self.display(bus, data, 2, off)?;
             return Ok(());
         }
-        self.start_refresh(bus, data, 2, off, Some(rect))?;
-        self.finish(bus, data)?;
+        if self.start_refresh(bus, data, 2, off, Some(rect)).is_err()
+            || self.finish(bus, data).is_err()
+        {
+            // A partial OLD write no longer describes the glass. Restart from white.
+            self.set(STATE_OLD_VALID, false);
+            self.resync();
+            self.display(bus, data, 2, off)?;
+        }
         Ok(())
     }
     pub fn start(
@@ -503,8 +507,6 @@ impl X4 {
     ) -> Result<(), u32> {
         let mode = self.mono_mode(bus, mode);
         self.invalidate_text();
-        let paint = self.composer().is_none() && self.has(STATE_DIRECT_ON_PANEL);
-        self.set(STATE_DIRECT_ON_PANEL, false);
         if self.is8179() {
             self.restore_bw(bus);
             self.direct_planes = 0;
@@ -516,22 +518,9 @@ impl X4 {
         self.set(STATE_DIRECT_PASS, false);
         self.snapshot(data);
         let fast = mode == 2 && !self.has(STATE_NEED_FULL) && self.has(STATE_OLD_VALID);
-        if paint {
-            self.stream(bus, 0x10, data, true)?;
-            self.stream(bus, 0x13, data, false)?;
-            self.bw_refresh(bus, true, region);
-            bus.refresh_wait(self.tag(TAG_UC8179_BW_TARGET_DRF, TAG_UC8279_X4_BW_TARGET_DRF));
-            bus.cmd(0x92);
-        }
         self.stream(bus, 0x13, data, false)?;
         if !fast {
-            if mode == 1 && self.composer().is_none() {
-                self.stream(bus, 0x10, data, true)?;
-            } else {
-                fill(bus, 0x10, self.config.controller_height, self.width / 8);
-            }
-        } else if self.composer().is_none() && !self.is8179() && self.has(STATE_REDRIVE) {
-            self.stream(bus, 0x10, data, true)?;
+            fill(bus, 0x10, self.config.controller_height, self.width / 8);
         }
         self.set(STATE_REDRIVE, false);
         self.bw_refresh(bus, fast, region);
@@ -665,7 +654,6 @@ impl X4 {
     pub fn sleep(&mut self, bus: &mut impl Bus) {
         self.invalidate_text();
         self.restore_owed = false;
-        self.set(STATE_DIRECT_ON_PANEL, false);
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.set(STATE_DIRECT_PASS, false);
         if self.is8179() {
@@ -993,7 +981,6 @@ impl X4 {
             self.power(bus, TAG_UC8179_DIRECT_PON);
             bus.cmd(0x12);
             Self::wait(bus, TAG_UC8179_DIRECT_GRAY_DRF);
-            self.set(STATE_DIRECT_ON_PANEL, true);
             self.set(STATE_DIRECT_PASS, false);
             self.direct_planes = 0;
             self.set(STATE_ABSOLUTE_INPUT, false);
@@ -1132,7 +1119,6 @@ impl X4 {
         }
         self.set(STATE_BASE_VALID, false);
         self.set(STATE_ABSOLUTE_PLANES, false);
-        self.set(STATE_DIRECT_ON_PANEL, self.has(STATE_DIRECT_PASS));
         self.set(STATE_REDRIVE, !self.has(STATE_DIRECT_PASS));
         if self.has(STATE_DIRECT_PASS) {
             self.set(STATE_NEED_FULL, true);

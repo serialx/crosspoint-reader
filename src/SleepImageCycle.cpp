@@ -98,3 +98,14 @@ uint16_t SleepImageCycle::next(const uint16_t fileCount) {
   state = (lcgSeed << 16) | (lcgState & 0xffff);
   return randomFileIndex;
 }
+
+void SleepImageCycle::restartAtCurrent(const bool changeSeed) {
+  const uint32_t total = count & 0xffff;
+  count = ((total - 1) << 16) | total;
+  if (!changeSeed || total <= 2) return;
+  uint32_t modulus = 1;
+  while (modulus < total) modulus <<= 1;
+  // Seeds half a period apart generate the same increment.
+  const uint32_t seed = ((state >> 16) + 1u + random(modulus / 2 - 1)) % modulus;
+  state = (seed << 16) | (state & 0xffff);
+}

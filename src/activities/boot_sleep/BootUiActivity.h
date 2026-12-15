@@ -24,22 +24,63 @@ class BootUiActivity : public RustActivityAdapter {
       if (owner.viewsValid) owner.publishRustScene(XpUiScene{});
     }
   };
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct SleepStandby {
+    std::unique_ptr<XpUiCommand[]> commands;
+    std::unique_ptr<ListBandPresentation> frame;
+    freeink::X3BandTransfer* parked = nullptr;
+    ~SleepStandby() {
+      if (parked) display.swapIdleResidentSource(parked);
+    }
+  };
+  struct ImageErrorReplay {
+    PresentationSource::Use use;
+    void* context;
+    DetachedRows* detached;
+    bool presented = false;
+  };
+  struct CrashPaint {
+    ListBandPresentation::Receipt& receipt;
+    PresentationSource::Replay replay;
+    PresentationSource::Use use = nullptr;
+    void* context = nullptr;
+    DetachedRows* detached = nullptr;
+  };
+  bool reserveSleepScreen(SleepStandby& standby, bool dark);
+#endif
   struct ViewData {
     const char* subtitle = nullptr;
     const char* error = nullptr;
     const std::vector<std::string>* description = nullptr;
     const std::vector<std::string>* panic = nullptr;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    union {
+      DetachedRows* underlay = nullptr;
+      SleepStandby* standby;
+      CrashPaint* crash;
+    };
+    ImageErrorReplay* imageError = nullptr;
+#endif
   };
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags = 0);
   bool paintBootView(XpUiBootView view, XpUiRefresh refresh) { return paintBootView(view, refresh, ViewData{}); }
   XpUiPaint rustResources() override;
   virtual void drawBootHints();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static constexpr uint16_t darkSleep = 1;
+#endif
 
  private:
   template <uint16_t Capacity>
   bool paintBootViewWithCapacity(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags);
   bool paintBootViewInto(XpUiBootView view, XpUiRefresh refresh, const ViewData& data, uint16_t flags,
-                         const XpUiBuffer& buffer);
+                         const XpUiBuffer& buffer, bool crashBands = false);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  bool paintCrashView(XpUiRefresh refresh, const ViewData& data, uint16_t flags);
+  bool paintImageErrorBands(const XpUiScene& scene, ImageErrorReplay* replay);
+  bool presentMoonScene(const XpUiScene& scene, DetachedRows& underlay);
+  bool presentSleepScene(const XpUiScene& scene, bool invert, SleepStandby* standby);
+#endif
   const ViewData* activeView = nullptr;
   bool deferPublication = false, viewsValid = true;
   const char* resourceText(uint32_t handle) const;

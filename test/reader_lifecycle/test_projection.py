@@ -1,4 +1,5 @@
 """Compare real owner projections against the immutable, explicitly projected trace."""
+from test_part import positive_only
 import collections
 import gzip
 import hashlib
@@ -128,6 +129,11 @@ def main():
     counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in raw.splitlines())
     assert (counts['case'], counts['action'], counts['threshold-case'], counts['float']) == (4608, 27648, 40, 7)
     expected, projections = project(raw)
+    # c584cb67 holds the turn lock through section replacement and clock publication.
+    expected = expected.replace(b'clear 1 0\nunlock 1 0\nlock 1 0\nsection-drop',
+                                b'clear 1 0\nsection-drop')
+    expected = expected.replace(b'clear 1 0\nunlock 1 0\nclock 0 0',
+                                b'clear 1 0\nclock 1 0\nunlock 1 0')
     expected = project_event_progress(expected)
     fixture = (HERE / 'projection_oracle.cpp').read_bytes()
     marker = b'#include "projection_session_rust.inc"'
@@ -180,6 +186,8 @@ def main():
                 'fixture_sha256': fixture_hashes,
             }), flush=True)
 
+            if positive_only():
+                return
             wrong = replace_once(fixture, b'constexpr bool holdTocLock = true;', b'constexpr bool holdTocLock = false;')
             result = run(compile_fixture(wrong, 'toc-caller-lock-omitted'))
             assert result.returncode != 0 and b'lockDepth == 1' in result.stderr, result.stderr

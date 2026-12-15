@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <PersistableStore.h>
 
 #include <string>
@@ -39,8 +38,8 @@ class OpdsTokenStore : public PersistableStore<OpdsTokenStore> {
 
  public:
   static const char* getFilePath() { return "/.crosspoint/opds_tokens.json"; }
-  void toJson(JsonDocument& doc) const;
-  bool fromJson(JsonVariantConst doc);
+  void toJson(const XpStoreJsonOps& doc) const;
+  bool fromJson(const XpStoreJsonOps& doc);
 
   // Returns the stored tokens for a server URL (empty when none).
   OpdsTokens get(const std::string& url) const;

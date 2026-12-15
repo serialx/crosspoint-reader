@@ -4,6 +4,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -15,6 +16,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/Dictionary.h"
+#include "vocabulary/VocabularyStore.h"
 
 namespace readerLookup {
 namespace {
@@ -102,3 +104,34 @@ void popupLayout(const GfxRenderer& renderer, XpUiDictionaryPopup* out) {
           {0, 0}};
 }
 }  // namespace readerLookup
+
+namespace {
+struct VocabularySeries {
+  char name[160];
+  uint32_t length;
+  float index;
+};
+static_assert(sizeof(VocabularySeries) == 168);
+
+std::string_view vocabularyText(XpAppText text) { return {reinterpret_cast<const char*>(text.data), text.len}; }
+}  // namespace
+
+extern "C" bool xp_vocabulary_enabled() { return SETTINGS.vocabularyHistoryEnabled != 0; }
+
+extern "C" void xp_vocabulary_append(XpEpubLookupStorage* storage, XpAppText title, XpAppText author, XpAppText chapter,
+                                     uint16_t spine, uint16_t page, uint32_t offset, const VocabularySeries* series) {
+  auto& lookup = readerLookup::get(storage);
+  VocabularyContext context;
+  context.title = vocabularyText(title);
+  context.author = vocabularyText(author);
+  context.chapter = vocabularyText(chapter);
+  context.spine = spine;
+  context.page = page;
+  context.startOffset = offset;
+  if (series) {
+    context.series = {series->name, series->length};
+    if (std::isfinite(series->index)) context.seriesIndex = series->index;
+  }
+  VocabularyStore::append(context, lookup.query, lookup.headword, lookup.definition.view(),
+                          lookup.dictionary.definitionsAreHtml());
+}

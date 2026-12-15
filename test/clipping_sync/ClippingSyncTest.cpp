@@ -6,12 +6,18 @@ static void* clippingReader;
 #include <atomic>
 static std::atomic<unsigned> clippingRenderDepth{0};
 #include <ArduinoJson.h>
+#include <xp_clippings.h>
+#if FREEINK_DEVICE_X3
+#include <BoardConfig.h>
+#endif
 #include <ClippingStore.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <SecureHttpClient.h>
+#include <strings.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <optional>
@@ -27,6 +33,49 @@ bool syncInProgress = false;
 constexpr const char* book = "/book.epub";
 std::vector<uint8_t> framebuffer(52272);
 
+XpAppText wireSpan(const std::string& wire) { return {reinterpret_cast<const uint8_t*>(wire.data()), wire.size()}; }
+
+void jsonTransportOracle() {
+  for (bool upload : {true, false}) {
+    const char* key = upload ? "accepted" : "sync_version";
+    for (const auto& value :
+         std::vector<std::string>{"null", "false", "true", "{}", "[]", "1", "2", "1.999999999", "1.999999", "2.5", "-1",
+                                  "2e0", R"("+2")", R"("2e")", R"("2\u0000trailing")", R"("1.5")", R"("01")",
+                                  R"("\u0032")", "\"" + std::string(300, '0') + "2\""}) {
+      std::string wire = std::string("{\"") + key + "\":0,\"" + key + "\":" + value + "}";
+      JsonDocument oracle;
+      assert(!deserializeJson(oracle, wire));
+      const bool matches = upload ? oracle[key].as<int>() == 1 : oracle[key].as<unsigned>() == 2;
+      assert(xp_clipping_json_ack(wireSpan(wire), upload) == matches);
+    }
+  }
+  std::string page = R"({"more":true,"more":false,"unknown":{"a":[1]},"items":[],"cursor":18446744073709551615})";
+  uint64_t cursor = 3;
+  bool more = true;
+  for (size_t i = 0; i < page.size(); ++i) {
+    assert(!xp_clipping_json_page(wireSpan(page.substr(0, i)), &cursor, &more));
+    assert(cursor == 3 && more);
+  }
+  assert(!xp_clipping_json_page(wireSpan(page + "!"), &cursor, &more));
+  assert(xp_clipping_json_page(wireSpan(page), &cursor, &more));
+  assert(cursor == UINT64_MAX && !more);
+  XpClippingRecord row{};
+  row.start_offset = row.end_offset = UINT32_MAX;
+  row.paragraph = UINT16_MAX;
+  row.page_count = 1;
+  std::copy_n("id", 2, row.id);
+  std::vector<uint8_t> wire(32768);
+  for (unsigned b = 0; b < 256; ++b) {
+    std::string text{'a', char(b), 'z'};
+    const size_t n = xp_clipping_json_upload(wire.data(), wire.size(), &row, wireSpan(text), false);
+    JsonDocument check;
+    assert(n && !deserializeJson(check, wire.data(), n));
+    std::string expected = b == 0 ? "a" : b >= 128 ? "a�z" : text;
+    assert(check["items"][0]["text"].as<std::string>() == expected);
+    if (b && b < 32) assert(!std::memchr(wire.data(), b, n));
+  }
+}
+
 void reset() {
   ClippingStoreFacade::unload();
   fake::reset();
@@ -38,6 +87,8 @@ void reset() {
   fake::incomplete = false;
   fake::remoteResponse = "{\"cursor\":0,\"more\":false,\"items\":[]}";
   syncCredentials.enabled = true;
+  fake::headers.clear();
+  syncCredentials.customHeaders.clear();
 }
 void released() {
   assert(!clippingRenderDepth && !syncLoanActive);
@@ -60,6 +111,7 @@ bool runSync() {
     result = clippingSync::run(book, "hash");
     syncInProgress = false;
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+    assert(!fake::syncBufferAllocated);
     assert(syncLockTakes == takes + 1 && syncLockGives == gives);
     assert(clippingRenderDepth == 1 && syncLoanActive);
 #endif
@@ -89,12 +141,13 @@ void differentTaskHolder() {
   worker.join();
   assert(completed && !clippingRenderDepth);
 }
-void add(const std::string& text) {
+void add(const std::string& text, uint8_t id = 0) {
   assert(ClippingStoreFacade::loadForBook(book, "Book", "Author", "epub"));
   XpClippingRecord row{};
   row.page_count = 1;
   row.word_count = 1;
   row.end_offset = 3;
+  row.id[0] = id;
   row.pending = 1;
   row.signature = 1;
   const auto wire = [](const std::string& value) -> XpAppText {
@@ -179,9 +232,45 @@ void maximumTextRoundTrip() {
   assert(stored == text);
   ClippingStoreFacade::unload();
 }
+bool hasHeader(const fake::Headers& headers, const std::string& name, const std::string& value) {
+  return std::find(headers.begin(), headers.end(), std::make_pair(name, value)) != headers.end();
+}
+// Every clipping request sends one Authorization header: the configured one, else the Basic auth of progress sync.
+void everyRequestSendsAuthHeaders(const SyncCredentials::Header& custom, const std::string& authorization) {
+  reset();
+  syncCredentials.customHeaders = {custom};
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
+  fake::syncHeap = 100000;
+#endif
+  // The fixture random source otherwise gives both rows the same identity.
+  add("kept", '1');
+  add("removed", '2');
+  assert(runSync());  // Probe, two uploads, pull.
+  released();
+  assert(ClippingStoreFacade::loadForBook(book, "", "", "epub"));
+  assert(xp_epub_test_clipping_remove(clippingReader, 1));
+  ClippingStoreFacade::unload();
+  fake::uploads.clear();
+  assert(runSync());  // Probe, delete, pull.
+  released();
+  assert(fake::uploads.size() == 1);
+  assert(fake::uploads.front().find("\"deleted\":1") != std::string::npos);
+  assert(fake::requests == 7 && fake::headers.size() == 7);
+  for (const auto& headers : fake::headers) {
+    assert(hasHeader(headers, "x-auth-user", "reader"));
+    assert(hasHeader(headers, "x-auth-key", "key"));
+    if (!custom.name.empty()) assert(hasHeader(headers, custom.name, custom.value));
+    std::vector<std::string> values;
+    for (const auto& [name, value] : headers) {
+      if (strcasecmp(name.c_str(), "Authorization") == 0) values.push_back(value);
+    }
+    assert(values == std::vector<std::string>{authorization});
+  }
+}
 }  // namespace
 
 int main() {
+  jsonTransportOracle();
   auto leaves = retirement_fixture::leavesDefaults();
   auto runtime = retirement_fixture::modelRuntime();
   auto resources = retirement_fixture::resourcesDefaults();
@@ -189,6 +278,8 @@ int main() {
   runtime.render_owned_by_current_task_retire_p18 = []() -> uint8_t { return syncOwnsLock; };
   runtime.render_unlock = syncGive;
   leaves.log_enabled = [](uint8_t) -> uint8_t { return 0; };
+  leaves.recents_update_path = [](XpAppText, XpAppText, XpAppText, XpAppText) {};
+  leaves.state_open_path = []() -> XpAppText { return {}; };
   clipping_fixture::StorageAdapter storage(leaves, resources);
   storage.quietLog = true;
   resources.path_exists = [](XpAppText name) -> uint8_t {
@@ -222,6 +313,12 @@ int main() {
   facadeLockContracts(true);
   differentTaskHolder();
   maximumTextRoundTrip();
+  const std::string basic = "Basic cmVhZGVyOnBhc3M=";
+  everyRequestSendsAuthHeaders({}, basic);
+  everyRequestSendsAuthHeaders({"CF-Access-Client-Id", "client"}, basic);
+  for (const char* name : {"Authorization", "authorization", "AuThOrIzAtIoN"}) {
+    everyRequestSendsAuthHeaders({name, "Bearer fixture"}, "Bearer fixture");
+  }
   for (int failure = 0; failure < 4; ++failure) {
     reset();
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
@@ -254,6 +351,35 @@ int main() {
     assert(clippingRenderDepth == 1);
   }
   assert(fake::requests == 0);
+#endif
+#if FREEINK_DEVICE_X3
+  BoardConfig::ACTIVE.displayController = BoardConfig::DisplayController::UC8253;
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    reset();
+    add("pending edit");
+    fake::syncHeap = scenario == 2 ? 68000 : 100000;
+    if (scenario == 1) fake::failAlloc = 0;
+    if (scenario != 0) {
+      assert(!runSync());
+      assert(fake::requests == 0);
+      fake::syncHeap = 100000;
+    }
+    assert(runSync());
+    assert(fake::uploads.size() == 1);
+    released();
+  }
+  reset();
+  add("retry this edit");
+  fake::failAlloc = 0;
+  {
+    RenderLock outer;
+    SyncFrameBufferLoan shortLoan(framebuffer.data(), 1);
+    assert(!clippingSync::run(book, "hash"));
+  }
+  assert(fake::requests == 0);
+  fake::syncHeap = 100000;
+  assert(runSync());
+  assert(fake::uploads.size() == 1 && fake::uploads[0].find("retry this edit") != std::string::npos);
 #endif
   xp_epub_test_read_folder_destroy(clippingReader);
   assert(storage.files.empty() && !clippingRenderDepth && !retirement_fixture::modelDepth);

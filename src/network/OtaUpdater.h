@@ -23,7 +23,9 @@ class OtaUpdater {
     WRONG_DEVICE_ERROR,
   };
 
-  size_t getOtaSize() const { return state.size; }
+#ifndef ARDUINO
+  size_t getOtaSize() const { return state.size; }  // Host OTA oracle
+#endif
 
   size_t getProcessedSize() const { return state.processed; }
 

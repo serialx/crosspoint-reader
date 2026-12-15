@@ -100,9 +100,10 @@ impl FileSlot {
         resources: &'static crate::app::abi::Resources,
         bytes: u32,
         visible: u32,
-    ) -> Option<super::super::super::page_owner::Page> {
-        let file = self.file.as_ref()?;
-        file.handle?;
+    ) -> Result<crate::app::epub::page_owner::Page, crate::app::epub::page_owner::LoadError> {
+        use crate::app::epub::page_owner::LoadError;
+        let file = self.file.as_ref().ok_or(LoadError::Source)?;
+        file.handle.ok_or(LoadError::Source)?;
         let leaves = file.leaves;
         let page =
             super::super::super::page_owner::Page::load(resources, leaves, self, bytes, visible);

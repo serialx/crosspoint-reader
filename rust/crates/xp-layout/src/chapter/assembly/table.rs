@@ -182,6 +182,7 @@ impl<P: Paragraph<B>, B> Assembly<P, B> {
         Ok(())
     }
     #[inline(never)]
+    #[optimize(speed)]
     fn layout_row<S: Sink<Payload = B>>(
         &mut self,
         flow: &mut Flow,

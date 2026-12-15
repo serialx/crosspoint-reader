@@ -110,7 +110,15 @@ use xp_layout::para::{
     paragraph::{Metrics, Paragraph, Span},
     paragraph_extract::{self, Options},
 };
-const _: () = assert!(mem::size_of::<Paragraph>() <= 64 * mem::size_of::<usize>());
+const _: () = {
+    let base = 64 * mem::size_of::<usize>();
+    let families = if cfg!(feature = "vector-fonts") {
+        mem::size_of::<[u32; 4]>()
+    } else {
+        0
+    };
+    assert!(mem::size_of::<Paragraph>() <= base + families);
+};
 const _: () = assert!(mem::align_of::<Paragraph>() <= mem::align_of::<usize>());
 unsafe fn para_span<'a>(span: Span) -> &'a [u8] {
     if span.len == 0 {

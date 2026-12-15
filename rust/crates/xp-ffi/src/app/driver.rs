@@ -1,18 +1,16 @@
 use super::{abi, facts, App, RenderGuard};
-use xp_ui::{app::input::HomeAction, model::POWER};
+use xp_ui::app::input::HomeAction;
 
 #[derive(Clone, Copy)]
 pub(super) struct State {
     pub allow_sleep_at: u32,
-    pub wake_release_pending: bool,
     last_activity: Option<u32>,
+    last_input: u32,
     last_memory: u32,
     maximum_loop: u32,
     gauge_pending: bool,
-    screenshot_released: bool,
+    console_pending: u8,
     screenshot_active: bool,
-    power_released_since_wake: bool,
-    last_power_click: u32,
     applied_slide_action: Option<u8>,
     applied_slide_on: bool,
 }
@@ -21,21 +19,20 @@ impl Default for State {
     fn default() -> Self {
         Self {
             allow_sleep_at: 0,
-            wake_release_pending: false,
             last_activity: None,
+            last_input: 0,
             last_memory: 0,
             maximum_loop: 0,
             gauge_pending: true,
-            screenshot_released: true,
+            console_pending: 0,
             screenshot_active: false,
-            power_released_since_wake: false,
-            last_power_click: 0,
             applied_slide_action: None,
             applied_slide_on: false,
         }
     }
 }
 
+#[optimize(speed)]
 pub(super) fn run(app: &App) {
     let mut state = app.driver.get();
     iteration(app, &mut state);
@@ -49,7 +46,10 @@ fn elapsed(app: &App, since: u32) -> u32 {
     now(app).wrapping_sub(since)
 }
 fn sleep(app: &App, timeout: bool) {
-    unsafe { (app.runtime.sleep_enter)(u8::from(timeout)) };
+    unsafe {
+        app.runtime.frontlight_set(0);
+        (app.runtime.sleep_enter)(u8::from(timeout));
+    }
 }
 
 fn toggle_light(app: &App, settings: &mut abi::Settings) {
@@ -109,6 +109,20 @@ fn slide_switch(
     unsafe { (app.runtime.diagnostic)(12, u32::from(on), 0) };
 }
 
+fn poll_display(app: &App, state: &mut State, input: bool, blocked: bool, fading_fix: u8) {
+    if input {
+        state.last_input = now(app);
+    }
+    #[cfg(not(feature = "app-test"))]
+    unsafe {
+        let idle_due = blocked && elapsed(app, state.last_input) >= 30_000;
+        (app.runtime.display_poll)(fading_fix, u8::from(idle_due));
+    }
+    #[cfg(feature = "app-test")]
+    let _ = (blocked, fading_fix);
+}
+
+#[optimize(speed)]
 fn iteration(app: &App, state: &mut State) {
     let started = now(app);
     let mut settings = app.settings();
@@ -128,9 +142,14 @@ fn iteration(app: &App, state: &mut State) {
         wifi_on: 0,
     };
     let remote_acted = unsafe { app.runtime.ble_tick(&scene) } != 0;
+    let input = frame.any_pressed != 0
+        || frame.any_released != 0
+        || frame.touch_activity != 0
+        || remote_acted;
     if current.exclusive_storage != 0 {
         app.activity_loop();
         let prevent_sleep = unsafe { facts() }.prevent_sleep != 0;
+        poll_display(app, state, input, prevent_sleep, settings.fading_fix);
         unsafe {
             app.runtime.power_saving(u8::from(!prevent_sleep));
             (app.runtime.delay_ms)(if prevent_sleep { 10 } else { 50 });
@@ -155,31 +174,26 @@ fn iteration(app: &App, state: &mut State) {
             state.gauge_pending = unsafe { (app.runtime.battery_capacity_step)() } != 0;
         }
     }
-    unsafe { (app.runtime.fading_fix)(settings.fading_fix) };
+    #[cfg(feature = "app-test")]
+    unsafe {
+        (app.runtime.fading_fix)(settings.fading_fix)
+    };
     if elapsed(app, state.last_memory) >= 10_000 {
         unsafe { (app.runtime.memory_diagnostic)() };
         state.last_memory = now(app);
     }
-    unsafe { (app.runtime.console_service)() };
+    state.console_pending = unsafe { (app.runtime.console_service)(state.console_pending) };
+    let prevent_sleep = unsafe { facts() }.prevent_sleep != 0;
+    let user_input = input || tilt_activity;
+    poll_display(app, state, user_input, prevent_sleep, settings.fading_fix);
     let last_activity = state.last_activity.get_or_insert_with(|| now(app));
-    if frame.any_pressed != 0
-        || frame.any_released != 0
-        || frame.touch_activity != 0
-        || tilt_activity
-        || remote_acted
-        || unsafe { facts() }.prevent_sleep != 0
-    {
+    if user_input || prevent_sleep {
         *last_activity = now(app);
         unsafe { app.runtime.power_saving(0) };
     }
-    if state.wake_release_pending && frame.power_held == 0 {
-        state.wake_release_pending = false;
-        return;
-    }
     if frame.power_held != 0 && frame.physical_down != 0 {
-        state.screenshot_active = true;
-        if state.screenshot_released {
-            state.screenshot_released = false;
+        if !state.screenshot_active {
+            state.screenshot_active = true;
             let _guard = <App as xp_ui::app::Services<super::Owner>>::render_lock(app);
             unsafe { (app.runtime.screenshot)() };
         }
@@ -189,44 +203,18 @@ fn iteration(app: &App, state: &mut State) {
         if frame.power_held != 0 {
             return;
         }
-        state.screenshot_released = true;
         state.screenshot_active = false;
         if frame.power_released != 0 {
             return;
         }
     }
-    let double_click = settings.is_x4pro != 0 && settings.double_power_light != 0;
-    if double_click && frame.power_released != 0 {
-        let now = now(app);
-        if frame.power_held_ms > 300 {
-            state.last_power_click = 0;
-        } else if state.last_power_click == 0 || now.wrapping_sub(state.last_power_click) > 500 {
-            state.last_power_click = now;
-        } else {
-            state.last_power_click = 0;
-            toggle_light(app, &mut settings);
-            return;
-        }
+    let power = app.input.borrow().power.frame;
+    if power.consumed && !power.hold_sleep {
+        return;
     }
-    unsafe { (app.runtime.input_power_confirm)(0) };
-    if settings.short_power == 5 && double_click {
-        if state.last_power_click != 0 && elapsed(app, state.last_power_click) > 500 {
-            state.last_power_click = 0;
-            unsafe { (app.runtime.input_power_confirm)(1) };
-        }
-        if frame.input.released & POWER != 0
-            && frame.power_held_ms > 300
-            && frame.power_held_ms <= settings.power_duration
-        {
-            unsafe { (app.runtime.input_power_confirm)(1) };
-        }
-    }
-    if settings.short_power == 1
-        && double_click
-        && state.last_power_click != 0
-        && elapsed(app, state.last_power_click) > 500
-    {
-        state.last_power_click = 0;
+    if settings.is_papermono != 0 && started < state.allow_sleep_at {
+        app.input.borrow_mut().power.begin(false, false);
+    } else if power.click_sleep {
         sleep(app, false);
         return;
     }
@@ -236,16 +224,11 @@ fn iteration(app: &App, state: &mut State) {
         sleep(app, true);
         return;
     }
-    if frame.power_held == 0 {
-        state.power_released_since_wake = true;
-    }
-    let awaiting_click = double_click && settings.short_power == 1 && frame.power_held_ms <= 300;
-    if !awaiting_click
-        && state.power_released_since_wake
-        && now(app) >= state.allow_sleep_at
-        && frame.power_held != 0
-        && frame.power_held_ms > settings.power_duration
-    {
+    let awaiting_click = settings.can_double_power != 0
+        && settings.double_power != 0
+        && settings.short_power == 1
+        && frame.power_held_ms <= 300;
+    if !awaiting_click && now(app) >= state.allow_sleep_at && power.hold_sleep {
         if frame.physical_down != 0 {
             return;
         }
@@ -253,10 +236,13 @@ fn iteration(app: &App, state: &mut State) {
         sleep(app, false);
         return;
     }
+    if power.consumed {
+        return;
+    }
     if settings.is_papermono != 0
         && matches!(settings.short_power, 0 | 1)
-        && now(app) >= state.allow_sleep_at
-        && frame.input.released & POWER != 0
+        && started >= state.allow_sleep_at
+        && power.single
     {
         sleep(app, false);
         return;
@@ -265,9 +251,7 @@ fn iteration(app: &App, state: &mut State) {
     if home_action == HomeAction::ToggleFrontlight {
         toggle_light(app, &mut settings);
     }
-    if home_action == HomeAction::Refresh
-        || settings.short_power == 3 && frame.input.released & POWER != 0
-    {
+    if home_action == HomeAction::Refresh || settings.short_power == 3 && power.single {
         unsafe { (app.runtime.diagnostic)(8, 0, 0) };
         if !app.forced_refresh() {
             let _guard = <App as xp_ui::app::Services<super::Owner>>::render_lock(app);
@@ -280,6 +264,8 @@ fn iteration(app: &App, state: &mut State) {
     let activity_started = now(app);
     app.activity_loop();
     let activity_duration = elapsed(app, activity_started);
+    // Synchronous transfers can outlast the sleep timeout.
+    *last_activity = last_activity.wrapping_add(activity_duration);
     let duration = elapsed(app, started);
     if duration > state.maximum_loop {
         state.maximum_loop = duration;

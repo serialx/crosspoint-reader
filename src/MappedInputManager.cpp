@@ -12,8 +12,13 @@
 #include "activities/ActivityManager.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UITheme.h"
+#include "util/PowerButtonInput.h"
 
 namespace fui = freeink::ui;
+
+bool MappedInputManager::isPowerHeld() const {
+  return gpio.isPressed(HalGPIO::BTN_POWER) || gpio.isPowerButtonPhysicallyPressed();
+}
 
 void MappedInputManager::update(const bool deferHomeButtonAction) const {
   const auto sample = pollRaw();
@@ -44,8 +49,8 @@ void MappedInputManager::pollFinish() const {
   }
 }
 
-HomeButtonAction MappedInputManager::homeButtonAction() const { return activityManager.homeButtonAction(); }
-void MappedInputManager::resetHomeButtonInput() const {
+HomeButtonAction MappedInputManager::homeButtonAction() { return activityManager.homeButtonAction(); }
+void MappedInputManager::resetHomeButtonInput() {
   const XpAppEvent event{.kind = XP_APP_RESET_HOME_INPUT};
   xp_app_event(&event);
 }
@@ -56,6 +61,19 @@ bool MappedInputManager::isNavDirectionSwapped() const {
   const auto orientation = renderer.getOrientation();
   return (gpio.hasTouch() || SETTINGS.frontButtonFollowOrientation) &&
          (orientation == GfxRenderer::PortraitInverted || orientation == GfxRenderer::LandscapeCounterClockwise);
+}
+
+bool MappedInputManager::areSidePageButtonsSwapped() const {
+  switch (renderer.getOrientation()) {
+    case GfxRenderer::Portrait:
+      return false;
+    case GfxRenderer::PortraitInverted:
+      return true;
+    case GfxRenderer::LandscapeClockwise:
+    case GfxRenderer::LandscapeCounterClockwise:
+      return SETTINGS.sideButtonFollowOrientation;
+  }
+  return false;
 }
 
 MappedInputManager::Button MappedInputManager::mapScreenDirection(const Button button) const {
@@ -119,9 +137,9 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
       // Reader page navigation uses side buttons and can be swapped via settings.
       switch (sideLayout) {
         case CrossPointSettings::PREV_NEXT:
-          return (gpio.*fn)(isNavDirectionSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
+          return (gpio.*fn)(areSidePageButtonsSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
         case CrossPointSettings::NEXT_PREV:
-          return (gpio.*fn)(isNavDirectionSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
+          return (gpio.*fn)(areSidePageButtonsSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
         case CrossPointSettings::PREV_PREV:
           return (gpio.*fn)(HalGPIO::BTN_UP) || (gpio.*fn)(HalGPIO::BTN_DOWN);
         case CrossPointSettings::NEXT_NEXT:
@@ -133,9 +151,9 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
       // Reader page navigation uses side buttons and can be swapped via settings.
       switch (sideLayout) {
         case CrossPointSettings::PREV_NEXT:
-          return (gpio.*fn)(isNavDirectionSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
+          return (gpio.*fn)(areSidePageButtonsSwapped() ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
         case CrossPointSettings::NEXT_PREV:
-          return (gpio.*fn)(isNavDirectionSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
+          return (gpio.*fn)(areSidePageButtonsSwapped() ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
         case CrossPointSettings::NEXT_NEXT:
           return (gpio.*fn)(HalGPIO::BTN_UP) || (gpio.*fn)(HalGPIO::BTN_DOWN);
         case CrossPointSettings::PREV_PREV:
@@ -332,6 +350,9 @@ bool MappedInputManager::wasHomeGesture() const {
 }
 
 bool MappedInputManager::wasHomeGesture(const HomeButtonAction home) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (remoteInput.button == RemoteButton::Home) return true;
+#endif
   return gpio.hasHomeKey() ? home == HomeButtonAction::Home : wasBottomEdgeUpSwipe();
 }
 
@@ -340,11 +361,8 @@ bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwi
 #if FREEINK_CAP_TOUCH
 bool MappedInputManager::wasPowerConfirmClick() const {
   if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
-  // Wait out the X4 Pro's frontlight double-click window before treating its
-  // first release as Confirm. With the shortcut disabled, and on other touch
-  // boards, the release counts directly.
-  if (BoardConfig::isX4Pro() && SETTINGS.doubleClickPwrLight) return powerConfirmClickFrame;
-  return gpio.wasReleased(HalGPIO::BTN_POWER) && gpio.getPowerButtonHeldTime() <= SETTINGS.getPowerButtonDuration();
+  if (CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) return false;
+  return gpio.wasReleased(HalGPIO::BTN_POWER) && gpio.getPowerButtonHeldTime() <= PowerButtonInput::LONG_PRESS_MS;
 }
 #endif
 
@@ -391,6 +409,9 @@ bool MappedInputManager::wasReleased(const Button button, const HomeButtonAction
 #if FREEINK_CAP_TOUCH
   if (button == Button::Confirm && wasPowerConfirmClick()) return true;
 #endif
+  if (button == Button::Power && CrossPointSettings::hasPowerDoubleClick() &&
+      SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE)
+    return false;
   return mapButton(button, &HalGPIO::wasReleased);
 }
 
@@ -475,7 +496,7 @@ MappedInputManager::Labels MappedInputManager::mapDirectionalLabels(const char* 
 }
 
 MappedInputManager::Labels MappedInputManager::mapFrontLabels(const char* back, const char* confirm, const char* left,
-                                                              const char* right) const {
+                                                              const char* right) {
   // Build the label order based on the configured hardware mapping.
   auto labelForHardware = [&](uint8_t hw) -> const char* {
     // Compare against configured logical roles and return the matching label.
@@ -494,8 +515,16 @@ MappedInputManager::Labels MappedInputManager::mapFrontLabels(const char* back, 
     return "";
   };
 
-  return {labelForHardware(HalGPIO::BTN_BACK), labelForHardware(HalGPIO::BTN_CONFIRM),
-          labelForHardware(HalGPIO::BTN_LEFT), labelForHardware(HalGPIO::BTN_RIGHT)};
+  const auto buttons = frontButtonsInPhysicalOrder();
+  return {labelForHardware(buttons[0]), labelForHardware(buttons[1]), labelForHardware(buttons[2]),
+          labelForHardware(buttons[3])};
+}
+
+std::array<uint8_t, 4> MappedInputManager::frontButtonsInPhysicalOrder() {
+  if (BoardConfig::isOnePage()) {
+    return {HalGPIO::BTN_BACK, HalGPIO::BTN_LEFT, HalGPIO::BTN_RIGHT, HalGPIO::BTN_CONFIRM};
+  }
+  return {HalGPIO::BTN_BACK, HalGPIO::BTN_CONFIRM, HalGPIO::BTN_LEFT, HalGPIO::BTN_RIGHT};
 }
 
 int MappedInputManager::getPressedFrontButton() const {

@@ -169,7 +169,10 @@ impl State {
             self.update_style();
             if tag != Tag::Break && self.blocks.len() > 1 {
                 if self.paragraph_exists() {
-                    let style = self.paragraph_style().add_bottom(self.parent());
+                    let mut style = self.paragraph_style().add_bottom(self.parent());
+                    if self.paragraph_empty() {
+                        style.first_line_caps = 0;
+                    }
                     self.call_set_paragraph_style(&style);
                 }
                 let break_after = self.parent().break_after != 0;

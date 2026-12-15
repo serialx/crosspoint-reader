@@ -1,7 +1,16 @@
 extern crate alloc;
 
+#[path = "../../../rust/crates/xp-ffi/src/app/bookmarks/path.rs"]
+pub mod bookmark_path;
 #[path = "../../../rust/crates/xp-ffi/src/app/clippings/mod.rs"]
 pub mod clippings;
+pub enum Error {
+    Allocation,
+    Size,
+}
+mod bookmarks {
+    pub use crate::bookmark_path as persistence;
+}
 #[path = "../../../rust/crates/xp-ffi/src/app/clippings/service.rs"]
 #[cfg(test)]
 mod service;

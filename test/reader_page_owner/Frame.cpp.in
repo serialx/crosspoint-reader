@@ -22,6 +22,7 @@ namespace BoardConfig {
 enum class Board { XteinkX4, Other };
 struct { Board board = Board::Other; } ACTIVE;
 bool isEegoA4() { return false; }
+bool isPicco() { return false; }
 }
 struct { bool deviceIsX3() const { return false; } } gpio;
 struct { bool textAntiAliasing = false; int getRefreshFrequency() const { return 3; } } SETTINGS;
@@ -30,6 +31,8 @@ struct {
   XpDisplaySource* source = nullptr;
   bool reject = false;
   bool isInverted() const { return false; }
+  void setReaderRefresh(bool) {}
+  bool usesBandPath() const { return getController() == HalDisplay::Controller::UC8253; }
   HalDisplay::Controller getController() const {
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
     return HalDisplay::Controller::UC8253;

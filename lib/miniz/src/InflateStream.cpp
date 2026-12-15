@@ -24,6 +24,7 @@ void InflateStream::logAllocationFailure(const char* allocation, size_t bytes) {
 InflateStream::~InflateStream() { deinit(); }
 
 bool InflateStream::init(const bool streaming) {
+  outOfMemory = false;
   // Every consumer constructs a fresh stream per operation, so acquire storage
   // from scratch each init (releasing any prior backing first).
   deinit();
@@ -31,28 +32,22 @@ bool InflateStream::init(const bool streaming) {
   const size_t stateSize = xp_inflate_state_size();
   const size_t alignment = xp_inflate_state_align();
   const size_t stateAligned = (stateSize + alignment - 1) & ~(alignment - 1);
-  // State + window fit in the lent framebuffer. Absent or occupied scratch
-  // falls back to two heap blocks, both released in deinit().
   const size_t needed = stateAligned + (streaming ? WINDOW_SIZE : 0);
-  arenaBase = buildscratch::claim(needed);
+  arenaBase = buildscratch::preferOwned() ? nullptr : buildscratch::claim(needed);
+  if (!arenaBase) {
+    state = malloc(stateSize);
+    if (state && streaming) window = static_cast<uint8_t*>(malloc(WINDOW_SIZE));
+    if (!state || (streaming && !window)) {
+      const bool missingState = !state;
+      outOfMemory = true;
+      logAllocationFailure(missingState ? "state" : "window", missingState ? stateSize : WINDOW_SIZE);
+      deinit();
+      return false;
+    }
+  }
   if (arenaBase) {
     state = arenaBase;
     window = streaming ? arenaBase + stateAligned : nullptr;
-  } else {
-    // Opaque Rust state is caller-owned; deinit()/the destructor frees both blocks.
-    state = malloc(stateSize);
-    if (!state) {
-      logAllocationFailure("state", stateSize);
-      return false;
-    }
-    if (streaming) {
-      window = static_cast<uint8_t*>(malloc(WINDOW_SIZE));
-      if (!window) {
-        logAllocationFailure("window", WINDOW_SIZE);
-        deinit();
-        return false;
-      }
-    }
   }
 
   // Rust slices require initialized bytes, including unused ring history.

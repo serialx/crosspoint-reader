@@ -21,6 +21,8 @@ policy += "\nnamespace UrlUtils {\n" + url_utils[start:url_utils.rindex("}  // n
 plugin_http = (ROOT / "src/util/PluginHttp.cpp").read_text()
 start = plugin_http.index("std::string escapeUrl(")
 policy += "\nnamespace pluginhttp {\n" + plugin_http[start:plugin_http.index("\n}", start) + 2] + "\n}\n"
+start = plugin_http.index("bool saveTextFile(")
+policy += "\nnamespace pluginhttp {\n" + plugin_http[start:plugin_http.index("\n}", start) + 2] + "\n}\n"
 start = plugin_http.index("freeink::SecureHttpClient* openClient(")
 open_client = plugin_http[start:plugin_http.index("\n}", start) + 2]
 
@@ -29,7 +31,8 @@ def method(name):
     return source[start:source.index("\n}", start) + 2]
 
 requests = "\n".join(method(name) for name in (
-    "void PluginCatalogActivity::showItemDetails", "void PluginCatalogActivity::startBrowse",
+    "std::string persistentNoticeId(", "std::string httpStatusDetail(", "std::string httpFailureDetail(",
+    "void PluginCatalogActivity::noteFileFailure(", "void PluginCatalogActivity::showItemDetails", "void PluginCatalogActivity::startBrowse",
     "bool PluginCatalogActivity::detailsRequest", "bool PluginCatalogActivity::refreshCredentialToken",
     "HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle", "HttpDownloader::DownloadError PluginCatalogActivity::downloadBook",
     "bool PluginCatalogActivity::substituted", "bool PluginCatalogActivity::fetchBrowseResponse", "void PluginCatalogActivity::fetchPage",
@@ -39,6 +42,8 @@ requests = "\n".join(method(name) for name in (
 variables = source[source.index("struct PluginCatalogActivity::Variables"):source.index("bool PluginCatalogActivity::buildRequest")]
 pick = method("const std::string& pick(")
 stub = r"""
+#include "util/PluginValue.h"
+#include <xp_plugin.h>
 #include <ArduinoJson.h>
 #include <Memory.h>
 #include <algorithm>
@@ -94,6 +99,14 @@ void operator delete(void* p, size_t) noexcept {::operator delete(p);}
 struct String : std::string {
   using std::string::operator=;
   String(const char* s) : std::string(s) { ++live; }
+  bool concat(const char* text, size_t bytes) {
+    try {
+      append(text, bytes);
+      return true;
+    } catch (const std::bad_alloc&) {
+      return false;
+    }
+  }
   inline static int live = 0;
   String() { ++live; }
   ~String() { --live; }
@@ -171,17 +184,13 @@ int request(int* session, const std::string& url, const std::string&, const std:
 }
 }
 
-JsonVariantConst resolvePath(JsonVariantConst node, std::string path) {
-  for (auto dot = path.find("."); dot != std::string::npos; dot = path.find(".")) {
-    node = node[path.substr(0, dot)];
-    path.erase(0, dot + 1);
-  }
-  return path.empty() ? node : node[path];
+pluginhttp::Value resolvePath(pluginhttp::Value node, std::string path) {
+  return {xp_plugin_resolve(node.view, {reinterpret_cast<const uint8_t*>(path.data()),path.size()})};
 }
-
-std::string variantToString(JsonVariantConst value) {
-  if (value.is<int>()) return std::to_string(value.as<int>());
-  return value | "";
+std::string variantToString(pluginhttp::Value value) {
+  if (value.kind() == XP_JSON_STRING) return value.text();
+  int64_t n;
+  return xp_json_slice_integer(value.view,&n) ? std::to_string(n) : std::string{};
 }
 
 constexpr int REQUEST_REFUSED = -2;
@@ -233,8 +242,8 @@ struct CatalogActivity {
   StrId error{};
   void onGoHome() {}
   void downloadFinished(bool) {}
-  void fail(StrId value) { error = value; }
-  void finishDownload(HttpDownloader::DownloadError);
+  void fail(StrId value, const std::string& = {}) { error = value; }
+  void finishDownload(HttpDownloader::DownloadError, const std::string& = {});
 };
 struct PluginCatalogActivity {
   struct ModelLock { explicit ModelLock(PluginCatalogActivity&) {} };
@@ -246,6 +255,9 @@ struct PluginCatalogActivity {
   bool tokenPresent = true; bool loadToken() {return tokenPresent;}
   bool parseBrowseResponse() { return true; }
   bool failed = false; void fail(StrId reason) { assert(reason == StrId::STR_FETCH_FEED_FAILED); failed = true; }
+  int lastDownloadStatus = 0;
+  std::string downloadFailure;
+  void noteFileFailure();
   std::string browseCurrentUrl;
   void fetchPage(int);
   bool listIndexLoaded = false; int confirmations=0, picked=0, startedAuth=0;
@@ -259,7 +271,7 @@ struct PluginCatalogActivity {
 
   struct Manifest {
     struct BrowseList {
-      std::string title, url, body, id, noticeTitle, noticeMessage, noticeConfirm, noticeCancel;
+      std::string title, url, body, id, noticeId, noticeTitle, noticeMessage, noticeConfirm, noticeCancel;
     };
     std::string listOrigin, searchUrl, searchBody, dlUser, dlPass;
     pluginhttp::RequestSpec browseReq, downloadReq, authReq;
@@ -338,6 +350,12 @@ requests += "\n" + catalog[start:catalog.index("\n}", start) + 2]
 
 cases = r"""
 int main() {
+  assert(httpFailureDetail(403, R"({"error":"denied"})") == "HTTP 403: denied");
+  assert(httpFailureDetail(503, "unavailable") == "HTTP 503");
+  pluginhttp::Value notice;
+  assert(notice.parse(R"({"once":true,"id":"books.v1"})") && persistentNoticeId(notice) == "books.v1");
+  assert(notice.parse(R"({"once":true,"id":"bad/id"})") && persistentNoticeId(notice).empty());
+  assert(notice.parse(R"({"once":false,"id":"books.v1"})") && persistentNoticeId(notice).empty());
   CatalogActivity screen;
   for (auto result : {HttpDownloader::REQUEST_TOO_LARGE, HttpDownloader::HTTP_ERROR, HttpDownloader::FILE_ERROR}) {
     screen.finishDownload(result);

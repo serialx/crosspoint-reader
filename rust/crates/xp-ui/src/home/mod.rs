@@ -61,7 +61,6 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterPaint {
     Idle,
-    Repaint,
     LoadCovers,
 }
 
@@ -87,13 +86,11 @@ impl HomeState {
         }
         (keys, count)
     }
-    pub fn painted(&mut self, thumb_changed: bool) -> AfterPaint {
-        if thumb_changed {
-            self.covers_loaded = false;
-        }
-        if !self.first_render {
-            self.first_render = true;
-            return AfterPaint::Repaint;
+    pub fn painted(&mut self) -> AfterPaint {
+        self.first_render = true;
+        if self.grid {
+            self.loaded();
+            return AfterPaint::Idle;
         }
         if !self.covers_loaded && !self.loading {
             self.loading = true;
@@ -320,12 +317,7 @@ impl HomeState {
                 }
             }
             if selected >= 0 {
-                if input.touch_flags & model::TOUCH_PRESSED != 0 {
-                    if self.selected != selected {
-                        self.selected = selected;
-                        out.invalidate += 1;
-                    }
-                } else {
+                if input.touch_flags & model::TOUCH_PRESSED == 0 {
                     self.selected = selected;
                     out.haptic = true;
                     out.action = self.activate();

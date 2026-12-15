@@ -1,7 +1,11 @@
 // Values shared with include/xp_display.h.
 pub const ABI_VERSION: u32 = 1;
 pub const BUS_VERSION: u32 = 2;
-pub const STATE_BYTES: u32 = 64;
+pub const STATE_BYTES: u32 = if cfg!(target_pointer_width = "64") {
+    88
+} else {
+    64
+};
 pub const STATE_ALIGN: u32 = 8;
 pub const UC8253_X3: u32 = 1;
 pub const OK: u32 = 0;
@@ -10,6 +14,7 @@ pub const UNSUPPORTED: u32 = 2;
 pub const FLAG_TURN_OFF: u32 = 1;
 pub const FLAG_FACTORY: u32 = 2;
 pub const FLAG_RESTORE_WINDOW: u32 = 4;
+pub const FLAG_RESIDENT_SOURCE: u32 = 8;
 pub const RESULT_ASYNC: u32 = 1;
 pub const RESULT_ABORTED: u32 = 2;
 pub const RESULT_COMMITTED: u32 = 4;
@@ -55,6 +60,17 @@ pub const OP_FAST_CUTOFF: u32 = 29;
 pub const OP_HOLD_FULL: u32 = 30;
 pub const OP_CUSTOM_LUT: u32 = 31;
 pub const OP_POWER_OFF_BETWEEN_FRAMES: u32 = 32;
+pub const OP_READER_REFRESH: u32 = 33;
+pub const OP_OVERLAY_FULL_TONE: u32 = 34;
+pub const OP_GRAY_BASE_START: u32 = 35;
+pub const OP_REFRESH_VCOM: u32 = 36;
+pub const OP_SET_VCOM: u32 = 37;
+pub const OP_CAN_GRAY_WINDOW: u32 = 38;
+pub const OP_GRAY_WINDOW: u32 = 39;
+pub const RESULT_GRAY_IN_FLIGHT: u32 = 16;
+pub const PROBE_A4_IDLE_HOOK: u32 = 1;
+pub const SSD1677_WS397: u32 = 6;
+pub const SSD1677_ONEPAGE: u32 = 7;
 pub const TAG_NONE: u32 = 0;
 pub const TAG_X3_PON: u32 = 1;
 pub const TAG_X3_POF: u32 = 2;
@@ -93,3 +109,21 @@ pub const SSD1677_FAST_DU: u32 = 4;
 
 pub const SSD1677_DIAGNOSTICS: u32 = 8;
 pub const DIAG_SSD_REFRESH: u32 = 68;
+
+pub const OP_SSD_TEXT_BEGIN: u32 = 160;
+pub const OP_SSD_TEXT: u32 = 161;
+pub const OP_SSD_TEXT_FAILED: u32 = 162;
+pub const OP_SSD_TEXT_CLEANUP: u32 = 163;
+pub const OP_SSD_RESTORE_INK: u32 = 164;
+pub const OP_SSD_OVERLAY: u32 = 165;
+pub const OP_SSD_GRAY_PENDING: u32 = 166;
+pub const OP_SSD2677_INIT: u32 = 168;
+pub const OP_SSD2677_HISTORY: u32 = 169;
+pub const TAG_SSD_OPM_FILL: u32 = 69;
+pub const TAG_SSD_OPM_WHITE: u32 = 70;
+pub const TAG_SSD_PICCO_GRAY: u32 = 71;
+pub const TAG_SSD_TEXT: u32 = 72;
+pub const DIAG_SSD_RAM: u32 = 167;
+pub const DIAG_SSD_LUT: u32 = 168;
+
+pub const TAG_SSD_TURN: u32 = 73;

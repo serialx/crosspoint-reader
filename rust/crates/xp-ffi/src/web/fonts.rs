@@ -33,8 +33,6 @@ struct InstallRequest {
 #[repr(C)]
 pub struct Fonts {
     transfers: *const Transfers,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    json_string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
     #[cfg(feature = "sd-font-catalog")]
     registry: unsafe extern "C" fn(*mut c_void, *mut bool) -> *const crate::font_registry::Owner,
     #[cfg(not(feature = "sd-font-catalog"))]
@@ -214,6 +212,65 @@ impl FontRequest<'_> {
             )
         }
     }
+    // A catalog family shares one directory. Keep only the byte counts for
+    // this response, in catalog order. Missing files report zero.
+    #[cfg(feature = "sd-font-catalog")]
+    #[inline(never)]
+    fn file_sizes(&self, entry: &xp_core::sdfont::catalog::Family) -> super::Vec<usize> {
+        let mut sizes = super::Vec::new();
+        let files = entry.files();
+        if sizes.try_reserve_exact(files.len()).is_err() {
+            return sizes;
+        }
+        sizes.resize(files.len(), 0);
+        let mut path = [0u8; 160];
+        let Some(slash) = files.iter().find_map(|f| {
+            if !entry.path(f, &mut path) {
+                return None;
+            }
+            core::ffi::CStr::from_bytes_until_nul(&path)
+                .ok()?
+                .to_bytes()
+                .iter()
+                .rposition(|&b| b == b'/')
+        }) else {
+            return sizes;
+        };
+        path[slash] = 0;
+        let r = self.r();
+        if r.io(Io::Open, 0, path.as_ptr().cast(), core::ptr::null_mut(), 0) == 0 {
+            return sizes;
+        }
+        let mut found = 0;
+        while found < files.len() && r.file(Io::Next, 0) != 0 {
+            if r.file(Io::IsDir, 2) == 0 {
+                let mut name = [0u8; 128];
+                r.io(
+                    Io::Name,
+                    2,
+                    core::ptr::null(),
+                    name.as_mut_ptr(),
+                    name.len(),
+                );
+                if let Ok(name) = core::ffi::CStr::from_bytes_until_nul(&name) {
+                    for (index, file) in files.iter().enumerate() {
+                        if entry.path(file, &mut path)
+                            && core::ffi::CStr::from_bytes_until_nul(&path).is_ok_and(|p| {
+                                p.to_bytes().rsplit(|&b| b == b'/').next() == Some(name.to_bytes())
+                            })
+                        {
+                            sizes[index] = r.file(Io::Size, 2);
+                            found += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            r.file(Io::Close, 2);
+        }
+        r.file(Io::Close, 0);
+        sizes
+    }
     fn list(&self) {
         let count = self.registry(0);
         let max = self.registry(1);
@@ -221,7 +278,7 @@ impl FontRequest<'_> {
         let request = self.r();
         unsafe { (request.services.length)(request.ctx, usize::MAX) };
         self.json(200, b"");
-        let mut scratch = [0u8; 192];
+        let mut scratch = [0u8; 1024];
         let mut out = super::Output::streaming(&mut scratch, request);
         out.add(b"{\"maxFamilies\":");
         out.number(max);
@@ -230,7 +287,6 @@ impl FontRequest<'_> {
         } else {
             b",\"vectorFonts\":false,\"families\":["
         });
-        out.flush();
         for index in 0..count {
             #[cfg(not(feature = "sd-font-catalog"))]
             let mut family = Family {
@@ -279,6 +335,8 @@ impl FontRequest<'_> {
                 out.number(size as usize);
             }
             out.add(b"],\"files\":[");
+            #[cfg(feature = "sd-font-catalog")]
+            let file_sizes = self.file_sizes(entry);
             let mut comma = false;
             for i in 0..family.files {
                 #[cfg(not(feature = "sd-font-catalog"))]
@@ -311,6 +369,9 @@ impl FontRequest<'_> {
                     .unwrap_or(&[]);
                 out.quoted(name);
                 out.add(b",\"size\":");
+                #[cfg(feature = "sd-font-catalog")]
+                let size = file_sizes.get(i).copied().unwrap_or(0);
+                #[cfg(not(feature = "sd-font-catalog"))]
                 let size =
                     if self
                         .r()
@@ -327,27 +388,30 @@ impl FontRequest<'_> {
                 out.add(b"}");
             }
             out.add(b"]}");
-            out.flush();
             unsafe { (request.services.yield_task)(request.ctx) };
             request.watchdog();
         }
-        request.chunk(b"]}");
+        out.add(b"]}");
+        out.flush();
         request.chunk(b"");
     }
     fn delete(&self) {
         let body = unsafe { (self.r().services.argument)(self.r().ctx, c"plain".as_ptr()) };
-        let err = unsafe { (self.fonts.parse)(self.r().ctx, body) };
+        let name =
+            crate::json::Value::parse(unsafe { body.bytes() }, xp_core::json::reader::MAX_DEPTH)
+                .ok()
+                .and_then(|root| root.member(b"family").decoded().ok())
+                .and_then(|name| super::Text::new(super::c_bytes(&name)).ok());
         unsafe {
             (self.r().services.argument)(self.r().ctx, core::ptr::null());
         }
-        let name = unsafe { (self.fonts.json_string)(self.r().ctx, c"family".as_ptr()) };
-        if err.len != 0 || name.data.is_null() {
+        let Some(name) = name else {
             self.json(400, b"{\"error\":\"Invalid request\"}");
             return;
-        }
+        };
         let ok = self.install(
             Install::RemoveFamily,
-            name.data.cast(),
+            name.ptr(),
             core::ptr::null(),
             &mut [],
         );
@@ -363,7 +427,7 @@ impl FontRequest<'_> {
             } else {
                 Event::DeleteFailed
             },
-            unsafe { name.bytes() },
+            name.bytes(),
             b"",
             0,
             false,
@@ -561,6 +625,7 @@ impl FontRequest<'_> {
                 } else {
                     self.json(400, b"{\"error\":\"Invalid font file\"}");
                 }
+                state.valid = false;
             }
             _ => {}
         }

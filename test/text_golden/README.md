@@ -17,6 +17,15 @@ all four orientations. It checks full-frame and guarded-strip painting without
 changing the stored golden. This host comparison does not replace paired
 firmware captures or qualify the x4pro hardware profile.
 
+The built-in headers for TextGolden and TextDrawGolden come from the original
+capture revision. Fetch that revision before building from a shallow clone.
+The host build packs these headers with the firmware generator, so both tests
+exercise compact records against the original full-width reference. The same headers
+feed frozen page, line, measurement, inflation, widget and screen comparisons.
+Their original face metrics are part of the expected layout. Tests using live
+faces, including NativeParagraph, UiSceneTarget and GlyphDiff, keep the current
+artwork.
+
 ## Run
 
 From the repository root, with CMake, a C++20 compiler, Python 3.9+ and the

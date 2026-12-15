@@ -8,6 +8,26 @@ use core::{ffi::c_void, mem::MaybeUninit};
 use xp_core::i18n::ids;
 use xp_ui::reader::status::Facts;
 
+#[derive(Clone, Copy)]
+pub(super) enum StatusTitle<'a> {
+    Live,
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    Capture(&'a core::cell::Cell<[u8; 32]>),
+    Committed {
+        rate: u8,
+        note: u8,
+        peer: &'a [u8; 32],
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct StatusPublication {
+    pub(super) progress: Option<i32>,
+    pub(super) shown: bool,
+    pub(super) note: u8,
+    pub(super) rate: u8,
+}
+
 const TEXT_NAMES: [u16; 5] = [
     ids::STR_FONT,
     ids::STR_FONT_SIZE,
@@ -171,10 +191,12 @@ impl EpubSession {
         }
     }
 
+    #[inline(always)]
     fn with_chapter_title<R>(
         &self,
         access: &ResourceAccess<'_>,
         empty_without_book: bool,
+        chapter_spine: Option<i32>,
         use_text: impl FnOnce(app_abi::Text) -> R,
     ) -> Option<R> {
         let fallback = if empty_without_book {
@@ -185,7 +207,7 @@ impl EpubSession {
         let Some(book) = self.book(access) else {
             return Some(use_text(fallback));
         };
-        let spine = self.model(|state| state.current.spine);
+        let spine = chapter_spine.unwrap_or_else(|| self.model(|state| state.current.spine));
         let index = unsafe { (super::session_book::toc_for_spine)(book.as_ptr(), spine) }?;
         if index == -1 {
             return Some(use_text(if empty_without_book {
@@ -223,7 +245,7 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         use_text: impl FnOnce(app_abi::Text) -> R,
     ) -> Option<R> {
-        self.with_chapter_title(access, true, use_text)
+        self.with_chapter_title(access, true, None, use_text)
     }
 
     fn paint_status_title(
@@ -232,6 +254,7 @@ impl EpubSession {
         _facts: &Facts,
         status: &abi::XpEpubStatus,
         title: app_abi::Text,
+        draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) {
         let value = abi::XpEpubStatus {
             title,
@@ -242,14 +265,7 @@ impl EpubSession {
             ),
             ..*status
         };
-        #[cfg(feature = "app-test")]
-        unsafe {
-            (self.leaves.paint_status)(&value)
-        };
-        #[cfg(not(feature = "app-test"))]
-        unsafe {
-            super::status_paint::paint(_facts, &value)
-        };
+        draw(_facts, &value);
     }
 
     // Keep the peer snapshot and the existing 64-byte snprintf result out of the
@@ -260,23 +276,37 @@ impl EpubSession {
         access: &ResourceAccess<'_>,
         facts: &Facts,
         status: &abi::XpEpubStatus,
+        title_source: StatusTitle<'_>,
+        draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
     ) {
         let mut flags = MaybeUninit::uninit();
         let mut peer = MaybeUninit::<abi::XpEpubPeer>::uninit();
-        unsafe {
-            self.leaves
-                .radio_status(flags.as_mut_ptr(), peer.as_mut_ptr())
+        let bytes = match title_source {
+            StatusTitle::Committed { peer, .. } => &peer[..],
+            _ => {
+                unsafe {
+                    self.leaves
+                        .radio_status(flags.as_mut_ptr(), peer.as_mut_ptr())
+                };
+                let live = unsafe { peer.assume_init_ref() };
+                if live.name[0] != 0 {
+                    &live.name[..]
+                } else {
+                    &live.addr[..]
+                }
+            }
         };
-        let peer = unsafe { peer.assume_init() };
-        let source = if peer.name[0] != 0 {
-            &peer.name[..]
-        } else {
-            &peer.addr[..]
-        };
-        let source = &source[..source
+        let source = &bytes[..bytes
             .iter()
             .position(|&byte| byte == 0)
-            .unwrap_or(source.len())];
+            .unwrap_or(bytes.len())];
+        #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+        if let StatusTitle::Capture(slot) = title_source {
+            let mut saved = [0; 32];
+            let len = source.len().min(saved.len() - 1);
+            saved[..len].copy_from_slice(&source[..len]);
+            slot.set(saved);
+        }
         let format = self.value_label(ids::STR_BT_CONNECTED_TO);
         let format = unsafe { format.bytes() }.unwrap_or(&[]);
         let mut title = [0; 64];
@@ -300,35 +330,84 @@ impl EpubSession {
             facts,
             status,
             app_abi::Text::from_bytes(&title[..length]),
+            draw,
         );
     }
 
     #[inline(never)]
-    fn status_facts(&self) -> Facts {
+    fn status_facts(&self, out: &mut MaybeUninit<Facts>, _prepare: bool) {
         #[cfg(feature = "app-test")]
         {
             let mut geometry = MaybeUninit::uninit();
             unsafe { (self.leaves.render_geometry)(geometry.as_mut_ptr()) };
             let geometry: abi::XpEpubGeometry = unsafe { geometry.assume_init() };
-            Facts {
+            out.write(Facts {
                 title_mode: geometry.title_mode,
                 status_height: geometry.status_height,
                 progress_height: geometry.progress_height,
                 status_margin: geometry.status_margin,
                 ..Facts::default()
-            }
+            });
         }
         #[cfg(not(feature = "app-test"))]
-        {
-            let mut facts = MaybeUninit::uninit();
-            unsafe {
-                (self.leaves.status_facts)(facts.as_mut_ptr());
-                facts.assume_init()
-            }
+        unsafe {
+            (self.leaves.status_facts)(
+                out.as_mut_ptr(),
+                if _prepare {
+                    abi::StatusPhase::Prepare
+                } else {
+                    abi::StatusPhase::Live
+                },
+            )
         }
     }
 
     pub(super) fn render_status_bar(&self, access: &ResourceAccess<'_>) {
+        self.with_status(access, &mut |_facts, value| {
+            #[cfg(feature = "app-test")]
+            unsafe {
+                (self.leaves.paint_status)(value)
+            };
+            #[cfg(not(feature = "app-test"))]
+            unsafe {
+                super::status_paint::paint(_facts, value)
+            };
+        });
+    }
+
+    pub(super) fn publish_status(&self, progress: Option<i32>, shown: bool, note: u8) {
+        self.export_percent(progress);
+        self.model(|state| state.link_note_drawn = shown.then_some(note));
+        #[cfg(feature = "app-test")]
+        if let Some(hook) = self.view_value_hooks {
+            unsafe { (hook.link_note_drawn)(hook.context, u8::from(shown), note) };
+        }
+    }
+
+    pub(super) fn with_status(
+        &self,
+        access: &ResourceAccess<'_>,
+        draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
+    ) {
+        self.sample_status(
+            access,
+            false,
+            None,
+            StatusTitle::Live,
+            |_, p| self.publish_status(p.progress, p.shown, p.note),
+            draw,
+        );
+    }
+
+    pub(super) fn sample_status(
+        &self,
+        access: &ResourceAccess<'_>,
+        prepare: bool,
+        chapter_spine: Option<i32>,
+        title_source: StatusTitle<'_>,
+        publish: impl FnOnce(&Facts, StatusPublication),
+        draw: &mut impl FnMut(&Facts, &abi::XpEpubStatus),
+    ) -> bool {
         let section = self.section(access);
         let page = if section.is_some() {
             self.model(|state| state.current.page).wrapping_add(1)
@@ -349,16 +428,32 @@ impl EpubSession {
             unsafe { (super::session_book::progress)(book.as_ptr(), spine, fraction) }
                 .map(|value| value * 100.0)
         });
-        self.export_percent(progress.map(|value| (value + 0.5) as i32));
-        let facts = self.status_facts();
-        let raw_note = self.radio_status().note;
+        let mut facts = MaybeUninit::uninit();
+        self.status_facts(&mut facts, prepare);
+        let facts = unsafe { facts.assume_init_ref() };
+        let raw_note = match title_source {
+            StatusTitle::Committed { note, .. } => note,
+            _ => self.radio_status().note,
+        };
         let shown = facts.title_mode != 2;
         let note = if shown { raw_note } else { 0 };
-        self.model(|state| state.link_note_drawn = shown.then_some(note));
-        #[cfg(feature = "app-test")]
-        if let Some(hook) = self.view_value_hooks {
-            unsafe { (hook.link_note_drawn)(hook.context, u8::from(shown), raw_note) };
-        }
+        let (automatic, rate) = match title_source {
+            StatusTitle::Committed { rate, .. } => (rate != 0, Some(u32::from(rate))),
+            _ => self.model(|s| (s.auto_turn, 60_000u32.checked_div(s.turn_duration_ms))),
+        };
+        publish(
+            facts,
+            StatusPublication {
+                progress: progress.map(|value| (value + 0.5) as i32),
+                shown,
+                note: raw_note,
+                rate: if automatic {
+                    rate.unwrap_or(0) as u8
+                } else {
+                    0
+                },
+            },
+        );
         let mut status = abi::XpEpubStatus {
             title: app_abi::Text::from_bytes(&[]),
             book_progress: progress.unwrap_or(-1.0),
@@ -369,27 +464,25 @@ impl EpubSession {
             building: 0,
         };
         match note {
-            3 => self.paint_connected_status(access, &facts, &status),
+            3 => self.paint_connected_status(access, facts, &status, title_source, draw),
             4 => self.paint_status_title(
                 access,
-                &facts,
+                facts,
                 &status,
                 self.value_label(ids::STR_BT_LOW_MEMORY),
+                draw,
             ),
             1 => self.paint_status_title(
                 access,
-                &facts,
+                facts,
                 &status,
                 self.value_label(ids::STR_BT_CONNECTING),
+                draw,
             ),
             0 => {
-                let (automatic, duration) =
-                    self.model(|state| (state.auto_turn, state.turn_duration_ms));
                 if automatic {
-                    if duration == 0 {
-                        return;
-                    }
-                    let rate = RowText::number(60_000 / duration, &[]);
+                    let Some(rate) = rate else { return true };
+                    let rate = RowText::number(rate, &[]);
                     let label = self.value_label(ids::STR_AUTO_TURN_ENABLED);
                     // Translated prefixes are unbounded. This one fallible temporary
                     // replaces the former concatenated std::string and dies after paint.
@@ -398,39 +491,47 @@ impl EpubSession {
                         .assign_parts(&[unsafe { label.bytes() }.unwrap_or(&[]), rate.bytes()])
                         .is_err()
                     {
-                        return;
+                        return false;
                     }
                     if facts.status_height == 0 || facts.status_height == facts.progress_height {
                         status.y_offset = facts.status_margin;
                     }
-                    self.paint_status_title(access, &facts, &status, title.wire());
+                    self.paint_status_title(access, facts, &status, title.wire(), draw);
                 } else if facts.title_mode == 1 {
                     if self
-                        .with_chapter_title(access, false, |title| {
-                            self.paint_status_title(access, &facts, &status, title)
+                        .with_chapter_title(access, false, chapter_spine, |title| {
+                            self.paint_status_title(access, facts, &status, title, draw)
                         })
                         .is_none()
                     {
-                        self.paint_status_title(access, &facts, &status, status.title);
+                        if prepare {
+                            return false;
+                        }
+                        self.paint_status_title(access, facts, &status, status.title, draw);
                     }
                 } else if facts.title_mode == 0 {
                     if let Some(book) = book {
-                        with_book_text(book, super::session_book::title, |title| {
-                            self.paint_status_title(access, &facts, &status, title)
+                        let painted = with_book_text(book, super::session_book::title, |title| {
+                            self.paint_status_title(access, facts, &status, title, draw)
                         });
+                        if prepare && painted.is_none() {
+                            return false;
+                        }
                     } else {
-                        self.paint_status_title(access, &facts, &status, status.title);
+                        self.paint_status_title(access, facts, &status, status.title, draw);
                     }
                 } else {
-                    self.paint_status_title(access, &facts, &status, status.title);
+                    self.paint_status_title(access, facts, &status, status.title, draw);
                 }
             }
             _ => self.paint_status_title(
                 access,
-                &facts,
+                facts,
                 &status,
                 self.value_label(ids::STR_BT_FAILED),
+                draw,
             ),
         }
+        true
     }
 }

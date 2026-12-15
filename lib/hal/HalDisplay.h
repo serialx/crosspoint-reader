@@ -8,8 +8,29 @@ class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
+#if FREEINK_BAND_ONLY
+  bool supportsProgressWindow() const {
+    return BoardConfig::usesUltraChipX4BandPath() && getController() == Controller::UC8279;
+  }
+#endif
+#if FREEINK_BAND_ONLY
+  static constexpr bool usesBandPath() { return true; }
+#else
+  bool usesBandPath() const;
+#endif
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   bool setFrameSource(XpDisplaySource* source);
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  using DeferredBaseline = EInkDisplay::DeferredBaseline;
+  bool deferResidentBaseline(DeferredBaseline*);
+  DeferredBaseline* pendingResidentBaseline() const { return einkDisplay.pendingResidentBaseline(); }
+  bool hasResidentBaseline() const { return einkDisplay.hasResidentBaseline(); }
+  bool setResidentTextSource(XpDisplaySource* source, bool replacePendingBaseline = false);
+  // Only the sleep transition parks a prepared fallback while another source draws.
+  void swapIdleResidentSource(freeink::X3BandTransfer*& standby) { einkDisplay.swapIdleResidentSource(standby); }
+  void abandonResidentText();
 #endif
 
   using GrayscaleMode = freeink::GrayscaleMode;
@@ -18,6 +39,20 @@ class HalDisplay {
   using GrayscaleEncoding = freeink::GrayscaleEncoding;
 
   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const;
+
+  const char* controllerName() const { return einkDisplay.getControllerName(); }
+  const char* panelName() const { return einkDisplay.getPanelName(); }
+  void setReaderRefresh(bool reading) { einkDisplay.setReaderRefresh(reading); }
+  void setOverlayFullTone(bool fullTone) { einkDisplay.setOverlayFullTone(fullTone); }
+  void imageGrayLevels(uint8_t levels[4]) const { einkDisplay.imageGrayLevels(levels); }
+  void refreshVcom() { einkDisplay.refreshVcom(); }
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
+#endif
+  bool displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool restore) {
+    return einkDisplay.displayRetainedGrayscaleOverlay(x, y, w, h, restore);
+  }
+  void controllerIdle() { einkDisplay.controllerIdle(); }
 
   // Constructor with pin configuration
   HalDisplay();
@@ -57,6 +92,7 @@ class HalDisplay {
   // until waitRefreshComplete(), and the caller must rebuild the differential
   // baseline before the next differential update (the tiled grayscale cleanup
   // does). Panels without deferral fall back to a blocking refresh.
+  void displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen);
   void displayBufferAsync(RefreshMode mode = RefreshMode::FAST_REFRESH);
   // Block until a pending deferred refresh completes (no-op when none is).
   void waitRefreshComplete();
@@ -109,18 +145,9 @@ class HalDisplay {
   void displayGrayBuffer(bool turnOffScreen = false);
 
   // Tiled grayscale: stream one band of a plane (lsbPlane selects LSB/MSB RAM)
-  // straight to the controller; supportsStripGrayscale() gates the path. See
+  // straight to the controller; grayscaleCapabilities().stripUploads gates the path. See
   // EInkDisplay::writeGrayscalePlaneStrip.
   void writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* rows, uint16_t yStart, uint16_t numRows);
-  bool supportsStripGrayscale() const;
-
-  // True when displayGrayscaleBase() defers the base activation so the gray
-  // planes join it in a single waveform (Paper Mono). Callers should then route
-  // the base of a grayscale page through displayGrayscaleBase() instead of
-  // displayBuffer(): a separate B/W refresh first makes the gray pass re-drive
-  // the whole text body (a visible flash).
-  bool combinesGrayscaleBase() const;
-
   // Runtime geometry passthrough
   uint16_t getDisplayWidth() const;
   uint16_t getDisplayHeight() const;

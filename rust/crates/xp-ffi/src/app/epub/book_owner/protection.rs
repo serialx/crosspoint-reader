@@ -351,6 +351,7 @@ pub(super) unsafe fn stream(
     path: &[u8],
     sink: Sink,
     context: *mut c_void,
+    scratch: Option<&mut super::ChapterScratch>,
 ) -> bool {
     let mut storage = [0usize; 6];
     let stream = loan.leaves.protection_stream;
@@ -369,7 +370,7 @@ pub(super) unsafe fn stream(
         return false;
     }
     reclaim(resources, loan.leaves);
-    unsafe {
+    let result = unsafe {
         stream(
             loan.handle.as_ptr(),
             storage.as_mut_ptr().cast(),
@@ -377,8 +378,14 @@ pub(super) unsafe fn stream(
             path,
             sink,
             context,
-        ) != 0
+        )
+    };
+    if result == 2 {
+        if let Some(scratch) = scratch {
+            scratch.memory_failure = true;
+        }
     }
+    result == 1
 }
 
 #[cfg(feature = "chapter-test")]

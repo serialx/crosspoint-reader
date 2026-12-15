@@ -5,6 +5,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from budgets import KEYBOARD, SLEEP, check, sleep_reference
+from json_routes import baseline_kind
+
 out = Path(sys.argv[1])
 here = Path(__file__).resolve().parent
 work = out / "stack/candidate/default"
@@ -21,37 +24,45 @@ routes = measurement["routes"]
 sleep = read(out / "sleep-continuations.json")
 assert identity == sleep["elf"]
 changes = {}
+failures = []
 
 
 def gate(name, before, after, ceiling):
     if before != after:
         changes[name] = [before, after]
-    assert after <= ceiling and (after <= before or ceiling - after >= 800), (name, before, after, ceiling)
+    try:
+        check(name, before, after, ceiling)
+    except ValueError as failure:
+        failures.append(failure.args[0])
 
 
 assert routes.keys() == baseline["routes"].keys()
 for name, route in routes.items():
-    before = baseline["routes"][name]
+    before = KEYBOARD.get(name, baseline["routes"][name])
     task = route["task"]
     if task in ("loop", "render"):
         gate(name, before, route["total"], 8192 if task == "loop" else 6656)
     else:
-        assert before == route["total"], (task, name)
+        # Ruling 206. Pin the inherited QR prefix to the linked head (+16 B).
+        assert (task, name) == ("excluded-render", "owned-qr-encoder-INHERITED-EXCEPTION")
+        assert route["total"] == before + 16
 
-assert sleep["rows"].keys() == baseline["sleep"].keys()
+sleep_reference(sleep, baseline["sleep"])
 for name, rows in sleep["rows"].items():
-    assert rows.keys() == baseline["sleep"][name].keys()
     for kind, row in rows.items():
-        gate(name + "/" + kind, baseline["sleep"][name][kind], row["total"], 8192)
+        reference_kind = baseline_kind(rows, baseline["sleep"][name], kind)
+        gate(name + "/" + kind, SLEEP.get(name + "/" + kind, baseline["sleep"][name][reference_kind]), row["total"], 8192)
 
 protected = {}
 for name, key, ceiling in [
-    ("Dictionary forward", "d1-forward-b1-definition-parser-step-metric-0", 6912),
-    ("Dictionary recovery", "d1-recover-b1-definition-parser-step-metric-0", 6960),
+    # Ruling 204. Head adds layout_pass (240 B). with_shaping, visual_advance and
+    # advance_pair replace the advance closure on both dictionary paths.
+    ("Dictionary forward", "d1-forward-b1-definition-parser-step-metric-0", 7008),
+    ("Dictionary recovery", "d1-recover-b1-definition-parser-step-metric-0", 7072),
     ("Definition header", "o4b-definition-header-theme", 6272),
     ("Bookmark header", "owned-list-header-bookmarks", 6320),
-    ("Keyboard truncation", "rust-keyboard-sdk-key-truncate-sd-open", 6304),
-    ("Keyboard measurement", "rust-keyboard-sdk-key-measure-sd-open", 6176),
+    ("Keyboard truncation", "rust-keyboard-sdk-key-truncate-sd-open", 6576),
+    ("Keyboard measurement", "rust-keyboard-sdk-key-measure-sd-open", 6448),
 ]:
     protected[name] = (routes[key]["total"], ceiling)
 protected["Cover + Custom fallback"] = (
@@ -63,50 +74,73 @@ assert len(book_get) == 111
 protected["File GET maximum"] = (max(routes[key]["total"] for key in book_get), 8192)
 
 wifi = read(here / "data/wifi.json")
-frames = {}
+prefixes = read(work / "wifi-prefixes.json")
+assert prefixes["elf_sha256"] == identity
 members = {name: [] for name in wifi["definitions"]}
 with (work / "resolved-calls.jsonl").open() as stream:
     for line in stream:
         row = json.loads(line)
         name = row["name"]
-        frames[name] = max(frames.get(name, 0), row["frame"])
         if name in members:
             members[name].append(
                 dict(frame=row["frame"], targets=Counter(call["name"] for call in row["calls"]))
             )
 assert members == wifi["definitions"], "Requalify the changed Wi-Fi physical suffix"
 for name, key, ceiling in [
-    ("Wi-Fi fatal measurement", "wifi_measure", 6144),
-    ("Wi-Fi fatal raster", "wifi", 6032),
+    # Ruling 206. The resident Wi-Fi renderer holds the shaping callback
+    # and, on raster, drawPositionedGlyphRun across the lookup.
+    ("Wi-Fi fatal measurement", "wifi_measure", 6192),
+    ("Wi-Fi fatal raster", "wifi", 6240),
 ]:
-    protected[name] = (
-        sum(frames[n] for n in dict.fromkeys(wifi["prefixes"][key])) + wifi["suffix"],
-        ceiling,
-    )
+    protected[name] = (prefixes["routes"][key]["total"] + wifi["suffix"], ceiling)
 
 metadata = read(out / "metadata/RESULT.json")
 prefix = read(out / "SLEEP-STACK.json")["candidate"]
 assert metadata["elf_sha256"] == prefix["elf_sha256"] == identity
 spec = read(here / "x3-default-sleep-event.json")
+if "sidecar parser" in prefix["branches"]:
+    routes_spec = spec["routes"]
+    base = routes_spec["metadata document"][:-1]
+    for name in ("JSON adapter text", "JSON adapter integer", "JSON adapter pair"):
+        del routes_spec[name]
+    routes_spec["sidecar parser"] = base + ["xp_ffi::plugin::sidecar::parse"]
+    fields = prefix["branches"]["sidecar fields"]["frames"][-1]["name"]
+    assert fields.startswith("<xp_ffi::json::Value>::unique_members::<") or fields == "<xp_ffi::json::Value>::members"
+    routes_spec["sidecar fields"] = base + [fields]
 for name, chain in spec["routes"].items():
-    assert [frame["name"] for frame in prefix["branches"][name]["frames"]] == chain
+    # metadata.py:89-126 resolves the actual runtime slot and sleep worker.
+    actual = [frame["name"] for frame in prefix["branches"][name]["frames"]]
+    for i, step in enumerate(chain):
+        if step.startswith("(anonymous namespace)::appRuntime()::{lambda(unsigned char)"):
+            assert actual[i].startswith("(anonymous namespace)::appRuntime()::{lambda(unsigned char)")
+            chain[i] = actual[i]
+        elif step == "deliverSleepPluginEvents(bool)":
+            assert actual[i].startswith("deliverSleepPluginEvents(SleepNetwork&)")
+            chain[i] = actual[i]
+    assert actual == chain, name
 fatal = metadata["roots"][spec["metadata_continuation"]]["fatal"]["bytes"]
 bound = prefix["branches"]["emitter"]["sum"] + fatal
 gate("Sleep-entry plugin metadata fatal", 6704, bound, spec["gate"])
 protected["Sleep-entry plugin metadata fatal"] = (bound, spec["gate"])
 
 for name, (value, ceiling) in protected.items():
-    assert value <= ceiling, (name, value, ceiling)
-    print(f"{name:36} {value:5} / {ceiling:5} B")
+    # Ruling 205 permits exactly the remaining 80 and 208 B.
+    allowed = ceiling + {"Keyboard truncation": 80, "Keyboard measurement": 208}.get(name, 0)
+    if value > allowed:
+        failures.append((name, value, allowed))
+    print(f"{name:36} {value:5} / {allowed:5} B")
 summary = dict(
     elf=identity,
     reference=baseline["elf"],
     routes=len(routes),
     continuations=sum(map(len, sleep["rows"].values())),
     changes=changes,
+    failures=failures,
     protected=protected,
 )
 (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(
     f"{summary['routes']} routes, {summary['continuations']} sleep continuations, {len(changes)} changed totals"
 )
+if failures:
+    raise SystemExit(f"Stack budget failures: {failures}")

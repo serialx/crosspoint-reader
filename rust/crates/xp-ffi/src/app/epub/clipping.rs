@@ -127,9 +127,13 @@ impl ClipPage<'_, '_> {
 
     fn fill(&self, rect: Rect) {
         use super::render_resources::physical::Query as PhysicalQuery;
-        if self.owner.render_is_a4(self.access)
-            && self.owner.physical_query(self.access, PhysicalQuery::IsBw) == 0
-        {
+        // Only the A4 needs a separate highlight mask for each gray plane.
+        let mode = if self.owner.render_is_a4(self.access) {
+            self.owner.physical_query(self.access, PhysicalQuery::Mode)
+        } else {
+            0
+        };
+        if mode == 2 {
             let mut y = rect.y.wrapping_add(rect.y & 1);
             while y < rect.y.wrapping_add(rect.height) {
                 let mut x = rect.x.wrapping_add(rect.x & 1);
@@ -139,7 +143,7 @@ impl ClipPage<'_, '_> {
                 }
                 y = y.wrapping_add(2);
             }
-        } else {
+        } else if mode == 0 {
             unsafe { (self.owner.leaves.paint_dither)(rect.x, rect.y, rect.width, rect.height) };
         }
     }
@@ -183,6 +187,7 @@ impl EpubSession {
             u32::from(spec.embedded_style),
             u32::from(spec.layout_images()),
             u32::from(spec.focus_reading),
+            u32::from(spec.publisher_fonts),
         ];
         unsafe { crate::book_policy::xp_book_layout_signature(&fields, spec.compression) }
     }
@@ -292,16 +297,12 @@ impl EpubSession {
         end: u32,
         page: u16,
         signature: u32,
+        spine: u16,
+        count: u16,
     ) -> Option<u32> {
         let mut index = 0;
         while index < self.clipping_count() {
             let row = self.clipping_row(index);
-            let (spine, count) = self.model(|state| {
-                (
-                    state.current.spine as u16,
-                    state.facts.section.map_or(0, |facts| facts.pages),
-                )
-            });
             let matched = if row.spine != spine {
                 false
             } else if row.start_offset != u32::MAX && row.end_offset != u32::MAX {
@@ -381,13 +382,21 @@ impl EpubSession {
                 {
                     continue;
                 }
-                let active = self.model(|state| state.current.page as u16);
+                let (active, spine, count) = self.model(|s| {
+                    (
+                        s.current.page as u16,
+                        s.current.spine as u16,
+                        s.facts.section.map_or(0, |f| f.pages),
+                    )
+                });
                 if let Some(found) = self.find_clipping(
                     current,
                     word.source_start,
                     word.source_end,
                     active,
                     signature,
+                    spine,
+                    count,
                 ) {
                     return found as i32;
                 }
@@ -405,23 +414,72 @@ impl EpubSession {
         top: i32,
         left: i32,
     ) {
-        if self.section(access).is_none() || !self.has_clippings() {
+        self.visit_highlights(
+            access,
+            page,
+            font,
+            top,
+            left,
+            None,
+            &mut |source, bounds| source.fill(bounds),
+        );
+    }
+
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(super) fn prepare_highlights(
+        &self,
+        access: &ResourceAccess<'_>,
+        page: View<'_>,
+        font: i32,
+        top: i32,
+        left: i32,
+        committed: bool,
+    ) -> Option<super::render_resources::Highlights> {
+        #[cfg(not(feature = "app-test"))]
+        let saved = committed
+            .then(|| {
+                self.with_recovery(|_, saved| saved.committed_position.zip(saved.committed_clips))
+                    .flatten()
+            })
+            .flatten();
+        #[cfg(feature = "app-test")]
+        let saved = {
+            let _ = committed;
+            None
+        };
+        let mut highlights = super::render_resources::Highlights::default();
+        let mut ok = true;
+        self.visit_highlights(access, page, font, top, left, saved, &mut |_, rect| {
+            ok = ok && highlights.add(rect.x, rect.y, rect.width, rect.height);
+        });
+        ok.then_some(highlights)
+    }
+
+    #[inline(never)]
+    fn visit_highlights(
+        &self,
+        access: &ResourceAccess<'_>,
+        view: View<'_>,
+        font: i32,
+        top: i32,
+        left: i32,
+        saved: Option<(super::state::Position, (u16, u32))>,
+        fill: &mut dyn FnMut(&ClipPage<'_, '_>, Rect),
+    ) {
+        if (saved.is_none() && self.section(access).is_none()) || !self.has_clippings() {
             return;
         }
-        let (active, count) = self.model(|state| {
-            (
-                state.current.page,
-                state.facts.section.map_or(0, |facts| facts.pages),
-            )
-        });
+        let (pos, count) = saved
+            .map(|(pos, (count, _))| (pos, count))
+            .unwrap_or_else(|| self.model(|s| (s.current, s.facts.section.map_or(0, |f| f.pages))));
+        let active = pos.page;
         if active < 0 || active >= i32::from(count) {
             return;
         }
         let mut chapter = 0u32;
         let mut index = 0;
         while index < self.clipping_count() {
-            if i32::from(self.clipping_row(index).spine) == self.model(|state| state.current.spine)
-            {
+            if i32::from(self.clipping_row(index).spine) == pos.spine {
                 chapter += 1;
             }
             index += 1;
@@ -430,11 +488,14 @@ impl EpubSession {
             return;
         }
         let started = unsafe { (self.runtime.now_ms)() };
-        let signature = self.clipping_layout_signature();
+        let signature = saved.map_or_else(
+            || self.clipping_layout_signature(),
+            |(_, (_, signature))| signature,
+        );
         let page = ClipPage {
             owner: self,
             access,
-            page,
+            page: view,
         };
         let mut highlighted = 0u32;
         let mut ordinal = 0u16;
@@ -463,6 +524,8 @@ impl EpubSession {
                         word.source_end,
                         active as u16,
                         signature,
+                        pos.spine as u16,
+                        count,
                     )
                     .is_none()
                 {
@@ -486,16 +549,19 @@ impl EpubSession {
                     };
                     if let Some((x, width)) = bridge {
                         let height = unsafe { self.resources.line_height(font) };
-                        page.fill(Rect {
-                            x,
-                            y: rect.y,
-                            width,
-                            height,
-                        });
+                        fill(
+                            &page,
+                            Rect {
+                                x,
+                                y: rect.y,
+                                width,
+                                height,
+                            },
+                        );
                     }
                 }
                 let height = unsafe { self.resources.line_height(font) };
-                page.fill(Rect { height, ..rect });
+                fill(&page, Rect { height, ..rect });
                 previous = Some((rect.x, rect.width));
                 highlighted += 1;
             }

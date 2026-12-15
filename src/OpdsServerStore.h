@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <HttpHeader.h>
 #include <PersistableStore.h>
 
@@ -42,8 +41,8 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
 
  public:
   static const char* getFilePath() { return "/.crosspoint/opds.json"; }
-  void toJson(JsonDocument& doc) const;
-  bool fromJson(JsonVariantConst doc);
+  void toJson(const XpStoreJsonOps& doc) const;
+  bool fromJson(const XpStoreJsonOps& doc);
 
   bool addServer(const OpdsServer& server);
   bool updateServer(size_t index, const OpdsServer& server);

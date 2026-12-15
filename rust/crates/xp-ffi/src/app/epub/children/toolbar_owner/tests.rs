@@ -235,9 +235,17 @@ fn render(target: ToolbarTarget, parent: &EpubSession) {
     unsafe {
         pointer
             .as_ref()
-            .render(parent.resources, &physical, &content, &mut |_, row| {
-                row.label.assign(b"row").is_ok() && row.value.assign(b"value").is_ok()
-            })
+            .render(
+                parent.resources,
+                &physical,
+                &content,
+                &mut |_, row| {
+                    row.label.assign(b"row").is_ok() && row.value.assign(b"value").is_ok()
+                },
+                &mut |view, bindings| {
+                    crate::app::scene::paint(parent.resources, view, bindings) != 0
+                },
+            )
             .unwrap();
     }
 }

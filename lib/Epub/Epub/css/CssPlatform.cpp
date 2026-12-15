@@ -87,6 +87,9 @@ void copyStyle(const XpCssStyleView& view, CssStyle& style) {
   style.floatLeft = view.float_left;
   style.initialLetter = view.initial_letter;
   style.preserveWhitespace = view.preserve_whitespace;
+  style.fontFamily = view.font_family;
+  style.textTransform = static_cast<CssTextTransform>(view.text_transform);
+  style.defined.fontFamily = (view.defined_bits & 1u << 31) != 0;
   const auto definedBits = view.defined_bits;
   style.defined.textAlign = (definedBits & 1 << 0) != 0;
   style.defined.fontStyle = (definedBits & 1 << 1) != 0;
@@ -120,12 +123,12 @@ void copyStyle(const XpCssStyleView& view, CssStyle& style) {
   style.defined.initialLetter = (definedBits & 1 << 29) != 0;
   style.defined.whiteSpace = (definedBits & 1u << 30) != 0;
 }
-static_assert(sizeof(XpBookCssIo) == sizeof(void*) * 5 && alignof(XpBookCssIo) == alignof(void*));
+static_assert(sizeof(XpBookCssIo) == sizeof(void*) * 7 && alignof(XpBookCssIo) == alignof(void*));
 static_assert(offsetof(XpBookCssIo, buffer) == sizeof(void*));
 static_assert(offsetof(XpBookCssIo, order) == sizeof(void*) * 2);
 static_assert(offsetof(XpBookCssIo, word) == sizeof(void*) * 3);
 static_assert(offsetof(XpBookCssIo, capacity) == sizeof(void*) * 4);
-static_assert(sizeof(XpCssStyleView) == 88 && alignof(XpCssStyleView) == 4);
+static_assert(sizeof(XpCssStyleView) == 96 && alignof(XpCssStyleView) == 4);
 static_assert(offsetof(XpCssStyleView, defined_bits) == 48);
 static_assert(offsetof(XpCssStyleView, units) == 52);
 static_assert(offsetof(XpCssStyleView, text_align) == 64);
@@ -218,6 +221,14 @@ struct CssParser::IoContext {
         if (argument & 4) c.backupPath = self.cachePath + rulesCacheBackup;
         break;
       }
+      case XP_BOOK_CSS_IO_EXISTS_FACES:
+        return Storage.exists((self.cachePath + "/css_fonts.cache").c_str());
+      case XP_BOOK_CSS_IO_REMOVE_FACES:
+        return Storage.remove((self.cachePath + "/css_fonts.cache").c_str());
+      case XP_BOOK_CSS_IO_READ_FACES:
+        return Storage.openFileForRead("CSS", self.cachePath + "/css_fonts.cache", c.file);
+      case XP_BOOK_CSS_IO_WRITE_FACES:
+        return Storage.openFileForWrite("CSS", self.cachePath + "/css_fonts.cache", c.file);
       case XP_BOOK_CSS_IO_EXISTS_FINAL: {
         return Storage.exists(c.path(0, pathScratch).c_str());
       }
@@ -374,8 +385,10 @@ void CssParser::deleteCache() const { cacheOperation(1); }
 CssParser::CacheStatus CssParser::inspectCache() const { return static_cast<CacheStatus>(cacheOperation(2)); }
 bool CssParser::saveToCache(const bool complete) const { return cacheOperation(3, complete); }
 CssParser::CacheLoadResult CssParser::loadFromCache() { return static_cast<CacheLoadResult>(cacheOperation(4)); }
-CssParser::ParseResult CssParser::loadFromStream(HalFile& source) {
+CssParser::ParseResult CssParser::loadFromStream(HalFile& source, const std::string& path) {
   IoContext context{*this, source};
+  context.io.path = reinterpret_cast<const uint8_t*>(path.data());
+  context.io.pathLen = path.size();
   const auto io = context.services();
   const XpCssDiagnostics diagnostics{nullptr, cssDiagnostic};
   return static_cast<ParseResult>(xp_book_css(&io, &context.io, &diagnostics, 5, false));

@@ -407,7 +407,7 @@ static const LegacyEpubLeaves leaves = [] {
   };
   table.physical.state_save = [] { unlocked(); APP_STATE.saveToFile(); };
   table.physical.state_reset_reader_count = [] { unlocked(); APP_STATE.readerActivityLoadCount = 0; };
-  table.physical.fonts_ensure_loaded = [] { unlocked(); sdFontSystem.ensureLoaded(active->renderer); };
+  table.physical.fonts_ensure_loaded = [] { locked(); sdFontSystem.ensureLoaded(active->renderer); };
   table.physical.fonts_release_caches = [] {
     unlocked(); if (auto* cache = active->renderer.getFontCacheManager()) cache->releaseSdFontCaches();
   };
@@ -485,8 +485,8 @@ static const LegacyEpubLeaves leaves = [] {
   table.physical.end_load = [](void* end, XpAppText value) {
     locked(); assert(end == liveEnd && end); path(value); liveEnd->loadOnce(active->bookPath);
   };
-  table.physical.end_paint = [](void* end) {
-    locked(); assert(end == liveEnd && end); liveEnd->render(active->renderer, active->mappedInput);
+  table.physical.end_paint = [](void* end) -> uint8_t {
+    locked(); assert(end == liveEnd && end); liveEnd->render(active->renderer, active->mappedInput); return 0;
   };
   table.physical.end_menu_active = [](void* end) -> uint8_t {
     unlocked(); assert(end == liveEnd && end); return liveEnd->menuActive();

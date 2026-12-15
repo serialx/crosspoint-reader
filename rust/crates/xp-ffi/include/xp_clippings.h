@@ -45,7 +45,13 @@ typedef struct XpClippingPhysical {
   uint32_t (*name)(void* file, uint8_t* output, uint32_t capacity);
   int64_t (*epoch_seconds)(void);
   void (*random)(uint8_t* output, uint32_t length);
+  uint64_t (*identity)(void* file, uint32_t* modificationTime);
 } XpClippingPhysical;
+
+size_t xp_clipping_json_upload(uint8_t* output, size_t capacity, const XpClippingRecord* row, XpAppText text,
+                               bool deleted);
+bool xp_clipping_json_ack(XpAppText input, bool upload);
+bool xp_clipping_json_page(XpAppText input, uint64_t* cursor, bool* more);
 
 // P18 native sync compatibility. Spans are borrowed only during each call;
 // records are copied out and never point into the store's index.
@@ -62,6 +68,7 @@ uint8_t xp_clippings_p18_finish_deletions(void);
 
 // FileBrowser/BookCacheUtils (P17), WebDAV/web/sync (P18).
 uint8_t xp_clippings_p17_p18_move_book(XpAppText from, XpAppText to);
+uint8_t xp_clippings_p17_p18_move_network_book(XpAppText from, XpAppText to);
 uint8_t xp_clippings_p17_p18_delete_for_path(XpAppText path, XpAppText kind);
 
 #ifdef __cplusplus

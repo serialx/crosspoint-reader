@@ -633,6 +633,7 @@ impl<P: Paragraph<B>, B> Assembly<P, B> {
         self.paragraph_lines = paragraph_lines as u8;
         Ok(())
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn add_line<S: Sink<Payload = B>>(
         &mut self,
         mut line: Line<B>,

@@ -118,6 +118,10 @@ pub(in crate::app::epub) struct Observation {
     pub orientation: i32,
     pub spine: i32,
 }
+// The loop fixture models page turns as events and never leaves the chapter.
+unsafe extern "C" fn inside_chapter(_: *mut c_void) -> u8 {
+    0
+}
 unsafe extern "C" fn unexpected0<R>(_: *mut c_void) -> R {
     panic!("unexpected loop composition")
 }
@@ -202,7 +206,7 @@ pub unsafe extern "C" fn xp_epub_test_loop_create_legacy_book(
         orientation: unexpected0,
         load: unexpected0,
         failure: unexpected0,
-        at_end: unexpected0,
+        at_end: inside_chapter,
         return_end: unexpected0,
         end_rendered: unexpected0,
         back: seed.back,

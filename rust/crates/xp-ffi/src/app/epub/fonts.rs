@@ -8,6 +8,7 @@ use super::{
 include!(concat!(env!("OUT_DIR"), "/builtin_font_ids.rs"));
 
 impl XpEpubLeaves {
+    #[optimize(speed)]
     pub(super) unsafe fn settings(&self, _owner: FontOwner, resolve: bool) -> XpEpubSettings {
         let mut out = core::mem::MaybeUninit::uninit();
         (self.settings_snapshot)(u8::from(resolve), out.as_mut_ptr());

@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <BitmapHelpers.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
@@ -24,8 +25,56 @@
 
 #include "Epub/parsers/PackageParser.h"
 
+namespace {
+std::string pathOnlyCachePath(const std::string& filepath, const std::string& cacheDir) {
+  uint8_t key[XP_BOOK_CACHE_KEY_MAX]{};
+  const auto length = xp_book_epub_key(std::hash<std::string>{}(filepath), key);
+  return std::string(cacheDir).append(reinterpret_cast<const char*>(key), length);
+}
+}  // namespace
+
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                const std::string& identitySourcePath, bool* identityRead) {
+  uint64_t fileSize = 0;
+  uint32_t modificationTime = 0;
+  HalFile source = Storage.open(identitySourcePath.c_str());
+  if (source) {
+    fileSize = source.fileSize64();
+    modificationTime = source.modificationTime();
+  } else {
+    LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
+  }
+  if (identityRead) *identityRead = static_cast<bool>(source);
+
+  return pathOnlyCachePath(filepath, cacheDir) + "_" + std::to_string(fileSize) + "_" +
+         std::to_string(modificationTime);
+}
+
+std::string Epub::findCachePath(const std::string& filepath, const std::string& cacheDir, bool* identified) {
+  bool identityRead = false;
+  const std::string path = makeCachePath(filepath, cacheDir, filepath, &identityRead);
+  if (identified) *identified = identityRead;
+  const std::string legacy = pathOnlyCachePath(filepath, cacheDir);
+  if (Storage.exists(path.c_str()) || !Storage.exists(legacy.c_str())) return path;
+  // An unread book gives a "_0_0" key; keep the old cache until it can be read.
+  if (!identityRead) return legacy;
+  // Sections store image paths inside the old folder, so drop them before the
+  // move. Rebuilt sections restore the position from the text offset in progress.bin.
+  const std::string sections = legacy + "/sections";
+  if (Storage.exists(sections.c_str()) && !Storage.removeDir(sections.c_str())) {
+    LOG_ERR("EBP", "Failed to clear old sections: %s", sections.c_str());
+    return legacy;
+  }
+  if (!Storage.rename(legacy.c_str(), path.c_str())) {
+    LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
+    return legacy;
+  }
+  LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
+  return path;
+}
+
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
+  cachePath = findCachePath(this->filepath, cacheDir);
 }
 
 namespace {
@@ -269,15 +318,19 @@ bool Epub::findContentOpfFile(std::string* result, ZipFile* zip) const {
   const auto services = documentServices(context);
   return xp_book_document(&services, context.kind, false);
 }
-bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& metadata, bool writeSpine, bool metadataOnly,
-                           ZipFile* zip) {
+bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& metadata, bool writeSpine, bool metadataOnly, ZipFile* zip,
+                           bool* missingCover) {
   DocumentContext context{*this, XP_PKG_OPF_PASS};
   context.metadata = &metadata;
   context.zip = zip;
   context.writeSpine = writeSpine;
   context.metadataOnly = metadataOnly;
   const auto services = documentServices(context);
-  return xp_book_document(&services, context.kind, metadataOnly);
+  if (!xp_book_document(&services, context.kind, metadataOnly)) return false;
+  if (missingCover) {
+    *missingCover = metadata.coverItemHref.empty() && context.parser && context.parser->value(XP_PKG_GUIDE).empty();
+  }
+  return true;
 }
 bool Epub::parseTocNcxFile() const {
   DocumentContext context{const_cast<Epub&>(*this), XP_PKG_NCX_PASS};
@@ -370,7 +423,7 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus status) 
           case XP_BOOK_CSS_FILE_OPEN_READ:
             return Storage.openFileForRead("EBP", ctx.temp->path, ctx.temp->file);
           case XP_BOOK_CSS_FILE_PARSE:
-            return static_cast<size_t>(epub.cssParser->loadFromStream(ctx.temp->file));
+            return static_cast<size_t>(epub.cssParser->loadFromStream(ctx.temp->file, paths[index]));
           case XP_BOOK_CSS_FILE_DROP_TEMP:
             ctx.temp.reset();
             return 1;
@@ -853,8 +906,9 @@ const std::string& Epub::getLanguage() const {
 
 std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
   if (!requireOwned()) return {};
-  const auto coverFileName =
-      std::string("cover") + (originalThresholds ? "_original" : "_legacy_v2") + (cropped ? "_crop" : "");
+  std::string coverFileName = originalThresholds ? "cover_original" : "cover_legacy_v2";
+  if (originalThresholds) coverFileName += panelGrayLevelsTag();
+  if (cropped) coverFileName += "_crop";
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
@@ -862,14 +916,15 @@ namespace {
 StaticSemaphore_t gifGenerationMutexStorage;
 const SemaphoreHandle_t gifGenerationMutex = xSemaphoreCreateMutexStatic(&gifGenerationMutexStorage);
 
-bool extractGifCover(const Epub& epub, const std::string& href, const std::string& path) {
+bool extractGifCover(const Epub& epub, const std::string& href, const std::string& path, bool* outOfMemory) {
   HalFile file;
   struct Context {
     const Epub& epub;
     const std::string& href;
     const std::string& path;
     HalFile& file;
-  } context{epub, href, path, file};
+    bool* outOfMemory;
+  } context{epub, href, path, file, outOfMemory};
   const XpBookGifExtractServices services{
       &context,
       [](void* opaque, uint32_t operation) -> uint8_t {
@@ -879,7 +934,7 @@ bool extractGifCover(const Epub& epub, const std::string& href, const std::strin
             return Storage.openFileForWrite("EBP", ctx.path, ctx.file);
           case XP_BOOK_GIF_STREAM: {
             GifLimitedWriter limited(ctx.file, GifCommon::MAX_FILE_BYTES);
-            return ctx.epub.readItemContentsToStream(ctx.href, limited, 1024);
+            return ctx.epub.readItemContentsToStream(ctx.href, limited, 1024, false, ctx.outOfMemory);
           }
           case XP_BOOK_GIF_CLOSE:
             return ctx.file.close();
@@ -917,6 +972,7 @@ struct Epub::CoverContext {
   int height;
   bool cropped;
   bool original;
+  bool* outOfMemory = nullptr;
   const std::string* href = nullptr;
   std::optional<std::string> ownedHref{};
   std::string sourcePath{};
@@ -955,8 +1011,9 @@ bool Epub::generateBmp(CoverContext& context) const {
           case XP_BOOK_COVER_IS_TEXT:
             return Txt::isTxtOrMd(epub.filepath);
           case XP_BOOK_COVER_CONVERT_TEXT:
-            return Txt::convertCoverImageToBmp(
-                *ctx.href, ctx.target(), ctx.mode == BookCoverMode::Cover ? 0 : ctx.height, ctx.cropped, ctx.original);
+            return Txt::convertCoverImageToBmp(*ctx.href, ctx.target(),
+                                               ctx.mode == BookCoverMode::Cover ? 0 : ctx.height, ctx.cropped,
+                                               ctx.original, ctx.outOfMemory);
           case XP_BOOK_COVER_COMPANION_COVER:
             ctx.ownedHref.emplace(Txt::findCompanionCoverImage(epub.filepath));
             ctx.href = &*ctx.ownedHref;
@@ -967,8 +1024,18 @@ bool Epub::generateBmp(CoverContext& context) const {
             return ctx.metadata && ctx.zip;
           case XP_BOOK_COVER_SOURCE_ZIP_OPEN:
             return ctx.zip->open();
-          case XP_BOOK_COVER_PARSE_SOURCE:
-            return const_cast<Epub&>(epub).parseContentOpf(*ctx.metadata, false, false, ctx.zip.get());
+          case XP_BOOK_COVER_PARSE_SOURCE: {
+            bool missing = false;
+            if (!const_cast<Epub&>(epub).parseContentOpf(*ctx.metadata, false, false, ctx.zip.get(), &missing)) {
+              return false;
+            }
+            if (!missing) return true;
+            epub.setupCacheDir();
+            HalFile marker;
+            if (!Storage.openFileForWrite("EBP", ctx.target(), marker))
+              LOG_ERR("EBP", "Could not cache missing thumbnail");
+            return false;
+          }
           case XP_BOOK_COVER_RELEASE_SOURCE_ZIP:
             ctx.zip.reset();
             break;
@@ -987,7 +1054,7 @@ bool Epub::generateBmp(CoverContext& context) const {
                              (argument == static_cast<uint32_t>(BookImageKind::Jpeg) ? "/.cover.jpg" : "/.cover.png");
             break;
           case XP_BOOK_COVER_EXTRACT_RASTER:
-            return epub.extractItemToFile(*ctx.href, ctx.sourcePath);
+            return epub.extractItemToFile(*ctx.href, ctx.sourcePath, ctx.outOfMemory);
           case XP_BOOK_COVER_OPEN_SOURCE:
             ctx.source.emplace();
             return Storage.openFileForRead("EBP", ctx.sourcePath, *ctx.source);
@@ -1020,7 +1087,7 @@ bool Epub::generateBmp(CoverContext& context) const {
             ctx.gifOutput = ctx.gifTarget + ".tmp";
             break;
           case XP_BOOK_COVER_EXTRACT_GIF:
-            return extractGifCover(epub, *ctx.href, ctx.sourcePath);
+            return extractGifCover(epub, *ctx.href, ctx.sourcePath, ctx.outOfMemory);
           case XP_BOOK_COVER_RENAME_TARGET:
             return Storage.rename(ctx.gifOutput.c_str(), ctx.gifTarget.c_str());
           case XP_BOOK_COVER_EXISTS_SOURCE:
@@ -1046,13 +1113,16 @@ bool Epub::generateBmp(CoverContext& context) const {
         auto& ctx = *static_cast<CoverContext*>(opaque);
         switch (static_cast<BookImageKind>(kind)) {
           case BookImageKind::Jpeg:
-            return thumb ? JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height)
+            return thumb ? JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height,
+                                                                               ctx.outOfMemory)
                          : JpegToBmpConverter::jpegFileToBmpStream(*ctx.source, *ctx.output, ctx.cropped, ctx.original);
           case BookImageKind::Png:
-            return thumb ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height)
+            return thumb ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height,
+                                                                             ctx.outOfMemory)
                          : PngToBmpConverter::pngFileToBmpStream(*ctx.source, *ctx.output, ctx.cropped, ctx.original);
           case BookImageKind::Gif:
-            return thumb ? GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height)
+            return thumb ? GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(*ctx.source, *ctx.output, width, height,
+                                                                             ctx.outOfMemory)
                          : GifToBmpConverter::gifFileToBmpStream(*ctx.source, *ctx.output, ctx.cropped, ctx.original);
           case BookImageKind::Unsupported:
             return false;
@@ -1159,15 +1229,15 @@ std::string Epub::getThumbBmpPath(int height) const {
   return cachePath + "/thumb_" + std::to_string(height) + ".bmp";
 }
 
-bool Epub::generateThumbBmp(int height) const {
+bool Epub::generateThumbBmp(int height, bool* outOfMemory) const {
   if (!requireOwned()) return false;
-  CoverContext context{*this, BookCoverMode::CachedThumbnail, height, false, false};
+  CoverContext context{*this, BookCoverMode::CachedThumbnail, height, false, false, outOfMemory};
   return generateBmp(context);
 }
 
-bool Epub::generateThumbBmpFromSource(int height) {
+bool Epub::generateThumbBmpFromSource(int height, bool* outOfMemory) {
   if (!requireOwned()) return false;
-  CoverContext context{*this, BookCoverMode::SourceThumbnail, height, false, false};
+  CoverContext context{*this, BookCoverMode::SourceThumbnail, height, false, false, outOfMemory};
   return generateBmp(context);
 }
 
@@ -1178,6 +1248,7 @@ struct Epub::ItemContext {
   Print* output = nullptr;
   const std::string* destination = nullptr;
   HalFile* file = nullptr;
+  bool* outOfMemory = nullptr;
 };
 
 XpBookIoServices Epub::itemServices(ItemContext& context) {
@@ -1218,9 +1289,10 @@ XpBookIoServices Epub::itemServices(ItemContext& context) {
               case XP_BOOK_IO_TEXT:
                 return Txt::streamTxtToHtml(ctx.epub.filepath, *ctx.output);
               case XP_BOOK_IO_ZIP:
-                return ZipFile(ctx.epub.filepath).readFileToStream(ctx.path.c_str(), *ctx.output, chunk, early != 0);
+                return ZipFile(ctx.epub.filepath)
+                    .readFileToStream(ctx.path.c_str(), *ctx.output, chunk, early != 0, ctx.outOfMemory);
               case XP_BOOK_IO_RESOURCE:
-                return ctx.epub.readItemContentsToStream(ctx.href, *ctx.output, chunk, early != 0);
+                return ctx.epub.readItemContentsToStream(ctx.href, *ctx.output, chunk, early != 0, ctx.outOfMemory);
             }
             return 0;
           },
@@ -1278,7 +1350,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
 }
 
 bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, const size_t chunkSize,
-                                    const bool allowEarlyStop) const {
+                                    const bool allowEarlyStop, bool* outOfMemory) const {
   if (borrowedBook) {
     if (chunkSize > UINT32_MAX) return false;
     const XpAppText href{reinterpret_cast<const uint8_t*>(itemHref.data()), itemHref.size()};
@@ -1289,14 +1361,14 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
                },
                &out) != 0;
   }
-  ItemContext context{*this, itemHref, {}, &out};
+  ItemContext context{*this, itemHref, {}, &out, nullptr, nullptr, outOfMemory};
   const auto services = itemServices(context);
   return xp_book_read_stream(&services, itemHref.empty(), chunkSize, allowEarlyStop) != 0;
 }
 
-bool Epub::extractItemToFile(const std::string& itemHref, const std::string& destPath) const {
+bool Epub::extractItemToFile(const std::string& itemHref, const std::string& destPath, bool* outOfMemory) const {
   HalFile out;
-  ItemContext context{*this, itemHref, {}, &out, &destPath, &out};
+  ItemContext context{*this, itemHref, {}, &out, &destPath, &out, outOfMemory};
   const auto services = itemServices(context);
   return xp_book_extract(&services) != 0;
 }

@@ -131,8 +131,8 @@ fn failed_list_repaint_suppresses_release_even_without_an_intervening_loop() {
     let child = Chapters::try_new(owner_tests::runtime(), 0).unwrap();
     child.model.with(|model| {
         let frame = unsafe { &*child.frame.get() };
-        model.painted(&frame.list, false);
-        model.painted(&frame.list, true);
+        model.painted(None);
+        model.painted(Some(&frame.list));
         assert_eq!(
             model
                 .input(

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Collect raw emulated USB and request a frame once the runner records the picker."""
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+binary = Path(os.environ["PICKER_QEMU"])
+args = sys.argv[1:]
+if "-machine" not in args:
+    os.execv(binary, [str(binary), *args])
+if "-L" in args:
+    args[args.index("-L") + 1] = str(binary.parents[1] / "share/qemu")
+folder = Path(os.environ["PICKER_CAPTURE"])
+guest = subprocess.Popen([binary, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+signal.signal(signal.SIGTERM, lambda *_: guest.terminate())
+
+
+def request():
+    while guest.poll() is None:
+        if (folder / "emu/shots/picker.png").exists():
+            guest.stdin.write(b"CMD:SCREENSHOT\n")
+            return
+        time.sleep(0.005)
+
+
+threading.Thread(target=request, daemon=True).start()
+with (folder / "cdc.bin").open("wb") as raw:
+    while data := guest.stdout.read(65536):
+        raw.write(data)
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+sys.exit(guest.wait())

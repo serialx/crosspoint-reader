@@ -20,7 +20,7 @@ target_include_directories(KeyboardTarget PRIVATE ${KEYBOARD_INSTRUMENTED} ${REP
 target_compile_definitions(KeyboardTarget PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_DEFINITIONS>)
 target_compile_options(KeyboardTarget PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_OPTIONS> -UNDEBUG)
 target_link_options(KeyboardTarget PRIVATE $<TARGET_PROPERTY:UiSceneTarget,LINK_OPTIONS>)
-target_link_libraries(KeyboardTarget PRIVATE xp_ffi_host)
+target_link_libraries(KeyboardTarget PRIVATE ScreenBandChrome simple_compare_host)
 add_test(NAME keyboard_strip_target COMMAND KeyboardTarget)
 add_custom_command(OUTPUT ${KEYBOARD_INSTRUMENTED}/keyboard-allocation.inc ${KEYBOARD_INSTRUMENTED}/keyboard-arena.inc
  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/allocation_instrument.py ${REPO_ROOT} ${KEYBOARD_INSTRUMENTED}/keyboard-allocation.inc
@@ -47,4 +47,10 @@ add_test(NAME keyboard_mapping COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME keyboard_routed_input COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/routed_input.py ${XP_FFI_HOST_ARCHIVE})
 add_test(NAME keyboard_native_sources COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/native_sources.py)
 
-add_test(NAME keyboard_parent_stack COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/parent-stack-target cargo test --offline --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml --test parent_stack)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/rust_test.cmake)
+xp_rust_test(keyboard_parent_stack ${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml
+  ARGS --offline --test parent_stack)
+
+if(COMMAND xp_test_lanes)
+  xp_test_lanes(HISTORICAL keyboard_cpp_oracle)
+endif()

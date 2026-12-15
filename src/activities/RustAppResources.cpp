@@ -12,6 +12,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Xtc.h>
 
 #include <cassert>
@@ -25,6 +26,10 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+
+#include "components/ListBandPresentation.h"
+#endif
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/icons/blocks.h"
@@ -77,6 +82,26 @@ struct AppTarget {
   GfxRenderer& operator*() const { return renderer; }
 };
 }  // namespace
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+extern "C" bool xp_native_home_thumbnail_rows(void* object, int32_t top, int32_t screenHeight, void* context,
+                                              void (*consume)(void*, int32_t, const uint8_t*)) {
+  const Bitmap& bitmap = static_cast<BitmapReader*>(object)->bitmap;
+  const size_t packed = (static_cast<size_t>(bitmap.getWidth()) + 3) / 4;
+  const size_t rowBytes = bitmap.getRowBytes();
+  if (rowBytes > SIZE_MAX - packed) return false;
+  auto row = makeUniqueNoThrow<uint8_t[]>(packed + rowBytes);
+  if (!row) return false;
+  for (int i = 0; i < bitmap.getHeight(); ++i) {
+    const int y = top + (bitmap.isTopDown() ? i : bitmap.getHeight() - 1 - i);
+    // Match drawBitmap's bottom-up clipping and drawBitmap1Bit's sequential scan.
+    if (y >= screenHeight && bitmap.isTopDown() && !bitmap.is1Bit()) break;
+    if (bitmap.readNextRow(row.get(), row.get() + packed) != BmpReaderError::Ok) return false;
+    if (y < screenHeight || bitmap.is1Bit()) consume(context, y, row.get());
+  }
+  return true;
+}
+#endif
 
 const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager& input) {
   static const AppTarget target{renderer, renderer.getFontMap().raw()};
@@ -151,6 +176,13 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
       .book_thumb_path = [](void* object, int32_t height, XpAppTextSink sink, void* context) -> uint8_t {
         return std::visit(
             [&](auto& book) {
+#ifdef BOARD_HAS_PSRAM
+              if constexpr (std::is_same_v<std::remove_reference_t<decltype(book)>, Epub>) {
+                if (height == 0 && Txt::isTxtOrMd(book.getPath()) &&
+                    Txt::findCompanionCoverImage(book.getPath()).empty())
+                  return sink(context, text(""));
+              }
+#endif
               const auto path = height > 0 ? book.getThumbBmpPath(height) : book.getThumbBmpPath();
               return sink(context, text(path));
             },
@@ -168,11 +200,22 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
             *static_cast<BookReader*>(object));
       },
       .book_generate_thumb = [](void* object, int32_t height) -> uint8_t {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+        if (display.usesBandPath()) {
+          bool outOfMemory = false;
+          if (std::visit([&](auto& book) { return book.generateThumbBmp(height, &outOfMemory); },
+                         *static_cast<BookReader*>(object)))
+            return XP_APP_THUMB_SAVED;
+          return outOfMemory ? XP_APP_THUMB_NO_MEMORY : XP_APP_THUMB_FAILED;
+        }
+#endif
         return std::visit([&](auto& book) { return book.generateThumbBmp(height); }, *static_cast<BookReader*>(object));
       },
       .book_generate_thumb_from_source = [](void* object, int32_t height) -> uint8_t {
         auto* book = std::get_if<Epub>(static_cast<BookReader*>(object));
-        return book && book->generateThumbBmpFromSource(height);
+        bool outOfMemory = false;
+        if (book && book->generateThumbBmpFromSource(height, &outOfMemory)) return XP_APP_THUMB_SAVED;
+        return outOfMemory ? XP_APP_THUMB_NO_MEMORY : XP_APP_THUMB_FAILED;
       },
       .book_close = [](void* object) { delete static_cast<BookReader*>(object); },
       .path_exists = [](XpAppText path) -> uint8_t { return Storage.exists(cstr(path)); },
@@ -234,6 +277,7 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
             theme->columns = m.homeRecentBooksCount;
             theme->touch = BoardConfig::hasTouch();
             theme->body_bold = m.listTitleBold;
+            theme->inverted = display.isInverted();
           },
 #ifdef XP_APP_TEST
       .translate = [](uint16_t id) -> XpAppText { return text(I18N.get(static_cast<StrId>(id))); },
@@ -283,8 +327,17 @@ const XpAppResources& rustAppResources(GfxRenderer& renderer, MappedInputManager
                                                        TransferIcon, Settings2Icon, CoverIcon};
             if (icon < sizeof(icons) / sizeof(icons[0])) target->drawIcon(icons[icon], bounds.x, bounds.y, bounds.w);
           },
-      .text_draw = [](const XpUiCommand* command, XpUiRect clip,
-                      XpAppText value) { target->drawUiText(*command, clip, cstr(value)); },
+      .text_draw =
+          [](const XpUiCommand* command, XpUiRect clip, XpAppText value) {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+            if (command->kind == XP_UI_TEXT_HANDLE && command->max_lines == 1 && command->style <= 1) {
+              if (const auto line =
+                      UiPlanMetrics::fitTitle(*target, command->font, cstr(value), command->rect.w, command->style))
+                return target->drawUiText(*command, clip, line.get());
+            }
+#endif
+            target->drawUiText(*command, clip, cstr(value));
+          },
 #ifdef XP_APP_TEST
       .text_width = [](XpAppText value, int32_t font, uint8_t style) -> int32_t {
         return target->getTextWidth(font, cstr(value), static_cast<EpdFontFamily::Style>(style));

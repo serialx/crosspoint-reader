@@ -27,7 +27,7 @@ pub fn behavior(v: u8) -> u8 {
         0
     }
 }
-const FIELDS: [(&[u8], u32); 8] = [
+const FIELDS: [(&[u8], u32); 9] = [
     (b"username\0", field::USERNAME),
     (b"password_obf\0", field::PASSWORD),
     (b"serverUrl\0", field::SERVER_URL),
@@ -35,6 +35,7 @@ const FIELDS: [(&[u8], u32); 8] = [
     (b"matchMethod\0", field::MATCH_METHOD),
     (b"sendMetadata\0", field::SEND_METADATA),
     (b"syncClippings\0", field::SYNC_CLIPPINGS),
+    (b"syncOnSleep\0", field::SYNC_ON_SLEEP),
     (b"syncBehavior\0", field::BEHAVIOR),
 ];
 pub fn save(j: &Json, m: &Model) {
@@ -121,6 +122,7 @@ pub fn load(j: &Json, m: &Model, mut resave: bool, diag: Diagnostic) -> bool {
         field::SYNC_CLIPPINGS,
         j.get(0, b"syncClippings\0", Read::Bool),
     );
+    m.set(field::SYNC_ON_SLEEP, j.get(0, b"syncOnSleep\0", Read::Bool));
     j.select(0, b"headers\0", 0, 1, 0);
     for i in 0..j.count(1).min(2) {
         j.select(1, &[], i, 2, 0);

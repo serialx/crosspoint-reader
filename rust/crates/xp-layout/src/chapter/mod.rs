@@ -11,6 +11,8 @@ pub use backend::ReaderServices;
 mod buffer;
 mod end;
 pub mod feedback;
+#[cfg(feature = "publisher-fonts")]
+pub mod publisher;
 pub mod services;
 mod start;
 pub mod style;
@@ -98,6 +100,8 @@ pub struct State {
     align: u8,
     sup: bool,
     sub: bool,
+    transform: crate::css::Transform,
+    capitalize: bool,
     small: bool,
     space: bool,
     table_depth: i32,
@@ -252,6 +256,8 @@ impl State {
         core::ptr::addr_of_mut!((*out).align).write(1);
         core::ptr::addr_of_mut!((*out).sup).write(false);
         core::ptr::addr_of_mut!((*out).sub).write(false);
+        core::ptr::addr_of_mut!((*out).transform).write(crate::css::Transform::None);
+        core::ptr::addr_of_mut!((*out).capitalize).write(true);
         core::ptr::addr_of_mut!((*out).small).write(false);
         core::ptr::addr_of_mut!((*out).space).write(false);
         core::ptr::addr_of_mut!((*out).table_depth).write(0);
@@ -287,6 +293,7 @@ impl State {
         out
     }
     fn start_block(&mut self, style: Block, end: bool) {
+        self.capitalize = true;
         self.call_start_block(&style, u8::from(end));
     }
     fn make_pages(&mut self, last: bool) {
@@ -323,6 +330,7 @@ impl State {
         self.bold = css.has(2) && css.byte(2) == 1;
         self.italic = css.has(1) && css.byte(1) == 1;
         self.decoration = if css.has(3) { css.byte(3) } else { 0 };
+        self.transform = css.0.transform();
         self.small = css.has(20) && css.byte(68) != 0;
         self.space = css.has(30) && css.byte(83) != 0;
         let parent = self.parent();
@@ -346,6 +354,9 @@ impl State {
             }
             if entry.has_space {
                 self.space = entry.space;
+            }
+            if entry.transform != crate::css::Transform::Unset {
+                self.transform = entry.transform;
             }
             if entry.has_small {
                 self.small = entry.small;
@@ -382,6 +393,8 @@ impl State {
         if !css.has(2)
             && !css.has(1)
             && !css.has(3)
+            && css.0.transform() == crate::css::Transform::Unset
+            && !(cfg!(feature = "publisher-fonts") && css.has(31))
             && !css.has(20)
             && !css.has(30)
             && !css.has(16)

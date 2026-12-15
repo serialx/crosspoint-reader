@@ -13,10 +13,16 @@ std::unique_ptr<T> makeUniqueNoThrow(Args&&... args) {
   if (fake::fail(fake::failAlloc)) return nullptr;
   return std::unique_ptr<T>(new (std::nothrow) T(std::forward<Args>(args)...));
 }
+struct SyncArrayDelete {
+  void operator()(char* bytes) const {
+    fake::syncBufferAllocated = false;
+    delete[] bytes;
+  }
+};
 template <typename T>
   requires std::is_unbounded_array_v<T>
-std::unique_ptr<T> makeUniqueNoThrow(size_t count) {
+std::unique_ptr<T, SyncArrayDelete> makeUniqueNoThrow(size_t count) {
   if (fake::fail(fake::failAlloc)) return nullptr;
   if (count == 32768) fake::syncBufferAllocated = true;
-  return std::unique_ptr<T>(new (std::nothrow) std::remove_extent_t<T>[count]);
+  return std::unique_ptr<T, SyncArrayDelete>(new (std::nothrow) std::remove_extent_t<T>[count]);
 }

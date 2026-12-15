@@ -1,8 +1,8 @@
 #pragma once
 #include <base64.h>
 namespace obfuscation {
-inline std::string obfuscateToBase64(const std::string& p) {
-  std::string t = p;
+inline std::string obfuscateToBase64(std::string_view p) {
+  std::string t(p);
   const uint8_t mac[] = {2, 17, 34, 51, 68, 85};
   for (size_t i = 0; i < t.size(); ++i) t[i] ^= mac[i % 6];
   return base64::encode(reinterpret_cast<const uint8_t*>(t.data()), t.size());

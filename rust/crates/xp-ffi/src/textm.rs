@@ -66,6 +66,8 @@ pub unsafe extern "C" fn xp_textm_advance(
     tracking: i8,
     layout: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let Some(face) = face.as_ref() else {
         return 0;
     };
@@ -91,6 +93,8 @@ pub unsafe extern "C" fn xp_textm_width(
     len: u32,
     style: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref().map_or(0, |f| {
         textm::text_width(&mut CallbackFace(f), stream(p, len), style)
     })
@@ -99,6 +103,8 @@ pub unsafe extern "C" fn xp_textm_width(
 /// See xp_textm_advance.
 #[no_mangle]
 pub unsafe extern "C" fn xp_textm_space_width(face: *const Face, style: u8) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref()
         .map_or(0, |f| textm::space_width(&mut CallbackFace(f), style))
 }
@@ -111,6 +117,8 @@ pub unsafe extern "C" fn xp_textm_space_advance(
     right: u32,
     style: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref().map_or(0, |f| {
         textm::space_advance(&mut CallbackFace(f), left, right, style)
     })
@@ -125,6 +133,8 @@ pub unsafe extern "C" fn xp_textm_kerning(
     style: u8,
     tracking: i8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref().map_or(0, |f| {
         textm::kerning(&mut CallbackFace(f), left, right, style, tracking)
     })
@@ -139,6 +149,8 @@ pub unsafe extern "C" fn xp_textm_codepoint(
     advance: *mut i32,
     top: *mut i32,
 ) -> u8 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let Some(face) = face.as_ref() else {
         return 0;
     };
@@ -153,6 +165,8 @@ pub unsafe extern "C" fn xp_textm_codepoint(
 /// See xp_textm_advance.
 #[no_mangle]
 pub unsafe extern "C" fn xp_textm_ascender(face: *const Face) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref()
         .map_or(0, |f| textm::font_ascender(&CallbackFace(f)))
 }
@@ -160,6 +174,8 @@ pub unsafe extern "C" fn xp_textm_ascender(face: *const Face) -> i32 {
 /// See xp_textm_advance. Compression must be finite with an i32-representable result.
 #[no_mangle]
 pub unsafe extern "C" fn xp_textm_line_height(face: *const Face, compression: f32) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     face.as_ref().map_or(0, |f| {
         textm::compressed_line_height(&CallbackFace(f), compression)
     })
@@ -194,12 +210,29 @@ pub unsafe extern "C" fn xp_textm_resolve_font(
     len: u32,
     style: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     registry
         .as_ref()
         .map_or(id, |r| textm::resolve_font_id(r, id, stream(p, len), style))
 }
 
 use xp_core::textm::native::{Engine, Provider};
+
+#[cfg(feature = "app-test")]
+static MEASUREMENTS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "app-test")]
+fn count_measurement() {
+    MEASUREMENTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(feature = "app-test")]
+#[no_mangle]
+pub extern "C" fn xp_test_text_measurements() -> usize {
+    MEASUREMENTS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 unsafe fn bytes<'a>(data: *const u8, len: usize) -> &'a [u8] {
     if len == 0 {
         &[]
@@ -220,6 +253,8 @@ pub unsafe extern "C" fn xp_native_advance(
     direction: i32,
     layout: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     Engine::new(*p).advance(
         id,
         bytes(data, len),
@@ -236,6 +271,7 @@ pub unsafe extern "C" fn xp_native_advance(
 /// # Safety
 /// See xp_native_advance.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_native_width(
     p: *const Provider,
     id: i32,
@@ -244,7 +280,27 @@ pub unsafe extern "C" fn xp_native_width(
     style: u8,
     direction: i32,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     Engine::new(*p).width(id, bytes(data, len), style, direction)
+}
+/// # Safety
+/// Same provider and text loans as xp_native_width. consumed is writable.
+#[no_mangle]
+pub unsafe extern "C" fn xp_native_title_width(
+    p: *const Provider,
+    id: i32,
+    data: *const u8,
+    len: usize,
+    style: u8,
+    limit: i32,
+    consumed: *mut usize,
+) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
+    let (width, end) = Engine::new(*p).title_width(id, bytes(data, len), style, limit);
+    consumed.write(end);
+    width
 }
 /// # Safety
 /// See xp_native_advance.
@@ -256,12 +312,16 @@ pub unsafe extern "C" fn xp_native_resolve(
     len: usize,
     style: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     Engine::new(*p).resolve(id, bytes(data, len), style)
 }
 /// # Safety
 /// See xp_native_advance.
 #[no_mangle]
 pub unsafe extern "C" fn xp_native_space(p: *const Provider, id: i32, style: u8) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let e = Engine::new(*p);
     if !e.exists(id) {
         (*p).report(
@@ -282,6 +342,8 @@ pub unsafe extern "C" fn xp_native_gap(
     right: u32,
     style: u8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let e = Engine::new(*p);
     e.gap(id, left, right, style)
 }
@@ -296,6 +358,8 @@ pub unsafe extern "C" fn xp_native_kern(
     style: u8,
     tracking: i8,
 ) -> i32 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let e = Engine::new(*p);
     if e.exists(id) {
         textm::kerning(&mut e.face(id), left, right, style, tracking)
@@ -314,6 +378,8 @@ pub unsafe extern "C" fn xp_native_codepoint(
     advance: *mut i32,
     top: *mut i32,
 ) -> u8 {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let e = Engine::new(*p);
     if let Some((a, t)) = textm::codepoint_metrics(&mut e.face(id), cp, style) {
         *advance = a;
@@ -370,7 +436,7 @@ pub unsafe extern "C" fn xp_native_draw(
     ) -> *const *const xp_core::font::raw::FontData,
     emit: unsafe extern "C" fn(*mut c_void, *const textm::draw::Placement),
 ) {
-    native_draw(
+    native_draw::<true>(
         provider,
         id,
         data,
@@ -386,7 +452,8 @@ pub unsafe extern "C" fn xp_native_draw(
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn native_draw(
+#[optimize(speed)]
+unsafe fn native_draw<const BUFFERED: bool>(
     provider: *const Provider,
     id: i32,
     data: *const u8,
@@ -404,7 +471,11 @@ unsafe fn native_draw(
     mut emit: impl FnMut(textm::draw::Placement),
 ) {
     let text = bytes(data, len);
-    let mut render = |visual: &[u8]| {
+    let render = |visual: &[u8]| {
+        #[cfg(all(feature = "sd-font-catalog", feature = "display-uc8253"))]
+        if BUFFERED {
+            crate::font_registry::observe_ui(&*provider, id, style, visual);
+        }
         let slot = prepare(context, visual.as_ptr(), visual.len());
         if slot.is_null() {
             return;
@@ -420,9 +491,9 @@ unsafe fn native_draw(
         );
     };
     if rotated != 0 {
-        render(text);
+        textm::native::with_shaping(&*provider, id, style, text, render);
     } else {
-        textm::native::with_visual(&*provider, text, direction, render);
+        textm::native::with_font_visual(&*provider, id, style, text, direction, render);
     }
 }
 
@@ -436,6 +507,8 @@ pub unsafe extern "C" fn xp_textm_dimensions_utf8(
     width: *mut i32,
     height: *mut i32,
 ) {
+    #[cfg(feature = "app-test")]
+    count_measurement();
     let (w, h) = textm::dimensions_stream(
         &mut CallbackFace(&*face),
         textm::native::Codepoints(bytes(data, len)),
@@ -459,7 +532,7 @@ type Prepare = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> *const *co
 pub(crate) type Miss = unsafe extern "C" fn(
     *mut c_void,
     u32,
-    *const RasterGlyph,
+    *const core::ffi::c_void,
     *mut Draw,
     *mut BitmapSource,
 ) -> Bitmap;
@@ -468,6 +541,7 @@ type Observer = unsafe extern "C" fn(*mut c_void, *const textm::draw::Placement)
 // All table loans end before miss; the returned bytes are painted before another
 // font operation. The callback may rebuild source, so never lend the whole paint.
 #[inline(always)]
+#[optimize(speed)]
 pub(crate) unsafe fn paint_glyph(
     paint: *mut GlyphPaint,
     context: *mut c_void,
@@ -476,7 +550,28 @@ pub(crate) unsafe fn paint_glyph(
     kind: Kind,
     scale: i32,
 ) {
-    let mut draw = Draw {
+    resolve_glyph(
+        paint,
+        context,
+        miss,
+        placement,
+        kind,
+        scale,
+        |draw, bitmap| {
+            let target = &(*paint).target;
+            let buffer = core::slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
+            xp_core::glyph::Surface::from_validated(target, buffer).draw(bitmap, draw);
+        },
+    );
+}
+
+unsafe fn placement_draw(
+    paint: *mut GlyphPaint,
+    placement: textm::draw::Placement,
+    kind: Kind,
+    scale: i32,
+) -> Draw {
+    Draw {
         glyph: RasterGlyph {
             width: 0,
             height: 0,
@@ -496,7 +591,20 @@ pub(crate) unsafe fn paint_glyph(
         two_bit: 0,
         state: (*paint).state,
         solid: 0,
-    };
+    }
+}
+#[inline(always)]
+#[optimize(speed)]
+pub(crate) unsafe fn resolve_glyph(
+    paint: *mut GlyphPaint,
+    context: *mut c_void,
+    miss: Miss,
+    placement: textm::draw::Placement,
+    kind: Kind,
+    scale: i32,
+    emit: impl FnOnce(&Draw, &[u8]),
+) {
+    let mut draw = placement_draw(paint, placement, kind, scale);
     let bitmap = {
         let source = &(*paint).source;
         if !placement.glyph.is_null()
@@ -504,7 +612,7 @@ pub(crate) unsafe fn paint_glyph(
             && (*source.generation).load(core::sync::atomic::Ordering::Relaxed)
                 == source.captured_generation
         {
-            draw.glyph = *placement.glyph;
+            draw.glyph = (*source.font).decode(placement.glyph);
             draw.ascender = (*source.font).ascender;
             draw.two_bit = u8::from((*source.font).is2_bit);
             if matches!(kind, Kind::Normal | Kind::Rotated) {
@@ -543,11 +651,16 @@ pub(crate) unsafe fn paint_glyph(
                     return;
                 }
             }
-            source.resolve(placement.glyph)
+            source.resolve_record(placement.glyph)
         } else {
             None
         }
     };
+    // Include direct bitmap hits as well as misses, after strip rejection.
+    #[cfg(all(feature = "app-test", feature = "sd-font-catalog"))]
+    if core::ptr::fn_addr_eq(miss, crate::font_runtime::xp_font_glyph_miss as Miss) {
+        crate::font_runtime::screen::trace::pixel(context, placement.codepoint);
+    }
     let bitmap = bitmap.unwrap_or_else(|| {
         miss(
             context,
@@ -562,14 +675,12 @@ pub(crate) unsafe fn paint_glyph(
     if bitmap.data.is_null() && draw.solid == 0 {
         return;
     }
-    let target = &(*paint).target;
-    let buffer = core::slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize);
-    let bitmap = if bitmap.len == 0 {
+    let bits = if bitmap.len == 0 {
         &[]
     } else {
         core::slice::from_raw_parts(bitmap.data, bitmap.len as usize)
     };
-    xp_core::glyph::Surface::from_validated(target, buffer).draw(bitmap, &draw);
+    emit(&draw, bits);
 }
 
 /// # Safety
@@ -596,6 +707,7 @@ pub unsafe extern "C" fn xp_native_draw_pixels(
     );
 }
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 pub(crate) unsafe fn draw_pixels(
     provider: *const Provider,
     id: i32,
@@ -615,7 +727,7 @@ pub(crate) unsafe fn draw_pixels(
     if (*paint).target.buffer.is_null() {
         return;
     }
-    native_draw(
+    native_draw::<true>(
         provider,
         id,
         data,
@@ -641,6 +753,99 @@ pub(crate) unsafe fn draw_pixels(
         },
     );
 }
+#[cfg(feature = "display-uc8253")]
+#[no_mangle]
+#[optimize(speed)]
+pub unsafe extern "C" fn xp_ui_plan_text(
+    plan: &mut crate::ui_plan::Plan,
+    provider: *const Provider,
+    id: i32,
+    data: *const u8,
+    len: usize,
+    style: u8,
+    tracking: i8,
+    direction: i32,
+    rotated: u8,
+    context: *mut c_void,
+    prepare: Prepare,
+    paint: *mut GlyphPaint,
+    miss: Miss,
+    flash: unsafe extern "C" fn(*const u8) -> bool,
+) {
+    #[cfg(feature = "sd-font-catalog")]
+    let files = if core::ptr::fn_addr_eq(miss, crate::font_runtime::xp_font_glyph_miss as Miss) {
+        let owner = (*context.cast::<crate::font_runtime::GlyphContext>()).owner;
+        ((*(*owner).cache.get()).file_metrics()
+            && crate::font_registry::Owner::bitmap_ui(owner, id))
+        .then_some(owner)
+    } else {
+        None
+    };
+    native_draw::<false>(
+        provider,
+        id,
+        data,
+        len,
+        style,
+        tracking,
+        direction,
+        rotated,
+        context,
+        prepare,
+        |p| {
+            let kind = if rotated != 0 {
+                Kind::Rotated
+            } else if p.scale_num != p.scale_den {
+                Kind::Coverage
+            } else {
+                Kind::Normal
+            };
+            #[cfg(feature = "sd-font-catalog")]
+            if let Some(owner) = files {
+                let cp = p.codepoint;
+                let slot = crate::font_registry::glyph_slot(owner, id, style, cp, false);
+                if !slot.is_null()
+                    && slot == crate::font_registry::Owner::slot(owner, id, style)
+                    && crate::font::xp_font_coverage(slot.read(), cp)
+                {
+                    let data = slot.read();
+                    let record = crate::font::xp_font_lookup(data, cp);
+                    if record.is_null() {
+                        plan.refuse();
+                        return;
+                    }
+                    let mut draw = placement_draw(paint, p, kind, 256);
+                    draw.glyph = (*data).decode(record);
+                    draw.ascender = (*data).ascender;
+                    draw.two_bit = u8::from((*data).is2_bit);
+                    let physical = ((*data).glyph_miss_ctx.addr() & 3) as u8;
+                    if plan
+                        .place(
+                            &draw,
+                            &[],
+                            false,
+                            &(*paint).target,
+                            Some((id, physical, cp)),
+                        )
+                        .is_none()
+                    {
+                        plan.refuse();
+                    }
+                    return;
+                }
+            }
+            resolve_glyph(paint, context, miss, p, kind, 256, |d, bits| {
+                if plan
+                    .glyph(d, bits, flash(bits.as_ptr()), &(*paint).target)
+                    .is_none()
+                {
+                    plan.refuse()
+                }
+            });
+        },
+    );
+}
+
 /// # Safety
 /// Same as xp_native_draw_pixels; observer must not mutate font owners.
 #[cfg(feature = "chapter-test")]

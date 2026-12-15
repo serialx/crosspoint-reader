@@ -703,3 +703,49 @@ fn publication_preserves_new_touch_feedback() {
     assert_eq!(s.flash_pending, 0);
     assert_eq!(s.active_action, STEP);
 }
+
+#[test]
+fn orientation_preview_tracks_live_panel_rotation() {
+    use crate::scene::{Arena, Command, Refresh};
+    let mut metrics = UtilityTestResources { description: false };
+    for screen in 0..4 {
+        for selected in 0..4 {
+            let layout = Layout {
+                screen_orientation: screen,
+                ..utility_test_layout()
+            };
+            let state = State {
+                kind: Screen::Frontlight as u8,
+                light_unavailable: 1,
+                orientation: selected,
+                ..Default::default()
+            };
+            let mut commands = [Command::default(); 43];
+            let mut hits = [Interaction::default(); 11];
+            let mut arena = Arena::new(&mut commands, &mut [], &mut hits).unwrap();
+            frontlight_view(
+                &mut arena,
+                &state,
+                &layout,
+                &mut metrics,
+                &UtilityTestResources { description: false },
+                Feedback::default(),
+            )
+            .unwrap();
+            let scene = arena.finish(Refresh::Fast, 1).unwrap();
+            let i = scene
+                .commands
+                .iter()
+                .position(|c| c.resource == ORIENTATION_ICON)
+                .unwrap();
+            let icon = scene.commands[i];
+            let line = scene.commands[i + 1].rect;
+            let preview = usize::from((selected + 4 - screen) % 4);
+            assert_eq!(icon.style, [0, 3, 2, 1][preview]);
+            assert_eq!(
+                (line.x - icon.rect.x, line.y - icon.rect.y, line.w, line.h),
+                [(4, 29, 24, 3), (29, 4, 3, 24), (4, 0, 24, 3), (0, 4, 3, 24)][preview]
+            );
+        }
+    }
+}

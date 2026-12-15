@@ -3,7 +3,7 @@ extern crate alloc;
 use super::*;
 use core::{marker::PhantomPinned, mem::MaybeUninit, sync::atomic::Ordering};
 use xp_core::sdfont::{
-    catalog::{Catalog, Directory, File},
+    catalog::{Catalog, Directory, Family, File},
     control::{self, Update},
 };
 
@@ -16,7 +16,7 @@ extern "C" {
         names: bool,
     ) -> bool;
     pub(crate) fn xp_native_sd_path_exists(path: *const c_char) -> bool;
-    #[cfg(any(feature = "app-test", feature = "vector-fonts"))]
+    #[cfg(any(test, feature = "app-test", feature = "vector-fonts"))]
     fn xp_native_sd_inspect(path: *const c_char, weight: *mut u16, italic: *mut bool) -> bool;
 }
 unsafe extern "C" fn required(bytes: usize) -> *mut u8 {
@@ -61,12 +61,24 @@ unsafe fn log(event: Event, name: &CStr, a: u32, b: u32, dirty: bool) {
 pub(crate) struct State {
     catalog: core::cell::UnsafeCell<Catalog<'static>>,
     dirty: AtomicBool,
+    #[cfg(feature = "vector-fonts")]
+    unavailable: core::cell::Cell<bool>,
+    #[cfg(feature = "vector-fonts")]
+    retried: core::cell::Cell<bool>,
+    #[cfg(feature = "vector-fonts")]
+    ui_unavailable: core::cell::Cell<bool>,
 }
 impl State {
     pub(crate) const unsafe fn new() -> Self {
         Self {
             catalog: core::cell::UnsafeCell::new(Catalog::new(&CATALOG_MEMORY)),
             dirty: AtomicBool::new(false),
+            #[cfg(feature = "vector-fonts")]
+            unavailable: core::cell::Cell::new(false),
+            #[cfg(feature = "vector-fonts")]
+            retried: core::cell::Cell::new(false),
+            #[cfg(feature = "vector-fonts")]
+            ui_unavailable: core::cell::Cell::new(false),
         }
     }
 }
@@ -85,10 +97,14 @@ impl Drop for Slots {
         }
     }
 }
-struct Dirs<'a>(Pin<&'a mut Slots>);
+struct Dirs<'a> {
+    slots: Pin<&'a mut Slots>,
+    saved: [&'a CStr; 2],
+    unavailable: [bool; 2],
+}
 impl Dirs<'_> {
     unsafe fn slot(&mut self, root: bool) -> *mut Slot {
-        let holder = self.0.as_mut().get_unchecked_mut();
+        let holder = self.slots.as_mut().get_unchecked_mut();
         let first = holder.slots.as_mut_ptr().cast::<Slot>();
         if !holder.initialized {
             xp_native_sd_handle_init(first);
@@ -113,8 +129,25 @@ unsafe impl Directory for Dirs<'_> {
             xp_native_sd_handle_init(slot);
         }
     }
+    fn inspect_family(&mut self, path: &CStr, name: &CStr) -> Option<(u16, bool)> {
+        #[cfg(feature = "vector-fonts")]
+        if self.saved.contains(&name) {
+            let (mut weight, mut italic) = (0, false);
+            if unsafe { xp_native_sd_inspect(path.as_ptr(), &mut weight, &mut italic) } {
+                return Some((weight, italic));
+            }
+            if weight == u16::MAX {
+                for (missing, saved) in self.unavailable.iter_mut().zip(self.saved) {
+                    *missing |= name == saved;
+                }
+            }
+            return None;
+        }
+        let _ = (name, self.saved, self.unavailable);
+        self.inspect(path)
+    }
     fn inspect(&mut self, path: &CStr) -> Option<(u16, bool)> {
-        #[cfg(any(feature = "app-test", feature = "vector-fonts"))]
+        #[cfg(any(test, feature = "app-test", feature = "vector-fonts"))]
         {
             let (mut weight, mut italic) = (0, false);
             unsafe {
@@ -122,7 +155,7 @@ unsafe impl Directory for Dirs<'_> {
                     .then_some((weight, italic))
             }
         }
-        #[cfg(not(any(feature = "app-test", feature = "vector-fonts")))]
+        #[cfg(not(any(test, feature = "app-test", feature = "vector-fonts")))]
         {
             let _ = path;
             None
@@ -145,17 +178,38 @@ unsafe impl Directory for Dirs<'_> {
 pub(crate) unsafe fn catalog<'a>(owner: *const Owner) -> &'a mut Catalog<'static> {
     &mut *(*owner).catalog.catalog.get()
 }
-unsafe fn discover(owner: *const Owner, vectors: bool) {
+unsafe fn discover(owner: *const Owner, vectors: bool, saved: &CStr, ui: &CStr) {
+    #[cfg(feature = "vector-fonts")]
+    crate::font_vector::invalidate_sources(owner);
     (*owner).registry.invalidate();
     let mut slots = pin!(Slots {
         slots: MaybeUninit::uninit(),
         initialized: false,
         _pin: PhantomPinned
     });
+    let mut dirs = Dirs {
+        slots: slots.as_mut(),
+        saved: [saved, ui],
+        unavailable: [false; 2],
+    };
     // Required container allocations inherit native new[]'s fatal failure contract.
     catalog(owner)
-        .discover(&mut Dirs(slots.as_mut()), vectors)
+        .discover(&mut dirs, vectors)
         .expect("catalog capacity");
+    #[cfg(feature = "vector-fonts")]
+    {
+        (*owner)
+            .catalog
+            .unavailable
+            .set(dirs.unavailable[0] && catalog(owner).find(saved).is_none());
+        if !ui.to_bytes().is_empty() {
+            (*owner)
+                .catalog
+                .ui_unavailable
+                .set(dirs.unavailable[1] && catalog(owner).find(ui).is_none());
+        }
+        (*owner).catalog.retried.set(false);
+    }
 }
 #[repr(C)]
 pub struct Query {
@@ -283,7 +337,11 @@ pub unsafe extern "C" fn xp_sd_catalog_dirty(
     }
     let dirty = take_dirty(owner) || operation == 2;
     if dirty {
-        discover(owner, vectors);
+        #[cfg(feature = "vector-fonts")]
+        let saved = crate::font_vector::reader_name(owner);
+        #[cfg(not(feature = "vector-fonts"))]
+        let saved = c"";
+        discover(owner, vectors, saved, c"");
     }
     dirty
 }
@@ -316,6 +374,141 @@ unsafe fn load(
         )
         .unwrap_or(0)
 }
+unsafe fn setup_bitmap_fallbacks(owner: *const Owner, family: &Family, id: i32, ids: &[i32; 3]) {
+    let wanted = family.name();
+    let coverage = control::FALLBACK_PROBES.iter().any(|cp| {
+        let slot = (*owner).registry.slot(id, 0);
+        !slot.is_null() && crate::font::xp_font_coverage(slot.read(), *cp)
+    });
+    if coverage {
+        for (primary, points) in ids.iter().zip(control::UI_POINTS) {
+            let fallback = load(
+                owner,
+                family,
+                points,
+                control::variant_id(id, points),
+                Mode::ExtraSize,
+            );
+            if fallback != 0 {
+                (*owner.cast_mut())
+                    .registry
+                    .set_fallback(*primary, fallback);
+            } else {
+                log(Event::MissingUi, wanted, u32::from(points), 0, false);
+            }
+        }
+    } else {
+        log(Event::NoCoverage, wanted, 0, 0, false);
+    }
+}
+
+/// # Safety
+/// The caller holds the render lock and has retired all glyph loans.
+#[no_mangle]
+pub unsafe extern "C" fn xp_sd_release_for_storage(owner: *const Owner) {
+    restore_ui(owner);
+    #[cfg(feature = "vector-fonts")]
+    crate::font_vector::unload(owner);
+    control(owner).unload(ptr::addr_of_mut!((*owner.cast_mut()).registry), None);
+}
+
+unsafe fn restore_ui(owner: *const Owner) {
+    let registry = ptr::addr_of_mut!((*owner.cast_mut()).registry);
+    #[cfg(feature = "vector-fonts")]
+    crate::font_vector::remove_custom_ui(owner);
+    for i in 0..3 {
+        let entry = (*owner).builtin_ui[i];
+        if entry.id != 0 {
+            control(owner).unload(registry, Some(entry.id));
+            (*registry).insert(entry);
+            (*owner.cast_mut()).builtin_ui[i].id = 0;
+        }
+    }
+}
+
+unsafe fn bind_custom_ui(owner: *const Owner, family: &Family, ids: &[i32; 3]) -> bool {
+    let registry = ptr::addr_of_mut!((*owner.cast_mut()).registry);
+    if !family.vector
+        && !control::UI_POINTS
+            .iter()
+            .all(|&size| family.nearest(size, true).is_some())
+    {
+        return false;
+    }
+    let faces = control(owner);
+    let reader = faces.get(faces.family(), 0);
+    for &id in ids {
+        let fallback = (*registry).fallback(id);
+        if fallback != 0 && fallback != reader {
+            control(owner).unload(registry, Some(fallback));
+        }
+    }
+    #[cfg(feature = "vector-fonts")]
+    crate::font_vector::remove_ui_fallbacks(owner);
+    (*registry).clear_fallbacks();
+    for (i, &id) in ids.iter().enumerate() {
+        let Some(entry) = (*registry).find(id) else {
+            return false;
+        };
+        (*owner.cast_mut()).builtin_ui[i] = entry;
+        (*registry).remove(id);
+    }
+    if family.vector {
+        #[cfg(feature = "vector-fonts")]
+        return crate::font_vector::custom_ui(owner, family, *ids);
+        #[cfg(not(feature = "vector-fonts"))]
+        return false;
+    }
+    for (&id, size) in ids.iter().zip(control::UI_POINTS) {
+        if load(owner, family, size, id, Mode::Variant) == 0
+            || !(*registry).contains(id)
+            || heap(false) < 50 * 1024
+        {
+            return false;
+        }
+        control(owner).mark_ui(id);
+    }
+    true
+}
+
+/// # Safety
+/// Font changes are serialized with drawing. The built-in slots outlive the owner.
+#[no_mangle]
+pub unsafe extern "C" fn xp_sd_bind_ui(
+    owner: *const Owner,
+    name: *const c_char,
+    ids: &[i32; 3],
+) -> bool {
+    let name = CStr::from_ptr(name);
+    let active = (*owner).builtin_ui[0].id != 0;
+    if active {
+        restore_ui(owner);
+    }
+    if !name.to_bytes().is_empty() {
+        if let Some(family) = catalog(owner).find(name) {
+            if bind_custom_ui(owner, family, ids) {
+                return true;
+            }
+            restore_ui(owner);
+        }
+    } else if !active {
+        return true;
+    }
+    #[cfg(feature = "vector-fonts")]
+    if crate::font_vector::loaded(owner) {
+        crate::font_vector::setup_ui_fallbacks(owner, *ids);
+        return name.to_bytes().is_empty();
+    }
+    let current = CStr::from_ptr(control::Control::family_pointer((*owner).sd.get()));
+    if let Some(family) = catalog(owner).find(current) {
+        let id = control(owner).get(current, 0);
+        if id != 0 {
+            setup_bitmap_fallbacks(owner, family, id, ids);
+        }
+    }
+    name.to_bytes().is_empty()
+}
+
 pub(crate) unsafe fn ensure_id(owner: *const Owner, id: i32) -> bool {
     #[cfg(feature = "vector-fonts")]
     if crate::font_vector::ensure(owner, id) {
@@ -397,6 +590,27 @@ pub unsafe extern "C" fn xp_sd_font_variant(owner: *const Owner, id: i32, scale:
         0
     }
 }
+// The frozen renderer can only borrow a size registered during layout or scanning.
+#[cfg(not(feature = "app-test"))]
+pub(crate) unsafe fn companion_id(owner: *const Owner, id: i32) -> i32 {
+    #[cfg(feature = "vector-fonts")]
+    if let Some(small) = crate::font_vector::companion_id(owner, id) {
+        return small;
+    }
+    let Some(family) = catalog(owner).find(control(owner).family()) else {
+        return 0;
+    };
+    if control(owner).get(family.name(), 0) != id {
+        return 0;
+    }
+    let base = control(owner).points();
+    let points = control::choose_variant(family, base, 0.8);
+    if base == points {
+        0
+    } else {
+        control::variant_id(id, points)
+    }
+}
 unsafe fn owns_id(owner: *const Owner, id: i32) -> bool {
     #[cfg(feature = "vector-fonts")]
     if crate::font_vector::owns(owner, id) {
@@ -441,6 +655,19 @@ pub struct Settings {
     vector_family: core::cell::UnsafeCell<View>,
     #[cfg(any(test, feature = "app-test"))]
     vector_index: core::cell::UnsafeCell<usize>,
+    #[cfg(feature = "vector-fonts")]
+    ui_family: *const c_char,
+    #[cfg(feature = "vector-fonts")]
+    recover_ui: bool,
+}
+impl Settings {
+    unsafe fn saved_ui(&self) -> &CStr {
+        #[cfg(feature = "vector-fonts")]
+        if !self.ui_family.is_null() {
+            return CStr::from_ptr(self.ui_family);
+        }
+        c""
+    }
 }
 #[repr(C)]
 pub struct Continuation {
@@ -500,7 +727,12 @@ pub unsafe extern "C" fn xp_sd_fonts_begin(
     settings: *mut Settings,
     token: *mut Continuation,
 ) -> Action {
-    discover(owner, (*settings).vectors);
+    discover(
+        owner,
+        (*settings).vectors,
+        CStr::from_ptr((*settings).family),
+        (*settings).saved_ui(),
+    );
     control(owner)
         .begin_with(&CATALOG_MEMORY)
         .expect("variant capacity");
@@ -538,7 +770,29 @@ pub unsafe extern "C" fn xp_sd_fonts_ensure(
         let dirty = take_dirty(owner);
         if dirty {
             log(Event::Dirty, c"", 0, 0, false);
-            discover(owner, (*settings).vectors);
+        }
+        #[cfg(feature = "vector-fonts")]
+        let retry_ui =
+            (*owner).catalog.ui_unavailable.get() && !(*settings).saved_ui().to_bytes().is_empty();
+        #[cfg(feature = "vector-fonts")]
+        let retry =
+            (retry_ui || (*owner).catalog.unavailable.get()) && !(*owner).catalog.retried.get();
+        #[cfg(not(feature = "vector-fonts"))]
+        let retry = false;
+        if dirty || retry {
+            discover(
+                owner,
+                (*settings).vectors,
+                CStr::from_ptr((*settings).family),
+                (*settings).saved_ui(),
+            );
+            #[cfg(feature = "vector-fonts")]
+            {
+                (*owner).catalog.retried.set(!dirty);
+                // The caller rebinds only after the reader has taken its memory.
+                (*settings).recover_ui =
+                    retry_ui && catalog(owner).find((*settings).saved_ui()).is_some();
+            }
         }
         *t = Continuation {
             address: token,
@@ -568,6 +822,19 @@ unsafe fn resume(owner: *const Owner, settings: *const Settings, t: &mut Continu
         match t.step {
             PLAN => {
                 if t.boot && wanted.to_bytes().is_empty() {
+                    t.step = DONE;
+                    continue;
+                }
+                #[cfg(feature = "vector-fonts")]
+                if (*owner).catalog.unavailable.get()
+                    && !wanted.to_bytes().is_empty()
+                    && catalog(owner).find(wanted).is_none()
+                {
+                    if t.dirty || crate::font_vector::loaded_id(owner, wanted.to_bytes()) == 0 {
+                        crate::font_vector::unload(owner);
+                        control(owner)
+                            .unload(ptr::addr_of_mut!((*owner.cast_mut()).registry), None);
+                    }
                     t.step = DONE;
                     continue;
                 }
@@ -714,29 +981,8 @@ unsafe fn resume(owner: *const Owner, settings: *const Settings, t: &mut Continu
                     return clear(owner, s, t);
                 };
                 let id = control(owner).get(wanted, 0);
-                let coverage = control::FALLBACK_PROBES.iter().any(|cp| {
-                    let slot = (*owner).registry.slot(id, 0);
-                    !slot.is_null() && crate::font::xp_font_coverage(slot.read(), *cp)
-                });
-                if coverage {
-                    for (primary, points) in s.ui.iter().zip(control::UI_POINTS) {
-                        let fallback = load(
-                            owner,
-                            family,
-                            points,
-                            control::variant_id(id, points),
-                            Mode::ExtraSize,
-                        );
-                        if fallback != 0 {
-                            (*owner.cast_mut())
-                                .registry
-                                .set_fallback(*primary, fallback);
-                        } else {
-                            log(Event::MissingUi, wanted, u32::from(points), 0, false);
-                        }
-                    }
-                } else {
-                    log(Event::NoCoverage, wanted, 0, 0, false);
+                if (*owner).builtin_ui[0].id == 0 {
+                    setup_bitmap_fallbacks(owner, family, id, &s.ui);
                 }
                 log(
                     if t.boot {
@@ -875,7 +1121,7 @@ const _: () = {
     );
     assert!(
         core::mem::size_of::<Settings>()
-            == if cfg!(target_pointer_width = "32") {
+            == (if cfg!(target_pointer_width = "32") {
                 if cfg!(any(test, feature = "app-test")) {
                     88
                 } else {
@@ -885,6 +1131,10 @@ const _: () = {
                 120
             } else {
                 32
+            }) + if cfg!(feature = "vector-fonts") {
+                2 * core::mem::size_of::<usize>()
+            } else {
+                0
             }
     );
 };

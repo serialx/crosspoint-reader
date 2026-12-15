@@ -45,7 +45,7 @@ class FacadeRoutes(unittest.TestCase):
             'void LibraryListActivity::applyRustEffect(',
             'void LibraryListActivity::openSearch()', 'bool LibraryListActivity::collapseGroups(',
             'void LibraryListActivity::expandGroup(', 'const char* LibraryListActivity::headerTitle()',
-            'bool LibraryListActivity::buildRustScene('])
+            'bool LibraryListActivity::buildRustScene(', 'bool LibraryListActivity::buildRows('])
         source += (HERE / 'facade_library_cases.cpp').read_text()
         run_cpp(source)
         run_cpp(source.replace('ResourceLock lock(*this);', 'RenderLock lock(*this);'), reject=True)
@@ -64,8 +64,9 @@ class FacadeRoutes(unittest.TestCase):
         source = (HERE / 'facade_file.cpp').read_text()
         popup = (ROOT / 'src/components/OptionPopup.h').read_text()
         methods = '\n'.join(method(popup, signature) for signature in [
-            'void show(StrId titleId, const StrId* optionIds',
-            'bool handleButtons(', 'void activate('])
+            'void show(const char* titleStr, const char* const* options',
+            'void show(const char* titleStr, const char* headlineStr',
+            'bool handleButtons(', 'void confirmSelection(', 'void activate('])
         source = source.replace('// POPUP_METHODS', methods)
         source += extracted('src/activities/home/FileBrowserActivity.cpp', [
             'void FileBrowserActivity::activateSelected()', 'void FileBrowserActivity::showEntryActions()',

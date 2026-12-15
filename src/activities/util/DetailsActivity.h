@@ -26,7 +26,15 @@ struct DetailsSpec {
 
 class DetailsActivity final : public UtilityActivity {
   DetailsSpec spec;
-  XpUiRect descriptionRect{}, laidOutRect{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // Layout depends only on the dimensions. The two unused origins make room for the cover loan.
+  struct DescriptionSize {
+    int16_t w, h;
+  };
+#else
+  using DescriptionSize = XpUiRect;
+#endif
+  DescriptionSize descriptionRect{}, laidOutRect{};
   std::vector<std::unique_ptr<Page>> pages;
   const char* utilityText(uint32_t) const override;
   void utilityHints() const override;
@@ -34,12 +42,25 @@ class DetailsActivity final : public UtilityActivity {
   bool utilityResourceValid(uint32_t) const override;
   void utilityResource(const XpUiCommand&) override;
   void applyUtilityEffect(const XpUiUtilityEffect&) override;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct CoverLoan;
+  CoverLoan* coverLoan = nullptr;
+  std::string* temporaryCover = nullptr;
+  bool tryDetailsBands(const XpUiScene&);
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  void onExit() override;
+#endif
   bool layoutPending = false;
   bool needsLayout() const;
   void layoutDescription();
 
  public:
   DetailsActivity(GfxRenderer&, MappedInputManager&, DetailsSpec);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  // The OPDS parent owns this path until its Details child exits.
+  void useTemporaryCover(std::string& path) { temporaryCover = &path; }
+#endif
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;

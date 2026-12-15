@@ -8,6 +8,46 @@ use xp_ui::{
 };
 
 #[test]
+fn resident_refusal_queues_one_retry_on_a_new_press() {
+    let mut gate = SceneGate::default();
+    gate.reject_until_input();
+    // The gesture that requested the original paint can still be held.
+    assert!(
+        !gate
+            .input(&Input {
+                held: CONFIRM,
+                ..Input::default()
+            })
+            .retry
+    );
+    assert!(
+        !gate
+            .input(&Input {
+                released: CONFIRM,
+                ..Input::default()
+            })
+            .retry
+    );
+    assert!(!gate.input(&Input::default()).retry);
+    let press = Input {
+        pressed: BACK,
+        held: BACK,
+        ..Input::default()
+    };
+    assert!(gate.input(&press).retry);
+    assert!(!gate.input(&press).retry);
+    assert_eq!(gate.publish(true), Publication::Current);
+    assert!(
+        gate.input(&Input {
+            released: BACK,
+            ..Input::default()
+        })
+        .consume
+    );
+    assert!(!gate.input(&Input::default()).consume);
+}
+
+#[test]
 fn recovery_before_input_preserves_held_controls_through_release() {
     let mut gate = SceneGate::default();
     assert!(!gate.needs_input());

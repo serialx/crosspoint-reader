@@ -449,9 +449,9 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
     for orientation in 0..4 {
         for depth in [1, 2] {
             for pass in 0..if depth == 2 { 3 } else { 1 } {
-                let width = 40;
-                let height = 32;
-                let stride = 5;
+                let width = 312;
+                let height = 264;
+                let stride = width / 8;
                 let (w, h) = if orientation & 1 == 0 {
                     (height, width)
                 } else {
@@ -465,6 +465,7 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
                 let data: Vec<u8> = (0..bytes).map(|n| (n * 73 + 41) as u8).collect();
                 let mut full = std::vec![if pass==0 {255} else {0};(stride*height) as usize];
                 let mut strips = full.clone();
+                let chunks: Vec<_> = data.chunks(8192).collect();
                 let mut target = GlyphTarget {
                     buffer: full.as_mut_ptr(),
                     buffer_len: full.len() as u32,
@@ -502,20 +503,97 @@ fn xtc_pixels_match_across_strip_targets_and_orientations() {
                     target.origin_y = y;
                     target.rows = rows;
                     target.strip = 1;
-                    assert!(xtc_pixels(
+                    assert!(xtc_band(
                         &target,
                         band,
-                        &data,
+                        |i| chunks[i / 8192][i % 8192],
                         [w as u16, h as u16],
                         depth,
                         pass,
-                        &mut |_, _, _| {}
                     ));
                 }
                 assert_eq!(
                     full, strips,
                     "orientation={orientation} depth={depth} pass={pass}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn xtc_partial_bands_preserve_clips_padding_and_seed_bits() {
+    use xp_core::glyph::{Clip, GlyphTarget};
+    for (width, height) in [(16usize, 24usize), (17, 13)] {
+        for orientation in 0..4 {
+            let (w, h) = if orientation & 1 == 0 {
+                (height, width)
+            } else {
+                (width, height)
+            };
+            let stride = width.div_ceil(8) + 1;
+            for depth in [1, 2] {
+                let length = if depth == 2 {
+                    2 * w * h.div_ceil(8)
+                } else {
+                    h * w.div_ceil(8)
+                };
+                let mut seed = 17u32;
+                let data: Vec<_> = (0..length)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (seed >> 24) as u8
+                    })
+                    .collect();
+                for pass in 0..3 {
+                    for inset in [0, 1, 4] {
+                        for first in 0..height {
+                            for rows in 1..=height - first {
+                                let mut got = std::vec![0x5a;stride*rows];
+                                let mut expected = got.clone();
+                                let target = GlyphTarget {
+                                    buffer: got.as_mut_ptr(),
+                                    buffer_len: got.len() as u32,
+                                    width: width as i32,
+                                    height: height as i32,
+                                    stride: stride as i32,
+                                    origin_y: first as i32,
+                                    rows: rows as i32,
+                                    orientation,
+                                    plane: 0,
+                                    absolute: 0,
+                                    strip: 1,
+                                    scanning: 0,
+                                    clip: Clip {
+                                        left: inset,
+                                        top: inset,
+                                        right: w as i32 - inset,
+                                        bottom: h as i32 - inset,
+                                    },
+                                };
+                                let size = [w as u16, h as u16];
+                                assert!(xtc_pixels(
+                                    &target,
+                                    &mut expected,
+                                    &data,
+                                    size,
+                                    depth,
+                                    pass,
+                                    &mut |_, _, _| {}
+                                ));
+                                assert!(xtc_band(
+                                    &target,
+                                    &mut got,
+                                    |i| data[i],
+                                    size,
+                                    depth,
+                                    pass
+                                ));
+                                assert_eq!(got,expected,"orientation {orientation}, depth {depth}, pass {pass}, band {first}+{rows}, clip {inset}");
+                            }
+                        }
+                    }
+                }
             }
         }
     }

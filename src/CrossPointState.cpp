@@ -19,16 +19,14 @@ XpStoreState view(CrossPointState& state) {
 }
 }  // namespace
 XpStoreState CrossPointState::readerView() { return view(*this); }
-void CrossPointState::toJson(JsonDocument& doc) const {
+void CrossPointState::toJson(const XpStoreJsonOps& doc) const {
   auto state = view(const_cast<CrossPointState&>(*this));
-  store_bridge::Json json(doc);
-  const auto ops = json.ops();
+  const auto& ops = doc;
   xp_store_state_save(&state, &ops);
 }
-bool CrossPointState::fromJson(JsonVariantConst doc) {
+bool CrossPointState::fromJson(const XpStoreJsonOps& doc) {
   auto state = view(*this);
-  store_bridge::JsonInput json(doc);
-  const auto ops = json.ops();
+  const auto& ops = doc;
   xp_store_state_load(&state, &ops);
   return true;
 }

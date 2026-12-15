@@ -56,6 +56,7 @@ impl App {
         }
     }
 
+    #[optimize(speed)]
     pub(super) fn input_polled(&self, defer: bool) {
         let frame = self.snapshot(false, false, false);
         let settings = self.settings();
@@ -80,16 +81,34 @@ impl App {
             Feedback::Tap => unsafe { (self.runtime.touch_feedback)(0) },
             Feedback::LongPress => unsafe { (self.runtime.touch_feedback)(1) },
         }
-        let power = if frame.power_released != 0 {
-            match settings.short_power {
-                7 => HomeAction::Bookmark,
-                8 => HomeAction::Sync,
-                9 => HomeAction::ReaderMenu,
-                _ => HomeAction::Ignore,
-            }
+        let mut input = self.input.borrow_mut();
+        let double = if settings.can_double_power != 0 {
+            settings.double_power
         } else {
-            HomeAction::Ignore
+            0
         };
-        self.input.borrow_mut().finish_frame(power, defer);
+        let action = input.power.update(
+            xp_ui::app::power::Sample {
+                now: frame.input.now_ms,
+                held: frame.power_held != 0,
+                physical: frame.power_physical != 0,
+                released: frame.power_released != 0,
+                shared_release: frame.shared_confirm_release != 0,
+                duration: frame.power_held_ms,
+                down: frame.physical_down != 0,
+            },
+            settings.power_duration,
+            settings.short_power,
+            double,
+            defer,
+        );
+        if double != 0 {
+            input.classified_action(action);
+        }
+        input.finish_frame(action, defer);
+        #[cfg(not(feature = "app-test"))]
+        unsafe {
+            (self.runtime.input_power_suppressed)(u8::from(input.power.suppressed()))
+        };
     }
 }

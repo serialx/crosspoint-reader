@@ -42,6 +42,17 @@ impl PercentLabels {
         self.readout.len = 0;
         self.front.len = 0;
         self.side.len = 0;
+        self.keypad.len = 0;
+        let hint = unsafe { services.translate(STR_HOLD_FOR_PERCENT_KEYPAD) };
+        let format = unsafe { hint.bytes() }.unwrap_or(&[]);
+        if let Some(index) = format.windows(2).position(|s| s == b"%s") {
+            self.keypad.append(&format[..index]);
+            self.keypad
+                .append(unsafe { services.translate(STR_SELECT).bytes() }.unwrap_or(&[]));
+            self.keypad.append(&format[index + 2..]);
+        } else {
+            self.keypad.append(format);
+        }
         let _ = write!(self.readout, "{value}%");
         for (buffer, key, suffix) in [
             (&mut self.front, STR_STEP_HINT_FRONT, &b" 1%"[..]),
@@ -53,18 +64,39 @@ impl PercentLabels {
         }
     }
 }
-struct Labels<'a> {
+pub(super) struct Labels<'a> {
+    leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
     services: &'a abi::Resources,
     storage: &'a PercentLabels,
 }
 impl Labels<'_> {
-    fn text(&self, handle: u32) -> Option<abi::Text> {
+    pub(super) fn new<'b>(
+        leaves: &'static crate::app::epub::abi::XpEpubLeaves,
+        services: &'static abi::Resources,
+        storage: &'b PercentLabels,
+    ) -> Labels<'b> {
+        Labels {
+            leaves: Some(leaves),
+            services,
+            storage,
+        }
+    }
+
+    pub(super) fn text(&self, handle: u32) -> Option<abi::Text> {
         Some(match handle {
             utility::TITLE => unsafe { self.services.translate(STR_GO_TO_PERCENT) },
             utility::CONFIRM => unsafe { self.services.translate(STR_CONFIRM) },
             utility::READOUT => self.storage.readout.wire(),
             utility::MINIMUM => abi::Text::from_terminated(b"0%\0"),
             utility::MAXIMUM => abi::Text::from_terminated(b"100%\0"),
+            utility::KEYPAD_HINT => self.storage.keypad.wire(),
+            utility::KEY_OK => unsafe { self.services.translate(STR_OK_BUTTON) },
+            h if (utility::KEY_ZERO..utility::KEY_ZERO + 10).contains(&h) => {
+                let digits = [
+                    b"0\0", b"1\0", b"2\0", b"3\0", b"4\0", b"5\0", b"6\0", b"7\0", b"8\0", b"9\0",
+                ];
+                abi::Text::from_terminated(digits[(h - utility::KEY_ZERO) as usize])
+            }
             utility::HINT1 => self.storage.front.wire(),
             utility::HINT2 => self.storage.side.wire(),
             utility::MINUS => abi::Text::from_terminated(b"-\0"),
@@ -72,11 +104,21 @@ impl Labels<'_> {
             _ => return None,
         })
     }
-    unsafe extern "C" fn valid(context: *mut c_void, handle: u32, generation: u32) -> u8 {
+    pub(super) unsafe extern "C" fn valid(
+        context: *mut c_void,
+        handle: u32,
+        generation: u32,
+    ) -> u8 {
         let this = unsafe { &*context.cast::<Self>() };
-        u8::from(generation == 1 && (handle == utility::FOOTER || this.text(handle).is_some()))
+        u8::from(
+            generation == 1
+                && (matches!(
+                    handle,
+                    utility::FOOTER | utility::KEY_FOOTER | utility::KEY_DELETE
+                ) || this.text(handle).is_some()),
+        )
     }
-    unsafe extern "C" fn paint(
+    pub(super) unsafe extern "C" fn paint(
         context: *mut c_void,
         _: *const GlyphTarget,
         command: *const Command,
@@ -84,7 +126,23 @@ impl Labels<'_> {
     ) {
         let this = unsafe { &*context.cast::<Self>() };
         let command = unsafe { &*command };
-        if command.resource == utility::FOOTER {
+        if command.resource == utility::KEY_DELETE {
+            if let Some(leaves) = this.leaves {
+                unsafe { (leaves.child_list_icon)(3, command.rect, clip, command.paint) };
+            }
+        } else if command.resource == utility::KEY_FOOTER {
+            if let Some(leaves) = this.leaves {
+                let labels = [
+                    unsafe { this.services.translate(STR_BACK) },
+                    unsafe { this.services.translate(STR_SELECT) },
+                    abi::Text::from_terminated(b"<\0"),
+                    abi::Text::from_terminated(b">\0"),
+                    abi::Text::from_terminated(b"^\0"),
+                    abi::Text::from_terminated(b"v\0"),
+                ];
+                unsafe { (leaves.child_selection_physical.directional_hints)(labels.as_ptr()) };
+            }
+        } else if command.resource == utility::FOOTER {
             let labels = [
                 unsafe { this.services.translate(STR_BACK) },
                 unsafe { this.services.translate(STR_SELECT) },
@@ -138,11 +196,50 @@ impl Percent {
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
         sample: impl FnOnce(&mut utility::Layout),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        page: Option<&super::super::EpubSession>,
     ) -> Result<u16, Error> {
         let frame = unsafe { &mut *self.frame.get() };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        Self::forget_source(&frame.layout);
         frame.layout = utility::Layout::default();
         sample(&mut frame.layout);
-        let result = unsafe { self.paint(services, log) };
+        let result = unsafe {
+            self.paint(
+                services,
+                log,
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                reader,
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test"),
+                    not(feature = "simple-band-compare")
+                ))]
+                page,
+            )
+        };
         if result.is_err() {
             self.model.with(|model| model.controls = None);
         }
@@ -154,10 +251,25 @@ impl Percent {
         &self,
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        reader: (&super::super::EpubSession, &super::physical::Physical),
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        page: Option<&super::super::EpubSession>,
     ) -> Result<u16, Error> {
         let (count, refresh) = unsafe { self.build_scene(services, log) }?;
-        let frame = unsafe { &*self.frame.get() };
+        let frame = unsafe { &mut *self.frame.get() };
         let mut labels = Labels {
+            leaves: self.leaves,
             services,
             storage: &frame.labels,
         };
@@ -179,7 +291,85 @@ impl Percent {
             resource_valid: Some(Labels::valid),
             resource: Some(Labels::paint),
         };
-        if unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        if unsafe {
+            super::menu_underlay::present(
+                reader.0,
+                reader.1,
+                self,
+                &labels,
+                &view,
+                (&raw mut frame.layout).cast(),
+                core::ptr::null_mut(),
+                || {
+                    self.publish(frame.controls);
+                    (services.refresh)(refresh as u8);
+                },
+            )
+        } {
+            return Ok(count);
+        }
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let scene = xp_ui::scene::Scene {
+            commands: &frame.commands[..count.into()],
+            text: &[],
+            interactions: &[],
+            refresh,
+            generation: 1,
+        };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let bands = page.and_then(|page| {
+            let mut args = crate::app::scene::DialogOperands {
+                layout: &raw mut frame.layout,
+                parent: core::ptr::from_ref(page).cast(),
+                owner: core::ptr::from_ref(self).cast(),
+                label: Self::label,
+            };
+            unsafe {
+                crate::app::scene::try_bands_with_owner(
+                    &scene,
+                    crate::app::scene::SimpleScreen::Percent,
+                    core::ptr::null(),
+                    0,
+                    &view,
+                    &paint,
+                    core::ptr::from_mut(&mut args).cast(),
+                )
+            }
+        });
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        ))]
+        let buffered = bands.is_none();
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test"),
+            not(feature = "simple-band-compare")
+        )))]
+        let buffered = true;
+        if buffered && unsafe { crate::app::scene::paint(services, &view, &paint) } == 0 {
             return Err(Error::Invalid);
         }
         self.publish(frame.controls);
@@ -193,10 +383,11 @@ impl Percent {
         services: &abi::Resources,
         log: unsafe extern "C" fn(u8, abi::Text, abi::Text),
     ) -> Result<(u16, Refresh), Error> {
-        let snapshot = self.begin_render();
+        let snapshot = self.begin_render(unsafe { (*self.frame.get()).layout.touch != 0 });
         let frame = unsafe { &mut *self.frame.get() };
         frame.labels.update(services, snapshot.value());
         let labels = Labels {
+            leaves: self.leaves,
             services,
             storage: &frame.labels,
         };
@@ -213,7 +404,7 @@ impl Percent {
                 &frame.layout,
                 &mut Fonts(services),
                 &labels,
-                Default::default(),
+                snapshot.keypad(),
             )?;
             let scene = arena.finish_reporting_overflow(refresh, 1, |count| unsafe {
                 report_overflow(log, count)
@@ -236,4 +427,57 @@ unsafe fn report_overflow(log: unsafe extern "C" fn(u8, abi::Text, abi::Text), c
     let mut message = Fixed::<64>::new();
     let _ = write!(message, "Percent scene dropped {count} drawing commands");
     unsafe { log(1, abi::Text::from_terminated(b"RUI\0"), message.wire()) };
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test"),
+    not(feature = "simple-band-compare")
+))]
+impl Percent {
+    unsafe extern "C" fn label(
+        owner: *const c_void,
+        parent: *const c_void,
+        handle: u32,
+    ) -> *const u8 {
+        let page = unsafe { &*parent.cast::<super::super::EpubSession>() };
+        let owner = unsafe { &*owner.cast::<Percent>() };
+        if (utility::FOOTER..utility::FOOTER + 4).contains(&handle) {
+            return match handle - utility::FOOTER {
+                0 => unsafe { page.resources.translate(STR_BACK).data },
+                1 => unsafe { page.resources.translate(STR_SELECT).data },
+                2 => c"-".as_ptr().cast(),
+                _ => c"+".as_ptr().cast(),
+            };
+        }
+        let labels = Labels {
+            leaves: owner.leaves,
+            services: page.resources,
+            storage: unsafe { &(*owner.frame.get()).labels },
+        };
+        labels.text(handle).map_or(core::ptr::null(), |v| v.data)
+    }
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Percent {
+    fn forget_source(layout: &utility::Layout) {
+        crate::app::scene::forget_command_source((core::ptr::from_ref(layout).cast(), 1));
+    }
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Drop for Percent {
+    fn drop(&mut self) {
+        Self::forget_source(&self.frame.get_mut().layout);
+    }
 }

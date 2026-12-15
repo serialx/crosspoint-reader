@@ -11,7 +11,7 @@ const _: () = {
     assert!(core::mem::offset_of!(State, tab) == 176);
     assert!(core::mem::offset_of!(State, started_on_tabs) == 177);
     assert!(core::mem::offset_of!(State, language) == 178);
-    assert!(core::mem::offset_of!(State, reserved) == 179);
+    assert!(core::mem::offset_of!(State, publisher_enabled) == 179);
     assert!(core::mem::size_of::<view::Layout>() == 92);
     assert!(core::mem::align_of::<view::Layout>() == 4);
     assert!(core::mem::offset_of!(view::Layout, theme) == 0);

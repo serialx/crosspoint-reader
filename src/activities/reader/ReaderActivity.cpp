@@ -2,9 +2,9 @@
 
 #include <FontCacheManager.h>
 #include <HalStorage.h>
+#include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <cstdio>
 #include <optional>
@@ -15,6 +15,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
+#include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
 static_assert(static_cast<int>(EndOfBookOptions::Action::Redraw) == XP_UI_READER_VALUE_END_REDRAW);
@@ -34,7 +35,11 @@ ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedIn
 std::unique_ptr<ReaderActivity> ReaderActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                        std::string path, const bool allowFastInitialRefresh) {
   // Rust routes only XTC launches to the native reader factory.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  auto activity = XtcReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+#else
   auto activity = makeUniqueNoThrow<XtcReaderActivity>(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
+#endif
 
   if (!activity) {
     LOG_ERR("READER", "OOM: reader activity");
@@ -98,8 +103,16 @@ uint8_t ReaderActivity::runBase(uint8_t operation, uint8_t a, uint8_t b) {
         case XP_UI_READER_BASE_QUERY_SESSION_WORTHY:
           return (nonRenderResources().session = o.snapshotReaderSession(),
                   nonRenderResources().session.isEmitWorthy());
-        case XP_UI_READER_BASE_QUERY_SUBSCRIBER_SESSION:
+        case XP_UI_READER_BASE_QUERY_SUBSCRIBER_SESSION: {
+          const auto& session = nonRenderResources().session;
+          const auto document = KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY
+                                    ? KOReaderDocumentId::calculate(o.bookPath)
+                                    : KOReaderDocumentId::calculateFromFilename(o.bookPath);
+          readingSessionLog::append(document, o.bookPath, o.getBookTitle(), session.startTime(),
+                                    session.startFromChip(), session.durationSeconds(), session.startProgressBp(),
+                                    session.endProgressBp());
           return pluginevents::anySubscriber(pluginevents::Event::ReaderSession);
+        }
         case XP_UI_READER_BASE_QUERY_HELD:
           return o.mappedInput.getHeldTime();
         case XP_UI_READER_BASE_QUERY_LONG_BUTTON:
@@ -233,8 +246,7 @@ uint8_t ReaderActivity::runBase(uint8_t operation, uint8_t a, uint8_t b) {
           o.endOfBookOptions->loadOnce(o.bookPath);
           break;
         case XP_UI_READER_BASE_COMMAND_END_RENDER:
-          o.endOfBookOptions->render(o.renderer, o.mappedInput);
-          break;
+          return o.endOfBookOptions->render(o.renderer, o.mappedInput);
         case XP_UI_READER_BASE_COMMAND_END_INPUT:
           nonRenderResources().openPath.emplace();
           return static_cast<uint32_t>(
@@ -413,7 +425,10 @@ void ReaderActivity::resetReaderSession() {
 
 void ReaderActivity::completeReaderSession() {
   assert(renderFrame);
-  xp_ui_reader_session_render(&renderFrame->session, millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+  bool chip = false;
+  const auto epoch = readingSessionLog::clockNow(&chip);
+  xp_ui_reader_session_render(&renderFrame->session, millis(), epoch, getProgressBasisPoints());
+  renderFrame->session.anchor_chip = chip;
 }
 
 void ReaderActivity::queueForcedRefresh() {

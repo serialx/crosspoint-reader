@@ -1,7 +1,8 @@
 extern crate alloc;
 
-mod abi;
+pub(crate) mod abi;
 #[allow(dead_code, unused_imports)]
+mod bookmark_sync;
 mod bookmarks;
 // App-owned clipping storage shared by reader and retiring native callers.
 pub(crate) mod ble_ports;
@@ -15,23 +16,39 @@ mod clippings_native;
 #[allow(dead_code)]
 #[path = "clippings/service.rs"]
 mod clippings_service;
+#[path = "clippings/wire.rs"]
+mod clippings_wire;
+#[cfg(not(all(feature = "band-only", target_os = "none")))]
 mod cover_cache;
 mod dialog;
 mod driver;
 mod epub;
+#[cfg(all(
+    feature = "display-uc8253",
+    not(feature = "reader-strips"),
+    target_os = "none"
+))]
+pub(crate) use epub::reader_image_fingerprint;
 mod home;
 mod home_books;
 mod home_text;
+#[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+mod home_thumbnail;
 mod input_ports;
 mod keyboard;
 mod network_modes;
 mod popup;
-mod resources;
+#[cfg(feature = "display-uc8253")]
+mod preview_page;
+pub(crate) mod resources;
 mod result;
 mod runtime_ports;
 mod scene;
+mod session_log;
 mod settings;
-mod stable_owner;
+pub(crate) mod stable_owner;
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+mod status_glyphs;
 mod sync;
 #[cfg(test)]
 mod test_resources;
@@ -185,13 +202,18 @@ struct Signals {
     requested: bool,
 }
 
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+mod column_damage;
+
 struct App {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    list_history: UnsafeCell<column_damage::Visit>,
     clippings: clippings_facade::ClippingService,
     navigation: Application<Owner>,
     input: RefCell<HomeInput>,
     driver: Cell<driver::State>,
     signals: ModelCell<Signals>,
-    widths: UnsafeCell<xp_ui::home::view::Widths>,
+    home_cache: UnsafeCell<home::RenderCache>,
     legacy: &'static abi::Legacy,
     epub: &'static epub::abi::XpEpubLeaves,
     #[cfg(feature = "app-test")]
@@ -206,7 +228,7 @@ struct App {
 }
 
 struct Storage(UnsafeCell<Option<App>>);
-// Init precedes task creation. Render uses the lifetime-locked target and widths;
+// Init precedes task creation. Render uses the lifetime-locked target and Home cache;
 // signals use the model critical section. Loop input polling precedes the render
 // lock: paint must use synchronized publications instead of live input queries.
 unsafe impl Sync for Storage {}
@@ -523,7 +545,20 @@ impl App {
         true
     }
 
+    #[optimize(speed)]
     fn activity_loop(&self) {
+        // Radio shutdown can defer a transition after the outgoing activity released its resources.
+        // USB must keep servicing its host until it relinquishes exclusive storage.
+        if self.navigation.pending_kind() != TransitionKind::None
+            && !self
+                .target_facts()
+                .is_some_and(|f| f.exclusive_storage != 0)
+        {
+            if self.navigation.drain(self) {
+                self.flush_update();
+            }
+            return;
+        }
         let full_buttons = match self.navigation.current() {
             Some(
                 Target::Home(_)
@@ -532,6 +567,7 @@ impl App {
                 | Target::NetworkModes(_)
                 | Target::Settings(_),
             ) => true,
+            Some(Target::Epub(epub)) => unsafe { epub.as_ref() }.waiting_for_index_memory(),
             Some(Target::ReaderChild { child, .. }) => !matches!(child, ChildTarget::Lookup(_)),
             _ => false,
         };
@@ -615,7 +651,14 @@ impl App {
                     (self.legacy.r#loop)(target.as_ptr())
                 },
                 Target::Definition(_) => unreachable!("Definition input already dispatched"),
-                Target::Epub(epub) => unsafe { epub.as_ref() }.loop_reader(),
+                Target::Epub(epub) => {
+                    let epub = unsafe { epub.as_ref() };
+                    if full_buttons {
+                        epub.retry_index_input(&frame.input);
+                    } else {
+                        epub.loop_reader();
+                    }
+                }
                 Target::Dialog(dialog) => dialog.input(frame.input),
                 Target::NetworkModes(modes) => network_modes::input(modes, frame.input),
                 Target::Wifi(wifi) => wifi::poll(wifi),
@@ -624,7 +667,15 @@ impl App {
                     keyboard::input_complete(self, unsafe { keyboard.as_ref() }, frame.input)
                 }
                 Target::ReaderChild { child, parent } => {
-                    if unsafe { child.input(parent.as_ref(), frame.input, false) } {
+                    let mut input = frame.input;
+                    if matches!(child, ChildTarget::Footnote(_)) {
+                        // The second release of a double click must not follow the link.
+                        input.released &= !xp_ui::model::POWER;
+                        if self.input.borrow().power.frame.single {
+                            input.released |= xp_ui::model::POWER;
+                        }
+                    }
+                    if unsafe { child.input(parent.as_ref(), input, false) } {
                         self.input.borrow_mut().reset();
                         self.navigation.queue(Transition::Pop);
                     }
@@ -662,10 +713,9 @@ impl App {
                                 };
                                 let payload = match menu {
                                     Menu::Files => LaunchPayload::Files(abi::Text::from_bytes(b"")),
-                                    Menu::Library | Menu::Opds => LaunchPayload::None,
-                                    Menu::Plugins => LaunchPayload::Plugins(u8::from(
-                                        unsafe { (self.resources.opds_count)() } != 0,
-                                    )),
+                                    Menu::Library | Menu::Opds | Menu::Plugins => {
+                                        LaunchPayload::None
+                                    }
                                     Menu::Transfer => LaunchPayload::Transfer(0),
                                     Menu::Settings => LaunchPayload::Settings(6),
                                 };
@@ -747,6 +797,15 @@ fn image_path(path: &[u8]) -> bool {
         })
 }
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "app-test")
+))]
+unsafe extern "C" {
+    fn xp_native_finish_navigation_loading();
+}
+
 impl Services<Owner> for App {
     type RenderGuard = RenderGuard;
     type Result = ActivityResult;
@@ -760,6 +819,10 @@ impl Services<Owner> for App {
         unsafe { self.runtime.ble_before_screen_change(u8::from(reader)) != 0 }
     }
     fn publish(&self, target: Option<Target>, visit: u32) {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            *self.list_history.get() = Default::default()
+        };
         self.signals.with(|signals| {
             signals.target = target;
             signals.visit = visit;
@@ -768,6 +831,7 @@ impl Services<Owner> for App {
     fn clear_header(&self) {
         unsafe { (self.runtime.header_back_clear)() };
     }
+    #[optimize(speed)]
     fn enter(&self, target: Target) {
         match target {
             Target::Home(home) => unsafe { home.as_ref() }.enter(),
@@ -797,14 +861,28 @@ impl Services<Owner> for App {
                 }
             }
         }
+        // Synchronous entry, including a refused replacement, has no first render pending.
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if !self.requested() {
+            unsafe { xp_native_finish_navigation_loading() };
+        }
+    }
+    fn suspend(&self, target: Target) {
+        if let Target::Home(home) = target {
+            unsafe { home.as_ref() }.release_masks();
+        }
     }
     fn exit(&self, target: Target) {
         match target {
-            Target::Home(home) => unsafe { home.as_ref() }.exit(),
+            Target::Home(home) => unsafe { home.as_ref().exit(&(*self.home_cache.get()).widths) },
             Target::Dialog(dialog) => dialog.exit(),
             Target::NetworkModes(modes) => network_modes::exit(modes),
             Target::Wifi(wifi) => wifi::exit(wifi),
-            Target::Settings(root) => unsafe { root.as_ref() }.exit(),
+            Target::Settings(root) => settings::exit(unsafe { root.as_ref() }),
             Target::Keyboard(keyboard) => keyboard::exit(unsafe { keyboard.as_ref() }),
             Target::Definition(target) => self.definition_exit(target),
             Target::Epub(epub) => unsafe { epub.as_ref().exit_owned() },
@@ -900,8 +978,8 @@ impl Services<Owner> for App {
         }
     }
 
-    fn home(&self) -> Option<Owner> {
-        self.new_home(0, false)
+    fn home(&self, after_reader: bool) -> Option<Owner> {
+        self.new_home(0, cfg!(feature = "display-uc8279c-a4") && after_reader)
     }
     fn request_update(&self) {
         self.request(false);
@@ -924,14 +1002,21 @@ impl Services<Owner> for App {
         }
         unsafe { (self.runtime.diagnostic)(2, 1, 0) };
     }
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    fn freeze_sleep_background(&self, incoming: Target) {
+        if let Target::Legacy(sleep) = incoming {
+            unsafe { (self.legacy.prepare_sleep)(sleep.as_ptr()) };
+        }
+    }
+
     fn prepare_sleep(&self, target: Target) {
         match target {
-            Target::Epub(epub) => unsafe { epub.as_ref() }.flush_session(),
+            Target::Epub(epub) => unsafe { epub.as_ref() }.prepare_sleep(),
             Target::Legacy(target) | Target::SettingsSection(target) => unsafe {
                 (self.legacy.prepare_sleep)(target.as_ptr())
             },
-            Target::Home(_)
-            | Target::NetworkModes(_)
+            Target::Home(home) => unsafe { home.as_ref() }.release_masks(),
+            Target::NetworkModes(_)
             | Target::Wifi(_)
             | Target::Keyboard(_)
             | Target::Dialog(_)
@@ -942,6 +1027,7 @@ impl Services<Owner> for App {
     }
 }
 
+#[optimize(speed)]
 unsafe extern "C" fn facts() -> abi::Facts {
     let Some(app) = app() else {
         return unsafe { core::mem::zeroed() };
@@ -968,6 +1054,7 @@ unsafe extern "C" fn facts() -> abi::Facts {
     }
 }
 
+#[optimize(speed)]
 unsafe extern "C" fn home_action() -> u8 {
     app().map_or(HomeAction::Ignore as u8, |app| {
         app.input.borrow().action() as u8
@@ -1057,7 +1144,9 @@ pub unsafe extern "C" fn xp_app_init(
             },
             runtime,
         ),
-        widths: UnsafeCell::new(xp_ui::home::view::Widths::default()),
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        list_history: UnsafeCell::default(),
+        home_cache: UnsafeCell::new(home::RenderCache::default()),
         #[cfg(feature = "app-test")]
         clipping_loaded_observer: Cell::new(None),
         #[cfg(feature = "app-test")]
@@ -1089,6 +1178,7 @@ pub unsafe extern "C" fn xp_app_init(
 }
 
 #[no_mangle]
+#[optimize(speed)]
 pub extern "C" fn xp_app_loop() {
     if let Some(app) = app() {
         driver::run(app);
@@ -1106,7 +1196,7 @@ pub unsafe extern "C" fn xp_app_render(token: *mut abi::RenderToken) {
     let (target, visit) = app.signals.with(|signals| (signals.target, signals.visit));
     let painted = match target {
         Some(Target::Home(home)) => {
-            unsafe { home.as_ref().render(&mut *app.widths.get()) }.is_some()
+            unsafe { home.as_ref().render(&mut *app.home_cache.get()) }.is_some()
         }
         Some(Target::Legacy(target) | Target::SettingsSection(target)) => {
             unsafe { (app.legacy.render)(target.as_ptr(), token) };
@@ -1128,6 +1218,14 @@ pub unsafe extern "C" fn xp_app_render(token: *mut abi::RenderToken) {
         None => false,
     };
     if painted {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            xp_native_finish_navigation_loading()
+        };
         app.signals.with(|signals| signals.painted_visit = visit);
     }
 }
@@ -1300,7 +1398,10 @@ pub unsafe extern "C" fn xp_app_event(event: *const abi::Event) -> abi::EventRes
             let input = unsafe { event.value.boot_input };
             let mut state = app.driver.get();
             state.allow_sleep_at = input.allow_sleep_at;
-            state.wake_release_pending = input.wake_release_pending != 0;
+            app.input
+                .borrow_mut()
+                .power
+                .begin(input.power_held != 0, input.suppress_power != 0);
             app.driver.set(state);
             true
         }

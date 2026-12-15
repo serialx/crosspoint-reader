@@ -222,12 +222,13 @@ __attribute__((weak)) void xp_settings_shell_theme_reload(void) { std::abort(); 
 #include <xp_sd_physical.h>
 extern "C" {
 __attribute__((weak)) const XpLoadedFonts* xp_native_chapter_font_owner(void*) { std::abort(); }
-__attribute__((weak)) bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char*, XpPluginJson*) {
+__attribute__((weak)) bool xp_native_plugin_metadata(XpPluginMetadataStorage*, const char*, XpPluginBuffer*) {
   std::abort();
 }
 __attribute__((weak)) size_t heap_caps_get_largest_free_block(uint32_t) { return 200 * 1024; }
 __attribute__((weak)) void xp_native_sd_handle_init(XpSdFileSlot*) { std::abort(); }
 __attribute__((weak)) void xp_native_sd_handle_destroy(XpSdFileSlot*) { std::abort(); }
+__attribute__((weak)) bool xp_native_sd_source_identity(const char*, uint32_t*) { std::abort(); }
 __attribute__((weak)) uint8_t xp_native_sd_file_open(XpSdFileSlot*, const char*, uint32_t*) { std::abort(); }
 __attribute__((weak)) int32_t xp_native_sd_file_read(XpSdFileSlot*, uint8_t*, size_t) { std::abort(); }
 __attribute__((weak)) uint8_t xp_native_sd_file_seek(XpSdFileSlot*, uint32_t) { std::abort(); }
@@ -301,4 +302,17 @@ __attribute__((weak)) void xp_native_page_image_log(void*, const XpPageImage*, c
                                                     int32_t) {
   std::abort();
 }
+}
+
+// Archives without app-test also contain the native reader sync imports.
+#include <xp_epub_session.h>
+extern "C" {
+__attribute__((weak)) bool xp_bookmark_digest(XpAppText, uint8_t*) { std::abort(); }
+__attribute__((weak)) int64_t xp_reader_clock(bool*) { std::abort(); }
+__attribute__((weak)) void xp_reader_history(XpAppText, XpAppText, int64_t, bool, uint32_t, uint16_t, uint16_t) {
+  std::abort();
+}
+__attribute__((weak)) bool xp_reader_sleep_enabled() { std::abort(); }
+__attribute__((weak)) void xp_reader_sleep_book(XpAppText, const XpEpubPosition*, int32_t) { std::abort(); }
+__attribute__((weak)) void xp_reader_sleep_moved(XpAppText, XpAppText) { std::abort(); }
 }

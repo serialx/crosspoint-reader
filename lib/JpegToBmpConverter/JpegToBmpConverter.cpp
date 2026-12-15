@@ -1,5 +1,6 @@
 #include "JpegToBmpConverter.h"
 
+#include <Arduino.h>
 #include <HalDisplay.h>
 #include <HalStorage.h>
 #include <JPEGDEC.h>
@@ -8,24 +9,27 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <xp_ffi.h>
+
+#include "../GfxRenderer/BitmapHelpers.h"
 namespace {
 constexpr size_t MIN_FREE_HEAP = 52 * 1024;
 // Static file pointer for JPEGDEC open callback.
 // Safe in single-threaded embedded context; never accessed concurrently.
 static HalFile* s_jpegFile = nullptr;
-static uint8_t s_jpegIoSinceYield = 0;
+static uint32_t s_lastYieldMs = 0;
 
-static void yieldToIdle() { vTaskDelay(1); }
-
-static void yieldDuringJpegIo() {
-  if (++s_jpegIoSinceYield < 4) return;
-  s_jpegIoSinceYield = 0;
-  yieldToIdle();
+// Let other tasks run once 250 ms have passed, the page decoder's cadence.
+static void yieldToIdle() {
+  const uint32_t now = millis();
+  if (now - s_lastYieldMs < 250) return;
+  s_lastYieldMs = now;
+  vTaskDelay(1);
 }
+
+static void yieldDuringJpegIo() { yieldToIdle(); }
 
 void* bmpJpegOpen(const char* /*filename*/, int32_t* size) {
   if (!s_jpegFile || !*s_jpegFile) return nullptr;
-  s_jpegIoSinceYield = 0;
   s_jpegFile->seek(0);
   *size = static_cast<int32_t>(s_jpegFile->size());
   yieldDuringJpegIo();
@@ -77,18 +81,15 @@ struct Context {
   XpAssetJpegBlock block = nullptr;
   bool attempted = false;
   int result = 0;
+  bool outOfMemory = false;
 };
 int draw(JPEGDRAW* row) {
   auto& self = *static_cast<Context*>(row->pUser);
   return self.block(self.state, row->x, row->y, row->iWidthUsed, row->iHeight, row->iWidth,
                     reinterpret_cast<const uint8_t*>(row->pPixels));
 }
-void write(void* raw, const uint8_t* bytes, size_t len) {
-  auto& out = static_cast<Context*>(raw)->output;
-  if (len == 1)
-    out.write(*bytes);
-  else
-    out.write(bytes, len);
+bool write(void* raw, const uint8_t* bytes, size_t len) {
+  return static_cast<Context*>(raw)->output.write(bytes, len) == len;
 }
 void progress(void*) { yieldToIdle(); }
 bool decode(void* raw, void* state, XpAssetJpegBlock block) {
@@ -104,7 +105,7 @@ bool decode(void* raw, void* state, XpAssetJpegBlock block) {
 // Events describe conversion milestones and failures; formatting stays in C++.
 void diagnostic(void* raw, uint32_t event, [[maybe_unused]] int32_t a, [[maybe_unused]] int32_t b,
                 [[maybe_unused]] int32_t c, [[maybe_unused]] int32_t d) {
-  [[maybe_unused]] const auto& self = *static_cast<Context*>(raw);
+  auto& self = *static_cast<Context*>(raw);
   switch (static_cast<JpegDiagnostic>(event)) {
     case JpegDiagnostic::Dimensions:
       LOG_DBG("JPG", "JPEG dimensions: %dx%d", a, b);
@@ -120,12 +121,15 @@ void diagnostic(void* raw, uint32_t event, [[maybe_unused]] int32_t a, [[maybe_u
               self.sourceHeight, a, b, c, d, self.targetWidth, self.targetHeight);
       break;
     case JpegDiagnostic::McuAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: MCU buffer (%d bytes)", a);
       break;
     case JpegDiagnostic::RowAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: BMP row buffer");
       break;
     case JpegDiagnostic::SmoothAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: progressive smoothing buffers");
       break;
     case JpegDiagnostic::Smoothing:
@@ -133,12 +137,15 @@ void diagnostic(void* raw, uint32_t event, [[maybe_unused]] int32_t a, [[maybe_u
               static_cast<unsigned>(c * 3));
       break;
     case JpegDiagnostic::ScaleAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: scaling buffers");
       break;
     case JpegDiagnostic::DitherOneAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: Atkinson1BitDitherer");
       break;
     case JpegDiagnostic::DitherTwoAllocation:
+      self.outOfMemory = true;
       LOG_ERR("JPG", "OOM: AtkinsonDitherer");
       break;
     case JpegDiagnostic::BlockOrigin:
@@ -151,15 +158,17 @@ void diagnostic(void* raw, uint32_t event, [[maybe_unused]] int32_t a, [[maybe_u
 }
 }  // namespace
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& file, Print& output, int width, int height, bool oneBit,
-                                                     bool crop, bool originalThresholds) {
+                                                     bool crop, bool originalThresholds, bool* outOfMemory) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", width, height);
   if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
+    if (outOfMemory) *outOfMemory = true;
     LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(), MIN_FREE_HEAP);
     return false;
   }
   s_jpegFile = &file;
   const auto jpeg = makeUniqueNoThrow<JPEGDEC>();
   if (!jpeg) {
+    if (outOfMemory) *outOfMemory = true;
     LOG_ERR("JPG", "OOM: JPEG decoder");
     return false;
   }
@@ -170,9 +179,16 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& file, Print& outpu
   const ScopedCleanup cleanup{[&jpeg]() { jpeg->close(); }};
   Context context{*jpeg, output, jpeg->getWidth(), jpeg->getHeight(), width, height};
   const XpAssetJpegServices services{&context, write, progress, diagnostic, decode};
-  const XpAssetJpegConfig config{width, height, oneBit, crop, originalThresholds};
+  const XpAssetJpegConfig config{
+      width,
+      height,
+      oneBit,
+      crop,
+      originalThresholds,
+      {g_panelGrayLevels[0], g_panelGrayLevels[1], g_panelGrayLevels[2], g_panelGrayLevels[3]}};
   if (!xp_assets_jpeg_bmp(context.sourceWidth, context.sourceHeight, jpeg->getJPEGType() == JPEG_MODE_PROGRESSIVE,
                           &config, &services)) {
+    if (outOfMemory) *outOfMemory = context.outOfMemory;
     if (context.attempted) LOG_ERR("JPG", "JPEG decode failed (rc=%d, err=%d)", context.result, jpeg->getLastError());
     return false;
   }
@@ -187,14 +203,16 @@ bool JpegToBmpConverter::jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, b
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetWidth, targetHeight, false, crop, originalThresholds);
 }
 
+#ifndef ARDUINO
 // Convert with custom target size (for thumbnails, 2-bit)
 bool JpegToBmpConverter::jpegFileToBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                      int targetMaxHeight) {
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, false);
 }
+#endif
 
 // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
-                                                         int targetMaxHeight) {
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+                                                         int targetMaxHeight, bool* outOfMemory) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, outOfMemory);
 }

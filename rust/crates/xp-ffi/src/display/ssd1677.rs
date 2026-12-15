@@ -7,7 +7,25 @@ struct State {
     platform: *const Platform,
     panel: Ssd1677,
 }
+#[cfg(feature = "ssd1677-resident")]
 const _: () = assert!(size_of::<State>() <= 16 + 2 * size_of::<*const c_void>());
+#[cfg(not(feature = "ssd1677-resident"))]
+const _: () = assert!(size_of::<State>() <= 16 + 6 * size_of::<*const c_void>());
+
+#[cfg(not(feature = "ssd1677-resident"))]
+unsafe impl xp_display::retained::Psram for Allocator<'_> {
+    fn allocate(&mut self, bytes: usize) -> *mut u8 {
+        let Some(p) = self.0 else {
+            return core::ptr::null_mut();
+        };
+        unsafe { p.alloc.unwrap()(p.ctx, bytes as u32, 2).cast() }
+    }
+    unsafe fn release(&mut self, ptr: *mut u8) {
+        if let Some(p) = self.0 {
+            p.free.unwrap()(p.ctx, ptr.cast());
+        }
+    }
+}
 const _: () = assert!(align_of::<State>() <= align_of::<*const c_void>());
 
 struct Allocator<'a>(Option<&'a Platform>);
@@ -87,11 +105,163 @@ unsafe fn execute(
     r: &DisplayRequest,
 ) -> Result<u32, u32> {
     let turn_off = r.flags & FLAG_TURN_OFF != 0;
+    let result = RESULT_COMMITTED;
+    match r.operation {
+        OP_BEGIN => {
+            panel.begin(bus);
+            #[cfg(not(feature = "ssd1677-resident"))]
+            panel.init_history(&mut Allocator(platform.as_ref()), r.arg != 0);
+        }
+        OP_READER_REFRESH => panel.reader(r.arg != 0),
+        OP_BACKGROUND => panel.background(r.arg != 0),
+        OP_GRAY_CLEANUP if r.data.is_null() => panel.cleanup_empty(),
+        OP_SLEEP => panel.sleep(bus),
+        OP_DISPLAY_FINISH if r.data.is_null() => panel.finish(bus, None),
+        OP_GRAY_BEGIN if r.mode == 1 && r.data.is_null() => {
+            panel.begin_gray(bus, &[], 1, refresh(r.arg).ok_or(INVALID)?, turn_off);
+        }
+        OP_DISPLAY_WINDOW | OP_SEED_PREVIOUS | OP_GRAY_LSB | OP_GRAY_MSB if r.data.is_null() => {}
+        OP_GRAY_STRIP => {
+            if r.data.is_null() || r.height == 0 {
+                return Ok(result);
+            }
+            if r.mode > 1 || u32::from(r.y) + u32::from(r.height) > u32::from(panel.height) {
+                return Err(INVALID);
+            }
+            let count = usize::from(r.height) * usize::from(panel.width / 8);
+            if let Some(rows) = optional(r.data, r.data_len, count)? {
+                panel.gray_strip(bus, r.mode == 1, rows, r.y, r.height);
+                if r.flags & FLAG_RESTORE_WINDOW != 0 {
+                    panel.restore_full_window(bus);
+                }
+            }
+        }
+        OP_GRAY_DISPLAY | OP_GRAY_CALIBRATE => {
+            let lut = optional(r.lut, r.lut_len, 110)?;
+            let calibration = r.operation == OP_GRAY_CALIBRATE;
+            if panel.gray_fallback() && (lut.is_none() || calibration) {
+                if cfg!(feature = "ssd1677-resident") {
+                    return Err(INVALID);
+                }
+                panel.display(
+                    bus,
+                    optional(r.data, r.data_len, panel.frame_size())?.ok_or(INVALID)?,
+                    None,
+                    Refresh::Full,
+                    !calibration && turn_off,
+                    false,
+                );
+                return Ok(result);
+            }
+            panel.gray_display(
+                bus,
+                !calibration && turn_off,
+                if calibration { None } else { lut },
+                calibration || r.flags & FLAG_FACTORY != 0,
+            );
+        }
+        OP_CUSTOM_LUT => {
+            let lut = if r.arg != 0 {
+                Some(optional(r.lut, r.lut_len, 110)?.ok_or(INVALID)?)
+            } else {
+                None
+            };
+            panel.set_lut(bus, lut);
+        }
+        OP_RESYNC => panel.resync(),
+        OP_POWER_OFF_BETWEEN_FRAMES => panel.power_off_between_frames(bus),
+        OP_GRAY_PRECONDITION
+        | OP_GRAY_PREPARE
+        | OP_GRAY_REVERT
+        | OP_SKIP_INITIAL_RESYNC
+        | OP_BEGIN_WORK
+        | OP_ABORT_POST
+        | OP_QUERY
+        | OP_MAINTENANCE
+        | OP_IDLE
+        | OP_COMPLETE_NEXT
+        | OP_FULL_COMPLETES
+        | OP_ACCENT
+        | OP_FAST_CUTOFF
+        | OP_HOLD_FULL => {}
+        _ if !cfg!(feature = "ssd1677-resident") => {
+            return execute_buffered(panel, platform, bus, r);
+        }
+        _ => return Err(UNSUPPORTED),
+    }
+    Ok(result)
+}
+
+unsafe fn execute_buffered(
+    panel: &mut Ssd1677,
+    platform: *const Platform,
+    bus: &mut &DisplayBus,
+    r: &DisplayRequest,
+) -> Result<u32, u32> {
+    let turn_off = r.flags & FLAG_TURN_OFF != 0;
     let size = panel.frame_size();
     let mut result = RESULT_COMMITTED;
+    #[cfg(not(feature = "ssd1677-resident"))]
+    if matches!(
+        r.operation,
+        OP_DISPLAY
+            | OP_DISPLAY_START
+            | OP_SEED_PREVIOUS
+            | OP_GRAY_CLEANUP
+            | OP_GRAY_BASE
+            | OP_SSD_TEXT_BEGIN
+    ) {
+        panel.reserve_turn(&mut Allocator(platform.as_ref()));
+    }
     match r.operation {
-        OP_BEGIN => panel.begin(bus),
-        OP_SLEEP => panel.sleep(bus),
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_TEXT_BEGIN => {
+            if !panel.begin_text(
+                bus,
+                optional(r.data, r.data_len, size)?.ok_or(INVALID)?,
+                refresh(r.arg).ok_or(INVALID)?,
+                r.mode != 0,
+            ) {
+                result = 0;
+            }
+        }
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_TEXT => {
+            let text =
+                xp_display::ssd::TextSource::borrow(r.data, r.data_len, size).ok_or(INVALID)?;
+            if !panel.text(
+                bus,
+                text,
+                r.arg != 0,
+                turn_off,
+                optional(r.lut, r.lut_len, 110)?,
+            ) {
+                result = 0;
+            }
+        }
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_TEXT_FAILED => panel.text_failed(),
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_TEXT_CLEANUP => panel.cleanup_text(),
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_RESTORE_INK => panel.restore_ink(
+            bus,
+            optional(r.data, r.data_len, size)?.ok_or(INVALID)?,
+            r.arg != 0,
+        ),
+        #[cfg(not(feature = "ssd1677-resident"))]
+        OP_SSD_OVERLAY => {
+            let rect = xp_display::ssd::Overlay {
+                frame: optional(r.data, r.data_len, size)?,
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height,
+            };
+            if !panel.overlay(bus, rect) {
+                result = 0;
+            }
+        }
         OP_DISPLAY | OP_DISPLAY_START => {
             let frame = optional(r.data, r.data_len, size)?.ok_or(INVALID)?;
             let previous = optional(r.previous, r.previous_len, size)?;
@@ -174,67 +344,6 @@ unsafe fn execute(
                 panel.gray_strip(bus, r.operation == OP_GRAY_MSB, frame, 0, panel.height);
             }
         }
-        OP_GRAY_STRIP => {
-            if r.data.is_null() || r.height == 0 {
-                return Ok(result);
-            }
-            if r.mode > 1 || u32::from(r.y) + u32::from(r.height) > u32::from(panel.height) {
-                return Err(INVALID);
-            }
-            let count = usize::from(r.height) * usize::from(panel.width / 8);
-            if let Some(rows) = optional(r.data, r.data_len, count)? {
-                panel.gray_strip(bus, r.mode == 1, rows, r.y, r.height);
-                if r.flags & FLAG_RESTORE_WINDOW != 0 {
-                    panel.restore_full_window(bus);
-                }
-            }
-        }
-        OP_GRAY_DISPLAY | OP_GRAY_CALIBRATE => {
-            let lut = optional(r.lut, r.lut_len, 110)?;
-            let calibration = r.operation == OP_GRAY_CALIBRATE;
-            if panel.gray_fallback() && (lut.is_none() || calibration) {
-                panel.display(
-                    bus,
-                    optional(r.data, r.data_len, size)?.ok_or(INVALID)?,
-                    None,
-                    Refresh::Full,
-                    !calibration && turn_off,
-                    false,
-                );
-                return Ok(result);
-            }
-            panel.gray_display(
-                bus,
-                !calibration && turn_off,
-                if calibration { None } else { lut },
-                calibration || r.flags & FLAG_FACTORY != 0,
-            );
-        }
-        OP_CUSTOM_LUT => {
-            let lut = if r.arg != 0 {
-                Some(optional(r.lut, r.lut_len, 110)?.ok_or(INVALID)?)
-            } else {
-                None
-            };
-            panel.set_lut(bus, lut);
-        }
-        OP_RESYNC => panel.resync(),
-        OP_POWER_OFF_BETWEEN_FRAMES => panel.power_off_between_frames(bus),
-        OP_GRAY_PRECONDITION
-        | OP_GRAY_PREPARE
-        | OP_GRAY_REVERT
-        | OP_SKIP_INITIAL_RESYNC
-        | OP_BACKGROUND
-        | OP_BEGIN_WORK
-        | OP_ABORT_POST
-        | OP_QUERY
-        | OP_MAINTENANCE
-        | OP_IDLE
-        | OP_COMPLETE_NEXT
-        | OP_FULL_COMPLETES
-        | OP_ACCENT
-        | OP_FAST_CUTOFF
-        | OP_HOLD_FULL => {}
         _ => return Err(UNSUPPORTED),
     }
     Ok(result)
@@ -282,6 +391,13 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             OK
         }
         Action::Drop(storage) => {
+            #[cfg(not(feature = "ssd1677-resident"))]
+            {
+                let state = storage.cast::<State>();
+                (*state)
+                    .panel
+                    .release(&mut Allocator((*state).platform.as_ref()));
+            }
             core::ptr::drop_in_place(storage.cast::<State>());
             OK
         }
@@ -309,7 +425,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
     }
 }
 
-#[cfg(feature = "reader-strips")]
+#[cfg(any(feature = "reader-strips", feature = "ssd1677-resident"))]
 pub(super) unsafe fn execute_source(
     storage: *mut c_void,
     bus: &mut &DisplayBus,
@@ -320,9 +436,43 @@ pub(super) unsafe fn execute_source(
     if r.data_len as usize != panel.frame_size() || source.width != panel.width {
         return Err(INVALID);
     }
+    #[cfg(feature = "ssd1677-resident")]
+    let resident = r.flags & FLAG_RESIDENT_SOURCE != 0;
     let mut frame = xp_display::frame::Frame::streamed(source)?;
+    #[cfg(feature = "ssd1677-resident")]
+    if resident {
+        frame.set_resident();
+    }
     let mut result = RESULT_COMMITTED;
     match r.operation {
+        #[cfg(feature = "ssd1677-resident")]
+        OP_DISPLAY_WINDOW if resident => {
+            panel.resident_window(
+                bus,
+                &mut frame,
+                Window {
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                },
+                r.flags & FLAG_TURN_OFF != 0,
+            )?;
+        }
+        #[cfg(feature = "ssd1677-resident")]
+        OP_GRAY_BEGIN if resident && r.mode == 1 => {
+            panel.begin_gray(
+                bus,
+                &[],
+                1,
+                refresh(r.arg).ok_or(INVALID)?,
+                r.flags & FLAG_TURN_OFF != 0,
+            );
+        }
+        #[cfg(feature = "ssd1677-resident")]
+        OP_GRAY_MSB | OP_GRAY_LSB if resident => {
+            panel.resident_gray_plane(bus, &mut frame, r.operation == OP_GRAY_MSB)?
+        }
         OP_GRAY_BEGIN => {
             if r.mode != 0 {
                 return Err(UNSUPPORTED);

@@ -39,7 +39,7 @@ def check_x3_cleanup_recovery(run):
         'gray input must differ between planes and from the cleanup bitmap')
     assert counts['step cleanup'] == 0, 'buffered cleanup activated a waveform'
     assert counts['step display 2'] == 1, 'warm Fast must leave gray on the glass'
-    assert counts['step gray-base 1'] == 2, 'buffered cleanup lost the Half scrub before the settle'
+    assert counts['step gray-base 1'] == 1, 'synced Half must use one differential settle'
 
     waveform_mismatches = []
     for failure in (None, 0, 7, 13):
@@ -55,7 +55,7 @@ def check_x3_cleanup_recovery(run):
             if activations[step] != counts[step]:
                 waveform_mismatches.append((failure, step, activations[step], counts[step]))
     assert not waveform_mismatches, ('waveform count differs from buffered path', waveform_mismatches)
-    print('uc8253: buffered, streamed and first/middle/last cleanup failures preserve the Half scrub and settle')
+    print('uc8253: buffered, streamed and first/middle/last cleanup failures preserve the differential Half settle')
 
 
 def main():

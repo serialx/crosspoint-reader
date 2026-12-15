@@ -43,7 +43,13 @@ impl App {
         }
         let mut settings = MaybeUninit::<XpEpubSettings>::uninit();
         unsafe { (self.epub.settings_snapshot)(0, settings.as_mut_ptr()) };
-        let touch = unsafe { settings.assume_init() }.touch_controls != 0;
+        let settings = unsafe { settings.assume_init() };
+        let touch = xp_ui::reader::input::Config {
+            touch_controls: settings.touch_controls,
+            next_gesture: settings.page_gesture,
+            prev_gesture: settings.previous_gesture,
+            ..Default::default()
+        };
         let child = unsafe {
             target
                 .as_ref()
@@ -63,6 +69,14 @@ impl App {
     }
     #[inline(never)]
     pub(super) fn definition_render(&self, target: NonNull<DefinitionSession>) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        if let Some(painted) = unsafe { target.as_ref().render_bands(self.resources, self.epub) } {
+            return painted;
+        }
         unsafe { target.as_ref().render(self.resources, self.epub) }.is_ok()
     }
     #[inline(never)]

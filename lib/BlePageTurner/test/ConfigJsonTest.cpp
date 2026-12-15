@@ -5,7 +5,7 @@
 
 #include <gtest/gtest.h>
 
-#include "BlePageTurnerJson.h"
+#include "BleStoreWire.h"
 
 namespace bleturner {
 namespace {

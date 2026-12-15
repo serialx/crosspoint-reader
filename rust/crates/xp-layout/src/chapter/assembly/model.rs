@@ -9,6 +9,7 @@ pub enum Error {
 }
 pub type Result<T = ()> = core::result::Result<T, Error>;
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 pub(super) fn push<T>(items: &mut Vec<T>, item: T) -> Result {
     reserve_one(items)?;
     items.push(item);
@@ -264,6 +265,10 @@ pub trait Sink {
     fn anchor_starts_chapter(&self) -> bool;
     fn record_anchor(&mut self, page: u16) -> Result;
     fn font_variant(&mut self, font: i32, scale: f32) -> i32;
+    #[cfg(feature = "publisher-fonts")]
+    fn family_variant(&mut self, font: i32, scale: f32, _family: u32) -> i32 {
+        self.font_variant(font, scale)
+    }
     fn line_height(&mut self, font: i32, compression: f32) -> i32;
     fn raw_line_height(&mut self, font: i32) -> i32 {
         self.line_height(font, 1.0)

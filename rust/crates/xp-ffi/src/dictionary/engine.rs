@@ -336,15 +336,33 @@ pub unsafe extern "C" fn xp_dictionary_search(
     failed
 }
 /// # Safety
-/// Input is initialized and output offsets are writable. No bytes are retained.
+/// The query is compacted before trimming so marks cannot hide edge punctuation.
+/// # Safety
+/// Input is writable for len bytes and the two output offsets are disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn xp_dictionary_clean_bounds(
-    data: *const u8,
+    data: *mut u8,
     len: usize,
     start: *mut usize,
     end: *mut usize,
 ) {
-    let b = bytes(data, len);
+    let bytes = slice::from_raw_parts_mut(data, len);
+    let (mut read, mut written) = (0, 0);
+    while read < len {
+        let begin = read;
+        let Some(cp) = xp_core::utf8::next(bytes, &mut read) else {
+            break;
+        };
+        // Retain Arabic shaddah, hamza and maddah.
+        if matches!(cp, 0x591..=0x5bd | 0x5bf | 0x5c1..=0x5c2 | 0x5c4..=0x5c5 |
+            0x5c7..=0x5c9 | 0xfb1e | 0x64b..=0x650 | 0x652 | 0x670)
+        {
+            continue;
+        }
+        bytes.copy_within(begin..read, written);
+        written += read - begin;
+    }
+    let b = &mut bytes[..written];
     let mut lo = 0;
     let mut hi = b.len();
     while lo < hi {
@@ -381,17 +399,38 @@ pub unsafe extern "C" fn xp_dictionary_clean_bounds(
             }
         }
     }
+    b[lo..hi].make_ascii_lowercase();
     *start = lo;
     *end = hi;
 }
 /// # Safety
 /// Data borrows len writable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn xp_dictionary_lower(data: *mut u8, len: usize) {
-    if len > 0 {
-        for b in slice::from_raw_parts_mut(data, len) {
-            *b = b.to_ascii_lowercase();
+pub unsafe extern "C" fn xp_dictionary_lower(data: *mut u8, len: usize) -> usize {
+    let bytes = slice::from_raw_parts_mut(data, len);
+    let (mut read, mut written) = (0, 0);
+    let mut changed = false;
+    while read < len {
+        let begin = read;
+        let Some(cp) = xp_core::utf8::next(bytes, &mut read) else {
+            break;
+        };
+        let lower = xp_core::text::lower(cp);
+        let mut encoded = [0; 4];
+        let count = xp_core::utf8::encode(lower, &mut encoded);
+        if lower != cp && count <= read - begin {
+            bytes[written..written + count].copy_from_slice(&encoded[..count]);
+            written += count;
+            changed = true;
+        } else {
+            bytes.copy_within(begin..read, written);
+            written += read - begin;
         }
+    }
+    if changed {
+        written
+    } else {
+        0
     }
 }
 /// # Safety

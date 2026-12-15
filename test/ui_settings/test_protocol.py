@@ -47,7 +47,6 @@ def run(archive, mutate=False):
       general.push_back(17);
       std::vector<int> controls;
       if (caps & 8) controls.push_back(16);
-      if (!(caps & 16)) controls.push_back(1);
       controls.push_back(255);
       std::vector<int> network{255, 6};
       if (caps & 32) network.push_back(7);

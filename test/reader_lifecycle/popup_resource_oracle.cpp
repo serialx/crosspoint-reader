@@ -77,8 +77,9 @@ struct InteractionBuffer {
 };
 enum class TextAlign { Center };
 enum class SelectionStyle { Default, InvertFill };
-enum class Color { Black };
+enum class Color { Black, LightGray };
 struct Paint {
+  static Paint dither(Color) { return {}; }
   static Paint solid(Color) { return {}; }
 };
 struct Style {
@@ -99,6 +100,8 @@ struct Insets {
   int16_t left, top, right, bottom;
 };
 struct Rect {
+  int bottom() const { return y + height; }
+  int right() const { return x + width; }
   int16_t x = 0, y = 0, width = 600, height = 800;
 };
 struct Size {
@@ -107,7 +110,11 @@ struct Size {
 struct DeviceContext {
   Rect screen() const { return {}; }
 };
+static int listTopIndexFor(int selected, int top, int visible, int count) {
+  return std::clamp(std::clamp(top, selected - visible + 1, selected), 0, count - visible);
+}
 struct GfxRendererTarget {
+  void fill(Rect, Paint) {}
   static constexpr int FONT_BODY = 1;
   DeviceContext deviceContext() const { return {}; }
   int lineHeight(int) const { return 16; }
@@ -140,7 +147,9 @@ struct OptionDialogProps {
 };
 template <size_t N>
 struct Frame {
-  Frame(GfxRendererTarget&, const DeviceContext&, const InputSnapshot&, InteractionBuffer<N>&) {}
+  GfxRendererTarget& target_;
+  Frame(GfxRendererTarget& t, const DeviceContext&, const InputSnapshot&, InteractionBuffer<N>&) : target_(t) {}
+  GfxRendererTarget& target() { return target_; }
   void hit(Rect, ActionId, int, int) {}
 };
 static uint8_t renderedCount = 0;
@@ -173,6 +182,9 @@ struct MappedInputManager {
   enum class Button { NavPrevious, NavNext, Confirm, Back };
   freeink::ui::InputSnapshot snap{};
   std::array<bool, 4> pressed{}, released{};
+  enum class SwipeDir { None, Up, Down };
+  SwipeDir swipe = SwipeDir::None;
+  SwipeDir wasSwipe() const { return swipe; }
   bool wasPressed(Button b) const { return pressed[static_cast<size_t>(b)]; }
   bool wasReleased(Button b) const { return released[static_cast<size_t>(b)]; }
   struct Labels {
@@ -190,6 +202,7 @@ static const freeink::ui::ThemeTokens& refreshSharedUiThemeTokens(freeink::ui::G
   return tokens;
 }
 struct UITheme {
+  freeink::ui::Rect getScreenSafeArea(const GfxRenderer&, bool, bool) const { return {}; }
   struct Metrics {
     int optionPopupInnerPadding = 4, optionPopupItemSpacing = 2, popupFrameThickness = 1, popupCornerRadius = 2,
         optionPopupSelectionVPadding = 2, optionPopupDialogSideMargin = 8;
@@ -275,30 +288,37 @@ static void copiedLabelsAndCap() {
   const auto expected = input->labels;
   show(popup, *input, selection, 32);
   assert(popup.ownedStrings == expected && popup.ownedStrings.size() == 33);
-  assert(popup.selectedIndex == 0 && activeLeaf(&popup));
+  assert(popup.selectedIndex == 32 && activeLeaf(&popup));
   for (unsigned i = 0; i < 33; ++i) assert(input->calls[i] == 1);
   for (auto& text : input->labels) text.assign(255, '!');
   input.reset();
   assert(popup.ownedStrings == expected);
   GfxRenderer renderer;
   popup.render(renderer);
-  assert(freeink::ui::renderedCount == 16 && freeink::ui::renderedFocus == 0);
+  assert(freeink::ui::renderedCount == 16 && freeink::ui::renderedFocus == 15);
   for (int i = 0; i < 16; ++i) {
-    assert(freeink::ui::renderedLabels[i] == expected[i]);
-    assert(freeink::ui::renderedValues[i] == i);
+    assert(freeink::ui::renderedLabels[i] == expected[17 + i]);
+    assert(freeink::ui::renderedValues[i] == 17 + i);
   }
   auto update = [] { event(Update); };
   assert(popup.handleButtons(true, false, false, false, update));
-  assert(popup.selectedIndex == 15);
+  assert(popup.selectedIndex == 31);
+  MappedInputManager inputState;
+  inputState.swipe = MappedInputManager::SwipeDir::Down;
+  assert(popup.handleInput(inputState, [] {}));
+  popup.render(renderer);
+  assert(freeink::ui::renderedValues[0] == 1 && freeink::ui::renderedFocus == -1);
   expectEvents({Update});
   assert(popup.handleButtons(false, true, false, false, update));
-  assert(popup.selectedIndex == 0);
+  assert(popup.selectedIndex == 32);
+  popup.render(renderer);
+  assert(freeink::ui::renderedValues[15] == 32 && freeink::ui::renderedFocus == 15);
   expectEvents({Update});
   assert(popup.handleButtons(false, false, true, false, [&] {
     assert(selection.calls == 1 && "choice must precede requestUpdate");
     event(Update);
   }));
-  assert(selection.index == 0 && !activeLeaf(&popup));
+  assert(selection.index == 32 && !activeLeaf(&popup));
   expectEvents({Choice, Update});
   assert(!popup.handleButtons(false, false, true, false, update));
   assert(selection.calls == 1);

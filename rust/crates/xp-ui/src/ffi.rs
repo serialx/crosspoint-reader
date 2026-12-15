@@ -81,6 +81,16 @@ unsafe fn scene(view: &SceneView) -> Option<Scene<'_>> {
         },
     })
 }
+/// Visit resolved painter operations in order. The owner keeps its bindings live
+/// through validation and recording. Resource emission is synchronous.
+pub unsafe fn record(
+    view: &SceneView,
+    viewport: Rect,
+    sink: &mut impl Sink,
+) -> Result<(), crate::scene::Error> {
+    let data = scene(view).ok_or(crate::scene::Error::Invalid)?;
+    draw::record(&data, viewport, sink)
+}
 struct Raster<'a> {
     target: &'a GlyphTarget,
     services: &'a Paint,
@@ -189,6 +199,29 @@ pub unsafe fn render(
     paint: *const Paint,
     resources: *const Paint,
 ) -> u8 {
+    unsafe { render_scene::<false>(view, target, paint, resources) }
+}
+
+/// # Safety
+/// A successful xp_ui_render has validated the same immutable scene, viewport and bindings.
+/// The target band and services obey the same synchronous storage contract as xp_ui_render.
+#[no_mangle]
+pub unsafe extern "C" fn xp_ui_replay_band(
+    view: *const SceneView,
+    target: *const GlyphTarget,
+    paint: *const Paint,
+    resources: *const Paint,
+) -> u8 {
+    unsafe { render_scene::<true>(view, target, paint, resources) }
+}
+
+#[inline(always)]
+unsafe fn render_scene<const REPLAY: bool>(
+    view: *const SceneView,
+    target: *const GlyphTarget,
+    paint: *const Paint,
+    resources: *const Paint,
+) -> u8 {
     let (Some(view), Some(target), Some(services)) = (
         unsafe { view.as_ref() },
         unsafe { target.as_ref() },
@@ -206,7 +239,10 @@ pub unsafe fn render(
     let Some(ref scene) = (unsafe { scene(view) }) else {
         return 0;
     };
-    if services.text.is_none() && scene.commands.iter().any(|c| c.kind == Kind::Text as u8) {
+    if !REPLAY
+        && services.text.is_none()
+        && scene.commands.iter().any(|c| c.kind == Kind::Text as u8)
+    {
         return 0;
     }
     let (w, h) = if target.orientation & 1 == 0 {
@@ -214,23 +250,23 @@ pub unsafe fn render(
     } else {
         (target.width, target.height)
     };
-    u8::from(
-        draw::render(
-            scene,
-            Rect {
-                x: 0,
-                y: 0,
-                w: w as i16,
-                h: h as i16,
-            },
-            &mut Raster {
-                target,
-                services,
-                resources: unsafe { resources.as_ref() },
-            },
-        )
-        .is_ok(),
-    )
+    let screen = Rect {
+        x: 0,
+        y: 0,
+        w: w as i16,
+        h: h as i16,
+    };
+    let mut raster = Raster {
+        target,
+        services,
+        resources: unsafe { resources.as_ref() },
+    };
+    let result = if REPLAY {
+        draw::paint_validated(scene, screen, &mut raster)
+    } else {
+        draw::render(scene, screen, &mut raster)
+    };
+    u8::from(result.is_ok())
 }
 /// # Safety
 /// view lends live immutable arrays; out is writable, aligned, and disjoint.

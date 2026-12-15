@@ -66,6 +66,7 @@ class Template {
     if (!config || (prefix.find('{') == prefix.npos && input.find('{') == input.npos)) {
       for (auto part : {prefix, input})
         for (unsigned char c : part)
+          // cppcheck-suppress useStlAlgorithm // Preserve byte order and stop at the first failed write.
           if (!sink.put(c)) return sink.done;
       return true;
     }

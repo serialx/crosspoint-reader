@@ -54,6 +54,8 @@ struct {
       case StrId::STR_STEP_HINT_SIDE: return tr(STR_STEP_HINT_SIDE);
       case StrId::STR_GO_TO_PERCENT: return tr(STR_GO_TO_PERCENT);
       case StrId::STR_CONFIRM: return tr(STR_CONFIRM);
+      case StrId::STR_HOLD_FOR_PERCENT_KEYPAD: return "Hold %s for keypad";
+      case StrId::STR_OK_BUTTON: return "OK";
       case StrId::STR_BACK: return "Back";
       case StrId::STR_SELECT: return "Select";
       default: std::abort();
@@ -102,6 +104,7 @@ struct EpubReaderPercentSelectionActivity {
   static void onSliderEvent(const fui::ActionEvent&, void*);
   void requestUpdate() {}
 };
+static bool readerHint = false;
 @DRAWING@
 
 struct Labels {
@@ -399,7 +402,8 @@ int main() {
                     theme.popupCornerRadius, orientation, touch, value, active, flash, inverted);
                 return 1;
               }
-              if (!flash) {
+              if (!flash && !touch) {
+                readerHint = true;
                 void* owner = xp_epub_test_percent_open(&adapterRuntime, value);
                 xp_epub_test_percent_render(owner, &adapterResources, &layout);
                 if (active >= 0) {
@@ -427,6 +431,8 @@ int main() {
                   return 1;
                 }
                 xp_epub_test_percent_close(owner);
+                readerHint = false;
+                drawNative();
                 ++adapterCases;
               }
               assert(scene.interaction_count == nativeHits.count());

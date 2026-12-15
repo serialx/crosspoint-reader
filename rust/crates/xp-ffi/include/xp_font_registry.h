@@ -11,9 +11,9 @@ extern "C" {
 typedef struct {
 #ifdef XP_SD_FONT_CATALOG
 #if defined(BOARD_HAS_PSRAM) && !defined(XP_APP_TEST)
-  uintptr_t words[sizeof(void*) == 8 ? 686 : 1149];
+  uintptr_t words[sizeof(void*) == 8 ? 706 : 1172];
 #else
-  uintptr_t words[sizeof(void*) == 8 ? 621 : 1084];
+  uintptr_t words[sizeof(void*) == 8 ? 639 : 1105];
 #endif
 #else
   uintptr_t words[sizeof(void*) == 8 ? 616 : 1079];
@@ -69,6 +69,33 @@ XpNativeProvider xp_font_registry_provider(const void* owner);
 void xp_font_registry_source(const XpLoadedFonts*, const void* font, XpGlyphSource* out);
 // Native-origin cache scopes borrow their explicit Rust owner synchronously.
 // Begin starts scanning; finish prewarms; end finishes if needed and clears frame caches.
+// One serialized simple-screen paint borrows the existing font scan until its final band.
+// Check existing SD pixels without loading glyphs. End returns false for an incomplete source.
+struct XpUiPlan;
+// Files owns one synchronous metric scope. Bind consumes it. Cancel handles early exits.
+bool xp_font_files_begin(const XpLoadedFonts*);
+void xp_font_files_cancel(const XpLoadedFonts*);
+bool xp_font_screen_scan_pixels(const XpLoadedFonts*);
+typedef uint8_t XpScreenPixels;
+enum {
+  XP_FONT_SCREEN_FAILED,
+  XP_FONT_SCREEN_RESIDENT,
+  XP_FONT_SCREEN_RELOADED,
+  XP_FONT_SCREEN_BOUND,
+  XP_FONT_SCREEN_DEGRADED
+};
+// Call outside widget paint. A reloaded resource needs a fresh capture.
+enum { XP_PIXELS_ONLY, XP_PIXELS_KERNING, XP_PIXELS_OVER_LIST };
+XpScreenPixels xp_font_screen_load_pixels(const XpLoadedFonts*, uint8_t mode, struct XpUiPlan* list);
+// Include a primary page font whose visual draw assumes the buffered paragraph already prewarmed it.
+bool xp_font_screen_page_pixels(const XpLoadedFonts*, int32_t font, const char* text, uint8_t styles);
+bool xp_font_screen_pin_resident(const XpLoadedFonts*);
+bool xp_font_screen_begin(const XpLoadedFonts*);
+#ifdef XP_APP_TEST
+bool xp_font_screen_observe(const XpLoadedFonts*, int32_t font, uint8_t style, const char* text);
+#endif
+bool xp_font_screen_seal(const XpLoadedFonts*);
+bool xp_font_screen_end(const XpLoadedFonts*);
 void xp_font_frame_begin(const XpLoadedFonts*);
 void xp_font_frame_finish(const XpLoadedFonts*);
 void xp_font_frame_end(const XpLoadedFonts*);
@@ -176,6 +203,10 @@ typedef struct {
   XpSdCatalogView vector_family;
   size_t vector_index;
 #endif
+#ifdef BOARD_HAS_PSRAM
+  const char* ui_family;
+  bool recover_ui;
+#endif
 } XpSdSettings;
 typedef struct XpSdContinuation {
   const struct XpSdContinuation* address;
@@ -199,6 +230,9 @@ typedef enum {
 } XpSdAction;
 // Zero token starts ensure. Resume uses the same owner/settings/token storage.
 // Settings effects execute after return; no font/source loan crosses an effect.
+void xp_sd_release_for_storage(const XpLoadedFonts*);
+bool xp_sd_ui_failed(const XpLoadedFonts*);
+bool xp_sd_bind_ui(const XpLoadedFonts*, const char* name, const int32_t ids[3]);
 XpSdAction xp_sd_fonts_begin(const XpLoadedFonts*, XpSdSettings*, XpSdContinuation*);
 XpSdAction xp_sd_fonts_ensure(const XpLoadedFonts*, XpSdSettings*, XpSdContinuation*);
 int32_t xp_sd_font_variant(const XpLoadedFonts*, int32_t, float scale);

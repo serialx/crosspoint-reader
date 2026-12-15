@@ -1,4 +1,5 @@
 //! Allocation-free Liang hyphenation with firmware-compatible byte offsets.
+//! Pattern licenses and copyright notices are in licenses/hyphenation.txt.
 mod data;
 mod trie;
 use crate::text::*;
@@ -162,7 +163,7 @@ fn segment_breaks(
         if i >= min
             && count - i >= min
             && ((has_pattern && scores.get(i + 1).is_some_and(|s| s & 1 != 0))
-                || (!has_pattern && fallback))
+                || (!has_pattern && fallback && crate::text::syllable_break(previous, cp)))
         {
             emit(out, offset, segmented || !(cjk(cp) || cjk(previous)));
         }

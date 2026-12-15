@@ -74,6 +74,7 @@ XpParaBlock paraBlock(const BlockStyle& value) {
   result.break_before = value.pageBreakBefore;
   result.break_after = value.pageBreakAfter;
   result.keep_with_next = value.keepWithNext;
+  result.first_line_caps = value.firstLineSmallCaps;
   result.alignment = static_cast<uint8_t>(value.alignment);
   return result;
 }
@@ -99,6 +100,7 @@ BlockStyle paraBlock(const XpParaBlock& value) {
   result.pageBreakBefore = value.break_before;
   result.pageBreakAfter = value.break_after;
   result.keepWithNext = value.keep_with_next;
+  result.firstLineSmallCaps = value.first_line_caps;
   result.alignment = static_cast<CssTextAlign>(value.alignment);
   return result;
 }

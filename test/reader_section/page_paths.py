@@ -20,6 +20,11 @@ def v73_reference():
     return json.loads(gzip.decompress((ROOT / 'test/page_golden/v73-changes.json.gz').read_bytes()))
 
 
+@lru_cache(maxsize=1)
+def v80_reference():
+    return json.loads(gzip.decompress((ROOT / 'test/page_golden/v80-changes.json.gz').read_bytes()))
+
+
 def layout_pages(pages, update):
     wanted = (f'{spine}/{index}' for spine, count in update['chapters'].items() for index in range(count))
     return {key: update['pages'][key] if key in update['pages'] else pages[key] for key in wanted}
@@ -43,10 +48,12 @@ def check_parent_case(key, records, cache):
         parent_pages = {name: {field: page[field] for field in
                         ('raw_bytes', 'raw_sha256', 'wire_bytes', 'wire_sha256')}
                         for name, page in layout_pages(parent_pages, reference['cases'][key]).items()}
+    for name, update in v80_reference()['pages'].get(key, {}).items():
+        parent_pages[name] = {field: update.get(field, item) for field, item in parent_pages[name].items()}
     if pages != parent_pages:
         raise ValueError(f'Parent production Page bytes mismatch: {key}')
     files = {str(p.relative_to(cache)): sha(p.read_bytes()) for p in cache.rglob('*') if p.is_file()}
-    if files != {**expected['cache'], **reference['sections'][key]}:
+    if files != {**expected['cache'], **reference['sections'][key], **v80_reference()['cache'][key]}:
         raise ValueError(f'Parent production cache mismatch: {key}')
 
 

@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-pthread', '-I'+str(includes), str(cpp),
                     str(repo/'test/cmake/xp_ffi_host.cpp'), str(archive), '-o', str(tmp/'effects')], check=True)
     actual = subprocess.check_output([str(tmp/'effects')])
-    expected = (repo/'test/ui_network/effects.golden').read_bytes().replace(b'reset-ui\n', b'')
+    expected = (repo/'test/ui_network/effects.golden').read_bytes().replace(b'reset-ui\n', b'font-storage-release\n')
     if actual != expected:
         import difflib
         sys.stderr.writelines(difflib.unified_diff(expected.decode().splitlines(True), actual.decode().splitlines(True)))

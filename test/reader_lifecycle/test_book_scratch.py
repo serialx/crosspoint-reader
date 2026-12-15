@@ -4,14 +4,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     source = (HERE / 'book_scratch_oracle.cpp').read_text()
     helpers = '\n'.join(definition(native, signature) for signature in (
@@ -31,8 +31,6 @@ def main():
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     allocators = '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';' for name in ('buffer_allocate', 'buffer_release'))
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', allocators)
-    output = Path(os.environ.get('XP_BOOK_SCRATCH_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-scratch-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'; cpp.write_text(source)
     binary = output / 'oracle'
     command = [os.environ.get('CXX', 'c++'), '-std=c++20', '-O0', '-g', '-UNDEBUG',
@@ -54,4 +52,6 @@ def main():
         results.append(dict(name=name, returncode=ran.returncode))
     (output / 'results.json').write_text(json.dumps(dict(command=command, results=results), indent=2) + '\n')
     print('Real registry: claims, nested exclusion, initialized/aligned backing, fallbacks and exactly-once release pass; lender assertion rejects early reclaim.')
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_SCRATCH_EVIDENCE_DIR', 'book-scratch-') as output:
+        main(output)

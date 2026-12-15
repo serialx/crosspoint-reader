@@ -293,12 +293,12 @@ fn lookup_errors_and_timer_match_old_dispositions() {
     }
 }
 #[test]
-fn invalid_painter_does_not_write_or_call_fonts() {
+fn invalid_painter_does_not_write() {
     let mut bytes = [0x5au8; 8];
     let before = bytes;
     let target = GlyphTarget {
         buffer: bytes.as_mut_ptr(),
-        buffer_len: 8,
+        buffer_len: 7,
         width: 8,
         height: 8,
         stride: 1,
@@ -318,22 +318,8 @@ fn invalid_painter_does_not_write_or_call_fonts() {
     };
     let words = [word(0, 0, 0, 0)];
     let state = State::init(&words, 0, 8, -1, 0);
-    let fonts = paint::Fonts {
-        context: core::ptr::null_mut(),
-        word: None,
-    };
-    assert!(unsafe {
-        paint::paint(
-            &state,
-            &words,
-            &Layout::default(),
-            &Painted::default(),
-            &target,
-            fonts,
-            0,
-        )
-    }
-    .is_err());
+
+    assert!(unsafe { paint::paint(&state, &words, &Layout::default(), &target,) }.is_err());
     assert_eq!(bytes, before);
 }
 
@@ -355,10 +341,7 @@ fn private_wire_rejects_null_records_counts_and_output_before_painting() {
                 core::ptr::null(),
                 1,
                 &Layout::default(),
-                &Painted::default(),
-                core::ptr::null(),
-                core::ptr::null(),
-                0
+                core::ptr::null()
             ),
             0
         );
@@ -421,23 +404,7 @@ fn simultaneous_navigation_and_expired_message_keep_repaint() {
     assert_eq!((state.page, effect.invalidate, effect.value), (1, 1, 1));
 }
 #[test]
-fn painter_borrows_original_word_font_style_and_tracking() {
-    unsafe extern "C" fn glyph(
-        context: *mut core::ffi::c_void,
-        _: *const GlyphTarget,
-        word: *const Word,
-        x: i32,
-        y: i32,
-    ) {
-        let calls = unsafe { &mut *context.cast::<usize>() };
-        let word = unsafe { &*word };
-        assert_eq!(
-            (word.fontId, word.style, word.characterSpacing),
-            (42, 3, -2)
-        );
-        assert_eq!((x, y), (i32::from(word.x), i32::from(word.y)));
-        *calls += 1;
-    }
+fn selection_preserves_existing_ink() {
     let mut words = [word(0, 0, 0, 0)];
     words[0].fontId = 42;
     words[0].style = 3;
@@ -459,7 +426,7 @@ fn painter_borrows_original_word_font_style_and_tracking() {
         ..Default::default()
     };
     let mut bytes = [255u8; 8];
-    let mut calls = 0usize;
+    bytes.fill(0x12);
     let target = GlyphTarget {
         buffer: bytes.as_mut_ptr(),
         buffer_len: 8,
@@ -480,23 +447,11 @@ fn painter_borrows_original_word_font_style_and_tracking() {
         strip: 0,
         scanning: 0,
     };
-    let fonts = paint::Fonts {
-        context: (&mut calls as *mut usize).cast(),
-        word: Some(glyph),
-    };
+
     unsafe {
-        paint::paint(
-            &state,
-            &words,
-            &layout,
-            &Painted::default(),
-            &target,
-            fonts,
-            0,
-        )
-        .unwrap();
+        paint::paint(&state, &words, &layout, &target).unwrap();
     }
-    assert_eq!(calls, 1);
+    assert!(bytes.iter().all(|b| b & !0x12 == 0));
 }
 
 #[test]

@@ -1,7 +1,6 @@
 #include "PluginCatalogActivity.h"
 
 #include <Arduino.h>
-#include <ArduinoJson.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -17,6 +16,7 @@
 #include <strings.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -38,6 +38,7 @@
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 #include "util/PluginLocations.h"
+#include "util/PluginValue.h"
 #include "util/QrUtils.h"
 #include "util/StringUtils.h"
 #include "util/UrlUtils.h"
@@ -129,15 +130,15 @@ bool matchesCapabilities(const std::string& required) {
   });
 }
 
-bool matchesListRequirements(JsonVariantConst requirements) {
-  if (requirements.isUnbound()) return true;
-  const auto required = requirements.as<JsonArrayConst>();
-  if (required.isNull() || required.size() > 32) return false;
-  for (JsonVariantConst value : required) {
-    const char* capability = value.as<const char*>();
-    if (!capability || !*capability || !csvContainsToken(firmwareidentity::PLUGIN_CAPABILITIES, capability)) {
+bool matchesListRequirements(const pluginhttp::Value& requirements) {
+  if (requirements.kind() == XP_JSON_MISSING) return true;
+  if (requirements.kind() != XP_JSON_ARRAY) return false;
+  size_t count = 0, cursor = 0;
+  pluginhttp::Value value;
+  while (requirements.next(cursor, value)) {
+    const auto capability = value.text();
+    if (++count > 32 || capability.empty() || !csvContainsToken(firmwareidentity::PLUGIN_CAPABILITIES, capability))
       return false;
-    }
   }
   return true;
 }
@@ -157,12 +158,67 @@ std::string pluginNameFromManifestPath(const std::string& manifestPath) {
   return manifestPath.substr(parent + 1, slash - parent - 1);
 }
 
+std::string persistentNoticeId(pluginhttp::Value notice) {
+  if (notice["once"].kind() != XP_JSON_TRUE) return {};
+  const auto value = notice["id"].text();
+  const char* id = value.c_str();
+  constexpr size_t MAX_NOTICE_ID = 64;
+  for (size_t i = 0; i <= MAX_NOTICE_ID; ++i) {
+    const unsigned char c = static_cast<unsigned char>(id[i]);
+    if (!c) return i ? std::string(id, i) : std::string{};
+    if (c > 127 || (!std::isalnum(c) && c != '-' && c != '_' && c != '.')) return {};
+  }
+  return {};
+}
+
+std::string noticeMarkerDir(const std::string& pluginDir) {
+  if (pluginDir.empty()) return {};
+  return "/.crosspoint/notice_" + md5Hex(pluginDir);
+}
+
+std::string noticeMarkerPath(const std::string& manifestPath, const std::string& noticeId) {
+  if (noticeId.empty() || pluginNameFromManifestPath(manifestPath).empty()) return {};
+  const size_t slash = manifestPath.rfind('/');
+  return noticeMarkerDir(manifestPath.substr(0, slash)) + "/" + md5Hex(noticeId) + ".ok";
+}
+
 // book.downloaded plugin event, fired after a catalog download lands on SD.
 void emitBookDownloaded(const std::string& manifestPath, const std::string& path, const std::string& title) {
   if (!pluginevents::anySubscriber(pluginevents::Event::BookDownloaded)) return;
   const std::string plugin = pluginNameFromManifestPath(manifestPath);
   const pluginevents::Var vars[] = {{"path", path.c_str()}, {"title", title.c_str()}, {"plugin", plugin.c_str()}};
   pluginevents::emit(pluginevents::Event::BookDownloaded, vars, 3);
+}
+
+std::string httpStatusDetail(const int status) {
+  char code[16];
+  snprintf(code, sizeof(code), "HTTP %d", status);
+  return code;
+}
+
+// "HTTP <status>", plus the reason a JSON answer gives in "error" or "message".
+std::string httpFailureDetail(const int status, const String& body) {
+  std::string detail = httpStatusDetail(status);
+  pluginhttp::Value doc;
+  if (!doc.parse({body.c_str(), body.length()})) return detail;
+  std::string scratch;
+  auto field = doc["error"];
+  if (field.kind() != XP_JSON_STRING || field.view.len <= 2) field = doc["message"];
+  if (field.kind() != XP_JSON_STRING) return detail;
+  const auto reason = field.stringView(scratch);
+  // Room for one short sentence on the error screen. Copy only that much (the
+  // answer may hold KBs) and never cut a UTF-8 sequence.
+  constexpr size_t MAX_REASON = 120;
+  size_t len = reason.size();
+  if (len > MAX_REASON) {
+    len = MAX_REASON;
+    while (len > 0 && (static_cast<unsigned char>(reason[len]) & 0xC0) == 0x80) len--;
+  }
+  if (len > 0) {
+    detail += ": ";
+    detail.append(reason.data(), len);
+  }
+  return detail;
 }
 
 // Streams the browse temp file through a catalog list parser (null on OOM).
@@ -189,27 +245,34 @@ namespace {
 void readPluginMetadata(const std::string& path, PluginRef& ref, const bool classifyDevice = false) {
   std::string raw;
   if (!Storage.readFileToString("PCAT", path, MAX_MANIFEST_SIZE, raw)) return;
-  JsonDocument filter;
-  filter["title"] = true;
-  filter["description"] = true;
-  if (classifyDevice) {
-    filter["browse"]["url"] = true;
-    filter["events"] = true;
+  pluginhttp::Value doc;
+  if (!doc.parse(raw)) return;
+  const auto title = doc["title"], description = doc["description"];
+  if (title.kind() == XP_JSON_STRING) ref.title = title.text();
+  if (description.kind() == XP_JSON_STRING) ref.description = description.text();
+  if (ref.pickerValue.empty()) {
+    auto version = doc["version"].text();
+    if (version.starts_with('v') || version.starts_with('V')) version.erase(0, 1);
+    // A valid version always outranks a missing one.
+    if (version.size() <= 32 && PluginLocations::isNewerVersion(version, {})) ref.pickerValue = "v" + version;
   }
-  JsonDocument doc;
-  if (deserializeJson(doc, raw, DeserializationOption::Filter(filter)) != DeserializationError::Ok) return;
-  if (doc["title"].is<const char*>()) ref.title = doc["title"].as<const char*>();
-  if (doc["description"].is<const char*>()) ref.description = doc["description"].as<const char*>();
   if (classifyDevice) {
-    const char* browseUrl = doc["browse"]["url"] | "";
-    const bool hasEvents = !doc["events"].as<JsonObjectConst>().isNull() && doc["events"].size() > 0;
-    ref.deviceKind = PluginLocations::classifyDeviceManifest(browseUrl[0] != '\0', hasEvents);
+    const auto events = doc["events"];
+    ref.deviceKind = PluginLocations::classifyDeviceManifest(!doc["browse"]["url"].text().empty(),
+                                                             events.kind() == XP_JSON_OBJECT && events.size() > 0);
   }
+}
+bool catalogItemHasUpdate(const std::string& id, const std::string& version) {
+  if (id.empty() || version.empty()) return false;
+  const std::string dir = PluginLocations::findPluginDir(id.c_str());
+  std::string raw;
+  if (dir.empty() || !Storage.readFileToString("PCAT", dir + "/manifest.json", MAX_MANIFEST_SIZE, raw)) return false;
+  pluginhttp::Value doc;
+  return PluginLocations::isNewerVersion(version, doc.parse(raw) ? doc["version"].text() : std::string{});
 }
 }  // namespace
 
-std::vector<PluginRef> discoverPlugins() {
-  const auto entries = PluginLocations::scanPlugins();
+std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>& entries) {
   std::vector<PluginRef> plugins;
   plugins.reserve(entries.size());
   for (const auto& e : entries) {
@@ -225,6 +288,10 @@ std::vector<PluginRef> discoverPlugins() {
     // manifest.json first, then device.json overrides (on-device authority).
     if (e.hasManifest) readPluginMetadata(e.dir + "/manifest.json", ref);
     if (e.hasDevice) readPluginMetadata(ref.manifestPath, ref, true);
+    // Reserve the chevron for device-launchable catalogs, not README-only rows.
+    if (ref.deviceKind == PluginLocations::DeviceKind::Catalog) {
+      ref.pickerValue += ref.pickerValue.empty() ? ">" : " >";
+    }
     plugins.push_back(std::move(ref));
   }
   std::sort(plugins.begin(), plugins.end(), [](const PluginRef& lhs, const PluginRef& rhs) {
@@ -240,29 +307,29 @@ std::vector<PluginRef> discoverPlugins() {
 bool PluginCatalogActivity::loadManifest() {
   std::string raw;
   if (!Storage.readFileToString("PCAT", manifestPath, MAX_MANIFEST_SIZE, raw)) return false;
-  JsonDocument doc;
-  if (deserializeJson(doc, raw) != DeserializationError::Ok) return false;
+  pluginhttp::Value doc;
+  if (!doc.parse(raw)) return false;
 
   const std::string pluginDir = manifestPath.substr(0, manifestPath.rfind('/'));
-  manifest.tokenFile = pluginhttp::inPluginDir(pluginDir, doc["token"]["file"] | "");
-  manifest.tokenPath = doc["token"]["path"] | "token";
-  manifest.configFile = pluginhttp::inPluginDir(pluginDir, doc["config"]["file"] | "");
+  manifest.tokenFile = pluginhttp::inPluginDir(pluginDir, doc["token"]["file"].text().c_str());
+  manifest.tokenPath = doc["token"]["path"].text("token");
+  manifest.configFile = pluginhttp::inPluginDir(pluginDir, doc["config"]["file"].text().c_str());
 
-  JsonVariantConst browse = doc["browse"];
-  manifest.browseFormat = browse["format"] | "json";
+  pluginhttp::Value browse = doc["browse"];
+  manifest.browseFormat = browse["format"].text("json");
   pluginhttp::readRequest(browse, "GET", manifest.browseReq);
-  manifest.itemsPath = browse["items"] | "";
-  manifest.titlePath = browse["fields"]["title"] | (manifest.isXmlList() ? "" : "title");
-  manifest.authorPath = browse["fields"]["author"] | "";
-  manifest.idPath = browse["fields"]["id"] | "";
-  manifest.urlPath = browse["fields"]["url"] | "";
-  manifest.versionPath = browse["fields"]["version"] | "";
-  manifest.descriptionPath = browse["fields"]["description"] | "";
-  manifest.detailAuthorPath = browse["fields"]["detail_author"] | "";
-  manifest.repositoryPath = browse["fields"]["repository"] | "";
+  manifest.itemsPath = browse["items"].text();
+  manifest.titlePath = browse["fields"]["title"].text(manifest.isXmlList() ? "" : "title");
+  manifest.authorPath = browse["fields"]["author"].text();
+  manifest.idPath = browse["fields"]["id"].text();
+  manifest.urlPath = browse["fields"]["url"].text();
+  manifest.versionPath = browse["fields"]["version"].text();
+  manifest.descriptionPath = browse["fields"]["description"].text();
+  manifest.detailAuthorPath = browse["fields"]["detail_author"].text();
+  manifest.repositoryPath = browse["fields"]["repository"].text();
   if (manifest.detailAuthorPath.empty()) manifest.detailAuthorPath = manifest.authorPath;
-  manifest.detailsUrlPath = browse["fields"]["details_url"] | "";
-  manifest.detailsFormatPath = browse["fields"]["details_format"] | "";
+  manifest.detailsUrlPath = browse["fields"]["details_url"].text();
+  manifest.detailsFormatPath = browse["fields"]["details_format"].text();
   // Version-tracked catalogs predate item details. Conventional field names
   // keep those manifests working while newer catalogs can map the fields explicitly.
   if (manifest.tracksInstalls()) {
@@ -274,79 +341,86 @@ bool PluginCatalogActivity::loadManifest() {
       manifest.detailAuthorPath = "author";
     }
   }
-  JsonVariantConst compatibility = browse["compatibility"];
-  manifest.compatFamilyPath = compatibility["firmware_family"] | "";
-  manifest.compatApiMinPath = compatibility["plugin_api_min"] | "";
-  manifest.compatRequiresPath = compatibility["requires"] | "";
-  manifest.pageSize = browse["page_size"] | 8;
+  pluginhttp::Value compatibility = browse["compatibility"];
+  manifest.compatFamilyPath = compatibility["firmware_family"].text();
+  manifest.compatApiMinPath = compatibility["plugin_api_min"].text();
+  manifest.compatRequiresPath = compatibility["requires"].text();
+  manifest.pageSize = browse["page_size"].integer(8);
   // Documented bounds: each row costs an Item (strings) and a screen slot.
   manifest.pageSize = std::clamp(manifest.pageSize, 1, MAX_PAGE_SIZE);
-  manifest.browseListsUrl = browse["lists_url"] | "";
+  manifest.browseListsUrl = browse["lists_url"].text();
   pluginhttp::readHeaders(browse["lists_headers"], manifest.listsHeaders);
-  manifest.listsItemsPath = browse["lists_items"] | "lists";
-  JsonVariantConst listFields = browse["lists_fields"];
-  manifest.listsTitlePath = listFields["title"] | "title";
-  manifest.listsUrlPath = listFields["url"] | "url";
-  manifest.listsIdPath = listFields["id"] | "id";
-  manifest.listsRequiresPath = listFields["requires"] | "requires";
+  manifest.listsItemsPath = browse["lists_items"].text("lists");
+  pluginhttp::Value listFields = browse["lists_fields"];
+  manifest.listsTitlePath = listFields["title"].text("title");
+  manifest.listsUrlPath = listFields["url"].text("url");
+  manifest.listsIdPath = listFields["id"].text("id");
+  manifest.listsRequiresPath = listFields["requires"].text("requires");
   manifest.browseLists.reserve(browse["lists"].size());
-  for (JsonVariantConst l : browse["lists"].as<JsonArrayConst>()) {
+  const auto fixedLists = browse["lists"];
+  size_t fixedCursor = 0;
+  pluginhttp::Value l;
+  while (fixedLists.next(fixedCursor, l)) {
     if (!matchesListRequirements(l["requires"])) continue;
     Manifest::BrowseList entry;
-    entry.title = l["title"] | "";
-    entry.url = l["url"] | "";
+    entry.title = l["title"].text();
+    entry.url = l["url"].text();
     entry.id = variantToString(l["id"]);
-    entry.body = l["body"] | "";
-    JsonVariantConst notice = l["notice"];
-    entry.noticeTitle = notice["title"] | "";
-    entry.noticeMessage = notice["message"] | "";
-    entry.noticeConfirm = notice["confirm"] | "";
-    entry.noticeCancel = notice["cancel"] | "";
+    entry.body = l["body"].text();
+    pluginhttp::Value notice = l["notice"];
+    entry.noticeId = persistentNoticeId(notice);
+    entry.noticeTitle = notice["title"].text();
+    entry.noticeMessage = notice["message"].text();
+    entry.noticeConfirm = notice["confirm"].text();
+    entry.noticeCancel = notice["cancel"].text();
     if (!entry.title.empty()) manifest.browseLists.push_back(std::move(entry));
   }
   manifest.fixedListCount = manifest.browseLists.size();
-  manifest.searchUrl = browse["search"]["url"] | "";
-  manifest.searchBody = browse["search"]["body"] | "";
-  manifest.xmlItem = browse["item"] | "";
-  manifest.xmlContainer = browse["container_element"] | "";
-  manifest.xmlSkipSelf = browse["skip_self"] | false;
-  manifest.xmlResolveUrls = browse["resolve_urls"] | false;
+  manifest.searchUrl = browse["search"]["url"].text();
+  manifest.searchBody = browse["search"]["body"].text();
+  manifest.xmlItem = browse["item"].text();
+  manifest.xmlContainer = browse["container_element"].text();
+  manifest.xmlSkipSelf = browse["skip_self"].kind() == XP_JSON_TRUE;
+  manifest.xmlResolveUrls = browse["resolve_urls"].kind() == XP_JSON_TRUE;
   manifest.xmlExtensions.reserve(browse["extensions"].size());
-  for (JsonVariantConst ext : browse["extensions"].as<JsonArrayConst>()) {
-    if (ext.is<const char*>()) manifest.xmlExtensions.emplace_back(ext.as<const char*>());
+  const auto extensions = browse["extensions"];
+  size_t extCursor = 0;
+  pluginhttp::Value ext;
+  while (extensions.next(extCursor, ext)) {
+    if (ext.kind() == XP_JSON_STRING) manifest.xmlExtensions.emplace_back(ext.text());
   }
 
-  JsonVariantConst dl = doc["download"];
+  pluginhttp::Value dl = doc["download"];
   pluginhttp::readRequest(dl, "GET", manifest.downloadReq);
-  manifest.dlUrlPath = dl["url_path"] | "";
-  manifest.dlUser = dl["username"] | "";
-  manifest.dlPass = dl["password"] | "";
-  manifest.destDir = pluginhttp::inPluginDir(pluginDir, dl["dest_dir"] | "");
+  manifest.dlUrlPath = dl["url_path"].text();
+  manifest.dlUser = dl["username"].text();
+  manifest.dlPass = dl["password"].text();
+  manifest.destDir = pluginhttp::inPluginDir(pluginDir, dl["dest_dir"].text().c_str());
   if (!manifest.destDir.empty() && !protectedpaths::isPluginPath(manifest.destDir)) {
     LOG_ERR("PCAT", "dest_dir outside plugin space: %s", manifest.destDir.c_str());
     return false;
   }
-  manifest.filenameTpl = dl["filename"] | "{title}.epub";
+  manifest.filenameTpl = dl["filename"].text("{title}.epub");
   // Multi-file bundle install (generic): base URL + a files array per item.
-  manifest.bundleBasePath = dl["bundle"]["base"] | "";
-  manifest.bundleFilesPath = dl["bundle"]["files"] | "";
-  manifest.bundleSubdir = dl["bundle"]["subdir"] | "{id}";
+  manifest.bundleBasePath = dl["bundle"]["base"].text();
+  manifest.bundleFilesPath = dl["bundle"]["files"].text();
+  manifest.bundleSubdir = dl["bundle"]["subdir"].text("{id}");
   // XML-list items already carry the file URL; default the template to it.
   if (manifest.isXmlList() && manifest.downloadReq.url.empty()) manifest.downloadReq.url = "{url}";
-  manifest.sidecarPath = dl["sidecar"]["path"] | "";
-  manifest.sidecarBody = dl["sidecar"]["body"] | "";
+  manifest.sidecarPath = dl["sidecar"]["path"].text();
+  manifest.sidecarBody = dl["sidecar"]["body"].text();
 
-  JsonVariantConst auth = doc["auth"];
-  manifest.authType = auth["type"] | "device_code";
+  pluginhttp::Value auth = doc["auth"];
+  manifest.authType = auth["type"].text("device_code");
   pluginhttp::readRequest(auth["request"], "POST", manifest.authReq);
   pluginhttp::readRequest(auth["poll"], "POST", manifest.pollReq);
-  manifest.authCodePath = auth["code_path"] | "user_code";
-  manifest.authVerifyPath = auth["verify_url_path"] | "verification_uri";
-  manifest.authDeviceCodePath = auth["device_code_path"] | "device_code";
-  manifest.authIntervalPath = auth["interval_path"] | "interval";
-  manifest.authExpiresPath = auth["expires_path"] | "expires_in";
-  manifest.authTokenPath = auth["token_path"] | "access_token";
-  manifest.authErrorPath = auth["error_path"] | "error";
+  manifest.authCodePath = auth["code_path"].text("user_code");
+  manifest.authVerifyPath = auth["verify_url_path"].text("verification_uri");
+  manifest.authDeviceCodePath = auth["device_code_path"].text("device_code");
+  manifest.authIntervalPath = auth["interval_path"].text("interval");
+  manifest.authExpiresPath = auth["expires_path"].text("expires_in");
+  manifest.authTokenPath = auth["token_path"].text("access_token");
+  manifest.authErrorPath = auth["error_path"].text("error");
 
   return !manifest.browseReq.url.empty();
 }
@@ -356,9 +430,11 @@ bool PluginCatalogActivity::loadBrowseListIndex(int& status) {
   if (manifest.browseListsUrl.empty()) return true;
 
   std::string url;
-  JsonDocument doc;
+  std::vector<Manifest::BrowseList> rows;
+  std::string origin;
   const auto fetch = [&] {
     String response;
+    pluginhttp::Value doc;
     {
       pluginhttp::RequestSpec req;
       if (!buildRequest(req, manifest.browseListsUrl, "", manifest.listsHeaders)) {
@@ -374,9 +450,40 @@ bool PluginCatalogActivity::loadBrowseListIndex(int& status) {
       std::string().swap(url);
       return false;
     }
-    if (deserializeJson(doc, response) != DeserializationError::Ok) {
+    if (!doc.parse({response.c_str(), response.length()})) {
       LOG_ERR("PCAT", "browse list index parse failed: %s", url.c_str());
       return false;
+    }
+    const auto lists = resolvePath(doc, manifest.listsItemsPath);
+    if (lists.kind() != XP_JSON_ARRAY || lists.size() == 0) {
+      LOG_ERR("PCAT", "browse list index has no lists: %s", url.c_str());
+      return false;
+    }
+
+    rows.reserve(std::min(lists.size(), MAX_BROWSE_LISTS));
+    size_t cursor = 0;
+    pluginhttp::Value l;
+    while (lists.next(cursor, l)) {
+      if (rows.size() >= MAX_BROWSE_LISTS) {
+        LOG_ERR("PCAT", "browse list index truncated to %u lists", static_cast<unsigned>(MAX_BROWSE_LISTS));
+        break;
+      }
+      if (!matchesListRequirements(resolvePath(l, manifest.listsRequiresPath))) continue;
+      Manifest::BrowseList entry;
+      entry.title = variantToString(resolvePath(l, manifest.listsTitlePath));
+      entry.url = variantToString(resolvePath(l, manifest.listsUrlPath));
+      entry.id = variantToString(resolvePath(l, manifest.listsIdPath));
+      entry.body = l["body"].text();
+      pluginhttp::Value notice = l["notice"];
+      entry.noticeId = persistentNoticeId(notice);
+      entry.noticeTitle = notice["title"].text();
+      entry.noticeMessage = notice["message"].text();
+      entry.noticeConfirm = notice["confirm"].text();
+      entry.noticeCancel = notice["cancel"].text();
+      if (!entry.title.empty() && (!entry.url.empty() || !entry.id.empty())) {
+        if (origin.empty() && UrlUtils::isServerPath(entry.url)) origin = UrlUtils::origin(url);
+        rows.push_back(std::move(entry));
+      }
     }
     return true;
   };
@@ -385,36 +492,14 @@ bool PluginCatalogActivity::loadBrowseListIndex(int& status) {
     return false;
   }
 
-  const auto lists = resolvePath(doc.as<JsonVariantConst>(), manifest.listsItemsPath).as<JsonArrayConst>();
-  if (lists.isNull() || lists.size() == 0) {
-    LOG_ERR("PCAT", "browse list index has no lists: %s", url.c_str());
-    return false;
-  }
-
   ResourceLock resources(*this);
-  std::string().swap(manifest.listOrigin);
-  manifest.browseLists.resize(manifest.fixedListCount);
-  manifest.browseLists.reserve(manifest.fixedListCount + std::min(lists.size(), MAX_BROWSE_LISTS));
-  for (JsonVariantConst l : lists) {
-    if (manifest.browseLists.size() - manifest.fixedListCount >= MAX_BROWSE_LISTS) {
-      LOG_ERR("PCAT", "browse list index truncated to %u lists", static_cast<unsigned>(MAX_BROWSE_LISTS));
-      break;
-    }
-    if (!matchesListRequirements(resolvePath(l, manifest.listsRequiresPath))) continue;
-    Manifest::BrowseList entry;
-    entry.title = variantToString(resolvePath(l, manifest.listsTitlePath));
-    entry.url = variantToString(resolvePath(l, manifest.listsUrlPath));
-    entry.id = variantToString(resolvePath(l, manifest.listsIdPath));
-    entry.body = l["body"] | "";
-    JsonVariantConst notice = l["notice"];
-    entry.noticeTitle = notice["title"] | "";
-    entry.noticeMessage = notice["message"] | "";
-    entry.noticeConfirm = notice["confirm"] | "";
-    entry.noticeCancel = notice["cancel"] | "";
-    if (!entry.title.empty() && (!entry.url.empty() || !entry.id.empty())) {
-      if (manifest.listOrigin.empty() && UrlUtils::isServerPath(entry.url)) manifest.listOrigin = UrlUtils::origin(url);
-      manifest.browseLists.push_back(std::move(entry));
-    }
+  manifest.listOrigin = std::move(origin);
+  if (manifest.fixedListCount == 0) {
+    manifest.browseLists.swap(rows);
+  } else {
+    manifest.browseLists.resize(manifest.fixedListCount);
+    manifest.browseLists.reserve(manifest.fixedListCount + rows.size());
+    for (auto& row : rows) manifest.browseLists.push_back(std::move(row));
   }
   if (manifest.browseLists.size() == manifest.fixedListCount) {
     LOG_ERR("PCAT", "browse list index has no valid lists: %s", url.c_str());
@@ -474,14 +559,14 @@ bool PluginCatalogActivity::buildRequest(pluginhttp::RequestSpec& out, std::stri
   plugincatalog::Template literal;
   size_t remaining = 0;
   const auto field = [&](std::string_view lead, std::string_view text, bool escape, std::string* dest) {
-    auto& resolver = escape && literalUrl ? literal : vars;
-    if (!dest) return resolver.expand(lead, text, escape, remaining);
+    const plugincatalog::Template* resolver = escape && literalUrl ? &literal : &vars;
+    if (!dest) return resolver->expand(lead, text, escape, remaining);
     // The full wire request fits. Measure this field again to reserve only its raw bytes.
     size_t spare = plugincatalog::MAX_REQUEST_BYTES;
-    if (!resolver.expand(lead, text, false, spare)) return false;
+    if (!resolver->expand(lead, text, false, spare)) return false;
     size_t size = plugincatalog::MAX_REQUEST_BYTES - spare;
     dest->reserve(size);
-    return resolver.expand(lead, text, false, size, dest);
+    return resolver->expand(lead, text, false, size, dest);
   };
   size_t user = 0, password = 0, basic = 0;
   if (credentials) {
@@ -578,10 +663,8 @@ std::string PluginCatalogActivity::downloadDir() const {
 }
 
 PluginCatalogActivity::PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             const bool showOpds, const bool rootMode)
-    : CatalogActivity("PluginCatalog", renderer, mappedInput, XP_UI_CATALOG_PLUGINS),
-      showOpds(showOpds),
-      rootMode(rootMode) {}
+                                             const bool rootMode)
+    : CatalogActivity("PluginCatalog", renderer, mappedInput, XP_UI_CATALOG_PLUGINS), rootMode(rootMode) {}
 
 PluginCatalogActivity::~PluginCatalogActivity() = default;
 
@@ -607,13 +690,14 @@ void PluginCatalogActivity::render(RenderLock&& lock) {
 void PluginCatalogActivity::enterPluginPicker() {
   ResourceLock resources(*this);
   Storage.remove(BROWSE_TMP_PATH);
-  installedPlugins = discoverPlugins();
+  const auto entries = PluginLocations::scanPlugins();
+  installedPlugins = discoverPlugins(entries);
   pluginHubAvailable = PluginHubInstallActivity::isAvailable();
   showPluginHubInstallRow = !pluginHubAvailable && !SETTINGS.pluginHubPromptHidden;
   // Discovery just re-read the plugin folders; keep the event subscription
   // table in step so a plugin installed since boot starts receiving events
   // (and a removed one stops) without a restart.
-  pluginevents::refreshSubscriptions();
+  pluginevents::refreshSubscriptions(entries);
   // Disclose which device events each plugin receives (and so what reading
   // activity it can send off the device). Events precede the optional summary.
   static constexpr StrId EVENT_LABELS[] = {StrId::STR_EVENT_BOOK_OPEN, StrId::STR_EVENT_BOOK_CLOSE,
@@ -647,7 +731,7 @@ void PluginCatalogActivity::enterPluginPicker() {
   setState(State::PLUGIN_PICKER);
   for (size_t i = 0; i < installedPlugins.size(); ++i) {
     if (installedPlugins[i].name != pickerReturnName) continue;
-    const int prefixRows = (showOpds ? 1 : 0) + (showPluginHubInstallRow ? 1 : 0);
+    const int prefixRows = (showPluginHubInstallRow ? 1 : 0);
     selectIndex(prefixRows + static_cast<int>(i));
     break;
   }
@@ -656,7 +740,7 @@ void PluginCatalogActivity::enterPluginPicker() {
 
 void PluginCatalogActivity::confirmUninstallPlugin(const int pickerIndex) {
   if (getState() != State::PLUGIN_PICKER) return;
-  const int offset = (showOpds ? 1 : 0) + (showPluginHubInstallRow ? 1 : 0);
+  const int offset = (showPluginHubInstallRow ? 1 : 0);
   const int pluginIndex = pickerIndex - offset;
   if (pluginIndex < 0 || pluginIndex >= static_cast<int>(installedPlugins.size())) return;
 
@@ -696,7 +780,12 @@ void PluginCatalogActivity::confirmUninstallPlugin(const int pickerIndex) {
     if (result.isCancelled) return;
     const bool removed = !Storage.exists(plugin.dir.c_str()) || Storage.removeDir(plugin.dir.c_str());
     if (!removed) LOG_ERR("PCAT", "Failed to recursively uninstall plugin: %s", plugin.dir.c_str());
-    if (removed) pickerReturnName = returnPluginName;
+    if (removed) {
+      const std::string markerDir = noticeMarkerDir(plugin.dir);
+      if (Storage.exists(markerDir.c_str()) && !Storage.removeDir(markerDir.c_str()))
+        LOG_ERR("PCAT", "Failed to clear plugin notices: %s", markerDir.c_str());
+      pickerReturnName = returnPluginName;
+    }
     enterPluginPicker();
   });
 }
@@ -751,7 +840,8 @@ void PluginCatalogActivity::resetBrowse() {
 // picker, or leaves the catalog when this list is the only one.
 void PluginCatalogActivity::openList(const int index) {
   const auto& list = manifest.browseLists[index];
-  if (!list.hasNotice()) {
+  const std::string marker = noticeMarkerPath(manifestPath, list.noticeId);
+  if (!list.hasNotice() || (!marker.empty() && Storage.exists(marker.c_str()))) {
     {
       ModelLock lock(*this);
       ui.current_list = index;
@@ -776,6 +866,13 @@ void PluginCatalogActivity::openList(const int index) {
     if (result.isCancelled) {
       if (manifest.browseLists.size() == 1) exitCatalog();
       return;
+    }
+    const std::string marker = noticeMarkerPath(manifestPath, manifest.browseLists[index].noticeId);
+    if (!marker.empty()) {
+      const std::string markerDir = marker.substr(0, marker.rfind('/'));
+      if (!Storage.ensureDirectoryExists("/.crosspoint") || !Storage.ensureDirectoryExists(markerDir.c_str()) ||
+          !Storage.writeFile(marker.c_str(), String("1")))
+        LOG_ERR("PCAT", "Failed to persist browse-list notice: %s", marker.c_str());
     }
     {
       ModelLock lock(*this);
@@ -997,7 +1094,7 @@ bool PluginCatalogActivity::nextRowVisible() const {
 
 int PluginCatalogActivity::rowCount() const {
   if (getState() == State::PLUGIN_PICKER)
-    return static_cast<int>(installedPlugins.size()) + (showOpds ? 1 : 0) + (showPluginHubInstallRow ? 1 : 0);
+    return static_cast<int>(installedPlugins.size()) + (showPluginHubInstallRow ? 1 : 0);
   if (getState() == State::LIST_PICKER) return static_cast<int>(manifest.browseLists.size());
   if (getState() != State::BROWSING) return 0;
   return static_cast<int>(items.size()) + (prevRowVisible() ? 1 : 0) + (nextRowVisible() ? 1 : 0);
@@ -1042,6 +1139,126 @@ void PluginCatalogActivity::fetchPage(const int newPage) {
   requestUpdate();
 }
 
+// Static version-tracked feeds can put Update entries before all other rows,
+// even when an update occurs on a later page. Stream the existing SD response
+// three times: count eligible updates, select only this page's source row
+// indexes, then decode its complete items. Peak row storage stays <= 16.
+bool PluginCatalogActivity::parseUpdateFirstBrowseResponse(const size_t pageOffset) {
+  const std::string unused;
+  // The six parser slots also carry compatibility metadata during ranking.
+  const std::string* const rankingFields[] = {&manifest.titlePath,   &manifest.compatFamilyPath,
+                                              &manifest.idPath,      &manifest.compatRequiresPath,
+                                              &manifest.versionPath, &manifest.compatApiMinPath};
+  const auto eligible = [this](const JsonListParser::Row& row) {
+    return !row.field[JsonListParser::F_TITLE].empty() &&
+           (!manifest.filtersCompatibility() ||
+            catalogEntryCompatible(row.field[JsonListParser::F_AUTHOR], row.field[JsonListParser::F_BASE],
+                                   row.field[JsonListParser::F_URL]));
+  };
+
+  size_t eligibleCount = 0;
+  size_t updateCount = 0;
+  auto count = [&](JsonListParser::Row& row) {
+    if (!eligible(row)) return;
+    ++eligibleCount;
+    if (catalogItemHasUpdate(row.field[JsonListParser::F_ID], row.field[JsonListParser::F_VERSION])) ++updateCount;
+  };
+  {
+    auto parser = makeUniqueNoThrow<JsonListParser>(
+        manifest.itemsPath, rankingFields, unused,
+        [](void* context, JsonListParser::Row& row) { (*static_cast<decltype(count)*>(context))(row); }, &count);
+    if (!streamBrowseFile(parser.get())) {
+      fail(StrId::STR_PARSE_FEED_FAILED);
+      return false;
+    }
+  }
+
+  releaseRows();
+  items.clear();
+  const size_t visibleCount =
+      pageOffset < eligibleCount ? std::min<size_t>(manifest.pageSize, eligibleCount - pageOffset) : 0;
+  if (!visibleCount) {
+    {
+      ModelLock lock(*this);
+      ui.plugin_flags = (ui.plugin_flags & ~XP_UI_CATALOG_MORE) | ((false) ? XP_UI_CATALOG_MORE : 0);
+    }
+    return true;
+  }
+
+  struct RankedRow {
+    size_t sourceIndex;
+    size_t displayIndex;
+  };
+  RankedRow chosen[MAX_PAGE_SIZE] = {};
+  bool usedSlots[MAX_PAGE_SIZE] = {};
+  bool inconsistentRanking = false;
+  size_t chosenCount = 0;
+  size_t sourceIndex = 0;
+  size_t seenUpdates = 0;
+  size_t seenOthers = 0;
+  auto choose = [&](JsonListParser::Row& row) {
+    const size_t thisRow = sourceIndex++;
+    if (!eligible(row)) return;
+    const bool update = catalogItemHasUpdate(row.field[JsonListParser::F_ID], row.field[JsonListParser::F_VERSION]);
+    const size_t rank = update ? seenUpdates++ : updateCount + seenOthers++;
+    if (rank >= pageOffset && rank - pageOffset < visibleCount) {
+      const size_t slot = rank - pageOffset;
+      if (chosenCount >= visibleCount || usedSlots[slot]) {
+        inconsistentRanking = true;
+        return;
+      }
+      usedSlots[slot] = true;
+      chosen[chosenCount++] = {thisRow, slot};
+    }
+  };
+  {
+    auto parser = makeUniqueNoThrow<JsonListParser>(
+        manifest.itemsPath, rankingFields, unused,
+        [](void* context, JsonListParser::Row& row) { (*static_cast<decltype(choose)*>(context))(row); }, &choose);
+    if (!streamBrowseFile(parser.get()) || inconsistentRanking || chosenCount != visibleCount ||
+        seenUpdates + seenOthers != eligibleCount) {
+      fail(StrId::STR_PARSE_FEED_FAILED);
+      return false;
+    }
+  }
+
+  // The selected source indexes are in feed order; the display indexes place
+  // updates first while retaining the original order within each group.
+  items.resize(visibleCount);
+  size_t parsedIndex = 0;
+  size_t chosenIndex = 0;
+  auto append = [&](JsonListParser::Row& row) {
+    const size_t thisRow = parsedIndex++;
+    if (chosenIndex >= chosenCount || chosen[chosenIndex].sourceIndex != thisRow) return;
+    Item& item = items[chosen[chosenIndex++].displayIndex];
+    item.title = std::move(row.field[JsonListParser::F_TITLE]);
+    item.author = std::move(row.field[JsonListParser::F_AUTHOR]);
+    item.id = std::move(row.field[JsonListParser::F_ID]);
+    item.url = std::move(row.field[JsonListParser::F_URL]);
+    item.version = std::move(row.field[JsonListParser::F_VERSION]);
+    item.base = std::move(row.field[JsonListParser::F_BASE]);
+    item.files = std::move(row.files);
+  };
+  const std::string* const itemFields[] = {&manifest.titlePath, &manifest.authorPath,  &manifest.idPath,
+                                           &manifest.urlPath,   &manifest.versionPath, &manifest.bundleBasePath};
+  {
+    auto parser = makeUniqueNoThrow<JsonListParser>(
+        manifest.itemsPath, itemFields, manifest.bundleFilesPath,
+        [](void* context, JsonListParser::Row& row) { (*static_cast<decltype(append)*>(context))(row); }, &append);
+    if (!streamBrowseFile(parser.get()) || chosenIndex != chosenCount) {
+      fail(StrId::STR_PARSE_FEED_FAILED);
+      return false;
+    }
+  }
+  {
+    ModelLock lock(*this);
+    ui.plugin_flags = (ui.plugin_flags & ~XP_UI_CATALOG_MORE) |
+                      ((eligibleCount > pageOffset + visibleCount) ? XP_UI_CATALOG_MORE : 0);
+  }
+  computeInstallStatus();
+  return true;
+}
+
 bool PluginCatalogActivity::parseBrowseResponse() {
   ResourceLock resources(*this);
   if (manifest.isXmlList()) return parseXmlList();
@@ -1050,6 +1267,8 @@ bool PluginCatalogActivity::parseBrowseResponse() {
   const bool localPaging = paging == plugincatalogpaging::Paging::Static;
   const size_t pageOffset =
       localPaging ? static_cast<size_t>(std::max<int32_t>(0, ui.page - 1)) * static_cast<size_t>(manifest.pageSize) : 0;
+
+  if (localPaging && manifest.tracksInstalls()) return parseUpdateFirstBrowseResponse(pageOffset);
 
   // Static catalogs paginate *compatible* entries rather than raw entries,
   // so incompatible plugins cannot create empty or misleading pages.
@@ -1060,7 +1279,7 @@ bool PluginCatalogActivity::parseBrowseResponse() {
     int rowIndex = 0;
     plugincatalogpaging::PageWindow compatibleWindow(pageOffset, manifest.pageSize);
     const std::string unused;
-    auto selectCompatible = [&](JsonListParser::Row& row) {
+    auto selectCompatible = [&](const JsonListParser::Row& row) {
       const int thisRow = rowIndex++;
       const bool shown =
           !row.field[JsonListParser::F_TITLE].empty() &&
@@ -1139,8 +1358,6 @@ bool PluginCatalogActivity::parseBrowseResponse() {
 void PluginCatalogActivity::computeInstallStatus() {
   ResourceLock resources(*this);
   if (!manifest.tracksInstalls()) return;
-  JsonDocument filter;
-  filter["version"] = true;
   for (auto& item : items) {
     item.status.clear();
     if (item.id.empty()) continue;
@@ -1153,10 +1370,10 @@ void PluginCatalogActivity::computeInstallStatus() {
       if (!item.version.empty()) item.status = "v" + item.version;
       continue;
     }
-    JsonDocument doc;
+    pluginhttp::Value doc;
     std::string installed;
-    if (deserializeJson(doc, raw, DeserializationOption::Filter(filter)) == DeserializationError::Ok) {
-      installed = doc["version"] | "";
+    if (doc.parse(raw)) {
+      installed = doc["version"].text();
     }
     item.status =
         PluginLocations::isNewerVersion(item.version, installed) ? tr(STR_UPDATE_AVAILABLE) : tr(STR_INSTALLED);
@@ -1177,18 +1394,18 @@ void PluginCatalogActivity::beginAuth() {
     }
     status = apiRequest(req, response);
   }
-  JsonDocument doc;
-  if (status < 200 || status >= 300 || deserializeJson(doc, response) != DeserializationError::Ok) {
+  pluginhttp::Value doc;
+  if (status < 200 || status >= 300 || !doc.parse({response.c_str(), response.length()})) {
     fail(StrId::STR_PLUGIN_AUTH_FAILED);
     return;
   }
-  const JsonVariantConst root = doc.as<JsonVariantConst>();
+  const pluginhttp::Value root = doc;
   ResourceLock resources(*this);
   authUserCode = variantToString(resolvePath(root, manifest.authCodePath));
   authVerifyUrl = variantToString(resolvePath(root, manifest.authVerifyPath));
   authDeviceCode = variantToString(resolvePath(root, manifest.authDeviceCodePath));
-  const long interval = resolvePath(root, manifest.authIntervalPath) | 5L;
-  const long expires = resolvePath(root, manifest.authExpiresPath) | 900L;
+  const long interval = resolvePath(root, manifest.authIntervalPath).integer(5L);
+  const long expires = resolvePath(root, manifest.authExpiresPath).integer(900L);
   if (authUserCode.empty() || authDeviceCode.empty()) {
     fail(StrId::STR_PLUGIN_AUTH_FAILED);
     return;
@@ -1227,9 +1444,9 @@ void PluginCatalogActivity::pollAuth() {
   const int status = apiRequest(req, response);
   if (status < 0) return;  // transient transport failure: keep polling
 
-  JsonDocument doc;
-  if (deserializeJson(doc, response) == DeserializationError::Ok) {
-    const JsonVariantConst root = doc.as<JsonVariantConst>();
+  pluginhttp::Value doc;
+  if (doc.parse({response.c_str(), response.length()})) {
+    const pluginhttp::Value root = doc;
     const std::string newToken = variantToString(resolvePath(root, manifest.authTokenPath));
     if (!newToken.empty()) {
       if (!saveToken(newToken)) {
@@ -1261,14 +1478,37 @@ void PluginCatalogActivity::downloadItem(const int itemIndex) {
     std::vector<Item>().swap(items);
   }
   requestUpdateAndWait();
+  downloadFailure.clear();
   const auto result = manifest.isBundle() && !item.files.empty() ? downloadBundle(item) : downloadBook(item);
   session.reset();
+  const std::string selectedId = std::move(item.id);
   item = {};
   // Reuse the SD response without another network request or resetting navigation.
   if (!parseBrowseResponse()) return;
+  // An updated plugin can move down the list. Reselect only when its ID
+  // identifies exactly one row on this page; otherwise retain the highlight.
+  if (result == HttpDownloader::OK && !selectedId.empty()) {
+    size_t matchCount = 0;
+    size_t matchIndex = 0;
+    for (size_t i = 0; i < items.size(); ++i) {
+      if (items[i].id != selectedId) continue;
+      ++matchCount;
+      matchIndex = i;
+      if (matchCount > 1) break;
+    }
+    if (matchCount == 1) selectIndex(static_cast<int>(matchIndex) + (prevRowVisible() ? 1 : 0));
+  }
   session = makeUniqueNoThrow<freeink::SecureHttpClient>();
   if (!session) LOG_ERR("PCAT", "OOM: browse client; using per-request connections");
-  finishDownload(result);
+  finishDownload(result, downloadFailure);
+}
+
+// The file GET's answer, when the server sent an error status. Its body is
+// discarded by the transport, so only the status is known.
+void PluginCatalogActivity::noteFileFailure() {
+  if (lastDownloadStatus > 0 && (lastDownloadStatus < 200 || lastDownloadStatus >= 300)) {
+    downloadFailure = httpStatusDetail(lastDownloadStatus);
+  }
 }
 
 void PluginCatalogActivity::downloadFinished(const bool cancelled) {
@@ -1351,18 +1591,22 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
     if (separator) url += '/';
     literal.expand({}, rel, true, space, &url);
     const auto result = downloadFile(url, dest + ".new");
-    if (result != HttpDownloader::OK) return result;
+    if (result != HttpDownloader::OK) {
+      noteFileFailure();
+      return result;
+    }
     staged.push_back(dest);
   }
   // ponytail: a failed swap mid-loop leaves a mixed old/new bundle; a
   // directory-level swap would close that, at the cost of copying the tree.
-  for (size_t i = 0; i < staged.size(); i++) {
-    if (!Storage.replaceFile((staged[i] + ".new").c_str(), staged[i].c_str())) {
-      LOG_ERR("PCAT", "bundle swap failed: %s", staged[i].c_str());
-      for (size_t j = i; j < staged.size(); j++) Storage.remove((staged[j] + ".new").c_str());
-      complete = true;  // already-swapped files stay; the rollback must not touch them
-      return HttpDownloader::FILE_ERROR;
-    }
+  const auto failed = std::find_if(staged.begin(), staged.end(), [&](const auto& path) {
+    return !Storage.replaceFile((path + ".new").c_str(), path.c_str());
+  });
+  if (failed != staged.end()) {
+    LOG_ERR("PCAT", "bundle swap failed: %s", failed->c_str());
+    for (auto it = failed; it != staged.end(); ++it) Storage.remove((*it + ".new").c_str());
+    complete = true;  // Already-swapped files stay.
+    return HttpDownloader::FILE_ERROR;
   }
   complete = true;
   emitBookDownloaded(manifestPath, staged.empty() ? "" : staged.front(), item.title);
@@ -1389,19 +1633,19 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
       session.reset();
       if (!prepare(manifest.downloadReq.url, {}, false)) return HttpDownloader::REQUEST_TOO_LARGE;
     } else {
-      JsonDocument doc;
+      pluginhttp::Value doc;
       std::string apiUrl;
+      String response;
       const auto resolve = [&] {
         pluginhttp::RequestSpec req;
         if (!buildRequest(req, manifest.downloadReq.url, manifest.downloadReq.body, manifest.downloadReq.headers,
                           &item))
           return REQUEST_REFUSED;
-        String response;
         const int code = pluginhttp::request(session.get(), req.url, manifest.downloadReq.method, req.body, req.headers,
                                              response, MAX_API_RESPONSE);
         if (code >= 200 && code < 300) {
           session.reset();
-          if (deserializeJson(doc, response) != DeserializationError::Ok) return -1;
+          if (!doc.parse({response.c_str(), response.length()})) return -1;
           apiUrl = std::move(req.url);
         }
         return code;
@@ -1410,11 +1654,13 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
       if ((status == 401 || status == 403) && manifest.hasPasswordGrant() && refreshCredentialToken(status))
         status = resolve();
       if (status == REQUEST_REFUSED) return HttpDownloader::REQUEST_TOO_LARGE;
-      if (status < 200 || status >= 300) return HttpDownloader::HTTP_ERROR;
-      const auto value = resolvePath(doc.as<JsonVariantConst>(), manifest.dlUrlPath);
-      const char* borrowed = value.as<const char*>();
-      const std::string scalar = borrowed ? std::string{} : variantToString(value);
-      const std::string_view returned = borrowed ? std::string_view(borrowed) : std::string_view(scalar);
+      if (status < 200 || status >= 300) {
+        if (status > 0) downloadFailure = httpFailureDetail(status, response);
+        return HttpDownloader::HTTP_ERROR;
+      }
+      const auto value = resolvePath(doc, manifest.dlUrlPath);
+      std::string decoded;
+      const std::string_view returned = value.stringView(decoded);
       const auto origin = UrlUtils::origin(apiUrl);
       sendHeaders = UrlUtils::isServerPath(returned) && !origin.empty();
       if (!prepare(returned, sendHeaders ? origin : std::string_view{}, true)) return HttpDownloader::REQUEST_TOO_LARGE;
@@ -1455,7 +1701,10 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
       }
       result = fetch();
     }
-    if (result != HttpDownloader::OK) return result;
+    if (result != HttpDownloader::OK) {
+      noteFileFailure();
+      return result;
+    }
   }
   clearBookCache(dest);
   if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
@@ -1465,7 +1714,7 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBook(const Item& it
     if (!substituted(manifest.sidecarPath, path, &item, plugincatalog::MAX_REQUEST_BYTES, md5, dest) ||
         !protectedpaths::isPluginPath(path) ||
         !substituted(manifest.sidecarBody, body, &item, plugincatalog::MAX_REQUEST_BYTES, md5, dest) ||
-        !Storage.writeFile(path.c_str(), String(body.c_str())))
+        !pluginhttp::saveTextFile(path.c_str(), body.c_str()))
       LOG_ERR("PCAT", "Sidecar write failed: %s", path.c_str());
   }
 
@@ -1577,12 +1826,7 @@ void PluginCatalogActivity::onBackButton() {
 void PluginCatalogActivity::activateIndex(const int index) {
   if (getState() == State::PLUGIN_PICKER) {
     if (index < 0 || index >= rowCount()) return;
-    if (showOpds && index == 0) {
-      activityManager.goToBrowser();  // replaces this screen with the OPDS browser
-      return;
-    }
-    const int pluginStart = showOpds ? 1 : 0;
-    if (showPluginHubInstallRow && index == pluginStart) {
+    if (showPluginHubInstallRow && index == 0) {
       ResourceLock resources(*this);
       {
         ModelLock lock(*this);
@@ -1593,7 +1837,7 @@ void PluginCatalogActivity::activateIndex(const int index) {
       return;
     }
     const int syntheticHubRows = showPluginHubInstallRow ? 1 : 0;
-    const PluginRef& plugin = installedPlugins[index - pluginStart - syntheticHubRows];
+    const PluginRef& plugin = installedPlugins[index - syntheticHubRows];
     const auto action = PluginLocations::pickerAction(plugin.deviceKind, !plugin.readmePath.empty());
     if (action == PluginLocations::PickerAction::Readme) {
       // A plain paged text view, not the book reader: viewing instructions must
@@ -1722,7 +1966,7 @@ bool PluginCatalogActivity::loadItemDetails(const int itemIndex, ItemDetails& de
          metadataFound;
 }
 
-void PluginCatalogActivity::showItemDetails(const int itemIndex) {
+[[gnu::noinline]] void PluginCatalogActivity::showItemDetails(const int itemIndex) {
   if (itemIndex < 0 || itemIndex >= static_cast<int>(items.size())) return;
   const Item& item = items[itemIndex];
 
@@ -1776,10 +2020,9 @@ void PluginCatalogActivity::showItemDetails(const int itemIndex) {
   });
 }
 
-void PluginCatalogActivity::drawFooter() {
+MappedInputManager::Labels PluginCatalogActivity::footerLabels() {
   if (paintState.popup) {
-    CatalogUiActivity::drawFooter();
-    return;
+    return CatalogUiActivity::footerLabels();
   }
   MappedInputManager::Labels labels;
   switch (static_cast<State>(paintState.mode)) {
@@ -1820,7 +2063,7 @@ void PluginCatalogActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return labels;
 }
 
 std::string PluginCatalogActivity::browsingHeaderLabel() const {
@@ -1883,11 +2126,6 @@ bool PluginCatalogActivity::rowAt(int index, XpUiCatalogRow& row) const {
   if (index < 0 || index >= rowCount()) return false;
   row = {};
   if (static_cast<State>(paintState.mode) == State::PLUGIN_PICKER) {
-    if (showOpds && index-- == 0) {
-      row.label = tr(STR_OPDS_BROWSER);
-      row.subtitle = tr(STR_OPDS_SERVERS);
-      return true;
-    }
     if (showPluginHubInstallRow && index-- == 0) {
       row.label = tr(STR_PLUGIN_HUB);
       row.subtitle = tr(STR_PLUGIN_HUB_DESCRIPTION);
@@ -1898,13 +2136,13 @@ bool PluginCatalogActivity::rowAt(int index, XpUiCatalogRow& row) const {
     row.label = plugin.title.c_str();
     row.subtitle =
         plugin.deviceKind == PluginLocations::DeviceKind::None ? tr(STR_PLUGIN_WEB_ONLY) : plugin.description.c_str();
-    if (plugin.deviceKind == PluginLocations::DeviceKind::Catalog || !plugin.readmePath.empty()) row.value = ">";
+    if (!plugin.pickerValue.empty()) row.value = plugin.pickerValue.c_str();
   } else if (static_cast<State>(paintState.mode) == State::LIST_PICKER) {
     row.label = manifest.browseLists[index].title.c_str();
   } else {
     if (prevRowVisible() && index-- == 0) {
       row.label = tr(STR_PREV_PAGE);
-      row.value = ">";
+      row.value = "<";
       return true;
     }
     if (index == static_cast<int>(items.size())) {

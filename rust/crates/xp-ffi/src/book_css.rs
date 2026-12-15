@@ -41,6 +41,10 @@ pub(crate) enum Op {
     DropOrder = 33,
     SourceValid = 34,
     Restore = 37,
+    ExistsFaces = 38,
+    RemoveFaces = 39,
+    ReadFaces = 40,
+    WriteFaces = 41,
 }
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -82,10 +86,12 @@ pub struct Io {
     pub(crate) order: *mut u16,
     pub(crate) word: [u8; 4],
     pub(crate) capacity: usize,
+    pub(crate) path: *const u8,
+    pub(crate) path_len: usize,
 }
 const _: () = {
     let pointer = core::mem::size_of::<*mut Css>();
-    assert!(core::mem::size_of::<Io>() == pointer * 5);
+    assert!(core::mem::size_of::<Io>() == pointer * 7);
     assert!(core::mem::align_of::<Io>() == pointer);
     assert!(core::mem::offset_of!(Io, buffer) == pointer);
     assert!(core::mem::offset_of!(Io, order) == pointer * 2);
@@ -168,6 +174,11 @@ impl Driver {
                 count,
                 end as u8,
                 &self.diagnostics,
+                if (*self.io).path_len == 0 {
+                    b""
+                } else {
+                    core::slice::from_raw_parts((*self.io).path, (*self.io).path_len)
+                },
             ) as u32
         }
     }
@@ -232,6 +243,71 @@ fn inspect(s: &Driver) -> Option<bool> {
 fn cleanup(s: &Driver) {
     s.get(Op::Close);
     s.get(Op::RemoveTemporary);
+}
+// Publish the rules last. No previous rules or backup may reference a half-written sidecar.
+fn save_faces(s: &Driver) -> bool {
+    use Op::*;
+    let faces = unsafe { s.handle().as_ref() }
+        .map(|h| &h.store.faces)
+        .filter(|f| f.count != 0);
+    let old = s.get(ExistsFaces) != 0;
+    if faces.is_none() && !old {
+        return true;
+    }
+    if (s.get(ExistsBackup) != 0 && s.get(RemoveBackup) == 0)
+        || (s.get(ExistsFinal) != 0 && s.get(RemoveFinal) == 0)
+        || (old && s.get(RemoveFaces) == 0)
+    {
+        return false;
+    }
+    let Some(faces) = faces else {
+        return true;
+    };
+    if s.get(WriteFaces) == 0 {
+        return false;
+    }
+    let header = [CACHE_VERSION, faces.count];
+    let ok = core::iter::once(header.as_slice())
+        .chain(faces.records().chunks(CACHE_BUFFER_BYTES))
+        .all(|chunk| {
+            unsafe {
+                ptr::copy_nonoverlapping(chunk.as_ptr(), (*s.io).buffer, chunk.len());
+            }
+            s.call(WriteBuffer, chunk.len() as u32) == chunk.len() as u32
+        });
+    s.get(Close) != 0 && ok
+}
+fn read_faces(s: &Driver) -> Option<()> {
+    if s.word(1)? != u32::from(CACHE_VERSION) {
+        return None;
+    }
+    let count = s.word(1)?;
+    if !(1..=32).contains(&count) {
+        return None;
+    }
+    for _ in 0..count {
+        let family = s.word(4)?;
+        let flags = s.word(1)? as u8;
+        let len = s.word(1)? as usize;
+        let cap = unsafe { (*s.io).capacity };
+        unsafe {
+            (*s.io).capacity = len;
+        }
+        let got = s.get(Op::ReadBuffer);
+        unsafe {
+            (*s.io).capacity = cap;
+        }
+        if got as usize != len || len == 0 {
+            return None;
+        }
+        let href = unsafe { core::slice::from_raw_parts((*s.io).buffer, len) };
+        unsafe { &mut *s.handle() }
+            .store
+            .faces
+            .append(family, flags, b"", href)
+            .ok()?;
+    }
+    (s.get(Op::Available) == 0).then_some(())
 }
 fn save(s: &Driver, complete: bool) -> bool {
     use Op::*;
@@ -300,6 +376,10 @@ fn save(s: &Driver, complete: bool) -> bool {
     if !ok || s.get(Close) == 0 {
         s.log(Event::WriteFailed, 0);
         cleanup(s);
+        return false;
+    }
+    if !save_faces(s) {
+        s.get(RemoveTemporary);
         return false;
     }
     if s.get(ExistsFinal) != 0 {
@@ -371,6 +451,11 @@ fn load(s: &Driver) -> u32 {
     if status == 0 {
         status = s.read_cache(ptr::null(), 0, true);
     }
+    if status == 0 && s.get(ExistsFaces) != 0 {
+        if s.get(Close) == 0 || s.get(ReadFaces) == 0 || read_faces(s).is_none() {
+            status = 2;
+        }
+    }
     if status != 0 {
         s.clear();
         return if status == 1 { 1 } else { 2 };
@@ -403,6 +488,7 @@ fn stream(s: &Driver) -> u32 {
     while s.get(Available) != 0 {
         let count = s.get(ReadBuffer) as i32;
         if count <= 0 {
+            partial = true;
             break;
         }
         total = total.wrapping_add(count as u32);
@@ -443,6 +529,7 @@ pub unsafe extern "C" fn xp_book_css(
             if s.get(ExistsFinal) != 0 {
                 s.get(RemoveFinal);
             }
+            s.get(RemoveFaces);
             s.get(RemoveTemporary);
             s.get(RemoveBackup);
             0

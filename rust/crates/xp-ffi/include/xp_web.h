@@ -49,7 +49,6 @@ typedef enum {
   XP_WEB_LIST_OPEN,
   XP_WEB_LIST_NOT_DIR,
   XP_WEB_LIST_SCAN,
-  XP_WEB_LIST_SKIP,
   XP_WEB_LIST_DONE,
   XP_WEB_STREAM_OOM,
   XP_WEB_FOLDER_UNSAFE,
@@ -81,8 +80,6 @@ typedef struct {
   void (*watchdog)(void*);
   void (*yield)(void*);
   uint32_t (*flags)(void*);
-  ptrdiff_t (*paths)(void*, bool);
-  XpWebText (*path)(void*, size_t);
   void (*diagnostic)(void*, uint32_t, XpWebText, XpWebText);
   const char* (*memory_error)(void*);
 } XpWebServices;
@@ -203,12 +200,8 @@ typedef struct {
   uint32_t kind, options;
   int32_t value, min, max, step;
   bool hidden, has_value, obfuscated, off_on;
+  size_t string_capacity;
 } XpWebSetting;
-typedef struct {
-  XpWebText text;
-  int32_t integer;
-  bool present, string, is_int, array;
-} XpWebJsonValue;
 typedef struct {
   XpWebText name, value;
 } XpWebHeader;
@@ -258,8 +251,6 @@ typedef enum { XP_WEB_FONT_CHOICES_BORROW, XP_WEB_FONT_CHOICES_COPY } XpWebFontC
 #endif
 typedef struct {
   const XpWebServices* files;
-  XpWebText (*parse)(void*, XpWebText);
-  XpWebJsonValue (*json_value)(void*, const char*, int32_t header, bool convert);
   // Catalog builds borrow first, then copy the choices prepared by Rust.
   size_t (*count)(void*, uint32_t route
 #ifdef XP_SD_FONT_CATALOG
@@ -269,8 +260,7 @@ typedef struct {
   );
   void (*setting)(void*, size_t, bool read_value, XpWebSetting*);
   XpWebText (*option)(void*, size_t, size_t);
-  // STRING setters consume the last json_value(convert=true) scratch string.
-  void (*set_setting)(void*, size_t, int32_t);
+  void (*set_setting)(void*, size_t, int32_t, XpWebText);
   void (*save_settings)(void*);
   bool (*opds)(void*, size_t, XpWebOpds*);
   bool (*put_opds)(void*, int32_t, const XpWebOpds*);
@@ -337,8 +327,6 @@ typedef struct {
 #endif
 typedef struct {
   const XpWebTransfers* transfers;
-  XpWebText (*parse)(void*, XpWebText);
-  XpWebText (*json_string)(void*, const char*);
 #ifdef XP_SD_FONT_CATALOG
   const XpLoadedFonts*
 #else
@@ -383,7 +371,7 @@ extern "C" {
 // error points to immutable static storage. Callback spans must not be retained.
 typedef struct {
   XpWebText name, dir;
-  bool js, manifest;
+  bool js, manifest, device;
 } XpWebPluginEntry;
 typedef struct {
   size_t bytes;
@@ -395,9 +383,6 @@ typedef enum { XP_WEB_PLUGIN_LIST, XP_WEB_PLUGIN_FILE, XP_WEB_PLUGIN_KEY, XP_WEB
 typedef enum { XP_WEB_PLUGIN_REJECTED, XP_WEB_PLUGIN_SERVED, XP_WEB_PLUGIN_JSON_OOM } XpWebPluginDiagnostic;
 typedef struct {
   const XpWebTransfers* transfers;
-  XpWebText (*parse)(void*, XpWebText);
-  XpWebText (*json_string)(void*, const char*);
-  int64_t (*expires)(void*);
   size_t (*scan)(void*);
   void (*entry)(void*, size_t, XpWebPluginEntry*);
   XpWebText (*find)(void*, const char*);
@@ -418,8 +403,8 @@ void xp_web_plugin_upload(void*, const XpWebPlugins*, XpWebPluginUpload*, uint32
 #ifdef __cplusplus
 extern "C" {
 #endif
-// Opaque, inline Rust queue: six slots and two counters, no owned allocations.
-// Initialize once at server construction; stop/begin retain it. Serialized calls
+// Opaque Rust queue: six slots and two counters.
+// Initialize on the first valid submission; stop/begin retain it. Serialized calls
 // loan it exclusively; callbacks must neither access it nor reenter job routes.
 typedef struct {
   uint32_t words[674];
@@ -434,20 +419,13 @@ typedef enum {
 } XpWebJobDiagnostic;
 typedef struct {
   const XpWebServices* files;
-  XpWebText (*parse)(void*, XpWebText);
-  // C-string views of JSON fields, borrowed until the next parse.
-  XpWebText (*string)(void*, const char*);
-  uint32_t (*integer)(void*, const char*);
-  bool (*boolean)(void*, const char*);
-  // Null output measures non-null JSON (null returns zero); otherwise serializes.
-  size_t (*json)(void*, const char*, uint8_t*, size_t);
   uint32_t (*time)(void*);
   void (*send)(void*, uint16_t, const char*);
   // Nullable: null suppresses diagnostics. Text is borrowed only for the call.
   void (*diagnostic)(void*, uint32_t, uint32_t, XpWebText, XpWebText);
 } XpWebJobServices;
 void xp_web_job_init(XpWebJobQueue*);
-void xp_web_job_route(void*, const XpWebJobServices*, XpWebJobQueue*, uint32_t);
+void xp_web_job_route(void*, const XpWebJobServices*, XpWebJobQueue*, XpWebJobQueue* (*allocate)(void*), uint32_t);
 #ifdef __cplusplus
 }
 #endif
@@ -471,22 +449,20 @@ typedef enum {
 // serializers consume spans during the callback and never retain them.
 typedef struct {
   const XpWebServices* files;
-  XpWebText (*parse)(void*, XpWebText);
-  // Null means missing/non-string; non-null views end at the first NUL.
-  XpWebText (*string)(void*, const char*);
   void (*send)(void*, uint16_t, const char*);
   void (*release)(void*, bool arguments);
 } XpWebRpc;
-typedef struct {
+typedef struct XpWebRelay {
   const XpWebRpc* request;
   void (*prepare)(void*, XpWebText url, XpWebText method, XpWebText body);
   void (*suspend)(void*, bool);
-  int32_t (*request_tls)(void*, size_t limit);
+  bool (*request_tls)(void*, size_t limit, const struct XpWebRelay*,
+                      bool (*start)(const struct XpWebRelay*, void*, int32_t));
   size_t (*header_count)(void*);
   XpWebHeader (*header)(void*, size_t);
-  void (*append_header)(void*, XpWebHeader);
+  void (*request_header)(void*, XpWebHeader);
   void (*respond)(void*, int32_t upstream_status, const char* status_header, const char* headers_header,
-                  uint16_t status, const char* content_type);
+                  uint16_t status, const char* content_type, XpWebText headers);
 } XpWebRelay;
 // Four C++ owned checked byte buffers live only for this request. allocate
 // replaces a slot; clear releases all buffers, primitive results and password.
@@ -495,24 +471,18 @@ typedef struct {
 typedef struct {
   const XpWebRpc* request;
   void (*initialize)(void*);
-  int32_t (*integer)(void*, const char*, int32_t fallback);
   uint8_t* (*allocate)(void*, uint32_t slot, size_t);
   int32_t (*decode)(XpWebText, uint8_t*, size_t);
   ptrdiff_t (*call)(void*, uint32_t, XpWebText, XpWebText, XpWebText, uint8_t*, size_t);
   XpWebText (*output)(void*, uint32_t);
   XpWebText (*last_error)(void*);
   void (*password)(void*, XpWebText);
-  bool (*encode)(void*, const char*, XpWebText);
-  // linked requires one immutable, NUL-terminated string; otherwise copies all parts.
-  void (*error)(void*, const XpWebText*, size_t count, bool linked);
+  bool (*encode)(void*, XpWebText input, XpWebText* encoded);
   void (*clear)(void*);
-  bool (*overflowed)(void*);
-  void (*send_response)(void*);
   void (*oom)(void*, const char*);
 } XpWebCrypto;
 void xp_web_relay(void*, const XpWebRelay*);
 void xp_web_crypto(void*, const XpWebCrypto*);
-typedef enum { XP_WEB_FETCH_OFFSET, XP_WEB_FETCH_TRUNCATED, XP_WEB_FETCH_RESULT } XpWebFetchResponse;
 typedef enum { XP_WEB_FETCH_PROGRESS, XP_WEB_FETCH_FAILED, XP_WEB_FETCH_DONE } XpWebFetchDiagnostic;
 typedef struct {
   int32_t status;
@@ -530,9 +500,8 @@ typedef struct {
 } XpWebFetchSink;
 typedef struct {
   const XpWebRpc* request;
-  int32_t (*integer)(void*, const char*);
-  // Null copies request values; a suffix constructs the staging path after release.
-  void (*prepare)(void*, const char* suffix);
+  void (*prepare)(void*, uint32_t field, XpWebText bytes);
+  void (*request_header)(void*, XpWebHeader);
   // NUL-terminated URL/destination/partial paths, stable after prepare until return.
   XpWebText (*path)(void*, uint32_t);
   void (*directory)(void*, XpWebText);
@@ -541,12 +510,8 @@ typedef struct {
                           const XpWebFetchSink*);
   void (*configure)(void*, void* http, const char* agent, uint32_t timeout, bool headers);
   uint32_t (*time)(void*);
-  XpWebText (*response)(void*, uint32_t, const char* error, int32_t, size_t, bool, size_t, XpWebText);
-  // Sends the prepared response (initially empty), without another String copy.
-  void (*send)(void*, uint16_t);
   // Nullable; text is borrowed only for the diagnostic call.
   void (*diagnostic)(void*, uint32_t, size_t, uint32_t, const char*, bool);
-  bool (*field)(void*, const char*, XpWebText*);  // Null or string, borrowed until release.
 } XpWebFetch;
 void xp_web_fetch(void*, const XpWebFetch*);
 #ifdef __cplusplus
@@ -564,7 +529,6 @@ typedef struct {
 typedef enum {
   XP_WEB_LIFE_NETWORK_MODE,
   XP_WEB_LIFE_STA_CONNECTED,
-  XP_WEB_LIFE_AP_STATIONS,
   XP_WEB_LIFE_HTTP_PRESENT,
   XP_WEB_LIFE_WS_PRESENT,
   XP_WEB_LIFE_WS_ACTIVE,
@@ -587,8 +551,7 @@ typedef enum {
   XP_WEB_LIFE_HTTP_DELETE,
   XP_WEB_LIFE_HTTP_PUMP,
   XP_WEB_LIFE_WS_PUMP,
-  XP_WEB_LIFE_CLOCK,
-  XP_WEB_LIFE_UDP_SIZE
+  XP_WEB_LIFE_CLOCK
 } XpWebLifeOp;
 typedef enum {
   XP_WEB_LIFE_LOG_ALREADY_RUNNING,
@@ -644,18 +607,21 @@ typedef enum {
   XP_WEB_STATUS_IP,
   XP_WEB_STATUS_DEVICE
 } XpWebStatusText;
-typedef enum { XP_WEB_STATUS_API, XP_WEB_STATUS_RSSI, XP_WEB_STATUS_HEAP, XP_WEB_STATUS_TIME } XpWebStatusNumber;
+typedef enum {
+  XP_WEB_STATUS_API,
+  XP_WEB_STATUS_RSSI,
+  XP_WEB_STATUS_HEAP,
+  XP_WEB_STATUS_TIME,
+  XP_WEB_STATUS_EMBEDDED_FONTS
+} XpWebStatusNumber;
 typedef struct {
   // IP/plugin spans may be invalidated by the next scratch-backed read.
   XpWebText (*read)(void* ctx, XpWebStatusText field, bool ap);
   int32_t (*number)(void*, XpWebStatusNumber);
-  // copy=true must copy the borrowed text before returning.
-  void (*put_text)(void* ctx, const char* key, XpWebText text, bool copy);
-  void (*put_number)(void*, const char*, int64_t);
   // Both output buffers hold exactly 32 bytes; serial need not be NUL-terminated.
   bool (*hash)(void* ctx, XpWebText input, uint8_t* output);
   bool (*serial)(void* ctx, uint8_t* output);
-  void (*send)(void*);
+  void (*send)(void*, uint16_t status, XpWebText body);
 } XpWebStatusServices;
 void xp_web_status(void*, const XpWebStatusServices*, bool);
 #ifdef __cplusplus

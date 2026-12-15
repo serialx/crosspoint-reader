@@ -1,0 +1,282 @@
+input 0 0 0 0 1050
+input-state 0 0 1 0 0 1000
+input 0 0 0 1 1100
+input-state 0 0 0 0 0 1000
+input 0 0 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 0 0 1000
+input 0 0 0 3 1200
+input-state 0 0 0 0 0 1000
+input 0 0 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 1 0 0 0 1250
+input 0 0 0 5 1300
+input-state 0 1 0 0 0 1250
+input 0 0 0 6 1350
+input-state 0 1 0 0 0 1250
+input 0 0 0 7 1400
+input-state 0 1 1 0 0 1250
+input 0 0 1 0 1050
+input-state 0 1 1 0 0 1000
+input 0 0 1 1 1100
+input-state 0 1 0 0 0 1000
+input 0 0 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 0 0 1000
+input 0 0 1 3 1200
+input-state 0 1 0 0 0 1000
+input 0 0 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 2 0 0 0 1250
+input 0 0 1 5 1300
+input-state 0 2 0 0 0 1250
+input 0 0 1 6 1350
+input-state 0 2 0 0 0 1250
+input 0 0 1 7 1400
+input-state 0 2 1 0 0 1250
+input 0 1 0 0 1050
+input-state 0 0 1 1 0 1000
+input 0 1 0 1 1100
+input-state 0 0 0 1 0 1000
+input 0 1 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 1 0 1000
+input 0 1 0 3 1200
+input-state 0 0 0 1 0 1000
+input 0 1 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 1 0 1 0 1250
+input 0 1 0 5 1300
+input-state 0 1 0 1 0 1250
+input 0 1 0 6 1350
+input-state 0 1 0 1 0 1250
+input 0 1 0 7 1400
+input-state 0 1 1 1 0 1250
+input 0 1 1 0 1050
+input-state 0 1 1 1 0 1000
+input 0 1 1 1 1100
+input-state 0 1 0 1 0 1000
+input 0 1 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 1 0 1000
+input 0 1 1 3 1200
+input-state 0 1 0 1 0 1000
+input 0 1 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 2 0 1 0 1250
+input 0 1 1 5 1300
+input-state 0 2 0 1 0 1250
+input 0 1 1 6 1350
+input-state 0 2 0 1 0 1250
+input 0 1 1 7 1400
+input-state 0 2 1 1 0 1250
+input 1 0 0 0 1050
+input-state 0 0 1 0 0 1000
+input 1 0 0 1 1100
+input-state 0 0 0 0 0 1000
+input 1 0 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 0 0 1000
+input 1 0 0 3 1200
+input-state 0 0 0 0 0 1000
+input 1 0 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 1 0 0 0 1250
+input 1 0 0 5 1300
+input-state 0 1 0 0 0 1250
+input 1 0 0 6 1350
+input-state 0 1 0 0 0 1250
+input 1 0 0 7 1400
+ack-link
+note-turn 0 1
+update
+input-state 1 -1 0 0 0 1250
+input 1 0 1 0 1050
+input-state 0 1 1 0 0 1000
+input 1 0 1 1 1100
+input-state 0 1 0 0 0 1000
+input 1 0 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 0 0 1000
+input 1 0 1 3 1200
+input-state 0 1 0 0 0 1000
+input 1 0 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 2 0 0 0 1250
+input 1 0 1 5 1300
+input-state 0 2 0 0 0 1250
+input 1 0 1 6 1350
+input-state 0 2 0 0 0 1250
+input 1 0 1 7 1400
+ack-link
+note-turn 0 1
+update
+input-state 1 -1 0 0 0 1250
+input 1 1 0 0 1050
+input-state 0 0 1 1 0 1000
+input 1 1 0 1 1100
+input-state 0 0 0 1 0 1000
+input 1 1 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 1 0 1000
+input 1 1 0 3 1200
+input-state 0 0 0 1 0 1000
+input 1 1 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 1 0 1 0 1250
+input 1 1 0 5 1300
+input-state 0 1 0 1 0 1250
+input 1 1 0 6 1350
+input-state 0 1 0 1 0 1250
+input 1 1 0 7 1400
+ack-link
+note-turn 0 1
+haptic 1
+update
+input-state 1 -1 0 1 0 1250
+input 1 1 1 0 1050
+input-state 0 1 1 1 0 1000
+input 1 1 1 1 1100
+input-state 0 1 0 1 0 1000
+input 1 1 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 1 0 1000
+input 1 1 1 3 1200
+input-state 0 1 0 1 0 1000
+input 1 1 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 2 0 1 0 1250
+input 1 1 1 5 1300
+input-state 0 2 0 1 0 1250
+input 1 1 1 6 1350
+input-state 0 2 0 1 0 1250
+input 1 1 1 7 1400
+ack-link
+note-turn 0 1
+haptic 1
+update
+input-state 1 -1 0 1 0 1250
+input 2 0 0 0 1050
+input-state 0 0 1 0 0 1000
+input 2 0 0 1 1100
+input-state 0 0 0 0 0 1000
+input 2 0 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 0 0 1000
+input 2 0 0 3 1200
+input-state 0 0 0 0 0 1000
+input 2 0 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 1 0 0 0 1250
+input 2 0 0 5 1300
+input-state 0 1 0 0 0 1250
+input 2 0 0 6 1350
+input-state 0 1 0 0 0 1250
+input 2 0 0 7 1400
+orientation 3
+update
+input-state 0 1 0 0 3 1250
+input 2 0 1 0 1050
+input-state 0 1 1 0 0 1000
+input 2 0 1 1 1100
+input-state 0 1 0 0 0 1000
+input 2 0 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 0 0 1000
+input 2 0 1 3 1200
+input-state 0 1 0 0 0 1000
+input 2 0 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+update
+input-state 0 2 0 0 0 1250
+input 2 0 1 5 1300
+input-state 0 2 0 0 0 1250
+input 2 0 1 6 1350
+input-state 0 2 0 0 0 1250
+input 2 0 1 7 1400
+orientation 3
+update
+input-state 0 2 0 0 3 1250
+input 2 1 0 0 1050
+input-state 0 0 1 1 0 1000
+input 2 1 0 1 1100
+input-state 0 0 0 1 0 1000
+input 2 1 0 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 0 0 1 0 1000
+input 2 1 0 3 1200
+input-state 0 0 0 1 0 1000
+input 2 1 0 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 1 0 1 0 1250
+input 2 1 0 5 1300
+input-state 0 1 0 1 0 1250
+input 2 1 0 6 1350
+input-state 0 1 0 1 0 1250
+input 2 1 0 7 1400
+orientation 3
+haptic 1
+update
+input-state 0 1 0 1 3 1250
+input 2 1 1 0 1050
+input-state 0 1 1 1 0 1000
+input 2 1 1 1 1100
+input-state 0 1 0 1 0 1000
+input 2 1 1 2 1150
+DBG ERS Background build paused: heap free=32767 largestBlock=16383
+input-state 0 1 0 1 0 1000
+input 2 1 1 3 1200
+input-state 0 1 0 1 0 1000
+input 2 1 1 4 1250
+ack-link
+clear-reposition
+note-turn 1 1
+haptic 0
+update
+input-state 0 2 0 1 0 1250
+input 2 1 1 5 1300
+input-state 0 2 0 1 0 1250
+input 2 1 1 6 1350
+input-state 0 2 0 1 0 1250
+input 2 1 1 7 1400
+orientation 3
+haptic 1
+update
+input-state 0 2 0 1 3 1250

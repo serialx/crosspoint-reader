@@ -4,6 +4,7 @@
 Upstream: https://github.com/typst/hypher/tree/main/tries
 Hypher code is MIT/Apache-2.0; patterns retain their individual licenses:
 https://github.com/typst/hypher/tree/main/patterns
+See licenses/hyphenation.txt for notices.
 """
 
 import argparse

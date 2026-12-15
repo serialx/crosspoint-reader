@@ -1,5 +1,6 @@
 #include "WebDAVHandler.h"
 
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
 
@@ -83,8 +84,7 @@ size_t operation(void* opaque, uint32_t op, size_t a, size_t b, const uint8_t* b
       c.root = Storage.open(path);
       return static_cast<bool>(c.root);
     case XP_DAV_CLOSE:
-      if (file) file.close();
-      return 0;
+      return !file || file.close();
     case XP_DAV_IS_OPEN:
       return static_cast<bool>(file);
     case XP_DAV_DIRECTORY:
@@ -109,8 +109,12 @@ size_t operation(void* opaque, uint32_t op, size_t a, size_t b, const uint8_t* b
       return Storage.rmdir(path);
     case XP_DAV_MKDIR:
       return Storage.mkdir(path);
-    case XP_DAV_RENAME:
-      return c.root.rename(path);
+    case XP_DAV_REPLACE:
+      return Storage.replaceFile(c.temp.get(), path);
+    case XP_DAV_CHANGED:
+      sleepImageChanged(path);
+      if (a && library::isLibraryBookFile(path)) library::markLibraryIndexDirty();
+      return 0;
     case XP_DAV_OPEN_WRITE:
       return Storage.openFileForWrite("DAV", path, file);
     case XP_DAV_REMOVE_BOOK:
@@ -119,7 +123,7 @@ size_t operation(void* opaque, uint32_t op, size_t a, size_t b, const uint8_t* b
       clearBookCache(path);
       return 0;
     case XP_DAV_MOVE_BOOK:
-      return ClippingStoreFacade::moveBook(c.path, c.destination);
+      return ClippingStoreFacade::moveNetworkBook(c.path, c.destination);
     case XP_DAV_STREAM: {
       NetworkClient client = c.server.client();
       return Storage.readFileToStream(path, client);

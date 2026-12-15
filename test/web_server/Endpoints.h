@@ -59,6 +59,7 @@ struct WifiStub {
 };
 inline WifiStub WiFi;
 struct WebDAVHandler {};
+inline void WebServer::addHandler(WebDAVHandler* p) { addDav(p); }
 struct WifiPowerSaveGuard {
   WifiPowerSaveGuard() { host::trace.emplace_back("power-save-acquire"); }
   ~WifiPowerSaveGuard() { host::trace.emplace_back("power-save-release"); }
@@ -67,7 +68,8 @@ struct ScopedCleanup {
   std::function<void()> cleanup;
   ~ScopedCleanup() { cleanup(); }
 };
-enum class StrId { STR_STATE_OFF, STR_STATE_ON, NAME, CATEGORY };
+#define CROSSPOINT_VECTOR_FONTS 0
+enum class StrId { STR_NONE_OPT, STR_STATE_OFF, STR_STATE_ON, NAME, CATEGORY };
 struct I18nStub {
   const char* get(StrId id) const {
     return id == StrId::STR_STATE_OFF  ? "Off"
@@ -324,7 +326,7 @@ inline WifiStoreStub WIFI_STORE;
 namespace PluginLocations {
 struct Entry {
   std::string name, dir;
-  bool hasPluginJs = true, hasManifest = true;
+  bool hasPluginJs = true, hasManifest = true, hasDevice = false;
 };
 inline std::vector<Entry> entries;
 inline auto scanPlugins() { return entries; }
@@ -338,14 +340,16 @@ namespace pluginhttp {
 inline int responseStatus = 201;
 inline size_t responseSize = 8;
 inline bool timeout = false;
+inline bool chunked = false;
 inline std::function<void()> beforeRequest;
 using Headers = std::vector<std::pair<std::string, std::string>>;
 inline void readHeaders(JsonVariantConst value, Headers& out) {
   for (auto p : value.as<JsonObjectConst>()) out.emplace_back(p.key().c_str(), p.value().as<std::string>());
 }
-inline int request(void*, const std::string& url, const std::string& method, const std::string& body,
-                   const Headers& headers, String& out, size_t limit, Headers* response,
-                   const std::function<bool()>& poll) {
+inline int requestStream(void*, const std::string& url, const std::string& method, const std::string& body,
+                         const Headers& headers, const auto& start, const auto& data, bool& complete,
+                         const std::function<bool()>& poll) {
+  constexpr size_t limit = 65536;
   if (beforeRequest) beforeRequest();
   host::trace.push_back("relay:" + method + ":" + url + ":" + body + ":" + std::to_string(limit));
   for (auto& h : headers) host::trace.push_back("relay-header:" + h.first + ":" + h.second);
@@ -355,10 +359,18 @@ inline int request(void*, const std::string& url, const std::string& method, con
     poll();
     return -1;
   }
-  if (responseSize > limit) return -1;
-  out = responseSize == 8 ? "response" : std::string(responseSize, 'r');
-  *response = {{"X-Test", "a"}, {"X-Test", "b"}};
-  return host::fail("relay") ? -1 : responseStatus;
+  if (host::fail("relay") || responseStatus < 0 ||
+      !start(responseStatus, Headers{{"X-Test", "a"}, {"X-Test", "b"}}, chunked ? -1 : static_cast<long>(responseSize)))
+    return -1;
+  const std::string out = responseSize == 8 ? "response" : std::string(responseSize, 'r');
+  complete = true;
+  for (size_t i = 0; i < out.size(); i += 4096) {
+    if (!data(reinterpret_cast<const uint8_t*>(out.data() + i), std::min<size_t>(4096, out.size() - i))) {
+      complete = false;
+      break;
+    }
+  }
+  return responseStatus;
 }
 }  // namespace pluginhttp
 namespace freeink {

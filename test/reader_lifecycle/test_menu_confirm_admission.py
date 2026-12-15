@@ -1,4 +1,5 @@
 """Separate direct menu admission from completion of an actual retained menu result."""
+from test_part import positive_only
 import argparse
 import hashlib
 import json
@@ -21,6 +22,7 @@ def digest(data): return hashlib.sha256(data).hexdigest()
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive-on',type=Path)
     parser.add_argument('--archive',type=Path,required=True)
     parser.add_argument('--evidence-dir',type=Path,default=os.environ.get('XP_MENU_CONFIRM_EVIDENCE_DIR'))
     args=parser.parse_args()
@@ -44,8 +46,10 @@ def main():
     hashes={str(p):digest(p.read_bytes()) for p in paths}
     with tempfile.TemporaryDirectory(prefix='menu-confirm-admission-') as directory:
         work=Path(directory); evidence=args.evidence_dir or work/'evidence'; evidence.mkdir(parents=True,exist_ok=False)
-        copied=work/'source'; shutil.copytree(ROOT/'rust',copied/'rust',ignore=shutil.ignore_patterns('target','__pycache__'))
-        for name in ('scripts','lib','src'): (copied/name).symlink_to(ROOT/name,target_is_directory=True)
+        copied=work/'source'
+        if not (positive_only() and args.archive_on):
+            shutil.copytree(ROOT/'rust',copied/'rust',ignore=shutil.ignore_patterns('target','__pycache__'))
+            for name in ('scripts','lib','src'): (copied/name).symlink_to(ROOT/name,target_is_directory=True)
         target=work/'target'; cpp=work/'fixture.cpp'; cpp.write_text(source);(evidence/'fixture.cpp').write_text(source)
         records=[]; commands=[]
         def run(name,command,**kwargs):
@@ -66,7 +70,7 @@ def main():
             assert built.returncode==0,(name,'C++ compile failed',built.stderr.decode(errors='replace'))
             return binary
         for strip in (0,1):
-            archive=args.archive if strip==0 else build('baseline-strip',1)
+            archive=args.archive if strip==0 else (args.archive_on or build('baseline-strip',1))
             binary=compile_fixture(f'baseline-{strip}',archive,strip)
             for committed in (0,1):
                 for reject in range(2+strip):
@@ -74,6 +78,8 @@ def main():
                     ran=run(name,[str(binary),str(committed),str(reject)])
                     assert ran.returncode==0,(name,ran.returncode,ran.stderr.decode(errors='replace'))
                     records.append({'name':name,'returncode':ran.returncode,'stdout_sha256':digest(ran.stdout)})
+        if positive_only():
+            return
         for name,changed,reject,marker in mutants:
             (copied/'rust'/PRODUCTION).write_text(changed)
             archive=build(name,1); binary=compile_fixture(name,archive,1)

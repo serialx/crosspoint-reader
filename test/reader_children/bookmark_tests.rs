@@ -317,7 +317,7 @@ mod lifecycle {
             self.0.events.borrow_mut().push("deliver");
             *self.0.delivered.borrow_mut() = Some(result);
         }
-        fn home(&self) -> Option<Owner> {
+        fn home(&self, _: bool) -> Option<Owner> {
             None
         }
         fn request_update(&self) {}

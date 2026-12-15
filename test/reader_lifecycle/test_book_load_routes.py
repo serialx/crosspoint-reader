@@ -1,16 +1,12 @@
 """Complete TXT/Markdown/protection loads and the shared query cap."""
 import json
-import os
-from pathlib import Path
 import shutil
 import struct
-import tempfile
+from evidence_directory import evidence_directory
 from test_book_load import ROOT, QUERY_CAP, build, capture, healthy_load_trace, persisted_files, restore, values
 
 
-def main():
-    output = Path(os.environ.get('XP_BOOK_LOAD_ROUTES_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-load-routes-'))
-    output.mkdir(parents=True, exist_ok=True)
+def main(output):
     binary, command, _ = build(output)
     results = []
 
@@ -28,6 +24,9 @@ def main():
                       values_equal=values(logs[0]) == values(logs[1]), files_equal=files[0] == files[1],
                       queries_equal=queries[0] == queries[1], queries=queries)
         results.append(record)
+        if case.name == 'source-missing':
+            # After the shared open fails, upstream tries the per-item route.
+            assert logs[1].count(b' rb source.epub ') == 2
         (output / 'results.json').write_text(json.dumps(dict(command=command, cases=results), indent=2) + '\n')
         assert all(record[key] for key in ('trace_equal', 'values_equal', 'files_equal', 'queries_equal')), record
         return files[0]
@@ -45,7 +44,7 @@ def main():
             seed = pair(case, name, {}, f'cold-{skip}', skip=skip)
             pair(case, name, seed, f'warm-missing-html-{skip}', skip=skip)
             if data is not None:
-                tag = b'<!-- MD_CACHE_VERSION: 1 -->' if name.lower().endswith('.md') else b'<!-- TXT_CACHE_VERSION: 1 -->'
+                tag = b'<!-- MD_CACHE_VERSION: 2 -->' if name.lower().endswith('.md') else b'<!-- TXT_CACHE_VERSION: 2 -->'
                 valid = {**seed, 'html/0.html': (tag + b'\n<html></html>').hex()}
                 pair(case, name, valid, f'warm-tag-{skip}', skip=skip)
     case = output / 'protected'
@@ -65,7 +64,7 @@ def main():
     case.mkdir(exist_ok=True)
     shutil.copy2(ROOT / 'test/epubs/crosspoint-table-edge-cases.epub', case / 'source.epub')
     count = QUERY_CAP + 4
-    header = struct.pack('<BIHH', 10, 29, count, 0) + bytes(20)
+    header = struct.pack('<BIHH', 11, 29, count, 0) + bytes(20)
     start = 29 + 4 * count
     book = header + b''.join(struct.pack('<I', start + 10 * index) for index in range(count))
     book += struct.pack('<IIh', 0, 0, -1) * count
@@ -74,4 +73,6 @@ def main():
     print('52 alternate/source-failure native/Rust loads and one shared-cap comparison pass.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_LOAD_ROUTES_EVIDENCE_DIR', 'book-load-routes-') as output:
+        main(output)

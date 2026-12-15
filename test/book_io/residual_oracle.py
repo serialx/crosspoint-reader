@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import zipfile
-from run import check_data_seek_rejection, run, synthetic
+from run import check_data_seek_rejection, run, synthetic, trace_digest
 
 
 def package(guide, *, nav=True, cover=False, css='', root='OPS/'):
@@ -85,16 +85,22 @@ def main():
                 part = json.load(source)
             assert expected.keys().isdisjoint(part)
             expected.update(part)
-        assert set(expected) == {row[0] for row in inputs}
+        # V11 checks TOC extents, adding 60 independently faulted file operations.
+        with gzip.open(Path(__file__).with_name('residual-v11.json.gz'), 'rt') as source:
+            changes = json.load(source)
+        assert expected.keys() | changes.keys() == {row[0] for row in inputs}
         for name, data, fault, options in inputs:
             actual = run(binary, data, fault, options)
+            if name in changes:
+                assert trace_digest(actual) == changes[name], name
+                continue
             if check_data_seek_rejection(actual, expected[name], data, fault):
                 continue
             if actual != expected[name]:
                 Path('/tmp/book-residual-actual.json').write_text(json.dumps(actual, indent=2))
                 Path('/tmp/book-residual-expected.json').write_text(json.dumps(expected[name], indent=2))
                 raise SystemExit(f'mismatch: {name}')
-    print(f'PASS {len(inputs)} original-C++ package cases, including {steps} HAL faults')
+    print(f'PASS {len(inputs)} package cases, including {steps} HAL faults')
 
 
 if __name__ == '__main__':

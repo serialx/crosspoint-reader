@@ -46,6 +46,19 @@
       "snapshot": "src/BookmarkEntry.h.txt",
       "frozen_at_commit": "dff2b732e59400cd4d8533ba8e55d15c6c230bcc",
       "task": "P16-O5a"
+    },
+    {
+      "source": "lib/Serialization/PersistableStore.cpp",
+      "bytes": 2967,
+      "sha256": "f7c94d89079dd9b713a480e01eae2ea6f07e64818dd338419d876f3b0f4a5b36",
+      "consumers": [
+        "test/bookmark_bytes/run.py"
+      ],
+      "contract": "Historical ArduinoJson document I/O used by the native bookmark oracle",
+      "retirement": "Keep while the native bookmark byte comparison uses this release.",
+      "snapshot": "lib/Serialization/PersistableStore.cpp.txt",
+      "frozen_at_commit": "2543f2a4ef2b092bb01483c5941f12008e2490ca",
+      "task": "FBF-36b"
     }
   ]
 }

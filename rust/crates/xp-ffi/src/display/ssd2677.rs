@@ -56,9 +56,13 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             if r.mode > 2 || r.flags & !3 != 0 {
                 return INVALID;
             }
-            let data = match data(r, 48000) {
-                Ok(value) => value,
-                Err(status) => return status,
+            let data = if r.operation == OP_SSD_TEXT {
+                None
+            } else {
+                match data(r, 48000) {
+                    Ok(value) => value,
+                    Err(status) => return status,
+                }
             };
             let state = storage.cast::<State>();
             let panel = &mut (*state).panel;
@@ -66,7 +70,45 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
             let mut memory = Memory((*state).platform);
             let off = r.flags & FLAG_TURN_OFF != 0;
             match r.operation {
+                OP_SSD_TEXT_BEGIN => {
+                    let Some(fb) = data else {
+                        return INVALID;
+                    };
+                    if !panel.begin_text(bus, fb, r.arg, chunk) {
+                        return OK;
+                    }
+                }
+                OP_SSD_TEXT => {
+                    let Some(text) = xp_display::ssd::TextSource::borrow(r.data, r.data_len, 48000)
+                    else {
+                        return INVALID;
+                    };
+                    panel.text(bus, text, &mut memory, chunk);
+                }
+                OP_SSD_TEXT_FAILED => panel.text_failed(),
+                OP_SSD_GRAY_PENDING => {
+                    if !panel.gray_pending() {
+                        return OK;
+                    }
+                }
+                OP_SSD_OVERLAY => {
+                    let rect = xp_display::ssd::Overlay {
+                        frame: data,
+                        x: r.x,
+                        y: r.y,
+                        width: r.width,
+                        height: r.height,
+                    };
+                    if !panel.overlay(bus, rect, chunk) {
+                        return OK;
+                    }
+                }
+                OP_READER_REFRESH => panel.reader(r.arg != 0),
+                OP_BACKGROUND => panel.background(r.arg != 0),
+                OP_RESYNC => panel.resync(),
                 OP_BEGIN => panel.begin(bus, &mut memory),
+                OP_SSD2677_INIT => panel.init(bus),
+                OP_SSD2677_HISTORY => panel.init_history(&mut memory),
                 OP_SLEEP => panel.sleep(bus),
                 OP_POWER_OFF_BETWEEN_FRAMES => panel.power_off_between_frames(bus),
                 OP_DISPLAY | OP_DISPLAY_START | OP_GRAY_BASE => {
@@ -81,7 +123,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                 }
                 OP_GRAY_BEGIN => {
                     if let Some(fb) = data {
-                        panel.gray_begin(bus, fb, r.mode, r.arg, off, chunk);
+                        panel.gray_begin(bus, fb, r.mode, r.arg, off, chunk, &mut memory);
                     }
                 }
                 OP_GRAY_LSB => {
@@ -106,9 +148,7 @@ pub(super) unsafe fn dispatch(action: Action<'_>) -> u32 {
                 | OP_GRAY_PREPARE
                 | OP_GRAY_CLEANUP
                 | OP_GRAY_REVERT
-                | OP_RESYNC
                 | OP_SKIP_INITIAL_RESYNC
-                | OP_BACKGROUND
                 | OP_BEGIN_WORK
                 | OP_ABORT_POST
                 | OP_QUERY

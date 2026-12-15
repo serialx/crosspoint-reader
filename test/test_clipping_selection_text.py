@@ -114,7 +114,7 @@ struct Page {
   PageElementView element(size_t i) const { return {elements[i].get(), elements[i]->xPos, elements[i]->yPos}; }
 };
 struct Renderer {
-  enum RenderMode { BW };
+  enum RenderMode { BW, GRAYSCALE_MSB };
   struct Draw { int x, width, tracking; };
   mutable std::vector<Draw> draws;
   mutable std::vector<Draw> fills;

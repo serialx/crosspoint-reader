@@ -1,18 +1,12 @@
-//! Allocation-free selection spans. Each geometry byte loan ends before glyph callbacks.
+//! Allocation-free selection spans. Keep the original shaped glyphs intact.
 use super::selection::{Layout, Painted, State, Word};
 use crate::{
     draw,
     scene::{Command, Error, Kind, Rect},
 };
-use core::{ffi::c_void, slice};
+use core::slice;
 use xp_core::{glyph::GlyphTarget, strip::Strip};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Fonts {
-    pub context: *mut c_void,
-    pub word: Option<unsafe extern "C" fn(*mut c_void, *const GlyphTarget, *const Word, i32, i32)>,
-}
 pub fn incremental(state: &State, words: &[Word], layout: &Layout, old: &Painted) -> u8 {
     if layout.touch != 0
         || old.valid == 0
@@ -57,9 +51,7 @@ pub fn incremental(state: &State, words: &[Word], layout: &Layout, old: &Painted
 }
 struct Painter<'a> {
     target: &'a GlyphTarget,
-    fonts: Fonts,
     words: &'a [Word],
-    page: i32,
     x: i32,
     y: i32,
 }
@@ -84,6 +76,11 @@ impl Painter<'_> {
         // Entry validated this descriptor. No byte loan survives the glyph leaf.
         let bytes = unsafe { slice::from_raw_parts_mut(t.buffer, t.buffer_len as usize) };
         if let Some(mut band) = Strip::new(target, bytes) {
+            if !stroke {
+                band.surface()
+                    .highlight(r.x.into(), r.y.into(), r.w.into(), r.h.into());
+                return;
+            }
             draw::geometry(
                 &mut band,
                 &Command {
@@ -126,126 +123,41 @@ impl Painter<'_> {
             );
         }
     }
-    fn text(&self, w: &Word) {
-        if let Some(callback) = self.fonts.word {
-            unsafe {
-                callback(
-                    self.fonts.context,
-                    self.target,
-                    w,
-                    i32::from(w.x) + self.x,
-                    i32::from(w.y) + self.y,
-                )
-            };
-        }
-    }
-    fn clean(&mut self, index: usize) {
-        let Some(w) = self
-            .words
-            .get(index)
-            .filter(|w| i32::from(w.pageOffset) == self.page)
-        else {
-            return;
-        };
-        self.geometry(self.word_rect(w), 1, false);
-        if index > 0 {
-            self.gap(index - 1, index, 1);
-        }
-        self.gap(index, index + 1, 1);
-        self.text(w);
-    }
-    fn highlight(&mut self, index: usize, first: usize, last: usize) {
-        let Some(w) = self
-            .words
-            .get(index)
-            .filter(|w| i32::from(w.pageOffset) == self.page)
-        else {
-            return;
-        };
-        if index > first {
-            self.gap(index - 1, index, 2);
-        }
-        if index < last {
-            self.gap(index, index + 1, 2);
-        }
-        self.geometry(self.word_rect(w), 2, false);
-        self.text(w);
-    }
 }
 /// # Safety
 /// Target storage is exclusively writable; words and strings are immutable and
-/// disjoint from it. The callback obeys Fonts' synchronous borrowing contract.
+/// disjoint from it.
 pub unsafe fn paint(
     state: &State,
     words: &[Word],
     layout: &Layout,
-    old: &Painted,
     target: &GlyphTarget,
-    fonts: Fonts,
-    mode: u8,
 ) -> Result<(), Error> {
     if !state.valid(words)
         || !target.valid()
         || target.buffer.is_null()
-        || fonts.word.is_none()
         || words.len() > u16::MAX as usize
-        || mode > 4
-        || (mode != 0 && mode != incremental(state, words, layout, old))
-        || words.iter().any(|w| w.text.is_null())
     {
         return Err(Error::Invalid);
     }
     let (x, y) = state.offsets(words, layout);
     let mut painter = Painter {
         target,
-        fonts,
         words,
-        page: state.page,
         x,
         y,
     };
     let (first, last) = state.bounds();
-    match mode {
-        0 => {
-            let mut previous = None;
-            for (index, w) in words.iter().enumerate().take(last + 1).skip(first) {
-                if i32::from(w.pageOffset) != state.page {
-                    continue;
-                }
-                if let Some(p) = previous {
-                    painter.gap(p, index, 2);
-                }
-                painter.geometry(painter.word_rect(w), 2, false);
-                painter.text(w);
-                previous = Some(index);
-            }
+    let mut previous = None;
+    for (index, w) in words.iter().enumerate().take(last + 1).skip(first) {
+        if i32::from(w.pageOffset) != state.page {
+            continue;
         }
-        1 => {
-            painter.clean(old.selected as usize);
-            painter.highlight(state.selected as usize, first, last);
+        if let Some(p) = previous {
+            painter.gap(p, index, 2);
         }
-        3 => {
-            let first_old = state.range_start.min(old.selected) as usize;
-            let last_old = state.range_start.max(old.selected) as usize;
-            if last_old >= words.len() {
-                return Err(Error::Invalid);
-            }
-            for i in first_old..=last_old {
-                if i < first || i > last {
-                    painter.clean(i);
-                }
-            }
-            for i in first..=last {
-                if i < first_old || i > last_old {
-                    painter.highlight(i, first, last);
-                }
-            }
-            if old.selected >= first as i32 && old.selected <= last as i32 {
-                painter.highlight(old.selected as usize, first, last);
-            }
-        }
-        2 | 4 => return Ok(()),
-        _ => return Err(Error::Invalid),
+        painter.geometry(painter.word_rect(w), 2, false);
+        previous = Some(index);
     }
     if layout.touch == 0 || state.range_start < 0 {
         painter.geometry(painter.word_rect(&words[state.selected as usize]), 0, true);

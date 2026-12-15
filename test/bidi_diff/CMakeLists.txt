@@ -11,7 +11,11 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(BIDI_REFERENCE ${CMAKE_CURRENT_BINARY_DIR}/reference)
 file(MAKE_DIRECTORY ${BIDI_REFERENCE})
 foreach(name minibidi.c minibidi.h BidiUtils.cpp bidiclasses.t bidi_pairs.t)
-  execute_process(COMMAND git show 4436ccc228d23f94fd468723c8749607de1b09c4:lib/MiniBidi/${name}
+  set(reference 4436ccc228d23f94fd468723c8749607de1b09c4)
+  if(name STREQUAL "minibidi.c")
+    set(reference ec17c4ed) # Mirror before reordering, keep the original wrapper.
+  endif()
+  execute_process(COMMAND git show ${reference}:lib/MiniBidi/${name}
     WORKING_DIRECTORY ${REPO_ROOT} OUTPUT_FILE ${BIDI_REFERENCE}/${name}
     COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
@@ -36,6 +40,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/corpus.txt
   VERBATIM)
 add_custom_target(BidiCorpus DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/corpus.txt)
 add_dependencies(BidiDiff BidiCorpus)
+add_test(NAME BidiEdgeCases COMMAND BidiDiff ${CMAKE_CURRENT_BINARY_DIR}/corpus.txt --quick)
 add_test(NAME BidiDifferential COMMAND BidiDiff ${CMAKE_CURRENT_BINARY_DIR}/corpus.txt)
 
 add_executable(BidiWorkspaceLease workspace_lease.cpp ${REPO_ROOT}/lib/MiniBidi/RustBidi.cpp)
@@ -45,3 +50,7 @@ target_link_libraries(BidiWorkspaceLease PRIVATE xp_ffi_host)
 target_compile_options(BidiWorkspaceLease PRIVATE -UNDEBUG)
 add_test(NAME BidiWorkspaceLease COMMAND BidiWorkspaceLease)
 add_test(NAME BidiNativeWrappers COMMAND BidiWorkspaceLease --native)
+
+if(COMMAND xp_test_lanes)
+  xp_test_lanes(EXHAUSTIVE BidiDifferential)
+endif()

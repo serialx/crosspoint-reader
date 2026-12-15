@@ -9,6 +9,7 @@
 #include <xp_ffi.h>
 
 #include <cstring>
+#include <iterator>
 namespace library {
 namespace {
 constexpr char INDEX_PATH[] = "/.crosspoint/library.idx";
@@ -17,8 +18,8 @@ constexpr char INDEX_PATH[] = "/.crosspoint/library.idx";
 [[maybe_unused]] constexpr char FOLDER_STAGE_PATH[] = "/.crosspoint/library.stage.f";
 uint8_t dirtyInMemory = 0;
 struct Context {
-  // At most previous, stage, folders, directory, and current entry are open.
-  HalFile files[6];
+  // Previous index, stage, folders, root, five child directories and one entry.
+  HalFile files[10];
   std::string title, author;
 };
 enum class FileOp : uint8_t {
@@ -42,7 +43,7 @@ int64_t fileOp(void* opaque, uint8_t operation, uint32_t id, const uint8_t* path
   auto& ctx = *static_cast<Context*>(opaque);
   const auto op = static_cast<FileOp>(operation);
   if (op == FileOp::ReadOpen || op == FileOp::WriteOpen || op == FileOp::Open || op == FileOp::Next) {
-    for (size_t i = 0; i < 6; ++i) {
+    for (size_t i = 0; i < std::size(ctx.files); ++i) {
       if (ctx.files[i].isOpen()) continue;
       auto& dest = ctx.files[i];
       const auto* name = reinterpret_cast<const char*>(path);
@@ -57,7 +58,7 @@ int64_t fileOp(void* opaque, uint8_t operation, uint32_t id, const uint8_t* path
           dest = Storage.open(name);
           break;
         case FileOp::Next:
-          if (id > 0 && id <= 6) dest = ctx.files[id - 1].openNextFile();
+          if (id > 0 && id <= std::size(ctx.files)) dest = ctx.files[id - 1].openNextFile();
           break;
         default:
           break;
@@ -66,7 +67,7 @@ int64_t fileOp(void* opaque, uint8_t operation, uint32_t id, const uint8_t* path
     }
     return 0;
   }
-  if (id == 0 || id > 6) return 0;
+  if (id == 0 || id > std::size(ctx.files)) return 0;
   auto& file = ctx.files[id - 1];
   switch (op) {
     case FileOp::Close:
@@ -351,6 +352,7 @@ XpLibraryServices services(Context& context) {
   return {&context, fileOp, storageOp, allocate, release, clock, metadata, diagnostic};
 }
 static_assert(sizeof(BuildStats) == sizeof(XpLibraryStats));
+static_assert(offsetof(BuildStats, outOfMemory) == offsetof(XpLibraryStats, out_of_memory));
 static_assert(offsetof(BuildStats, indexReplaced) == offsetof(XpLibraryStats, replaced));
 }  // namespace
 const char* libraryIndexPath() { return INDEX_PATH; }

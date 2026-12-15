@@ -1,6 +1,7 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <ObfuscationUtils.h>
+
+#include "../../support/StoreWire.h"
 namespace fake {
 inline int resaves = 0;
 inline std::string persisted;
@@ -9,11 +10,15 @@ template <class T>
 class PersistableStore {
  protected:
   void requestResave() { ++fake::resaves; }
-  static std::string extractPassword(JsonVariantConst doc, bool& resave) {
+  static std::string extractPassword(const XpStoreJsonOps& doc, bool& resave) {
+    auto text = [&](const char* key) {
+      const XpStoreJsonPath p{key, SIZE_MAX, nullptr, SIZE_MAX, nullptr, false};
+      return reinterpret_cast<const char*>(doc.text(doc.ctx, &p).data);
+    };
     bool ok = false;
-    auto s = obfuscation::deobfuscateFromBase64(doc["password_obf"] | "", &ok);
+    auto s = obfuscation::deobfuscateFromBase64(text("password_obf"), &ok);
     if (!ok) {
-      s = doc["password"] | "";
+      s = text("password");
       if (!s.empty()) resave = true;
     }
     return s;
@@ -25,10 +30,7 @@ class PersistableStore {
     return t;
   }
   bool saveToFile() const {
-    JsonDocument d;
-    static_cast<const T*>(this)->toJson(d);
-    fake::persisted.clear();
-    serializeJson(d, fake::persisted);
+    fake::persisted = wire_test::write([&](auto& api) { static_cast<const T*>(this)->toJson(api); });
     return true;
   }
 };

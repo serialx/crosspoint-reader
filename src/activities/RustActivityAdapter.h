@@ -3,6 +3,10 @@
 #include <xp_ui.h>
 
 #include "Activity.h"
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include "components/SleepListSource.h"
+class ReaderChromeCommands;
+#endif
 
 // ActivityManager still owns navigation, results, and the one render task.
 // Derived facades own Rust state and any bounded scene arena for their visit.
@@ -39,6 +43,9 @@ class RustActivityAdapter : public Activity {
   // Builders return failure without invoking this callback.
   // Applies to Settings/KOReaderSettings, KOReader, Update and Catalog overrides too.
   virtual void rustSceneFailed() {}
+#if !FREEINK_BAND_ONLY
+  bool drawProgressWindow(XpUiScene scene, const XpUiPaint& paint, XpUiRect region) const;
+#endif
   virtual XpUiPaint rustResources() { return {}; }
   virtual XpUiInterest rustInterest(uint32_t nowMs) const { return {}; }
   virtual XpUiEffect updateRust(const XpUiInput&) { return {}; }
@@ -50,12 +57,39 @@ class RustActivityAdapter : public Activity {
   // An action waiting for RenderLock, ResourceLock or TextLock after the input
   // gate must recheck rustSceneRejected() after that wait, before acting.
   bool rustSceneRejected() const;
+#if FREEINK_UC8253_RESIDENT_ONLY
+  bool rustSceneRetryQueued() const;
+#endif
   // Call before custom input, including native long presses and queued contacts.
   // Consumes failed/held-over gestures, preserves the family's cancel policy,
   // and schedules retry without waiting for the render task.
   bool consumeRejectedInput();
   virtual void cancelRejectedInput(const XpUiInput& input);
   bool paintRustScene(const XpUiScene& scene, bool publish = true);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+ public:
+  static bool captureDialogUnderlay(const PresentationSource*, DetachedRows&);
+
+ protected:
+  void renderRowList(ReaderChromeCommands& commands, ListBandPresentation::Receipt& receipt,
+                     ListBandPresentation::Freeze freeze, PresentationSource::Replay replay,
+                     bool (*build)(RustActivityAdapter&, XpUiScene&, RowCuts*));
+  void forgetListPresentation();
+  static bool replayRecordedList(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze);
+  void renderBandList(ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt = nullptr,
+                      PresentationSource::Replay replay = nullptr,
+                      const std::unique_ptr<XpUiCommand[]>* commands = nullptr, const uint16_t* capacity = nullptr,
+                      DescribeSleepLeaf describe = nullptr);
+  using WindowScreen = ListBandPresentation::WindowScreen;
+  bool tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
+                   PresentationSource::Replay replay, WindowScreen screen = WindowScreen::None, RowCuts* cuts = nullptr,
+                   XpChapterCuts* chapters = nullptr);
+  bool replayList(const XpUiBuffer& buffer, const ListBandPresentation::Receipt& receipt,
+                  ListBandPresentation::Freeze freeze, PresentationSource::Use use, void* context,
+                  DetachedRows* serial);
+#endif
+  void finishPaintedScene(const XpUiScene& scene, bool publish);
   void publishRustScene(const XpUiScene& scene);
   XpUiInput sampleRustInput() const;
 

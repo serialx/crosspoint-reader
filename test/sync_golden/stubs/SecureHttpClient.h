@@ -24,7 +24,7 @@ class SecureHttpClient {
     fake::httpTrace.push_back(std::string(m) + ":" + body);
     return fake::httpCode;
   }
-  std::string getString() {
+  const std::string& getString() {
     fake::httpTrace.push_back("response:" + fake::response);
     return fake::response;
   }

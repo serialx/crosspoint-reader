@@ -25,6 +25,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hifijson"
+version = "0.5.1"
+
+[[package]]
 name = "keyboard-model-oracle"
 version = "0.1.0"
 dependencies = [
@@ -62,6 +66,7 @@ name = "xp-core"
 version = "0.1.0"
 dependencies = [
  "embedded-graphics-core",
+ "hifijson",
  "lexical-parse-float",
  "miniz_oxide",
  "xp-gif",

@@ -13,6 +13,7 @@
 #include "../../hal_fake_strict.h"
 
 namespace HalFileTest {
+inline bool failRename = false;
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
 // Optional host fault hooks. Null hooks preserve ordinary filesystem behavior.
@@ -126,6 +127,8 @@ class HalFile : public Print {
     hal_fake::requireImpl(impl_, "position", path_.c_str());
     return file_ ? static_cast<size_t>(std::ftell(file_)) : 0;
   }
+  uint64_t fileSize64() const { return size(); }
+  uint32_t modificationTime() const { return file_ ? 123 : 0; }
   size_t size() const {
     hal_fake::requireImpl(impl_, "size", path_.c_str());
     if (!file_) return 0;
@@ -164,6 +167,11 @@ class HalStorage {
   std::string resolvePath(const std::string& path) const {
     return path == "/.crosspoint/dicthtml.tmp" && !dictionaryTempPath.empty() ? dictionaryTempPath : path;
   }
+  HalFile open(const char* path) {
+    HalFile file;
+    file.open(resolvePath(path).c_str(), "rb");
+    return file;
+  }
   HalFile open(const char* path, int) { return HalFile(resolvePath(path).c_str()); }
   bool openFileForRead(const char*, const std::string& path, HalFile& file) {
     readOpens++;
@@ -177,7 +185,7 @@ class HalStorage {
     return true;
   }
   bool remove(const std::string& path) { return std::remove(resolvePath(path).c_str()) == 0; }
-  bool rename(const char* from, const char* to) { return std::rename(from, to) == 0; }
+  bool rename(const char* from, const char* to) { return !HalFileTest::failRename && std::rename(from, to) == 0; }
   bool removeDir(const char* path) {
     return !std::getenv("BOOK_REMOVE_FAIL") && std::filesystem::remove_all(path) != 0;
   }

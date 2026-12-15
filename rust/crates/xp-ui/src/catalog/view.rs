@@ -13,6 +13,7 @@ pub struct Layout {
     pub search_button: Rect,
     pub small_font: i32,
     pub title_font: i32,
+    pub notice_font: i32,
     pub top_padding: i16,
     pub header_height: i16,
     pub hints_height: i16,
@@ -47,6 +48,7 @@ pub const BYTES: u32 = 0x8000_0009;
 pub const CANCEL_TEXT: u32 = 0x8000_000a;
 pub const URL_HINT: u32 = 0x8000_000b;
 pub const PAGE_TEXT: u32 = 0x8000_000c;
+pub const TRUNCATION: u32 = 0x8000_000d;
 pub const ICON_FIRST: u32 = 0x8000_0010;
 fn narrow(v: i32) -> Result<i16, Error> {
     i16::try_from(v).map_err(|_| Error::Invalid)
@@ -256,6 +258,17 @@ pub fn view(a: &mut Arena<'_>, s: State, l: Layout, mut r: Services) -> Result<L
         if s.kind == BROWSER && l.pages != 0 {
             pagination(a, l, &mut r, &mut body)?;
         }
+        if s.kind == BROWSER && l.notice_font != 0 {
+            let line = narrow(r.line(l.notice_font)?)?;
+            let band = line.saturating_add(l.spacing).min(body.h);
+            body.h -= band;
+            let rect = Rect {
+                y: body.y + body.h + l.spacing / 2,
+                h: line,
+                ..body
+            };
+            label(a, rect, TRUNCATION, l.notice_font, 1, 0)?;
+        }
         if r.count == 0 {
             let h = narrow(r.line(style.font)?)?;
             label(
@@ -312,7 +325,7 @@ pub fn view(a: &mut Arena<'_>, s: State, l: Layout, mut r: Services) -> Result<L
                 services,
                 small: l.small_font,
             };
-            next = list::view_rows(a, s.list, style, count, 1, &mut rows)?;
+            next = list::view_rows(a, s.list, style, count, 1, l.touch != 0, &mut rows)?;
         }
     }
     resource(a, screen, FOOTER)?;

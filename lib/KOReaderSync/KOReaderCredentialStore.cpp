@@ -3,14 +3,16 @@
 #include <Logging.h>
 #include <MD5Builder.h>
 #include <ObfuscationUtils.h>
+#include <base64.h>
 
 #include "SyncBridge.h"
-#include "SyncJson.h"
+
 namespace {
 struct Context {
   KOReaderCredentialStore* store;
   std::string password;
   std::string base;
+  decltype(obfuscation::obfuscateToBase64(std::string{})) encoded;
 };
 XpSyncValue text(const std::string& s) { return {0, 0, 0, syncSpan(s), 1}; }
 XpSyncValue number(uint32_t kind, int64_t n) { return {kind, n, 0, {nullptr, 0}, 1}; }
@@ -32,6 +34,8 @@ XpSyncValue get(void* raw, uint32_t field) {
       return number(2, s.getSendMetadata());
     case XP_SYNC_STORE_SYNC_CLIPPINGS:
       return number(2, s.getSyncClippings());
+    case XP_SYNC_STORE_SYNC_ON_SLEEP:
+      return number(2, s.getSyncOnSleep());
     case XP_SYNC_STORE_BEHAVIOR:
       return number(1, static_cast<uint8_t>(s.getSyncBehavior()));
     case XP_SYNC_STORE_HEADER0_NAME:
@@ -68,21 +72,20 @@ void diagnostic(void*, uint32_t event, uint32_t value) {
   }
 }
 }  // namespace
-void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
+void KOReaderCredentialStore::toJson(const XpStoreJsonOps& doc) const {
   Context context{const_cast<KOReaderCredentialStore*>(this), {}, {}};
-  SyncJson json;
-  json.output[0] = doc.as<JsonVariant>();
-  json.input[0] = json.output[0];
-  const auto api = json.api();
   const XpSyncModel model{&context, get, [](void*, uint32_t, XpSyncValue) {}};
-  xp_sync_store_save(&api, &model);
+  xp_sync_store_save(&doc, &model, [](void* raw, XpSyncSpan plain) {
+    auto& c = *static_cast<Context*>(raw);
+    c.encoded = obfuscation::obfuscateToBase64(
+        std::string_view(plain.len ? reinterpret_cast<const char*>(plain.data) : "", plain.len));
+    if (plain.len && !c.encoded.length()) return XpSyncSpan{nullptr, SIZE_MAX};
+    return XpSyncSpan{reinterpret_cast<const uint8_t*>(c.encoded.c_str()), c.encoded.length()};
+  });
 }
-bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
+bool KOReaderCredentialStore::fromJson(const XpStoreJsonOps& doc) {
   bool resave = false;
   Context context{this, extractPassword(doc, resave), {}};
-  SyncJson json;
-  json.input[0] = doc;
-  const auto api = json.api();
   const XpSyncModel model{
       &context, get, [](void* raw, uint32_t field, XpSyncValue v) {
         auto& c = *static_cast<Context*>(raw);
@@ -94,7 +97,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
             break;
           case XP_SYNC_STORE_PASSWORD:
             s.password.assign(reinterpret_cast<const char*>(v.text.data), v.text.len);
-            LOG_DBG("KRS", "Set credentials for user: %s", s.username.c_str());
+            LOG_DBG("KRS", "Set credentials");
             break;
           case XP_SYNC_STORE_SERVER_URL:
             s.setServerUrl(string());
@@ -110,6 +113,9 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
             break;
           case XP_SYNC_STORE_SYNC_CLIPPINGS:
             s.setSyncClippings(v.number != 0);
+            break;
+          case XP_SYNC_STORE_SYNC_ON_SLEEP:
+            s.setSyncOnSleep(v.number != 0);
             break;
           case XP_SYNC_STORE_BEHAVIOR:
             s.setSyncBehavior(static_cast<KOReaderSyncBehavior>(v.number));
@@ -128,7 +134,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
             break;
         }
       }};
-  if (xp_sync_store_load(&api, &model, resave, diagnostic)) {
+  if (xp_sync_store_load(&doc, &model, resave, diagnostic)) {
     LOG_DBG("KRS", "Resaving KOReader credentials to update format");
     requestResave();
   }
@@ -137,7 +143,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
 void KOReaderCredentialStore::setCredentials(const std::string& user, const std::string& pass) {
   username = user;
   password = pass;
-  LOG_DBG("KRS", "Set credentials for user: %s", user.c_str());
+  LOG_DBG("KRS", "Set credentials");
 }
 
 std::string KOReaderCredentialStore::getMd5Password() const {
@@ -154,6 +160,11 @@ std::string KOReaderCredentialStore::getMd5Password() const {
   return md5.toString().c_str();
 }
 
+std::string KOReaderCredentialStore::getBasicAuthorization() const {
+  const std::string credentials = username + ":" + password;
+  return std::string("Basic ") + base64::encode(credentials.c_str()).c_str();
+}
+
 bool KOReaderCredentialStore::hasCredentials() const { return !username.empty() && !password.empty(); }
 
 void KOReaderCredentialStore::clearCredentials() {
@@ -165,7 +176,7 @@ void KOReaderCredentialStore::clearCredentials() {
 
 void KOReaderCredentialStore::setServerUrl(const std::string& url) {
   serverUrl = url;
-  LOG_DBG("KRS", "Set server URL: %s", url.empty() ? "(default)" : url.c_str());
+  LOG_DBG("KRS", "Set server URL");
 }
 
 std::string KOReaderCredentialStore::getBaseUrl() const {
@@ -202,5 +213,5 @@ void KOReaderCredentialStore::setCustomHeader(size_t index, const std::string& n
   if (index >= MAX_CUSTOM_HEADERS) return;
   customHeaders[index].name = name;
   customHeaders[index].value = value;
-  LOG_DBG("KRS", "Set custom header %zu: %s", index, name.empty() ? "(cleared)" : name.c_str());
+  LOG_DBG("KRS", "Set custom header %zu", index);
 }

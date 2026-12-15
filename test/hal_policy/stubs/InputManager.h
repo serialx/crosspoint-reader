@@ -14,7 +14,7 @@ struct InputManager {
     return true;
   }
   uint8_t capacitivePageButtonMask() { return pageMask; }
-  bool isPowerButtonPhysicallyPressed() {
+  bool isPowerButtonPhysicallyPressed() const {
     puts("physical");
     return physical;
   }

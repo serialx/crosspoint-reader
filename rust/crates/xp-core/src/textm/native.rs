@@ -58,6 +58,7 @@ pub struct Provider {
     pub bidi_release: unsafe extern "C" fn(),
     pub prewarm: unsafe extern "C" fn(*mut c_void, i32, *const u8, usize, u8),
     pub diagnostic: Option<Diagnostic>,
+    pub companion: Option<unsafe extern "C" fn(*mut c_void, i32, u8) -> i32>,
 }
 impl Provider {
     pub fn report(&self, event: DiagnosticEvent, value: u32) {
@@ -95,8 +96,30 @@ impl Engine {
             }),
         }
     }
+    // The hit test stays inline in every metric accessor; the refill is shared and out of line.
     #[inline(always)]
+    #[optimize(speed)]
     fn index(&self, id: i32) -> usize {
+        // SAFETY: `new`'s contract; no family loan is live across this read.
+        unsafe {
+            let cache = &*self.cache.get();
+            let generation =
+                (*self.provider.generation).load(core::sync::atomic::Ordering::Relaxed);
+            if cache.generation == generation {
+                if cache.valid[0] && cache.ids[0] == id {
+                    return 0;
+                }
+                if cache.valid[1] && cache.ids[1] == id {
+                    return 1;
+                }
+            }
+        }
+        self.refill(id)
+    }
+    #[cold]
+    #[inline(never)]
+    #[optimize(speed)]
+    fn refill(&self, id: i32) -> usize {
         unsafe {
             let cache = &mut *self.cache.get();
             let generation =
@@ -117,10 +140,12 @@ impl Engine {
             i
         }
     }
+    #[optimize(speed)]
     fn family_value<T>(&self, id: i32, f: impl FnOnce(&Family) -> T) -> T {
         let i = self.index(id);
         unsafe { f((*self.cache.get()).families[i].assume_init_ref()) }
     }
+    #[optimize(speed)]
     fn loan<T>(&self, id: i32, style: u8, f: impl FnOnce(Option<&Font<'_>>) -> T) -> T {
         self.family_value(id, |family| {
             let view = &family.styles[usize::from(style & 3)];
@@ -128,7 +153,7 @@ impl Engine {
                 None
             } else {
                 Some(unsafe {
-                    if family.sd != 0 {
+                    if family.sd == 1 {
                         Font::from_sd(view)
                     } else {
                         Font::new(&*view.data)
@@ -147,14 +172,24 @@ impl Engine {
     pub fn face(&self, id: i32) -> Face<'_> {
         Face { engine: self, id }
     }
+    // Only substitute a known coverage gap. A covered glyph may still need loading.
+    pub fn bitmap_codepoint(&self, id: i32, cp: u32, style: u8) -> u32 {
+        self.loan(id, style, |font| match font {
+            Some(f) if f.has_codepoint(cp) == Some(false) => {
+                if cp == 0x02bb && f.has_codepoint(0x2018) == Some(true) {
+                    0x2018
+                } else {
+                    0xfffd
+                }
+            }
+            _ => cp,
+        })
+    }
     pub fn resolve(&self, id: i32, text: &[u8], style: u8) -> i32 {
         if text.is_empty() || text[0] == 0 {
             return id;
         }
         super::resolve_stream(self, id, Codepoints(text), style)
-    }
-    fn visual<T>(&self, text: &[u8], direction: i32, f: impl FnOnce(&[u8]) -> T) -> T {
-        with_visual(&self.provider, text, direction, f)
     }
     pub fn advance(
         &self,
@@ -171,29 +206,85 @@ impl Engine {
                 .report(DiagnosticEvent::MissingFont, id as u32);
             return 0;
         }
-        self.visual(text, direction, |visual| {
-            let direct = self.with_flash(id, style, |face| {
-                super::advance_stream(
-                    face,
-                    Codepoints(visual),
-                    style,
-                    tracking,
-                    mode,
-                    bidi::is_transparent_mark,
-                )
-            });
-            direct.unwrap_or_else(|| {
-                super::advance_stream(
-                    &mut self.face(id),
-                    Codepoints(visual),
-                    style,
-                    tracking,
-                    mode,
-                    bidi::is_transparent_mark,
-                )
-            })
+        with_font_visual(&self.provider, id, style, text, direction, |visual| {
+            self.visual_advance(id, visual, style, tracking, mode)
         })
     }
+
+    pub fn matching_display(
+        &self,
+        font: i32,
+        text: &[u8],
+        style: u8,
+        tracking: i8,
+        measured: i32,
+        keep: impl FnOnce(&[u8]),
+    ) {
+        let id = self.resolve(font, text, style);
+        if !self.exists(id) {
+            return;
+        }
+        with_font_visual(&self.provider, id, style, text, -1, |visual| {
+            if visual != text
+                && !visual.is_empty()
+                && self.visual_advance(id, visual, style, tracking, MeasureMode::Layout) == measured
+            {
+                keep(visual);
+            }
+        });
+    }
+
+    pub fn companion(&self, id: i32, style: u8, load: bool) -> Option<i32> {
+        if style & (super::SMALL_CAPS | super::SUP | super::SUB) != super::SMALL_CAPS {
+            return None;
+        }
+        let variant =
+            unsafe { (self.provider.companion?)(self.provider.context, id, u8::from(load)) };
+        (variant != 0 && variant != id && self.exists(variant)).then_some(variant)
+    }
+
+    #[optimize(speed)]
+    fn visual_advance(
+        &self,
+        id: i32,
+        visual: &[u8],
+        style: u8,
+        tracking: i8,
+        mode: MeasureMode,
+    ) -> i32 {
+        if let Some(small) = self.companion(id, style, false) {
+            return super::advance_pair(
+                &mut self.face(id),
+                Some(&mut self.face(small)),
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            );
+        }
+        let direct = self.with_flash(id, style, |face| {
+            super::advance_stream(
+                face,
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            )
+        });
+        direct.unwrap_or_else(|| {
+            super::advance_stream(
+                &mut self.face(id),
+                Codepoints(visual),
+                style,
+                tracking,
+                mode,
+                bidi::is_transparent_mark,
+            )
+        })
+    }
+    #[optimize(speed)]
     fn with_flash<T>(
         &self,
         id: i32,
@@ -217,12 +308,32 @@ impl Engine {
             Some(f(&mut FlashFace(&font)))
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub fn gap(&self, id: i32, left: u32, right: u32, style: u8) -> i32 {
+        // SD layout with a nonzero table entry: space_advance's result from one family lookup.
+        let table = self.family_value(id, |family| {
+            if family.sd == 0 || family.advance_table == 0 {
+                return None;
+            }
+            let resolved = family.resolved[usize::from(style & 3)];
+            let view = &family.styles[usize::from(resolved & 3)];
+            if view.data.is_null() {
+                return None;
+            }
+            // SAFETY: the same loan as `loan`: a non-null SD view of the current generation.
+            let advance = unsafe { Font::from_sd(view) }.advance(32)?;
+            (advance != 0).then(|| super::to_pixel(i32::from(advance)))
+        });
+        if let Some(gap) = table {
+            return gap;
+        }
         self.with_flash(id, style, |face| {
             super::space_advance(face, left, right, style)
         })
         .unwrap_or_else(|| super::space_advance(&mut self.face(id), left, right, style))
     }
+    #[optimize(speed)]
     pub fn width(&self, id: i32, text: &[u8], style: u8, direction: i32) -> i32 {
         let resolved = self.resolve(id, text, style);
         if !self.exists(resolved) {
@@ -232,8 +343,8 @@ impl Engine {
             }
             return 0;
         }
-        self.visual(text, direction, |visual| {
-            if resolved != id {
+        with_font_visual(&self.provider, resolved, style, text, direction, |visual| {
+            if resolved != id || self.family_value(id, |f| f.sd == 2) {
                 unsafe {
                     (self.provider.prewarm)(
                         self.provider.context,
@@ -246,6 +357,27 @@ impl Engine {
             }
             super::dimensions_stream(&mut self.face(resolved), Codepoints(visual), style).0
         })
+    }
+    pub fn title_width(&self, id: i32, text: &[u8], style: u8, limit: i32) -> (i32, usize) {
+        // Only a logical prefix identifies the source characters at the cut.
+        if needs_bidi_workspace(text, -1) || !self.exists(id) || self.resolve(id, text, style) != id
+        {
+            return (self.width(id, text, style, -1), 0);
+        }
+        #[cfg(feature = "complex-shaping")]
+        if needs_shaping(text) {
+            return (self.width(id, text, style, -1), 0);
+        }
+        let mut remaining = Codepoints(&[]);
+        let width = super::dimensions_until(
+            &mut self.face(id),
+            Codepoints(text),
+            style,
+            limit,
+            Some(&mut remaining),
+        )
+        .0;
+        (width, text.len() - remaining.0.len())
     }
     pub fn word_order(&self, text: &[u8], offsets: &[u16], rtl: bool, out: &mut [u16]) -> bool {
         unsafe {
@@ -265,6 +397,7 @@ pub struct Codepoints<'a>(pub &'a [u8]);
 impl Iterator for Codepoints<'_> {
     type Item = u32;
     #[inline]
+    #[optimize(speed)]
     fn next(&mut self) -> Option<u32> {
         let &lead = self.0.first()?;
         if lead < 0x80 {
@@ -294,6 +427,7 @@ fn glyph(g: crate::font::raw::Glyph) -> Glyph {
     }
 }
 impl FontFace for Face<'_> {
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
         let result = self.engine.loan(self.id, style, |f| {
             f.map_or(GlyphResult::Missing, |f| f.glyph(cp))
@@ -317,6 +451,7 @@ impl FontFace for Face<'_> {
             unsafe { (p.coverage)(p.context, self.id, cp, style) != 0 }
         })
     }
+    #[optimize(speed)]
     fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
         let result = self.engine.loan(self.id, style, |f| {
             f.map_or(Some(0), |f| f.kerning(left, right))
@@ -326,26 +461,34 @@ impl FontFace for Face<'_> {
             unsafe { (p.kern)(p.context, self.id, left, right, style) }
         })
     }
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, style: u8) -> u32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.ligature(left, right)))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn has_advance_table(&self) -> bool {
         self.engine.family_value(self.id, |f| f.advance_table != 0)
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn resolve_style(&self, style: u8) -> u8 {
         self.engine
             .family_value(self.id, |f| f.resolved[usize::from(style & 3)])
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn advance(&self, cp: u32, style: u8) -> u16 {
         self.engine.loan(self.id, style, |f| {
             f.and_then(|f| f.advance(cp)).unwrap_or(0)
         })
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     fn ascender(&self, style: u8) -> i32 {
         self.engine
             .loan(self.id, style, |f| f.map_or(0, |f| f.data().ascender))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn size_in_pixels(&self) -> f32 {
         let points = self.engine.family_value(self.id, |f| f.points);
         if points == 0 {
@@ -354,6 +497,7 @@ impl FontFace for Face<'_> {
             f32::from(points) * super::FONT_RASTER_DPI as f32 / 72.0
         }
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn line_height(&self) -> u8 {
         self.engine
             .loan(self.id, 0, |f| f.map_or(0, |f| f.data().advance_y))
@@ -375,6 +519,7 @@ impl super::FontRegistry for Engine {
 // Used only inside a synchronous walk after excluding all mutating handlers.
 struct FlashFace<'a>(&'a Font<'a>);
 impl FontFace for FlashFace<'_> {
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, _: u8) -> Option<Glyph> {
         match self.0.glyph(cp) {
             GlyphResult::Resident(g) | GlyphResult::Synthetic(g) => Some(glyph(g)),
@@ -387,6 +532,7 @@ impl FontFace for FlashFace<'_> {
     fn kerning(&mut self, left: u32, right: u32, _: u8) -> i8 {
         self.0.kerning(left, right).unwrap_or(0)
     }
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
         self.0.ligature(left, right)
     }
@@ -407,18 +553,65 @@ impl FontFace for FlashFace<'_> {
     }
 }
 
+pub(crate) fn bidi_workspace_byte(b: u8) -> bool {
+    (0xd6..=0xdb).contains(&b)
+}
+
+#[optimize(speed)]
+pub fn needs_bidi_workspace(text: &[u8], direction: i32) -> bool {
+    direction == 1
+        || text
+            .iter()
+            .take_while(|&&b| b != 0)
+            .any(|&b| bidi_workspace_byte(b))
+}
+
+#[cfg(feature = "complex-shaping")]
+#[optimize(speed)]
+pub fn needs_shaping(bytes: &[u8]) -> bool {
+    bytes
+        .windows(2)
+        .any(|s| matches!(s, [0xe0, 0xa4..=0xb7] | [0xf3, 0xb0..=0xbf] | [0xf4, _]))
+}
+
+#[optimize(speed)]
+pub fn with_font_visual<T>(
+    provider: &Provider,
+    font: i32,
+    style: u8,
+    text: &[u8],
+    direction: i32,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    with_visual(provider, text, direction, |bytes| {
+        with_shaping(provider, font, style, bytes, f)
+    })
+}
+
+#[optimize(speed)]
+pub fn with_shaping<T>(
+    provider: &Provider,
+    font: i32,
+    style: u8,
+    bytes: &[u8],
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    #[cfg(feature = "complex-shaping")]
+    if needs_shaping(bytes) {
+        return super::shaping::rewrite(provider, font, style, bytes, f);
+    }
+    let _ = (provider, font, style);
+    f(bytes)
+}
+
+#[optimize(speed)]
 pub fn with_visual<T>(
     provider: &Provider,
     text: &[u8],
     direction: i32,
     f: impl FnOnce(&[u8]) -> T,
 ) -> T {
-    if direction != 1
-        && !text
-            .iter()
-            .take_while(|&&b| b != 0)
-            .any(|&b| (0xd6..=0xdb).contains(&b))
-    {
+    if !needs_bidi_workspace(text, direction) {
         return f(text);
     }
     unsafe {
@@ -446,8 +639,9 @@ pub struct DrawingFace<'a> {
     slot: *const *const crate::font::raw::FontData,
     provider: &'a Provider,
     id: i32,
+    frozen: Option<&'a Engine>,
     glyph_cp: u32,
-    glyph_ptr: *const crate::font::raw::Glyph,
+    glyph_ptr: *const core::ffi::c_void,
 }
 impl<'a> DrawingFace<'a> {
     /// # Safety
@@ -462,26 +656,41 @@ impl<'a> DrawingFace<'a> {
             slot,
             provider,
             id,
+            frozen: None,
             glyph_cp: 0,
             glyph_ptr: core::ptr::null(),
         }
     }
+    // Keep the original codepoint for placement and kerning. Only the bitmap changes.
+    pub fn use_resident_fallback(&mut self, engine: &'a Engine) {
+        self.frozen = Some(engine);
+    }
     #[inline]
+    #[optimize(speed)]
     fn loan<T>(&self, query: impl FnOnce(&Font<'_>) -> T) -> T {
         query(&unsafe { Font::new(&**self.slot) })
     }
 }
 impl FontFace for DrawingFace<'_> {
-    fn glyph_pointer(&self, cp: u32) -> *const crate::font::raw::Glyph {
+    #[optimize(speed)]
+    fn glyph_pointer(&self, cp: u32) -> *const core::ffi::c_void {
         if cp == self.glyph_cp {
             self.glyph_ptr
         } else {
             core::ptr::null()
         }
     }
-    #[inline(always)]
+    #[inline(never)]
+    #[optimize(speed)]
     fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
-        let (result, ptr) = self.loan(|font| font.glyph_with_pointer(cp));
+        let mut lookup = self.loan(|font| font.glyph_with_pointer(cp));
+        if let (GlyphResult::NotResident, Some(engine)) = (lookup.0, self.frozen) {
+            let replacement = engine.bitmap_codepoint(self.id, cp, style);
+            if replacement != cp {
+                lookup = self.loan(|font| font.glyph_with_pointer(replacement));
+            }
+        }
+        let (result, ptr) = lookup;
         self.glyph_cp = cp;
         self.glyph_ptr = ptr;
         match result {
@@ -501,6 +710,7 @@ impl FontFace for DrawingFace<'_> {
         })
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
         self.loan(|font| font.kerning(left, right))
             .unwrap_or_else(|| {
@@ -509,6 +719,7 @@ impl FontFace for DrawingFace<'_> {
             })
     }
     #[inline(always)]
+    #[optimize(speed)]
     fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
         self.loan(|font| font.ligature(left, right))
     }
@@ -526,5 +737,216 @@ impl FontFace for DrawingFace<'_> {
     }
     fn line_height(&self) -> u8 {
         self.loan(|font| font.data().advance_y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::raw::{Advance, FontData};
+    use core::sync::atomic::AtomicU32;
+
+    const TABLES: [&[Advance]; 4] = [
+        &[Advance {
+            codepoint: 32,
+            advance_x: 37,
+        }],
+        &[Advance {
+            codepoint: 32,
+            advance_x: 0,
+        }],
+        &[Advance {
+            codepoint: 33,
+            advance_x: 9,
+        }],
+        &[
+            Advance {
+                codepoint: 31,
+                advance_x: 4,
+            },
+            Advance {
+                codepoint: 32,
+                advance_x: 200,
+            },
+        ],
+    ];
+    static GENERATION: AtomicU32 = AtomicU32::new(1);
+
+    // The id selects the family shape: table flag, table per style, style remap, null views.
+    unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
+        let id = id as u32;
+        let out = unsafe { &mut *out };
+        out.sd = u8::from(id & 32 == 0);
+        out.advance_table = u8::from(id & 1 != 0);
+        for style in 0..4u32 {
+            out.resolved[style as usize] = if id & 8 != 0 {
+                (3 - style) as u8
+            } else {
+                style as u8
+            };
+            let table = TABLES[((id >> 1) + style) as usize % 4];
+            out.styles[style as usize] = SdView {
+                data: if id & 16 != 0 && style % 2 == 1 {
+                    ptr::null()
+                } else {
+                    context.cast()
+                },
+                advances: table.as_ptr(),
+                advance_count: table.len() as u32,
+                ..Family::EMPTY.styles[0]
+            };
+        }
+    }
+    unsafe extern "C" fn glyph(_: *mut c_void, _: i32, cp: u32, style: u8, out: *mut Glyph) -> u8 {
+        unsafe { (*out).advance = (cp + u32::from(style) * 7) as _ };
+        1
+    }
+    unsafe extern "C" fn coverage(_: *mut c_void, _: i32, _: u32, _: u8) -> u8 {
+        1
+    }
+    unsafe extern "C" fn kern(_: *mut c_void, _: i32, left: u32, right: u32, _: u8) -> i8 {
+        (left as i8).wrapping_sub(right as i8) % 5
+    }
+    unsafe extern "C" fn no_bidi() -> *mut bidi::Workspace {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn release() {}
+    unsafe extern "C" fn prewarm(_: *mut c_void, _: i32, _: *const u8, _: usize, _: u8) {}
+
+    fn provider(data: &mut FontData) -> Provider {
+        Provider {
+            context: ptr::from_mut(data).cast(),
+            generation: &GENERATION,
+            family,
+            glyph,
+            coverage,
+            kern,
+            bidi_acquire: no_bidi,
+            bidi_release: release,
+            prewarm,
+            diagnostic: None,
+            companion: None,
+        }
+    }
+
+    #[test]
+    fn frozen_sd_miss_keeps_the_original_key_and_borrows_the_replacement() {
+        use crate::font::raw::{Glyph as Record, Interval};
+        unsafe extern "C" fn miss(_: *mut c_void, _: u32) -> *const Record {
+            ptr::null()
+        }
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        let mut replacement: Record = unsafe { core::mem::zeroed() };
+        replacement.advance_x = 173;
+        let interval = Interval {
+            first: 0xfffd,
+            last: 0xfffd,
+            offset: 0,
+        };
+        data.intervals = &interval;
+        data.interval_count = 1;
+        data.glyph = &replacement;
+        data.glyph_miss_handler = Some(miss);
+        unsafe extern "C" fn sd_family(ctx: *mut c_void, id: i32, out: *mut Family) {
+            static COVERAGE: [Interval; 2] = [
+                Interval {
+                    first: 65,
+                    last: 65,
+                    offset: 0,
+                },
+                Interval {
+                    first: 0xfffd,
+                    last: 0xfffd,
+                    offset: 1,
+                },
+            ];
+            unsafe {
+                family(ctx, id, out);
+                for view in &mut (*out).styles {
+                    view.full_intervals = COVERAGE.as_ptr();
+                    view.coverage_count = 2;
+                }
+            }
+        }
+        let provider = Provider {
+            family: sd_family,
+            ..provider(&mut data)
+        };
+        let engine = unsafe { Engine::new(provider) };
+        let slot = ptr::from_ref(&data);
+        let mut face = unsafe { DrawingFace::new(&slot, &provider, 0) };
+        let cp = 0x5e9;
+        assert_eq!(face.glyph(cp, 0).unwrap().advance, cp as u16);
+        assert!(face.glyph_pointer(cp).is_null());
+        face.use_resident_fallback(&engine);
+        assert_eq!(face.glyph(cp, 0).unwrap().advance, 173);
+        assert_eq!(face.glyph_pointer(cp), ptr::from_ref(&replacement).cast());
+        assert!(face.glyph_pointer(0xfffd).is_null());
+        // A covered letter outside the current page cache still takes the miss path.
+        assert_eq!(face.glyph(65, 0).unwrap().advance, 65);
+        assert!(face.glyph_pointer(65).is_null());
+    }
+
+    #[test]
+    fn companion_advances_match_mixed_case_placements() {
+        unsafe extern "C" fn metric(_: *mut c_void, id: i32, _: u32, _: u8, out: *mut Glyph) -> u8 {
+            (*out).advance = if id == 2 { 80 } else { 160 };
+            1
+        }
+        unsafe extern "C" fn companion(_: *mut c_void, _: i32, _: u8) -> i32 {
+            2
+        }
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        unsafe extern "C" fn miss(_: *mut c_void, _: u32) -> *const crate::font::raw::Glyph {
+            ptr::null()
+        }
+        data.glyph_miss_handler = Some(miss);
+        let mut p = provider(&mut data);
+        p.companion = Some(companion);
+        p.glyph = metric;
+        let engine = unsafe { Engine::new(p) };
+        let style = super::super::SMALL_CAPS;
+        assert_eq!(engine.companion(0, style | super::super::SUP, false), None);
+        let mut index = 0;
+        super::super::draw::walk_pair(
+            &mut engine.face(0),
+            Some(&mut engine.face(2)),
+            Codepoints(b"AaA"),
+            style,
+            0,
+            false,
+            &mut |_| {},
+            &mut |place, small| {
+                assert_eq!(place.x, [0, 10, 15][index]);
+                assert_eq!(place.codepoint, u32::from(b'A'));
+                assert_eq!(small, index == 1);
+                assert_eq!(place.scale_den, 1);
+                index += 1;
+            },
+        );
+        assert_eq!(index, 3);
+        assert_eq!(
+            engine.visual_advance(0, b"AaA", style, 0, MeasureMode::Layout),
+            25
+        );
+    }
+
+    #[test]
+    fn gap_equals_space_advance_for_every_family_shape() {
+        let mut data: FontData = unsafe { core::mem::zeroed() };
+        let engine = unsafe { Engine::new(provider(&mut data)) };
+        for id in 0..64 {
+            for style in 0..8 {
+                for (left, right) in [(0, 0), (65, 66), (0xac00, 33)] {
+                    let expected =
+                        super::super::space_advance(&mut engine.face(id), left, right, style);
+                    assert_eq!(
+                        engine.gap(id, left, right, style),
+                        expected,
+                        "{id} {style} {left}"
+                    );
+                }
+            }
+        }
     }
 }

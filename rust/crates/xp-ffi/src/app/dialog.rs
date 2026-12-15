@@ -7,7 +7,7 @@ use core::{
 };
 use xp_core::glyph::GlyphTarget;
 use xp_ui::{
-    ffi::{Metrics, Paint, SceneView},
+    ffi::{Metrics, Paint},
     model::{Input, Metrics as TextMetrics},
     scene::{Command, Rect, Refresh, Scene},
     utility::{
@@ -64,6 +64,26 @@ impl Drop for NativeHost {
 fn native_text(value: &CStr) -> abi::Text {
     abi::Text::from_terminated(value.to_bytes_with_nul())
 }
+unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
+    unsafe { &mut *p.cast::<R>() }.valid(h, g).into()
+}
+unsafe extern "C" fn paint<R: Resources>(
+    p: *mut c_void,
+    _: *const GlyphTarget,
+    c: *const Command,
+    clip: Rect,
+) {
+    unsafe { &mut *p.cast::<R>() }.paint(unsafe { &*c }, clip);
+}
+fn dialog_paint<R: Resources>(resources: &mut R) -> Paint {
+    Paint {
+        context: (resources as *mut R).cast(),
+        clear: None,
+        text: None,
+        resource_valid: Some(valid::<R>),
+        resource: Some(paint::<R>),
+    }
+}
 unsafe impl Host for NativeHost {
     type Memory = NativeMemory;
     fn lock(&self) {
@@ -107,40 +127,122 @@ unsafe impl Host for NativeHost {
             ) as i16
         }
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
-        unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
-            unsafe { &mut *p.cast::<R>() }.valid(h, g).into()
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
+        unsafe {
+            super::scene::present(
+                self.app.resources,
+                super::scene::SimpleScreen::Dialog,
+                core::ptr::null(),
+                scene,
+                &dialog_paint(resources),
+                scene.refresh,
+            )
         }
-        unsafe extern "C" fn paint<R: Resources>(
-            p: *mut c_void,
-            _: *const GlyphTarget,
-            c: *const Command,
-            clip: Rect,
-        ) {
-            unsafe { &mut *p.cast::<R>() }.paint(unsafe { &*c }, clip);
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn paint_message<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        storage: *mut [Command; 2],
+    ) -> Option<Self::Painted<'a>> {
+        unsafe {
+            super::scene::present_with_owner(
+                self.app.resources,
+                super::scene::SimpleScreen::Message,
+                core::ptr::null(),
+                scene,
+                &dialog_paint(resources),
+                scene.refresh,
+                storage.cast(),
+            )
         }
-        fn bindings<R: Resources>(resources: &mut R) -> Paint {
-            Paint {
-                context: (resources as *mut R).cast(),
-                clear: None,
-                text: None,
-                resource_valid: Some(valid::<R>),
-                resource: Some(paint::<R>),
-            }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn forget_message(&self, storage: *mut [Command; 2]) {
+        super::scene::forget_command_source((storage.cast(), 2));
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn begin_dialog(&self, layout: *mut Layout, retiring_selection: Option<u8>) -> *const c_void {
+        extern "C" {
+            fn xp_native_dialog_begin(
+                layout: *mut Layout,
+                object: *mut c_void,
+                selection: u8,
+            ) -> *const c_void;
         }
-        let wire = SceneView {
-            commands: scene.commands.as_ptr(),
-            text: scene.text.as_ptr(),
-            interactions: scene.interactions.as_ptr(),
-            generation: scene.generation,
-            command_count: scene.commands.len() as u16,
-            text_len: scene.text.len() as u16,
-            interaction_count: scene.interactions.len() as u16,
-            refresh: scene.refresh as u8,
-            reserved: 0,
+        unsafe {
+            xp_native_dialog_begin(
+                layout,
+                self.object.as_ptr(),
+                retiring_selection.unwrap_or(u8::MAX),
+            )
+        }
+    }
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    fn paint_dialog<'a, S: owner::Spec>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+        owner: &owner::Dialog<Self, S>,
+        layout: *mut Layout,
+        parent: *const c_void,
+    ) -> Option<Self::Painted<'a>> {
+        unsafe extern "C" fn label<S: owner::Spec>(
+            raw: *const c_void,
+            _: *const c_void,
+            handle: u32,
+        ) -> *const u8 {
+            // Native translations, literals and frame strings stay live under the render lock.
+            let owner = unsafe { &*raw.cast::<owner::Dialog<NativeHost, S>>() };
+            unsafe { owner.with_frame_label(handle, |s| s.as_ptr().cast()) }
+        }
+        let mut args = super::scene::DialogOperands {
+            layout,
+            parent,
+            owner: core::ptr::from_ref(owner).cast(),
+            label: label::<S>,
         };
-        unsafe { crate::app::scene::paint(self.app.resources, &wire, &bindings(resources)) != 0 }
+        let painted = unsafe {
+            super::scene::present_with_owner(
+                self.app.resources,
+                super::scene::SimpleScreen::Dialog,
+                core::ptr::null(),
+                scene,
+                &dialog_paint(resources),
+                scene.refresh,
+                core::ptr::from_mut(&mut args).cast(),
+            )
+        };
+        if painted.is_some() {
+            extern "C" {
+                fn xp_dialog_record_selection(object: *mut c_void, selected: u8);
+            }
+            unsafe { xp_dialog_record_selection(self.object.as_ptr(), owner.frame_selection()) };
+        }
+        painted
     }
     fn text(&self, command: &Command, clip: Rect, text: &CStr) {
         unsafe { (self.app.resources.text_draw)(command, clip, native_text(text)) };

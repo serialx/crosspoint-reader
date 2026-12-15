@@ -29,6 +29,7 @@ pub unsafe extern "C" fn xp_epub_test_discover_parse(
         css: None,
         protection: Protection::Plain,
         paths: Paths::default(),
+        archive: None,
         writer: None,
         work: None,
         error: None,

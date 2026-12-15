@@ -202,12 +202,22 @@ bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(bool c
 }
 #endif
 
+bool HalPowerManager::readBatteryPercentage(uint16_t& percent) const {
+  static const BatteryMonitor battery;
+  return battery.readPercentageChecked(percent);
+}
+
 uint16_t HalPowerManager::getBatteryPercentage() const {
   static const BatteryMonitor battery;
   const XpHalBatteryServices services{nullptr, []() { return static_cast<uint32_t>(millis()); },
                                       [](void*, uint16_t* percent) { return battery.readPercentageChecked(*percent); },
                                       [](void*) { return battery.readPercentage(); }};
   return xp_hal_power_battery(&batteryState, &services, BoardConfig::ACTIVE.batteryGauge.gaugeAddr != 0);
+}
+
+bool HalPowerManager::cachedGaugePercentage(uint16_t& percent) const {
+  return BoardConfig::ACTIVE.batteryGauge.gaugeAddr != 0 &&
+         xp_hal_power_cached_gauge(&batteryState, millis(), &percent);
 }
 
 HalPowerManager::Lock::Lock() {

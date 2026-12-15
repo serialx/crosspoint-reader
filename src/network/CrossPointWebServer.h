@@ -1,10 +1,9 @@
 #pragma once
 
-#include <ArduinoJson.h>
 #include <HalStorage.h>
-#include <NetworkUdp.h>
 #include <WebServer.h>
 #include <WebSocketsServer.h>
+#include <lwip/sockets.h>
 #include <xp_web.h>
 
 #include <memory>
@@ -79,7 +78,9 @@ class CrossPointWebServer : private XpWebLifecycle {
   std::unique_ptr<WebSocketsServer> wsServer = nullptr;
   uint16_t port = 80;
   uint16_t wsPort = 81;  // WebSocket port
-  NetworkUDP udp;
+  int discoverySocket = -1;
+  void openDiscoverySocket();
+  void closeDiscoverySocket();
   std::function<bool()> uploadCancelCheck;
   bool dropUploadIfCancelled() const;
 
@@ -136,7 +137,6 @@ class CrossPointWebServer : private XpWebLifecycle {
   void handlePostWifiNetwork();
   void handleDeleteWifiNetwork();
 
-  void sendJson(const JsonDocument& doc) const;
   void handlePluginList() const;  // GET  /api/plugins   -> discovered plugins
   void handlePluginFile() const;  // GET  /plugin?name&file -> serve SD file
   void handleRelay();             // POST /api/relay     -> device makes an HTTP(S) call
@@ -155,7 +155,7 @@ class CrossPointWebServer : private XpWebLifecycle {
   } pluginFsUpload;
 
   // Rust owns queue policy and this fixed storage for the web-session lifetime.
-  XpWebJobQueue pluginJobs;
+  std::unique_ptr<XpWebJobQueue> pluginJobs;
   void handlePluginRunnerPage() const;  // GET /plugins-run -> headless executor page
   void handlePluginJobSubmit();         // POST /api/plugin-jobs          -> {id}
   void handlePluginJobClaim();          // GET  /api/plugin-jobs/claim    -> next pending job for a plugin
@@ -166,6 +166,7 @@ class CrossPointWebServer : private XpWebLifecycle {
   // the WebSocket server and discovery UDP cannot answer anyone until it
   // finishes; their buffers are worth more as TLS headroom (4.4KB heap floor
   // measured with them resident during a large transfer).
+  class RouteHandler;
   void registerRoutes();
   void suspendTransferServices();
   void resumeTransferServices();

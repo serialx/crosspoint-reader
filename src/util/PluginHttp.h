@@ -1,12 +1,14 @@
 #pragma once
 
-#include <ArduinoJson.h>
 #include <WString.h>
+#include <xp_plugin.h>
 
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "PluginValue.h"
 
 namespace freeink {
 class SecureHttpClient;
@@ -25,16 +27,16 @@ using Headers = std::vector<std::pair<std::string, std::string>>;
 // --- JSON / template helpers ---
 
 // Resolves a dotted path against a parsed document.
-JsonVariantConst resolvePath(JsonVariantConst node, const std::string& dotted);
+Value resolvePath(const Value& node, const std::string& dotted);
 
 // String or integral variant as text; "" for anything else.
-std::string variantToString(JsonVariantConst v);
+std::string variantToString(const Value& v);
 
 // Replaces every occurrence of `key` in `s` with `value`.
 void substituteAll(std::string& s, const char* key, const std::string& value);
 
 // Reads a manifest "headers" object into name/value pairs.
-void readHeaders(JsonVariantConst node, Headers& out);
+void readHeaders(const Value& node, Headers& out);
 
 // One declarative HTTP request as manifests express it. Shared by the catalog
 // auth/poll groups and the event handlers so the {url, method, body, headers}
@@ -45,7 +47,8 @@ struct RequestSpec {
 };
 
 // Fills `out` from a manifest request node ({url, method, body, headers}).
-void readRequest(JsonVariantConst node, const char* defaultMethod, RequestSpec& out);
+XpPluginRequest requestOutput(RequestSpec& out);
+void readRequest(const Value& node, const char* defaultMethod, RequestSpec& out);
 
 // Percent-encodes a query value ('/' included).
 std::string urlEncodeQuery(const std::string& s);
@@ -63,13 +66,16 @@ std::string inPluginDir(const std::string& pluginDir, const char* path);
 // An empty `file` means a token-less plugin: returns true with `out` empty.
 bool loadTokenFromFile(const std::string& file, const std::string& path, std::string& out);
 
+// Used by sidecars and outbox rewrites. An incomplete buffer leaves the file untouched.
+bool saveTextFile(const char* path, const char* text);
+
 // Writes `value` at `path` into `file`, building the nesting the read path
-// expects (numeric segments unsupported). Removes the file on a short write so
-// a truncated token is never persisted.
+// expects. Failed serialization or storage replacement keeps the previous file.
 bool saveTokenToFile(const std::string& file, const std::string& path, const std::string& value);
 
 // Loads a flat JSON config file into {cfg.KEY} pairs. Missing file = empty.
 void loadConfigFile(const std::string& file, Headers& out);
+void loadBookMetadata(const std::string& file, Headers& out);
 
 // --- bounded transport ---
 // `session` is an optional caller-owned TLS session reused across requests
@@ -84,14 +90,26 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
             const std::string& body, const Headers& headers, String& out, size_t maxResponse,
             Headers* responseHeaders = nullptr, const std::function<bool()>& shouldAbort = nullptr);
 
+// Same request, nothing buffered: onStart gets the status, the headers and the
+// body length (-1 if unknown) once, before the first body bytes; onData gets
+// each piece as it arrives. Either returning false stops the request. Returns
+// the status, or -1 if the request failed or onStart refused it. `complete` is
+// false if the body was cut short or a callback stopped it.
+using StreamStart = std::function<bool(int status, const Headers& headers, long contentLength)>;
+using StreamData = std::function<bool(const uint8_t* data, size_t len)>;
+int requestStream(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
+                  const std::string& body, const Headers& headers, const StreamStart& onStart, const StreamData& onData,
+                  bool& complete, const std::function<bool()>& shouldAbort = nullptr);
+
 // Same request, body streamed to a file on SD instead of DRAM.
 int requestToFile(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
-                  const std::string& body, const Headers& headers, const char* destPath, size_t maxResponse);
+                  const std::string& body, const Headers& headers, const char* destPath, size_t maxResponse,
+                  const std::function<bool()>& shouldAbort = nullptr);
 
 // Password-grant token mint: runs the (already-substituted) auth request and
 // extracts the token at `tokenPath` from a 2xx JSON response.
 bool mintPasswordToken(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,
                        const std::string& body, const Headers& headers, const std::string& tokenPath,
-                       std::string& outToken);
+                       std::string& outToken, const std::function<bool()>& shouldAbort = nullptr);
 
 }  // namespace pluginhttp

@@ -52,7 +52,7 @@ typedef struct {
 typedef struct {
   XpUiListStyle list;
   XpUiRect safe, search_button;
-  int32_t small_font, title_font;
+  int32_t small_font, title_font, notice_font;
   int16_t top_padding, header_height, hints_height, spacing, tab_height, side_padding;
   int16_t space_md, button_height;
   int32_t page_current, page_total;
@@ -77,6 +77,7 @@ enum {
   XP_UI_CATALOG_UNINSTALL = 11,
   XP_UI_CATALOG_HUB_OPTION = 12
 };
+enum { XP_UI_CATALOG_TRUNCATION = 0x8000000du };
 enum { XP_UI_CATALOG_XML = 1, XP_UI_CATALOG_MORE = 2, XP_UI_CATALOG_DEVICE_CODE = 4 };
 // Plugin paging state is caller-owned; callbacks do not run during these calls.
 typedef struct {

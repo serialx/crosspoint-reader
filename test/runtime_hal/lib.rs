@@ -313,22 +313,56 @@ mod tests {
             assert_eq!(s.now, 14);
             assert_eq!(s.trace, ["delay:10", "sample", "delay:10", "sample"]);
             s.trace.clear();
+            s.power.low = true;
             s.samples = vec![(1, 0, 4095, 4095)];
         });
         unsafe { r.idle_wait(50, 10) };
         with(|s| {
-            assert_eq!(s.trace, ["delay:10", "sample"]);
+            assert_eq!(
+                s.trace,
+                [
+                    "delay:10",
+                    "sample",
+                    "wifi",
+                    "lock",
+                    "diag:1",
+                    "frequency:160",
+                    "unlock"
+                ]
+            );
+            assert!(!s.power.low);
             s.trace.clear();
             s.samples = vec![(0, 0, 4000, -1), (0, 0, -1, 3999)];
         });
         unsafe { r.idle_wait(50, 10) };
-        with(|s| assert_eq!(s.trace, ["delay:10", "sample", "delay:10", "sample"]));
+        with(|s| {
+            assert_eq!(
+                s.trace,
+                ["delay:10", "sample", "delay:10", "sample", "wifi", "lock", "unlock"]
+            )
+        });
     }
 
     #[test]
     fn idle_wait_stops_for_raw_auxiliary_contact() {
-        with(|s| s.samples = vec![(0, 1, -1, -1)]);
+        with(|s| {
+            s.power.low = true;
+            s.samples = vec![(0, 1, -1, -1)];
+        });
         unsafe { runtime().idle_wait(50, 10) };
-        with(|s| assert_eq!(s.trace, ["delay:10", "sample"]));
+        with(|s| {
+            assert_eq!(
+                s.trace,
+                [
+                    "delay:10",
+                    "sample",
+                    "wifi",
+                    "lock",
+                    "diag:1",
+                    "frequency:160",
+                    "unlock"
+                ]
+            )
+        });
     }
 }

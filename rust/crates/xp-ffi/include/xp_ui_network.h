@@ -137,7 +137,8 @@ enum {
 };
 typedef struct {
   uint32_t last_handle, received, total, completed_at, processed_at;
-  uint8_t phase, exit_requested, reserved[2];
+  uint8_t phase, exit_requested, repaint_pending, reserved;
+  uint32_t last_repaint;
 } XpUiCalibreState;
 typedef struct {
   uint32_t received, total, completed_at;
@@ -251,7 +252,8 @@ typedef enum {
   XP_UI_WEB_LOG_WIFI_RESULT = 48,  // value is connected boolean; return ignored.
   XP_UI_WEB_USB_SUPPORTED = 49,    // value ignored; returns compile-time USB MSC capability.
   XP_UI_WEB_AP_ERROR_LOG = 50,     // value ignored; logs AP start failure; return ignored.
-  XP_UI_WEB_CLEAR_CONNECTION = 51  // value ignored; clears owned IP/SSID on enter; return ignored.
+  XP_UI_WEB_CLEAR_CONNECTION = 51,  // value ignored; clears owned IP/SSID on enter; return ignored.
+  XP_UI_WEB_OPDS_ACTIVITY = 52      // Stop Wi-Fi before handing off to the browser.
 } XpUiWebCall;
 typedef struct {
   void* context;

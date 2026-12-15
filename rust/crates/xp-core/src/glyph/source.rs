@@ -52,6 +52,14 @@ impl BitmapSource {
     /// or concurrent access is permitted until the returned bytes are consumed.
     /// A stale view is rejected before font/glyph pointers are dereferenced.
     pub unsafe fn resolve(&self, glyph: *const Glyph) -> Option<Bitmap> {
+        unsafe { self.resolve_record(glyph.cast()) }
+    }
+
+    /// # Safety
+    /// Same loan as resolve. The record layout is selected by the source font.
+    #[inline]
+    #[optimize(speed)]
+    pub unsafe fn resolve_record(&self, glyph: *const core::ffi::c_void) -> Option<Bitmap> {
         if self.generation.is_null()
             || unsafe { (*self.generation).load(Ordering::Relaxed) } != self.captured_generation
         {
@@ -73,15 +81,23 @@ impl BitmapSource {
                 }
             }
         }
-        let offset = (glyph as usize).checked_sub(font.glyph as usize)?;
-        if font.glyph.is_null() || offset % core::mem::size_of::<Glyph>() != 0 {
+        let (base, stride) = if !font.compact {
+            (font.glyph as usize, core::mem::size_of::<Glyph>())
+        } else {
+            (
+                font.glyph as usize,
+                core::mem::size_of::<crate::font::raw::BuiltinGlyph>(),
+            )
+        };
+        let offset = (glyph as usize).checked_sub(base)?;
+        if base == 0 || offset % stride != 0 {
             return None;
         }
-        let index = offset / core::mem::size_of::<Glyph>();
+        let index = offset / stride;
         if index >= self.glyph_count as usize {
             return None;
         }
-        let g = unsafe { *glyph };
+        let g = unsafe { font.decode(glyph) };
         let len = (u32::from(g.width) * u32::from(g.height) * (if font.is2_bit { 2 } else { 1 }))
             .div_ceil(8);
         if font.groups.is_null() || font.group_count == 0 {

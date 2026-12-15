@@ -20,6 +20,12 @@ def read(name):
 
 
 slider = read("src/components/UiSliderDialog.h")
+# c62f24c5 adds the keypad hint only for the reader. Keep the shared interval oracle unchanged.
+slider = slider.replace("capLh * 2 + theme.spaceSm", "capLh * (readerHint ? 3 : 2) + theme.spaceSm * (readerHint ? 2 : 1)")
+slider = slider.replace("if (spec.hintLine2)", """if (readerHint)
+      screen.target().text(fui::Rect{band.x, static_cast<int16_t>(hintY + 2*(capLh + theme.spaceSm)), band.width, capLh},
+                           "Hold Select for keypad", hint);
+    if (spec.hintLine2)""")
 helpers = read("src/components/UiAppHelpers.h")
 utility = read("src/activities/util/UtilityActivity.cpp")
 sample = utility[utility.index("  const auto& m = UITheme::getInstance().getMetrics();"):]
@@ -41,8 +47,10 @@ definitions = [
     + sample + "}",
 ]
 base = read("src/components/themes/BaseTheme.cpp")
-for signature in ("void BaseTheme::drawHintLabel(", "int BaseTheme::headerStatusInset(",
-                  "void BaseTheme::applyHeaderStatus(", "freeink::ui::Rect BaseTheme::headerBand("):
+definitions.append("constexpr int HEADER_STATUS_TOP = 10, HEADER_STATUS_HEIGHT = 20, HEADER_STATUS_EDGE_INSET = 22;")
+for signature in ("bool BaseTheme::buttonHintsHidden(", "int headerBandTopShift(", "void BaseTheme::drawHintLabel(", "int BaseTheme::headerStatusInset(",
+                  "void BaseTheme::applyHeaderStatus(", "freeink::ui::Rect BaseTheme::headerBand(",
+                  "static inline freeink::ui::Rect configureHeader("):
     definitions.append(definition(base, signature).replace("BaseTheme::", ""))
 for path, owner, method, renamed in (
     ("src/components/themes/BaseTheme.cpp", "BaseTheme", "drawHeader", "nativeHeader"),
@@ -94,7 +102,8 @@ original = frozen.decode().replace("sampleReaderChromeTheme", "nativeReaderChrom
 definitions.extend([
     original,
     definition(physical, "void sampleReaderChildTheme("),
-    definition(read("src/activities/reader/ReaderChromeListActivity.cpp"), "void sampleReaderChromeTheme("),
+    # The live sampler supplies the body line height used for SDK spacing.
+    definition((ROOT / "src/activities/reader/ReaderChromeListActivity.cpp").read_text(), "void sampleReaderChromeTheme("),
     definition(physical, "const char* text("),
     *[definition(physical, signature) for signature in (
         "bool sampleReaderUtilityLayout(",

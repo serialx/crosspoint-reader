@@ -13,17 +13,29 @@ def method(path,name):
  return s[start:end]
 code=r'''
 #include "RustActivityAdapter.h"
+struct {unsigned visit() const {return 1;}} activityManager;
+struct UITheme {
+ static UITheme getInstance(){return {};}
+ UITheme getMetrics()const{return {};}
+ int topPadding=0,headerHeight=20,tabBarHeight=20,verticalSpacing=5;
+};
+constexpr int UI_10_FONT_ID=0,UI_12_FONT_ID=1;
+
 #include "components/UiAppHelpers.h"
 #include <xp_ui_catalog.h>
 #include <xp_ui_updates.h>
 #include <cassert>
 #include <cstdio>
 #define LOG_DBG(...) ((void)0)
+struct Margin {short top=0,bottom=0;};
+Margin catalogContentMargin(){return {};}
+struct BaseTheme {static constexpr int PROGRESS_LABEL_GAP=15;};
 struct CatalogUiActivity:RustActivityAdapter {
+ unsigned downloadVisit=0;
  using RustActivityAdapter::RustActivityAdapter;
  struct ResourceLock{ResourceLock(CatalogUiActivity&){}};
  Publication publication;XpUiCatalogState ui{},paintState{};XpUiListState next{};
- XpUiCatalogHits publishedHits{},nextHits{};int consumedScroll=0;
+ XpUiCatalogHits publishedHits{},nextHits{};
  bool buildOk=true,touchActivated=false;unsigned activations=0,backs=0,failures=0;
  Publication* rustPublication()override{return &publication;}
  bool buildCatalogScene(XpUiScene& s){paintState=ui;next=ui.list;s={};nextHits={};
@@ -44,7 +56,7 @@ struct UpdateUiActivity:RustActivityAdapter {
  XpUiUpdateEffect pending{};bool pendingHaptic=false,buildOk=true;
  int inputRowCount=3,inputFamilyCount=3;unsigned activations=0,backs=0,failures=0;
  Publication* rustPublication()override{return &publication;}
- bool buildRustScene(XpUiScene& s)override{painting=model;s={};next={};
+ bool buildRustScene(XpUiScene& s)override{painting=model;s={};s.refresh=XP_UI_FAST;next={};
  next.rows.first_row={0,0,100,20};next.rows.count=next.rows.uniform=1;return buildOk;}
  void releaseText(){};void render(RenderLock&&)override;void loop()override;
  void rustSceneFailed()override;void rustPublished()override;void cancelRejectedInput(const XpUiInput&)override;

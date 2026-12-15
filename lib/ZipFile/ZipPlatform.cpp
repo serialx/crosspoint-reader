@@ -56,17 +56,27 @@ struct ExtractContext {
   Print* output;
   const char* filename;
   InflateStream inflate;
+  bool* outOfMemory = nullptr;
 };
 XpBookZipServices extractServices(ExtractContext& context) {
   return {&context,
           [](void* ctx, uint8_t* bytes, size_t size) -> int32_t {
             return static_cast<ExtractContext*>(ctx)->file.read(bytes, size);
           },
-          [](void*, size_t size) { return static_cast<uint8_t*>(malloc(size)); },
+          [](void* opaque, size_t size) {
+            auto& ctx = *static_cast<ExtractContext*>(opaque);
+            auto* bytes = static_cast<uint8_t*>(malloc(size));
+            if (!bytes && ctx.outOfMemory) *ctx.outOfMemory = true;
+            return bytes;
+          },
           [](void*, uint8_t* bytes) { free(bytes); },
           [](void* ctx, bool streaming, XpBookZipFill fill, void* fillContext) {
             auto& inflate = static_cast<ExtractContext*>(ctx)->inflate;
-            if (!inflate.init(streaming)) return false;
+            if (!inflate.init(streaming)) {
+              auto* failure = static_cast<ExtractContext*>(ctx)->outOfMemory;
+              if (failure && inflate.allocationFailed()) *failure = true;
+              return false;
+            }
             inflate.setFill(fill, fillContext);
             return true;
           },
@@ -394,10 +404,11 @@ uint8_t* ZipFile::readFileToMemory(const char* filename, size_t* size, const boo
                             trailingNullByte, size);
 }
 
-bool ZipFile::readFileToStream(const char* filename, Print& out, const size_t chunkSize, const bool allowEarlyStop) {
+bool ZipFile::readFileToStream(const char* filename, Print& out, const size_t chunkSize, const bool allowEarlyStop,
+                               bool* outOfMemory) {
   IndexContext index{*this, filename};
   const auto lookup = indexServices(index);
-  ExtractContext context{file, &out, filename, {}};
+  ExtractContext context{file, &out, filename, {}, outOfMemory};
   const auto services = extractServices(context);
   return xp_book_zip_stream(&services, &lookup, {reinterpret_cast<const uint8_t*>(filename), strlen(filename)},
                             {reinterpret_cast<const uint8_t*>(lastLookupName.data()), lastLookupName.size()}, chunkSize,

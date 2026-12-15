@@ -1,7 +1,9 @@
 #include "TextSettingsActivity.h"
 
+#include <Epub/Page.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -25,7 +27,7 @@ static_assert(offsetof(XpUiTextState, size) == 172);
 static_assert(offsetof(XpUiTextState, tab) == 176);
 static_assert(offsetof(XpUiTextState, started_on_tabs) == 177);
 static_assert(offsetof(XpUiTextState, language) == 178);
-static_assert(offsetof(XpUiTextState, reserved) == 179);
+static_assert(offsetof(XpUiTextState, publisher_enabled) == 179);
 static_assert(sizeof(XpUiTextLayout) == 92 && alignof(XpUiTextLayout) == 4);
 static_assert(offsetof(XpUiTextLayout, theme) == 0);
 static_assert(offsetof(XpUiTextLayout, bezel) == 72);
@@ -78,6 +80,10 @@ constexpr uint8_t CrossPointSettings::* FIELDS[] = {
     &CrossPointSettings::screenMargin,          &CrossPointSettings::focusReadingEnabled,
     &CrossPointSettings::hyphenationEnabled,    &CrossPointSettings::embeddedStyle,
     &CrossPointSettings::textAntiAliasing};
+#if CROSSPOINT_VECTOR_FONTS
+constexpr StrId publisherLabels[] = {StrId::STR_STATE_OFF, StrId::STR_PUBLISHER_FONTS_ACCENTS,
+                                     StrId::STR_PUBLISHER_FONTS_ALL};
+#endif
 uint16_t rowCount(const XpUiTextState& state) {
   switch (static_cast<TextSettingsActivity::Tab>(state.tab)) {
     case TextSettingsActivity::Tab::Family:
@@ -87,7 +93,7 @@ uint16_t rowCount(const XpUiTextState& state) {
     case TextSettingsActivity::Tab::Layout:
       return 7;
     case TextSettingsActivity::Tab::Style:
-      return 4;
+      return 4 + state.publisher_enabled;
     case TextSettingsActivity::Tab::Count:
       return 0;
   }
@@ -142,6 +148,9 @@ void TextSettingsActivity::onEnter() {
   const int size = rebuildSizeList();
   xp_ui_text_init(&state, state.tab, family, size, fonts_.size(), sizes_.size(),
                   static_cast<uint8_t>(I18N.getLanguage()));
+#if CROSSPOINT_VECTOR_FONTS
+  state.publisher_enabled = 1;
+#endif
   if (!commands.reserve(32)) {
     finish();
     return;
@@ -149,6 +158,9 @@ void TextSettingsActivity::onEnter() {
   requestUpdate();
 }
 void TextSettingsActivity::onExit() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  renderer.forgetPresentation(&receipt.source);
+#endif
   publication.ready = false;
   commands.reset();
   Activity::onExit();
@@ -172,9 +184,114 @@ void TextSettingsActivity::loop() {
   RustActivityAdapter::loop();
 }
 void TextSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup_.processRender(renderer, mappedInput)) return;
+  if (optionPopup_.processOver(renderer, mappedInput, this)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    renderTextBands();
+    return;
+  }
+#endif
   RustActivityAdapter::render(std::move(lock));
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void TextSettingsActivity::renderTextBands() {
+  // Building the hit map reuses the published receipt's storage.
+  renderer.forgetPresentation(&receipt.source);
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    LOG_ERR("RUI", "Cannot build scene in %s", name.c_str());
+    return;
+  }
+  if (!tryTextBands(scene)) paintRustScene(scene);
+}
+
+[[gnu::noinline]] bool TextSettingsActivity::tryTextBands(const XpUiScene& scene) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame) return false;
+  ListBandPresentation::Receipt committed{{this, replayText}, {}, 0, scene.command_count};
+  frame->record(committed);
+  if (!prepareTextBands(*frame) || !frame->install()) return false;
+  finishPaintedScene(scene, true);
+  ::new (&receipt) ListBandPresentation::Receipt(committed);
+  renderer.publishPresentation(&receipt.source);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+bool TextSettingsActivity::replayText(void* owner, PresentationSource::Use use, void* context, DetachedRows* rows,
+                                      bool) {
+  auto& self = *static_cast<TextSettingsActivity*>(owner);
+  const auto buffer = self.commands.buffer();
+  if (self.renderer.presentationSource() != &self.receipt.source || !self.receipt.commands ||
+      self.receipt.commands > buffer.command_capacity)
+    return false;
+  const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, self.receipt.commands, 0, 0, XP_UI_NONE, 0};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(self.renderer, scene);
+  if (!frame) return false;
+  UiPlanMetrics metrics(self.renderer.getFontMap().raw());
+  frame->replay(self.receipt);
+  return self.prepareTextBands(*frame) && frame->reproducesOriginal() &&
+         ListBandPresentation::deliver(std::move(frame), use, context, rows);
+}
+
+bool TextSettingsActivity::prepareTextBands(ListBandPresentation& frame) {
+  if (!frame.collect(rustResources(), true)) return false;
+  struct Capture {
+    TextSettingsActivity& owner;
+    std::unique_ptr<textsettings::Preview> preview;
+  } capture{*this, nullptr};
+  if (const auto* command = frame.collectedResource(XP_UI_TEXT_PREVIEW)) {
+    const auto& r = command->rect;
+    capture.preview = makeUniqueNoThrow<textsettings::Preview>(renderer, layout.preview_padding, layout.theme.spacing,
+                                                               Rect{r.x, r.y, r.w, r.h});
+    if (!capture.preview) return false;
+    capture.preview->layOut(renderer, previewLayout_);
+    if (capture.preview->geometry.text_visible && !capture.preview->page) return false;
+  }
+  auto freeze = [](void* ctx, ListBandPresentation& frame, const XpUiCommand& c, XpUiRect clip) {
+    auto& capture = *static_cast<Capture*>(ctx);
+    auto& self = capture.owner;
+    switch (c.resource) {
+      case XP_UI_READER_HEADER: {
+        const auto r = UITheme::getInstance().getHeaderRect(self.renderer, true, false);
+        auto header = c;
+        header.rect = {static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
+                       static_cast<int16_t>(r.height)};
+        return frame.screenHeader(header, clip, tr(STR_TEXT_SETTINGS), nullptr, true);
+      }
+      case XP_UI_READER_FOOTER: {
+        const auto& s = self.rendering;
+        const auto* confirm = xp_ui_text_label(s.language, 5, s.tab, s.tabs[s.tab].selected, nullptr, 0);
+        return frame.footer(c, clip,
+                            self.mappedInput.mapLabels(tr(STR_BACK), confirm, tr(STR_DIR_UP), tr(STR_DIR_DOWN)));
+      }
+      case XP_UI_TEXT_PREVIEW:
+        if (capture.preview && capture.preview->page && self.renderer.isSdCardFont(capture.preview->key.font_id) &&
+            !frame.pageFontPixels(capture.preview->key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT),
+                                  capture.preview->key.focus ? 0x03 : 0x01))
+          return true;  // Capture the page after the shallow font load.
+        if (capture.preview) {
+          const bool caption = frame.stamp(
+              [](void* p, const XpGlyphTarget*, const XpUiCommand*, XpUiRect) {
+                auto& capture = *static_cast<Capture*>(p);
+                capture.preview->drawCaption(capture.owner.renderer, capture.owner.caption);
+              },
+              ctx, c, clip);
+          const auto& preview = *capture.preview;
+          return caption && (!preview.page || frame.nativePage(preview.page->sourceBytes(), preview.key.font_id,
+                                                               preview.geometry.text.x, preview.geometry.text.y, clip));
+        }
+        return false;
+      default:
+        return frame.text(c, clip, self.text(c.resource));
+    }
+  };
+  return frame.freezeResources(freeze, &capture);
+}
+#endif
 bool TextSettingsActivity::applyFamily(int index) {
   RenderLock lock;
   if (rustSceneRejected()) {
@@ -186,6 +303,7 @@ bool TextSettingsActivity::applyFamily(int index) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
   } else {
+    if (!registry_ || !registry_->findFamily(font.name)) return false;
     strncpy(SETTINGS.sdFontFamilyName, font.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
     SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
   }
@@ -227,6 +345,16 @@ void TextSettingsActivity::activateRow(int row) {
     case XP_UI_TEXT_SAVE:
       SETTINGS.*FIELDS[edit.field] = edit.value;
       break;
+#if CROSSPOINT_VECTOR_FONTS
+    case XP_UI_TEXT_PUBLISHER:
+      optionPopup_.show(StrId::STR_PUBLISHER_FONTS, publisherLabels, std::size(publisherLabels),
+                        SETTINGS.publisherFonts, [](int selected) {
+                          SETTINGS.publisherFonts = selected;
+                          SETTINGS.saveToFile();
+                        });
+      requestUpdate();
+      return;
+#endif
     case XP_UI_TEXT_OPTIONS: {
       const uint8_t language = static_cast<uint8_t>(I18N.getLanguage());
       char scratch[8][16]{};
@@ -299,6 +427,13 @@ const char* TextSettingsActivity::text(uint32_t handle) const {
       return index < 7 ? (value ? rowText[index] : xp_ui_text_label(rendering.language, 1, index, 0, nullptr, 0))
                        : nullptr;
     case Tab::Style:
+#if CROSSPOINT_VECTOR_FONTS
+      if (index == 4) {
+        const auto choice = publisher;
+        return value ? I18N.get(publisherLabels[choice < std::size(publisherLabels) ? choice : 0])
+                     : tr(STR_PUBLISHER_FONTS);
+      }
+#endif
       return index < 4 ? xp_ui_text_label(rendering.language, 2, index, 0, nullptr, 0) : nullptr;
     case Tab::Count:
       return nullptr;
@@ -329,6 +464,12 @@ XpUiReaderRows TextSettingsActivity::rows() {
                   row->value = h + 2;
                 break;
               case Tab::Style:
+#if CROSSPOINT_VECTOR_FONTS
+                if (index == 4) {
+                  row->value = h + 2;
+                  break;
+                }
+#endif
                 row->toggle = 1;
                 row->checked = self.values.fields[XP_UI_TEXT_FOCUS + index] != 0;
                 break;
@@ -373,6 +514,9 @@ bool TextSettingsActivity::buildRustScene(XpUiScene& scene) {
     renderingScroll = rendering.tabs[rendering.tab].pending_scroll;
   }
   values = sampleValues();
+#if CROSSPOINT_VECTOR_FONTS
+  publisher = SETTINGS.publisherFonts;
+#endif
   for (uint8_t i = 0; i < 7; ++i) {
     char scratch[16];
     const char* value = xp_ui_text_label(rendering.language, 3, i, values.fields[i], scratch, sizeof(scratch));

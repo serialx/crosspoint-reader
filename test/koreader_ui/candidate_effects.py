@@ -14,7 +14,7 @@ def record(archive,draft=None):
     paths={name:(Path(draft)/name if draft else ROOT/('src/activities/reader/' if name.startswith('KOReaderSync') else 'src/activities/settings/')/name)
            for name in ['KOReaderSyncActivity.h','KOReaderSyncActivity.cpp','KOReaderAuthActivity.h','KOReaderAuthActivity.cpp','KOReaderSettingsActivity.cpp']}
     harness=(HERE/'effects.cpp').read_text()
-    source='#include "xp_ui_koreader.h"\n#define override\nconstexpr int MENU_ITEMS=12;\n'+harness.split('struct KOReaderSyncActivity : Activity')[0]
+    source='#include "xp_ui_koreader.h"\n#define override\nconstexpr int MENU_ITEMS=13;\n'+harness.split('struct KOReaderSyncActivity : Activity')[0]
     source=source.replace('struct Activity {','struct KOReaderAuthActivity;\nstruct Activity {').replace('startActivityForResult(std::unique_ptr<T>, F f)', 'startActivityForResult(std::unique_ptr<T> child, F f)')
     source=re.sub(r'trace\("wifi-select"\);\s*wifiCallback = f;', 'if constexpr (std::is_same_v<T, KOReaderAuthActivity>) trace("auth-open %u", unsigned(child->model.kind == XP_KO_SIGNUP)); trace("wifi-select"); wifiCallback = f;', source)
     source+='''
@@ -80,6 +80,7 @@ int phase(const KOReaderAuthActivity& a){return a.model.phase==XP_KO_AUTHENTICAT
     source=source.replace('struct KOReaderSettingsActivity : Activity {', 'struct KOReaderSettingsActivity : Activity { bool uiSceneFailed() const {return false;}')
     source+='static constexpr StrId menuNames[]={StrId::STR_SERVER_TYPE,StrId::STR_SERVER_TYPE,StrId::STR_SERVER_TYPE,StrId::STR_SERVER_TYPE,StrId::STR_CUSTOM_HEADER_1,StrId::STR_CUSTOM_HEADER_2};\n'
     sync=paths['KOReaderSyncActivity.cpp'].read_text();sync=sync[sync.index('namespace {'):sync.index('void KOReaderSyncActivity::snapshotResources()')]
+    source+="namespace syncEngine { bool syncExtensions(const std::string&,const std::string&); }\n"
     source+=sync
     auth=paths['KOReaderAuthActivity.cpp'].read_text();source+=auth[auth.index('void KOReaderAuthActivity::onWifiSelectionComplete'):]
     source+=method(paths['KOReaderSettingsActivity.cpp'].read_text(),'void KOReaderSettingsActivity::activateIndex(')
@@ -94,6 +95,18 @@ int phase(const KOReaderAuthActivity& a){return a.model.phase==XP_KO_AUTHENTICAT
     source=source.replace('KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& hash, KOReaderProgress& out) {',
         'std::function<void()> reenter;\nKOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& hash, KOReaderProgress& out) { if(reenter)reenter();')
     main=main.replace('  activity.onEnter();\n  if (activity.wifiCallback)', '  reenter=[&]{activity.performSync();};\n  activity.onEnter();\n  if (activity.wifiCallback)')
+    # The historical scenarios exercise the same two account actions after
+    # insertion of the new checkbox. Its toggle is tested in xp-ui.
+    source=source.replace("  IDX_SIGN_UP,", "  IDX_SYNC_ON_SLEEP, IDX_SIGN_UP,")
+    source=source.replace("  bool getSyncClippings()", "  bool getSyncOnSleep() const {return false;} void setSyncOnSleep(bool) {}\n  bool getSyncClippings()")
+    main=main.replace("settings.activateIndex(index);", "settings.activateIndex(index >= 10 ? index + 1 : index);")
+    source+="""
+namespace syncEngine {
+bool syncExtensions(const std::string& path, const std::string& hash) {
+  return !KOREADER_STORE.getSyncClippings() || clippingSync::run(path,hash);
+}
+}
+"""
     source+=main
     with tempfile.TemporaryDirectory() as directory:
         cpp=Path(directory)/'candidate.cpp';exe=Path(directory)/'candidate';cpp.write_text(source)
@@ -107,7 +120,7 @@ if __name__=='__main__':
     # clears its painted active row before producing the activation effect.
     expected=expected.replace(b'clear-flash\n',b'')
     if actual!=expected:
-        import difflib
-        print(''.join(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True))))
+        first=next((i for i,(a,b) in enumerate(zip(actual.splitlines(), expected.splitlines()),1) if a!=b),None)
+        print(f'KOReader effect mismatch at line {first}, values suppressed')
         raise SystemExit(1)
     print('C++ resource bridge + Rust orchestration: all original effects identical')

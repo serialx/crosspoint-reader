@@ -1,5 +1,13 @@
 #include "GfxRenderer.h"
 
+#include "../ImageOps/include/ImageOpsConfig.h"
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "ImagePackedWriter.h"
+#endif
+#if XP_UI_PREPARED_TEXT
+#include "PreparedScreenText.h"
+#endif
+
 #include <BidiUtils.h>
 #include <BoardConfig.h>
 #include <BuildScratch.h>
@@ -14,6 +22,9 @@
 #endif
 #include <Utf8.h>
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <esp_memory_utils.h>
+#endif
 #include <algorithm>
 
 #include "../../src/ReaderFontSizes.h"
@@ -119,16 +130,27 @@ void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* seg
 }
 
 void GfxRenderer::begin() {
-  frameBuffer = display.getFrameBuffer();
-  if (!frameBuffer) {
+#if !FREEINK_BAND_ONLY
+#if FREEINK_UC8253_RESIDENT_ONLY
+  const bool buffered = !display.usesBandPath();
+#else
+  constexpr bool buffered = true;
+#endif
+  if (buffered) frameBuffer = display.getFrameBuffer();
+  if (buffered && !frameBuffer) {
     LOG_ERR("GFX", "!! No framebuffer");
     assert(false);
   }
+#endif
   panelWidth = display.getDisplayWidth();
   panelHeight = display.getDisplayHeight();
   panelWidthBytes = display.getDisplayWidthBytes();
+#if !(FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3)
   frameBufferSize = display.getBufferSize();
-  bwBufferChunks.assign((frameBufferSize + BW_BUFFER_CHUNK_SIZE - 1) / BW_BUFFER_CHUNK_SIZE, nullptr);
+#endif
+#if !FREEINK_BAND_ONLY
+  if (buffered) bwBufferChunks.assign((getBufferSize() + BW_BUFFER_CHUNK_SIZE - 1) / BW_BUFFER_CHUNK_SIZE, nullptr);
+#endif
 
   // Evictable-cache sinks for the SDK memory manager: layout's OOM choke
   // points (WordStore/TextBlock) call ensureFree() to flush these and retry
@@ -154,6 +176,15 @@ void GfxRenderer::begin() {
 }
 
 void GfxRenderer::releaseFrameBufferForBuild() {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.usesBandPath()) {
+    // Suppress mid-build draws and keep the stock redraw boundary without lending memory.
+    buildOwnsDisplay = true;
+    ++frameBufferLoans;
+    return;
+  }
+#endif
+#if !FREEINK_BAND_ONLY
   // Lend the framebuffer's bytes IN PLACE: the allocation is never freed, so
   // it cannot move and repeated loans cannot fragment the heap (the previous
   // free+realloc model measurably decayed the max contiguous block over a
@@ -167,19 +198,30 @@ void GfxRenderer::releaseFrameBufferForBuild() {
   if (scratch) {
     buildscratch::lend(scratch, size);
   }
+#endif
 }
 
 bool GfxRenderer::restoreFrameBufferAfterBuild() {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (buildOwnsDisplay) {
+    buildOwnsDisplay = false;
+    return true;
+  }
+#endif
+#if !FREEINK_BAND_ONLY
   buildscratch::reclaim();
   display.returnFrameBufferStorage();  // cannot fail: the allocation was never freed
   frameBuffer = display.getFrameBuffer();
   return frameBuffer != nullptr;
+#else
+  return true;
+#endif
 }
 
 GfxRenderer::FrameBufferLoan::FrameBufferLoan(GfxRenderer& renderer) : renderer_(renderer) {
   // Nesting guard: if the framebuffer is already lent out (an outer loan),
   // stay inert so this end() cannot return storage the outer loan still owns.
-  if (!renderer_.hasFrameBuffer()) return;
+  if (!renderer_.canDrawReaderUi()) return;
   renderer_.releaseFrameBufferForBuild();
   active_ = true;
 }
@@ -280,6 +322,7 @@ void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, con
   const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
 #ifdef XP_APP_TEST
   if (sdIt != sdCardFonts_.end()) {
+    if (xp_font_screen_observe(fontMap.raw(), fontId, style, text)) return;
     sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
     return;
   }
@@ -323,17 +366,7 @@ static inline void rotateCoordinates(const GfxRenderer::Orientation orientation,
   }
 }
 
-// Output of screenRectToAlignedMemRect: a rectangle in panel-memory
-// coordinates whose x and width are guaranteed to be multiples of 8 (the
-// SDK's EInkDisplay::displayWindow alignment requirement). `valid == false`
-// means the input was empty or fully outside the panel.
-struct AlignedMemRect {
-  uint16_t x = 0;
-  uint16_t y = 0;
-  uint16_t w = 0;
-  uint16_t h = 0;
-  bool valid = false;
-};
+using AlignedMemRect = GfxRenderer::AlignedMemRect;
 
 // Translate a screen-coordinate rectangle (the coordinate system used by
 // fillRect / drawText / the rest of the renderer's public API) into a
@@ -378,6 +411,33 @@ static AlignedMemRect screenRectToAlignedMemRect(GfxRenderer::Orientation orient
   return out;
 }
 
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+bool GfxRenderer::recordUiImage(const XpPlanImage& image) const {
+  if (!recordingPlan()) return false;
+  xp_ui_plan_image(&recorder_->plan, &image, {clipLeft_, clipTop_, clipRight_, clipBottom_}, orientation,
+                   esp_ptr_in_drom(image.bits));
+  return true;
+}
+void GfxRenderer::recordShape(uint8_t kind, int x, int y, int w, int h, Color ink, int width, int radius,
+                              uint8_t corners) const {
+  if (ink == Color::Clear || (kind == XP_UI_STROKE && width <= 0)) return;
+  radius = std::max(0, radius);
+  XpUiCommand c{};
+  if (std::in_range<int16_t>(x) && std::in_range<int16_t>(y) && std::in_range<int16_t>(w) &&
+      std::in_range<int16_t>(h) && std::in_range<uint8_t>(width) && std::in_range<uint8_t>(radius)) {
+    c.kind = kind;
+    c.rect = {static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w), static_cast<int16_t>(h)};
+    c.width = width;
+    c.radius = radius;
+    // A zero mask in the scene ABI means all corners. Native callers can disable all four.
+    c.corners = corners ? corners : 16;
+    c.paint = ink == Color::Black ? 0 : ink == Color::White ? 1 : ink == Color::LightGray ? 2 : 3;
+  } else {
+    c.kind = UINT8_MAX;
+  }
+  xp_ui_plan_shape(&recorder_->plan, &c, {clipLeft_, clipTop_, clipRight_, clipBottom_}, orientation);
+}
+#endif
 // IMPORTANT: This function is in critical rendering path and is called for every pixel. Please keep it as simple and
 // efficient as possible.
 void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
@@ -398,7 +458,15 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
   // current band. Single predictable branch on the hot per-pixel path.
   uint8_t* target = frameBuffer;
   uint32_t rowY = static_cast<uint32_t>(phyY);
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (_stripRows != 0) {
+    if (recordingPlan()) {
+      recordShape(XP_UI_FILL, x, y, 1, 1, state ? Black : White);
+      return;
+    }
+#else
   if (_stripActive) {
+#endif
     if (phyY < _stripY0 || phyY >= _stripY0 + _stripRows) {
       return;  // pixel outside the band currently being rendered
     }
@@ -406,6 +474,9 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
     rowY = static_cast<uint32_t>(phyY - _stripY0);
   }
 
+#if FREEINK_BAND_ONLY
+  if (!target) return;
+#endif
   // Calculate byte position and bit position
   const uint32_t byteIndex = rowY * panelWidthBytes + (phyX / 8);
   const uint8_t bitPosition = 7 - (phyX % 8);  // MSB first
@@ -426,6 +497,9 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
 
 void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* text, const bool black,
                                    const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir) const {
+#if XP_UI_PREPARED_TEXT
+  if (baseDir == BidiUtils::BidiBaseDir::AUTO && PreparedScreenText::replayNext(*this)) return;
+#endif
   const int x = (getScreenWidth() - getTextWidth(fontId, text, style, baseDir)) / 2;
   drawText(fontId, x, y, text, black, style, baseDir);
 }
@@ -433,6 +507,12 @@ void GfxRenderer::drawCenteredText(const int fontId, const int y, const char* te
 void GfxRenderer::drawText(const int fontId, const int x, const int y, const char* text, const bool black,
                            const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                            const int8_t tracking) const {
+#if XP_UI_PREPARED_TEXT
+  if (preparedText && baseDir == BidiUtils::BidiBaseDir::AUTO && !tracking) {
+    preparedText->plain(fontId, x, y, text, black, style, false);
+    return;
+  }
+#endif
   drawGlyphRun(fontId, x, y, text, black, style, baseDir, tracking, false);
 }
 
@@ -440,6 +520,28 @@ void GfxRenderer::drawGlyphRun(const int fontId, const int x, const int y, const
                                const EpdFontFamily::Style style, const BidiUtils::BidiBaseDir baseDir,
                                const int8_t tracking, const bool rotated) const {
   if (!text || !*text) return;
+#if defined(XP_APP_TEST) || XP_UI_PREPARED_TEXT
+  const int resolved = resolveTextFontId(fontId, text, style);
+  drawPositionedGlyphRun(resolved, resolved != fontId, x, y + glyphBaseline(fontId, resolved, rotated), text, black,
+                         style, baseDir, tracking, rotated);
+}
+
+int GfxRenderer::glyphBaseline(int fontId, int resolvedFontId, bool rotated) const {
+  if (rotated) return 0;
+  const auto* font = fontMap.data(resolvedFontId);
+  int baseline = font ? font->ascender : 0;
+  if (resolvedFontId != fontId) baseline += (getLineHeight(fontId) - getLineHeight(resolvedFontId)) / 2;
+  return baseline;
+}
+
+void GfxRenderer::drawPositionedGlyphRun(int resolvedFontId, bool fallback, int x, int baselineY, const char* text,
+                                         bool black, EpdFontFamily::Style style, BidiUtils::BidiBaseDir baseDir,
+                                         int8_t tracking, bool rotated) const {
+  const auto provider = textProvider();
+  XpGlyphPaint paint{glyphTarget(), {}, x, baselineY, static_cast<uint8_t>(black)};
+  GlyphContext context{{fontMap.raw(), nullptr}, this, resolvedFontId, style, rotated, fallback, &paint};
+#else
+  // Keep the buffered glyph setup in its original frame on release builds.
   const auto provider = textProvider();
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
   int baseline = 0;
@@ -451,46 +553,56 @@ void GfxRenderer::drawGlyphRun(const int fontId, const int x, const int y, const
   XpGlyphPaint paint{glyphTarget(), {}, x, y + baseline, static_cast<uint8_t>(black)};
   GlyphContext context{{fontMap.raw(), nullptr}, this,  resolvedFontId, style, rotated,
                        resolvedFontId != fontId, &paint};
-  xp_native_draw_pixels(
-      &provider, resolvedFontId, reinterpret_cast<const uint8_t*>(text), strlen(text), style, tracking,
-      static_cast<int32_t>(baseDir), rotated, &context,
-      [](void* raw, const uint8_t* visual, size_t) -> const void* const* {
-        auto& c = *static_cast<GlyphContext*>(raw);
-        const auto* text = reinterpret_cast<const char*>(visual);
-        const int resolved = c.resolvedFont;
-        if (!c.rotated && c.renderer->fontCacheManager_ && c.renderer->fontCacheManager_->isScanning()) {
-          c.renderer->fontCacheManager_->recordText(text, resolved, c.style);
-          return nullptr;
-        }
-        if (c.fallback) c.renderer->ensureSdGlyphsResident(resolved, text, c.style, false);
-        const auto* font = c.renderer->fontMap.font(resolved, c.style);
-        if (!font) {
-          LOG_ERR("GFX", "Font %d not found", resolved);
-          return nullptr;
-        }
-        c.glyphs.slot = reinterpret_cast<const void* const*>(&font->data);
-        c.renderer->glyphSource(font->data, c.paint->source);
-        return reinterpret_cast<const void* const*>(&font->data);
-      },
-      &paint, &xp_font_glyph_miss);
+#endif
+  const auto prepare = [](void* raw, const uint8_t* visual, size_t) -> const void* const* {
+    auto& c = *static_cast<GlyphContext*>(raw);
+    const auto* text = reinterpret_cast<const char*>(visual);
+    const int resolved = c.resolvedFont;
+    if (!c.rotated && c.renderer->fontCacheManager_ && c.renderer->fontCacheManager_->isScanning()) {
+      c.renderer->fontCacheManager_->recordText(text, resolved, c.style);
+      return nullptr;
+    }
+    if (c.fallback) c.renderer->ensureSdGlyphsResident(resolved, text, c.style, false);
+    const auto* font = c.renderer->fontMap.font(resolved, c.style);
+    if (!font) {
+      LOG_ERR("GFX", "Font %d not found", resolved);
+      return nullptr;
+    }
+    c.glyphs.slot = reinterpret_cast<const void* const*>(&font->data);
+    c.renderer->glyphSource(font->data, c.paint->source);
+    return reinterpret_cast<const void* const*>(&font->data);
+  };
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    xp_ui_plan_text(&recorder_->plan, &provider, resolvedFontId, reinterpret_cast<const uint8_t*>(text), strlen(text),
+                    style, tracking, static_cast<int32_t>(baseDir), rotated, &context, prepare, &paint,
+                    &xp_font_glyph_miss, [](const uint8_t* p) { return esp_ptr_in_drom(p); });
+    return;
+  }
+#endif
+  xp_native_draw_pixels(&provider, resolvedFontId, reinterpret_cast<const uint8_t*>(text), strlen(text), style,
+                        tracking, static_cast<int32_t>(baseDir), rotated, &context, prepare, &paint,
+                        &xp_font_glyph_miss);
 }
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_LINE, x1, y1, x2 - x1, y2 - y1, state ? Black : White, 1);
+    return;
+  }
+#endif
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return;
   if (x1 == x2) {
-    if (y2 < y1) {
-      std::swap(y1, y2);
-    }
-    for (int y = y1; y <= y2; y++) {
-      drawPixel(x1, y, state);
-    }
+    if (x1 < 0 || x1 >= getScreenWidth()) return;
+    const int top = std::max(0, std::min(y1, y2));
+    const int bottom = std::min(getScreenHeight() - 1, std::max(y1, y2));
+    if (top <= bottom) fillRect(x1, top, 1, bottom - top + 1, state);
   } else if (y1 == y2) {
-    if (x2 < x1) {
-      std::swap(x1, x2);
-    }
-    for (int x = x1; x <= x2; x++) {
-      drawPixel(x, y1, state);
-    }
+    if (y1 < 0 || y1 >= getScreenHeight()) return;
+    const int left = std::max(0, std::min(x1, x2));
+    const int right = std::min(getScreenWidth() - 1, std::max(x1, x2));
+    if (left <= right) fillRect(left, y1, right - left + 1, 1, state);
   } else {
     // Bresenham's line algorithm — integer arithmetic only
     int dx = x2 - x1;
@@ -518,12 +630,24 @@ void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const bool state) con
 }
 
 void GfxRenderer::drawLine(int x1, int y1, int x2, int y2, const int lineWidth, const bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    if (lineWidth > 0) recordShape(XP_UI_LINE, x1, y1, x2 - x1, y2 - y1, state ? Black : White, lineWidth);
+    return;
+  }
+#endif
   for (int i = 0; i < lineWidth; i++) {
     drawLine(x1, y1 + i, x2, y2 + i, state);
   }
 }
 
 void GfxRenderer::drawRect(const int x, const int y, const int width, const int height, const bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_STROKE, x, y, width, height, state ? Black : White, 1);
+    return;
+  }
+#endif
   drawLine(x, y, x + width - 1, y, state);
   drawLine(x + width - 1, y, x + width - 1, y + height - 1, state);
   drawLine(x + width - 1, y + height - 1, x, y + height - 1, state);
@@ -533,6 +657,12 @@ void GfxRenderer::drawRect(const int x, const int y, const int width, const int 
 // Border is inside the rectangle
 void GfxRenderer::drawRect(const int x, const int y, const int width, const int height, const int lineWidth,
                            const bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    if (lineWidth > 0) recordShape(XP_UI_STROKE, x, y, width, height, state ? Black : White, lineWidth);
+    return;
+  }
+#endif
   // Keep the border inside [x, x+width) like the thin overload: the previous
   // right/bottom edges at x+width / y+height sat one pixel outside the rect,
   // so stroked boxes looked shifted against fills computed from the rect.
@@ -594,6 +724,13 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
 void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, const int height, const int lineWidth,
                                   const int cornerRadius, bool roundTopLeft, bool roundTopRight, bool roundBottomLeft,
                                   bool roundBottomRight, bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_STROKE, x, y, width, height, state ? Black : White, lineWidth, cornerRadius,
+                roundTopLeft | (roundTopRight << 1) | (roundBottomLeft << 2) | (roundBottomRight << 3));
+    return;
+  }
+#endif
   if (lineWidth <= 0 || width <= 0 || height <= 0) {
     return;
   }
@@ -643,6 +780,12 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
 }
 
 void GfxRenderer::fillRect(const int x, const int y, const int width, const int height, const bool state) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_FILL, x, y, width, height, state ? Black : White);
+    return;
+  }
+#endif
   if (state) {
     fillRectImpl<Color::Black>(x, y, width, height);
   } else {
@@ -663,6 +806,12 @@ void GfxRenderer::drawPixelDither<Color::DarkGray>(const int x, const int y) con
 }
 
 void GfxRenderer::fillRectDither(const int x, const int y, const int width, const int height, Color color) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_FILL, x, y, width, height, color);
+    return;
+  }
+#endif
   switch (color) {
     case Color::Clear:
       break;
@@ -690,10 +839,11 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   // Clip in logical space.
   const int screenW = getScreenWidth();
   const int screenH = getScreenHeight();
-  const int lx0 = std::max({0, x, clipLeft_});
-  const int ly0 = std::max({0, y, clipTop_});
-  const int lx1 = std::min({screenW, x + width, clipRight_});
-  const int ly1 = std::min({screenH, y + height, clipBottom_});
+  // Nested pairs inline; the initializer-list forms are calls at -Os.
+  const int lx0 = std::max(std::max(0, x), clipLeft_);
+  const int ly0 = std::max(std::max(0, y), clipTop_);
+  const int lx1 = std::min(std::min(screenW, x + width), clipRight_);
+  const int ly1 = std::min(std::min(screenH, y + height), clipBottom_);
   if (lx0 >= lx1 || ly0 >= ly1) return;
 
   // Rotate the two opposing logical corners into physical-framebuffer space.
@@ -709,6 +859,9 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   int phyY1 = std::max(paY, pbY);
 
   // Strip mode: clip Y range to the active band and redirect writes.
+#if FREEINK_BAND_ONLY
+  if (!_stripActive) return;
+#endif
   uint8_t* target = getWriteTarget();
   const int originY = getWriteOriginY();
   const int writeRows = getWriteRows();
@@ -933,6 +1086,13 @@ void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, con
 void GfxRenderer::fillRoundedRect(const int x, const int y, const int width, const int height, const int cornerRadius,
                                   bool roundTopLeft, bool roundTopRight, bool roundBottomLeft, bool roundBottomRight,
                                   const Color color) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    recordShape(XP_UI_FILL, x, y, width, height, color, 0, cornerRadius,
+                roundTopLeft | (roundTopRight << 1) | (roundBottomLeft << 2) | (roundBottomRight << 3));
+    return;
+  }
+#endif
   if (width <= 0 || height <= 0) {
     return;
   }
@@ -1005,23 +1165,75 @@ void GfxRenderer::drawImage(const uint8_t bitmap[], const int x, const int y, co
   // Rotate origin corner
   switch (orientation) {
     case Portrait:
-      rotatedY = rotatedY - height;
+      rotatedY -= height - 1;
       break;
     case PortraitInverted:
-      rotatedX = rotatedX - width;
+      rotatedX -= width - 1;
       break;
     case LandscapeClockwise:
-      rotatedY = rotatedY - height;
-      rotatedX = rotatedX - width;
+      rotatedY -= height - 1;
+      rotatedX -= width - 1;
       break;
     case LandscapeCounterClockwise:
       break;
   }
-  // TODO: Rotate bits
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    if (rotatedX < 0 || rotatedY < 0 || width <= 0 || height <= 0) return;
+    XpPlanImage image{bitmap,
+                      {static_cast<int16_t>(rotatedX), static_cast<int16_t>(rotatedY), static_cast<int16_t>(width),
+                       static_cast<int16_t>(height)},
+                      static_cast<uint16_t>(width),
+                      static_cast<uint16_t>(height),
+                      0,
+                      0,
+                      4};
+    xp_ui_plan_image(&recorder_->plan, &image, {0, 0, panelWidth, panelHeight}, LandscapeCounterClockwise,
+                     esp_ptr_in_drom(bitmap));
+    return;
+  }
+#endif
+  // The SDK rotates the placement only. The bitmap itself stays in physical row order.
+  if (_stripActive) {
+    if (rotatedX < 0 || rotatedY < 0) return;
+    const int first = std::max<int>(rotatedY, _stripY0);
+    const int end = std::min(rotatedY + height, _stripY0 + _stripRows);
+    const int columns = std::min(width, static_cast<int>(panelWidth) - rotatedX);
+    for (int row = first; row < end; ++row) {
+      const auto* src = bitmap + (row - rotatedY) * ((width + 7) / 8);
+      auto* dst = _stripBuf + (row - _stripY0) * panelWidthBytes;
+      for (int col = 0; col < columns; ++col) {
+        const int xPhysical = rotatedX + col;
+        const auto mask = static_cast<uint8_t>(0x80u >> (xPhysical & 7));
+        if (src[col / 8] & (0x80u >> (col & 7)))
+          dst[xPhysical / 8] |= mask;
+        else
+          dst[xPhysical / 8] &= static_cast<uint8_t>(~mask);
+      }
+    }
+    return;
+  }
   display.drawImage(bitmap, rotatedX, rotatedY, width, height);
 }
 
 void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, const int size) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    XpPlanImage image{
+        bitmap,
+        {static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(size), static_cast<int16_t>(size)},
+        static_cast<uint16_t>(size),
+        static_cast<uint16_t>(size),
+        0,
+        1,
+        1};
+    recordUiImage(image);
+    return;
+  }
+#endif
+#if FREEINK_BAND_ONLY
+  if (!_stripActive) return;
+#endif
   // Plot the icon pixel-by-pixel through drawPixel (which applies the orientation
   // transform) instead of the byte-aligned framebuffer blit. The blit snaps the
   // icon's position to 8px (one byte) along the rotated axis, which prevents it
@@ -1031,15 +1243,150 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
   // only called by the UI themes, which all render in forced Portrait.
   const int rowBytes = (size + 7) / 8;
   for (int row = 0; row < size; row++) {
+    const int px = x + (size - 1 - row);
+    if (px < clipLeft_ || px >= clipRight_) continue;
+    // The row's two ends bound its physical pixels: rotation is rigid.
+    int ax, ay, bx, by;
+    rotateCoordinates(orientation, px, y, &ax, &ay, panelWidth, panelHeight);
+    rotateCoordinates(orientation, px, y + size - 1, &bx, &by, panelWidth, panelHeight);
+    const bool inPanel = std::min(ax, bx) >= 0 && std::max(ax, bx) < panelWidth && std::min(ay, by) >= 0 &&
+                         std::max(ay, by) < panelHeight;
+    // A band covers few icon rows. Skip a row when drawPixel would drop all of it at the strip check.
+    if (inPanel && _stripActive && (std::max(ay, by) < _stripY0 || std::min(ay, by) >= _stripY0 + _stripRows)) continue;
+    // A row on one physical row, fully inside clip, panel and strip: write the bits drawPixel would write.
+    if (inPanel && ay == by && y >= clipTop_ && y + size <= clipBottom_) {
+      uint8_t* target = _stripActive ? _stripBuf + static_cast<uint32_t>(ay - _stripY0) * panelWidthBytes
+                                     : frameBuffer + static_cast<uint32_t>(ay) * panelWidthBytes;
+      const int step = bx < ax ? -1 : 1;
+      for (int col = 0, phyX = ax; col < size; col++, phyX += step) {
+        if (((bitmap[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0)
+          target[phyX >> 3] &= static_cast<uint8_t>(~(0x80u >> (phyX & 7)));
+      }
+      continue;
+    }
     for (int col = 0; col < size; col++) {
       const uint8_t byte = bitmap[row * rowBytes + (col >> 3)];
       const bool ink = ((byte >> (7 - (col & 7))) & 1) == 0;
       if (ink) {
-        drawPixel(x + (size - 1 - row), y + col, true);
+        drawPixel(px, y + col, true);
       }
     }
   }
 }
+
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+// Match the public draw signatures so the ordinary BMP routes can tail-call the recorder.
+[[gnu::noinline]] bool GfxRenderer::recordBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidth,
+                                                     int maxHeight) const {
+  const bool ready = stageBitmap(bitmap, x, y, maxWidth, maxHeight, 0, 0, false, true);
+  if (!ready) xp_ui_plan_refuse(&recorder_->plan);
+  return ready;
+}
+
+[[gnu::noinline]] bool GfxRenderer::recordBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight,
+                                                 float cropX, float cropY, bool whiteAsTransparent) const {
+  const bool ready = stageBitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY, whiteAsTransparent, false);
+  if (!ready) xp_ui_plan_refuse(&recorder_->plan);
+  return ready;
+}
+
+bool GfxRenderer::stageBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX, float cropY,
+                              bool whiteAsTransparent, bool oneBit) const {
+  const int width = bitmap.getWidth(), height = bitmap.getHeight();
+  if (width <= 0 || height <= 0 || cropX < 0 || cropY < 0 || cropX >= 1 || cropY >= 1) return false;
+  const int skipX = std::floor(width * cropX / 2.0f), skipY = std::floor(height * cropY / 2.0f);
+  float scale = 1;
+  if (maxWidth > 0) scale = std::min(scale, maxWidth / ((1.0f - cropX) * width));
+  if (maxHeight > 0) scale = std::min(scale, maxHeight / ((1.0f - cropY) * height));
+  const auto mapped = [scale](int v) { return static_cast<int>(std::floor(v * scale)); };
+  const int left = std::max({0, x, clipLeft_}), top = std::max({0, y, clipTop_});
+  const int right = std::min({getScreenWidth(), clipRight_, x + mapped(width - 2 * skipX - 1) + 1});
+  const int bottom = std::min({getScreenHeight(), clipBottom_, y + mapped(height - 2 * skipY - 1) + 1});
+  const bool visible = left < right && top < bottom;
+  const XpUiRect rect{static_cast<int16_t>(left), static_cast<int16_t>(top), static_cast<int16_t>(right - left),
+                      static_cast<int16_t>(bottom - top)};
+  const bool mono = oneBit || renderMode == BW;
+  uint8_t* black = visible ? xp_ui_plan_stage_mask(&recorder_->plan, rect, orientation, false) : nullptr;
+  uint8_t* white = visible && !mono ? xp_ui_plan_stage_mask(&recorder_->plan, rect, orientation, true) : nullptr;
+  if (visible && (!black || (!mono && !white))) return false;
+  const int stride = (rect.w + 7) / 8;
+  const size_t unpacked = (static_cast<size_t>(width) + 3) / 4;
+  const size_t scratchBytes = unpacked + bitmap.getRowBytes();
+  if (!xp_ui_plan_workspace(&recorder_->plan, scratchBytes + 8)) return false;
+  auto scratch = makeUniqueNoThrow<uint8_t[]>(scratchBytes);
+  if (!scratch) return false;
+  for (int row = 0; row < height - skipY; ++row) {
+    const int dy = y + mapped((bitmap.isTopDown() ? row : height - 1 - row) - skipY);
+    if (!oneBit && bitmap.isTopDown() && dy >= getScreenHeight()) break;
+    if (bitmap.readNextRow(scratch.get(), scratch.get() + unpacked) != BmpReaderError::Ok) return false;
+    if (!visible || row < skipY || dy < top || dy >= bottom) continue;
+    for (int col = skipX; col < width - skipX; ++col) {
+      const int dx = x + mapped(col - skipX);
+      if (dx >= right) break;
+      if (dx < left) continue;
+      const auto value = static_cast<uint8_t>((scratch[col / 4] >> (6 - 2 * (col % 4))) & 3);
+      if (whiteAsTransparent && value == 3) continue;
+      const auto pixel = mono ? GrayPlanePixel{value < 3, true}
+                              : grayPlanePixel(value, renderMode == GRAYSCALE_MSB, absoluteGrayPlanes);
+      if (!pixel.write) continue;
+      const int offset = (dy - top) * stride + (dx - left) / 8;
+      const auto mask = static_cast<uint8_t>(0x80 >> ((dx - left) & 7));
+      if (pixel.black) {
+        black[offset] |= mask;
+        if (white) white[offset] &= ~mask;
+      } else {
+        black[offset] &= ~mask;
+        white[offset] |= mask;
+      }
+    }
+  }
+  return true;
+}
+#endif
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+namespace {
+imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width, int imageX, int first, int end,
+                                          bool monochrome, bool transparent, bool enabled) {
+  glyphBitmap::Target target{renderer.getWriteTarget(),  renderer.getDisplayWidth(), renderer.getDisplayWidthBytes(),
+                             renderer.getWriteOriginY(), renderer.getWriteRows(),    {}};
+  auto& frame = target.frame;
+  const auto orientation = renderer.getOrientation();
+  const int w = renderer.getDisplayWidth(), h = renderer.getDisplayHeight();
+  rotateCoordinates(orientation, imageX, 0, &frame.x, &frame.y, w, h);
+  int px, py;
+  rotateCoordinates(orientation, imageX + 1, 0, &px, &py, w, h);
+  frame.dxX = px - frame.x;
+  frame.dxY = py - frame.y;
+  rotateCoordinates(orientation, imageX, 1, &px, &py, w, h);
+  frame.dyX = px - frame.x;
+  frame.dyY = py - frame.y;
+  const auto clip = renderer.getClipRect();
+  first = std::max({first, -imageX, clip[0] - imageX});
+  end = std::min({end, renderer.getScreenWidth() - imageX, clip[0] + clip[2] - imageX});
+  const auto mode = renderer.getRenderMode();
+  auto plane = glyphBitmap::Plane::BW;
+  if (!monochrome) {
+    switch (mode) {
+      case GfxRenderer::BW:
+        break;
+      case GfxRenderer::GRAYSCALE_LSB:
+        plane = glyphBitmap::Plane::GrayLSB;
+        break;
+      case GfxRenderer::GRAYSCALE_MSB:
+        plane = glyphBitmap::Plane::GrayMSB;
+        break;
+      default:
+        enabled = false;
+        break;
+    }
+  }
+  return imagePacked::Writer(target, width, first, end, std::max(0, clip[1]),
+                             std::min(renderer.getScreenHeight(), clip[1] + clip[3]), plane,
+                             renderer.grayPlanesAreAbsolute(), transparent, enabled);
+}
+}  // namespace
+#endif
 
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
                              const float cropX, const float cropY, const bool whiteAsTransparent) const {
@@ -1048,6 +1395,10 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   if (bitmap.is1Bit() && cropX == 0.0f && cropY == 0.0f) {
     return drawBitmap1Bit(bitmap, x, y, maxWidth, maxHeight);
   }
+
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) return recordBitmap(bitmap, x, y, maxWidth, maxHeight, cropX, cropY, whiteAsTransparent);
+#endif
 
   float scale = 1.0f;
   bool isScaled = false;
@@ -1092,6 +1443,11 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
+                                      false, whiteAsTransparent, canPack);
+#endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
     // Screen's (0, 0) is the top-left corner.
@@ -1100,9 +1456,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       screenY = std::floor(screenY * scale);
     }
     screenY += y;  // the offset should not be scaled
-    if (screenY >= getScreenHeight()) {
-      break;
-    }
+    if (bitmap.isTopDown() && screenY >= getScreenHeight()) break;
 
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
       LOG_ERR("GFX", "Failed to read row %d from bitmap", bmpY);
@@ -1110,7 +1464,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       return false;
     }
 
-    if (screenY < 0) {
+    if (screenY < 0 || screenY >= getScreenHeight()) {
       continue;
     }
 
@@ -1119,6 +1473,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = cropPixX; bmpX < bitmap.getWidth() - cropPixX; bmpX++) {
       int screenX = bmpX - cropPixX;
       if (isScaled) {
@@ -1148,12 +1505,18 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   const int sourceHeight = bitmap.getHeight() - cropPixY * 2;
   const int renderedWidth = isScaled ? static_cast<int>(std::floor((sourceWidth - 1) * scale)) + 1 : sourceWidth;
   const int renderedHeight = isScaled ? static_cast<int>(std::floor((sourceHeight - 1) * scale)) + 1 : sourceHeight;
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   preserveImagePolarity(x, y, renderedWidth, renderedHeight);
   return true;
 }
 
 bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y, const int maxWidth,
                                  const int maxHeight) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) return recordBitmap1Bit(bitmap, x, y, maxWidth, maxHeight);
+#endif
   float scale = 1.0f;
   bool isScaled = false;
   if (maxWidth > 0 && bitmap.getWidth() > maxWidth) {
@@ -1178,6 +1541,10 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, canPack);
+#endif
   for (int bmpY = 0; bmpY < bitmap.getHeight(); bmpY++) {
     // Read rows sequentially using readNextRow
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
@@ -1196,6 +1563,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = 0; bmpX < bitmap.getWidth(); bmpX++) {
       int screenX = x + (isScaled ? static_cast<int>(std::floor(bmpX * scale)) : bmpX);
       if (screenX >= getScreenWidth()) {
@@ -1221,6 +1591,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       isScaled ? static_cast<int>(std::floor((bitmap.getWidth() - 1) * scale)) + 1 : bitmap.getWidth();
   const int renderedHeight =
       isScaled ? static_cast<int>(std::floor((bitmap.getHeight() - 1) * scale)) + 1 : bitmap.getHeight();
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   preserveImagePolarity(x, y, renderedWidth, renderedHeight);
   return true;
 }
@@ -1267,6 +1640,18 @@ void GfxRenderer::preserveImagePolarity(const int x, const int y, const int widt
 void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoints, bool state) const {
   if (numPoints < 3) return;
 
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan() && numPoints == 3) {
+    XpPlanTriangle triangle{};
+    for (int i = 0; i < 3; ++i) {
+      triangle.xy[i * 2] = xPoints[i];
+      triangle.xy[i * 2 + 1] = yPoints[i];
+    }
+    xp_ui_plan_triangle(&recorder_->plan, triangle, {clipLeft_, clipTop_, clipRight_, clipBottom_}, orientation,
+                        !state);
+    return;
+  }
+#endif
   // Find bounding box
   int minY = yPoints[0], maxY = yPoints[0];
   for (int i = 1; i < numPoints; i++) {
@@ -1326,13 +1711,22 @@ void GfxRenderer::fillPolygon(const int* xPoints, const int* yPoints, int numPoi
 static unsigned long start_ms = 0;
 
 void GfxRenderer::clearScreen(const uint8_t color) const {
+#if (FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3) || defined(XP_HOME_BAND_TEST)
+  if (recordingPlan()) {
+    xp_ui_plan_clear(&recorder_->plan, color);
+    return;
+  }
+#endif
   start_ms = millis();
   if (_stripActive) {
     // Clear only the active band's scratch, not the shared framebuffer.
     memset(_stripBuf, color, static_cast<size_t>(panelWidthBytes) * _stripRows);
     return;
   }
-  display.clearScreen(color);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
+  if (frameBuffer) display.clearScreen(color);
 }
 
 void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const {
@@ -1340,6 +1734,12 @@ void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows)
   // it); assert catches future misuse in debug before it mis-renders or wraps
   // the downstream uint16_t cast in writeGrayscalePlaneStrip.
   assert(scratch != nullptr && stripRows > 0 && stripY0 >= 0 && stripY0 <= static_cast<int>(panelHeight) - stripRows);
+#if FREEINK_BAND_ONLY
+  if (stripRows >= panelHeight) {
+    endStripTarget();
+    return;
+  }
+#endif
   _stripBuf = scratch;
   _stripY0 = stripY0;
   _stripRows = stripRows;
@@ -1369,7 +1769,10 @@ bool GfxRenderer::glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
 }
 
 void GfxRenderer::invertScreen() const {
-  for (uint32_t i = 0; i < frameBufferSize; i++) {
+#if FREEINK_BAND_ONLY
+  return;
+#endif
+  for (uint32_t i = 0, size = getBufferSize(); i < size; i++) {
     frameBuffer[i] = ~frameBuffer[i];
   }
 }
@@ -1381,21 +1784,47 @@ HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::Refr
 }
 
 void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
   auto elapsed = millis() - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
   display.displayBuffer(refreshMode, fadingFix);
 }
 
+AlignedMemRect GfxRenderer::alignedWindow(int x, int y, int width, int height) const {
+  return screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+}
+
+void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
+  if (promotedRefreshPending_) {
+    displayBuffer();
+    return;
+  }
+  const auto mem = alignedWindow(x, y, width, height);
+#if FREEINK_BAND_ONLY
+  if (!mem.valid || !display.supportsProgressWindow()) {
+    displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
+  }
+  publishPresentation(nullptr);
+#endif
+  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
+}
+
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
   if (fadingFix) {
     display.displayBuffer(refreshMode, fadingFix);
-    return;
+  } else {
+    display.displayBufferAsync(refreshMode);
   }
-  display.displayBufferAsync(refreshMode);
 }
 
 void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
@@ -1411,6 +1840,9 @@ HalDisplay::GrayscaleCapabilities GfxRenderer::grayscaleCapabilities(HalDisplay:
 bool GfxRenderer::supportsAsyncGrayscaleBase() const { return grayscaleCapabilities().asyncBase; }
 
 size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* dst, size_t dstCapacity) const {
+#if FREEINK_BAND_ONLY
+  return 0;
+#endif
   if (dst == nullptr || w <= 0 || h <= 0) return 0;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
@@ -1429,6 +1861,9 @@ size_t GfxRenderer::readFramebufferRegion(int x, int y, int w, int h, uint8_t* d
 }
 
 void GfxRenderer::writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src) {
+#if FREEINK_BAND_ONLY
+  return;
+#endif
   if (src == nullptr || w <= 0 || h <= 0) return;
 
   const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, w, h, panelWidth, panelHeight);
@@ -1647,6 +2082,13 @@ static bool logicalRectToPhysicalBounds(GfxRenderer::Orientation orientation, in
   return true;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool GfxRenderer::physicalBounds(XpUiRect logical, int& left, int& top, int& right, int& bottom) const {
+  return logicalRectToPhysicalBounds(orientation, logical.x, logical.y, logical.w, logical.h, panelWidth, panelHeight,
+                                     &left, &top, &right, &bottom);
+}
+#endif
+
 size_t GfxRenderer::getRegionByteSize(int lx, int ly, int lw, int lh) const {
   int x0, y0, x1, y1;
   if (!logicalRectToPhysicalBounds(orientation, lx, ly, lw, lh, panelWidth, panelHeight, &x0, &y0, &x1, &y1)) {
@@ -1788,28 +2230,57 @@ int GfxRenderer::getTextHeight(const int fontId) const {
 
 void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y, const char* text, const bool black,
                                       const EpdFontFamily::Style style) const {
+#if XP_UI_PREPARED_TEXT
+  if (preparedText) {
+    preparedText->plain(fontId, x, y, text, black, style, true);
+    return;
+  }
+#endif
   drawGlyphRun(fontId, x, y, text, black, style, BidiUtils::BidiBaseDir::LTR, 0, true);
 }
 
 uint8_t* GfxRenderer::getFrameBuffer() const { return frameBuffer; }
 
-size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
+size_t GfxRenderer::getBufferSize() const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  return display.getBufferSize();
+#else
+  return frameBufferSize;
+#endif
+}
 
 // unused
 // void GfxRenderer::grayscaleRevert() const { display.grayscaleRevert(); }
 
 void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
   absoluteGrayPlanes = false;
   display.displayGrayscaleBase(applyPromotedRefresh(fallback), fadingFix);
 }
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
   absoluteGrayPlanes = false;
   if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
     return false;
   promotedRefreshPending_ = false;
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
   return true;
+}
+
+bool GfxRenderer::displayRetainedGrayscaleOverlay(int x, int y, int width, int height, bool restore) const {
+  if (x < 0 || y < 0 || width <= 0 || height <= 0 || x >= getScreenWidth() || y >= getScreenHeight() ||
+      width > getScreenWidth() - x || height > getScreenHeight() - y)
+    return false;
+  int ax, ay, bx, by;
+  rotateCoordinates(orientation, x, y, &ax, &ay, panelWidth, panelHeight);
+  rotateCoordinates(orientation, x + width - 1, y + height - 1, &bx, &by, panelWidth, panelHeight);
+  const int x0 = std::min(ax, bx), y0 = std::min(ay, by);
+  return display.displayRetainedGrayscaleOverlay(x0, y0, std::abs(ax - bx) + 1, std::abs(ay - by) + 1, restore);
 }
 
 void GfxRenderer::preconditionGrayscale() const { display.preconditionGrayscale(); }
@@ -1837,6 +2308,9 @@ void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuff
 void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(frameBuffer); }
 
 void GfxRenderer::displayGrayBuffer() const {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  publishPresentation(nullptr);
+#endif
   display.displayGrayBuffer(fadingFix);
   absoluteGrayPlanes = false;
 }
@@ -1855,12 +2329,7 @@ void GfxRenderer::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* scratch
   display.writeGrayscalePlaneStrip(lsbPlane, scratch, static_cast<uint16_t>(yStart), static_cast<uint16_t>(numRows));
 }
 
-bool GfxRenderer::supportsStripGrayscale() const { return grayscaleCapabilities().stripUploads; }
-
-bool GfxRenderer::combinesGrayscaleBase() const {
-  return grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined;
-}
-
+#if !FREEINK_BAND_ONLY
 void GfxRenderer::freeBwBufferChunks() {
   for (auto& bwBufferChunk : bwBufferChunks) {
     if (bwBufferChunk) {
@@ -1887,7 +2356,7 @@ bool GfxRenderer::storeBwBuffer() {
     }
 
     const size_t offset = i * BW_BUFFER_CHUNK_SIZE;
-    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
+    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, getBufferSize() - offset);
     bwBufferChunks[i] = static_cast<uint8_t*>(malloc(chunkSize));
 
     if (!bwBufferChunks[i]) {
@@ -1926,7 +2395,7 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
 
   for (size_t i = 0; i < bwBufferChunks.size(); i++) {
     const size_t offset = i * BW_BUFFER_CHUNK_SIZE;
-    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
+    const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, getBufferSize() - offset);
     memcpy(frameBuffer + offset, bwBufferChunks[i], chunkSize);
   }
 
@@ -1938,14 +2407,22 @@ void GfxRenderer::restoreBwBuffer(const bool resyncPanelBaseline) {
   LOG_DBG("GFX", "Restored and freed BW buffer chunks");
 }
 
+#else
+void GfxRenderer::freeBwBufferChunks() {}
+bool GfxRenderer::storeBwBuffer() { return true; }
+void GfxRenderer::restoreBwBuffer(bool resync) {
+  if (resync) display.cleanupGrayscaleBuffers(nullptr);
+}
+#endif
 /**
  * Cleanup grayscale buffers using the current frame buffer.
  * Use this when BW buffer was re-rendered instead of stored/restored.
  */
 void GfxRenderer::cleanupGrayscaleWithFrameBuffer() const {
-  if (frameBuffer) {
-    display.cleanupGrayscaleBuffers(frameBuffer);
-  }
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.usesBandPath()) return display.cleanupGrayscaleBuffers(nullptr);
+#endif
+  if (frameBuffer) display.cleanupGrayscaleBuffers(frameBuffer);
 }
 
 void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const {
@@ -2020,7 +2497,7 @@ void GfxRenderer::copyStatusToStrip(int top, const bool sourceInverted) const {
   rotateCoordinates(orientation, 0, top, &ax, &ay, panelWidth, panelHeight);
   rotateCoordinates(orientation, getScreenWidth() - 1, getScreenHeight() - 1, &bx, &by, panelWidth, panelHeight);
   const int left = std::min(ax, bx), right = std::max(ax, bx);
-  const int first = std::max(_stripY0, std::min(ay, by));
+  const int first = std::max<int>(_stripY0, std::min(ay, by));
   const int last = std::min(_stripY0 + _stripRows - 1, std::max(ay, by));
   for (int row = first; row <= last; ++row) {
     auto* out = _stripBuf + (row - _stripY0) * panelWidthBytes;
@@ -2126,6 +2603,9 @@ extern "C" void xp_native_font_cache_diagnostic(const void* font, uint32_t event
       break;
     case 13:
       LOG_DBG("FCM", "prewarmCache: %d glyph(s) not cached for style %d", static_cast<int>(a), static_cast<int>(b));
+      break;
+    case 14:
+      LOG_DBG("FCM", "UI pixel miss U+%04X font=%d style=%u", a, static_cast<int>(b), c);
       break;
   }
 }

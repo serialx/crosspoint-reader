@@ -41,6 +41,7 @@ extern "C" {
         source: *const SourceView,
         config: *const FtConfig,
     ) -> bool;
+    fn xp_native_ft_failed(slot: *mut FtSlot) -> bool;
     fn xp_native_ft_close(slot: *mut FtSlot);
     fn xp_native_ft_glyph_id(slot: *mut FtSlot, cp: u32) -> u32;
     fn xp_native_ft_raster(slot: *mut FtSlot, gid: u32, size: u32, out: *mut FtRaster);
@@ -126,6 +127,9 @@ unsafe impl Rasterizer for Native {
             unsafe { xp_native_ft_close(this.slot.get()) };
             this.live = false;
         }
+    }
+    fn failed(&self) -> bool {
+        self.live && unsafe { xp_native_ft_failed(self.slot.get()) }
     }
     fn glyph_id(self: Pin<&mut Self>, cp: u32) -> u32 {
         let this = unsafe { self.get_unchecked_mut() };

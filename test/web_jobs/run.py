@@ -41,7 +41,7 @@ cmd.append('-I' + str(a.source / 'lib/HttpHeader'))
 if a.dav_allocation:
     cmd.append('-DORACLE_FALLIBLE_STRING')
 if a.lcp:
-    cmd += ['-I'+str(a.json_include), '-I'+str(ROOT/'freeink-sdk/libs/network/JsonSax/include')]
+    cmd += ['-I'+str(ROOT/'lib/Serialization'), '-I'+str(a.json_include), '-I'+str(ROOT/'freeink-sdk/libs/network/JsonSax/include')]
     if not a.no_enroll_key:
         cmd += ['-DFREEINK_LCP_RELEASE_KEY="release"']
 if a.archive:
@@ -61,6 +61,15 @@ if a.record:
     golden.write_bytes(gzip.compress(result, mtime=0))
 else:
     expected = gzip.decompress(golden.read_bytes())
+    if a.dav:
+        # Keep the original traces alongside the new PUT and COPY transactions.
+        def cases(data):
+            return {row.split(b'\n', 1)[0]: row for row in data.split(b'CASE ')[1:]}
+        rows = cases(expected)
+        rows.update(cases(gzip.decompress((HERE/'network-changes.txt.gz').read_bytes())))
+        order = list(dict.fromkeys(k.split(b'-')[0] for k in rows))
+        expected = b''.join(b'CASE ' + rows[k] for k in sorted(rows, key=lambda k: (
+            order.index(k.split(b'-')[0]), int(k.split(b'-')[1]))))
     if expected != result:
         import difflib
         print(''.join(difflib.unified_diff(expected.decode().splitlines(True), result.decode().splitlines(True)))[:12000])

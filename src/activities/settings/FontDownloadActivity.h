@@ -29,6 +29,8 @@
       FONTS_MANIFEST_VERSION) "-b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION) "/fonts.json"
 #endif
 
+class HalFile;
+
 class FontDownloadActivity final : public UpdateUiActivity {
  public:
   explicit FontDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -122,11 +124,13 @@ class FontDownloadActivity final : public UpdateUiActivity {
 
   void onWifiSelectionComplete(bool success);
   void refreshFontRegistry();
+  void suspendFontsForMutation(const char* name);
+  bool fontsSuspended_ = false;
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
+  void checkInstalledFamilies();
   // cppcheck-suppress arithOperationsOnVoidPointer // unique_ptr<char[]>::get() is char*, not void*
   const char* str(StrRef ref) const { return stringArena_ ? stringArena_.get() + ref : ""; }
-  // Returns false if the string does not fit the arena reserved for the manifest.
-  bool internString(const char* text, StrRef& outRef);
   void clearManifest();
   void downloadFamily(ManifestFamily& family);
   void setFamilyStatus(ManifestFamily&, bool installed, bool update);

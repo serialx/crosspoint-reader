@@ -52,6 +52,9 @@ impl<M: Memory> Commands<M> {
         assert!(self.present());
         unsafe { core::slice::from_raw_parts(self.pointer, self.capacity.into()) }
     }
+    pub fn pointer(&self) -> *mut Command {
+        self.pointer
+    }
     pub fn clear(&mut self) {
         self.release();
         self.capacity = 0;

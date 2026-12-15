@@ -119,8 +119,9 @@ loop_prefix = "void ClipSelectionActivity::loop() {" + source.split(
 )[1].split("  XpUiSelectionInput input{};", 1)[0] + "}\n"
 popup_source = (ROOT / "src/components/OptionPopup.h").read_text()
 popup_buttons = "  bool handleButtons(" + popup_source.split("  bool handleButtons(", 1)[1].split(
-    "  bool processRender(", 1
+    "  bool processOver(", 1
 )[0]
+popup_buttons += "  void confirmSelection(" + popup_source.split("  void confirmSelection(", 1)[1].split("  void activate(", 1)[0]
 popup_harness = r"""
 #include <algorithm>
 #include <atomic>
@@ -135,7 +136,8 @@ struct Input { bool touch = false, back = false, confirm = false, outsideTap = f
   bool isScreenTouchHeld(int&, int&) const { return false; }
 };
 struct Popup {
-  static constexpr int MAX_OPTIONS = 16;
+  int pendingScroll = 0;
+  bool followSelection = false;
   std::atomic<bool> active{true};
   std::atomic<int> selectedIndex{0};
   std::vector<int> ownedStrings{0};
@@ -185,6 +187,18 @@ int main() {
   confirmed.mappedInput.confirm = true;
   confirmed.loop();
   assert(confirmed.cancellations == 1);
+  Popup longPopup;
+  longPopup.ownedStrings.resize(129);
+  int chosen = -1;
+  longPopup.onSelectCallback = [&](int index) { chosen = index; };
+  longPopup.handleButtons(true, false, false, false, [] {});
+  assert(longPopup.selectedIndex == 128);
+  longPopup.handleButtons(false, true, false, false, [] {});
+  assert(longPopup.selectedIndex == 0);
+  for (int i = 0; i < 20; ++i) longPopup.handleButtons(false, true, false, false, [] {});
+  longPopup.handleButtons(false, false, true, false, [] {});
+  assert(chosen == 20);
+
   ClipSelectionActivity usable;
   usable.wordCount = 1;
   usable.mappedInput.back = true;

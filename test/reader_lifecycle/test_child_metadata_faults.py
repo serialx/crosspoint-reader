@@ -1,4 +1,5 @@
 """Fault the real Rust packed metadata allocation and verify every release path."""
+from test_part import positive_only
 import hashlib
 import json
 from pathlib import Path
@@ -38,8 +39,8 @@ def physical_fixture():
 def main():
     production_file = ROOT / 'rust' / PRODUCTION
     production = production_file.read_bytes()
-    before = b'self.take_selection_metadata()'
-    changed = replace_once(production, before, b'SelectionMetadata::default()')
+    before = b'let metadata = self.take_selection_metadata();'
+    changed = replace_once(production, before, b'let metadata = SelectionMetadata::default();')
     fixture_paths = [HERE / name for name in ('child_parent_oracle.cpp', 'child_session_rust.inc',
                      'child_session_fixture.h', 'overlay_actions_session_fixture.h',
                      'child_metadata_faults.cpp', 'test_child_metadata_faults.py')]
@@ -63,6 +64,8 @@ def main():
             baseline = run('faults')
             assert baseline.returncode == 0, baseline.stderr.decode(errors='replace')
             assert baseline.stdout.endswith(b'metadata allocation: 20 cases; one allocation; failure, cancel, result and teardown release\n')
+            if positive_only():
+                return
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
             shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))

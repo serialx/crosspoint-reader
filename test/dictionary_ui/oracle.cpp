@@ -77,6 +77,8 @@ struct ClipSelectionActivity {
   void moveToPage(int);
   Rect handleRect(int, bool) const;
   int selectionTop() const;
+  int selectionBottom() const;
+  int actionCount() const { return mode == Mode::DefinitionLookup ? 1 : 3; }
   int actionAt(int, int) const;
   Rect actionRect() const;
   int textOffset() const;

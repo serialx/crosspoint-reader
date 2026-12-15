@@ -13,11 +13,11 @@ XpSecRecord sectionRecord(const std::vector<uint8_t>& bytes, uint32_t kind, size
 }
 std::vector<uint8_t> childSectionBytes() {
   std::vector<uint8_t> bytes;
-  const uint32_t header[] = {73, 1, 0x3f800000, 0, 0, 0, 528, 792, 0, 0, 0, 0, 0, 100,
-                             readerSectionPages, 0, 0, 0, 0, 0};
-  const unsigned widths[] = {1, 4, 4, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4, 4, 4};
-  for (unsigned i = 0; i < 20; ++i) number(bytes, header[i], widths[i]);
-  assert(bytes.size() == 44);
+  const uint32_t header[] = {XP_SEC_VERSION, 1, 0x3f800000, 0, 0, 0, 528, 792, 0, 0, 0, 0, 0, 100,
+                             0, readerSectionPages, 0, 0, 0, 0, 0};
+  const unsigned widths[] = {1, 4, 4, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4, 4, 4};
+  for (unsigned i = 0; i < 21; ++i) number(bytes, header[i], widths[i]);
+  assert(bytes.size() == XP_SEC_HEADER_SIZE);
   std::vector<uint32_t> positions;
   for (unsigned i = 0; i < readerSectionPages; ++i) {
     positions.push_back(uint32_t(bytes.size()));
@@ -37,10 +37,10 @@ std::vector<uint8_t> childSectionBytes() {
   offsets[4] = uint32_t(bytes.size());
   for (unsigned i = 0; i < readerSectionPages; ++i) number(bytes, i * 100, 4);
   for (unsigned i = 0; i < 5; ++i)
-    for (unsigned j = 0; j < 4; ++j) bytes[24 + i * 4 + j] = uint8_t(offsets[i] >> (j * 8));
+    for (unsigned j = 0; j < 4; ++j) bytes[25 + i * 4 + j] = uint8_t(offsets[i] >> (j * 8));
   const auto decoded = sectionRecord(bytes, XP_SEC_HEADER, 0);
-  for (unsigned i = 0; i < 15; ++i) assert(decoded.values[i] == header[i]);
-  for (unsigned i = 0; i < 5; ++i) assert(decoded.values[15 + i] == offsets[i]);
+  for (unsigned i = 0; i < 16; ++i) assert(decoded.values[i] == header[i]);
+  for (unsigned i = 0; i < 5; ++i) assert(decoded.values[16 + i] == offsets[i]);
   for (unsigned i = 0; i < readerSectionPages; ++i) {
     assert(sectionRecord(bytes, XP_SEC_U32, offsets[0] + 4 * i).values[0] == positions[i]);
     assert(sectionRecord(bytes, XP_SEC_U16, positions[i]).values[0] == 0);
@@ -95,18 +95,18 @@ void bindReaderSections() {
     assert(readerSectionFiles.count(file.path));
     const auto header = sectionRecord(file.bytes, XP_SEC_HEADER, 0);
     unsigned page = 0;
-    for (; page < header.values[14]; ++page) {
-      const auto start = sectionRecord(file.bytes, XP_SEC_U32, header.values[15] + page * 4).values[0];
+    for (; page < header.values[15]; ++page) {
+      const auto start = sectionRecord(file.bytes, XP_SEC_U32, header.values[16] + page * 4).values[0];
       if (start != file.cursor) continue;
-      const auto end = page + 1 == header.values[14] ? header.values[15] :
-          sectionRecord(file.bytes, XP_SEC_U32, header.values[15] + (page + 1) * 4).values[0];
+      const auto end = page + 1 == header.values[15] ? header.values[16] :
+          sectionRecord(file.bytes, XP_SEC_U32, header.values[16] + (page + 1) * 4).values[0];
       assert(end > start && size == end - start && end <= file.bytes.size());
-      assert(visible == sectionRecord(file.bytes, XP_SEC_U32, header.values[19] + page * 4).values[0]);
+      assert(visible == sectionRecord(file.bytes, XP_SEC_U32, header.values[20] + page * 4).values[0]);
       std::fprintf(stderr, "section-page path=%s index=%u start=%u end=%u visible=%u\n",
                    file.path.c_str(), page, start, end, visible);
       file.cursor = end; break;
     }
-    assert(page < header.values[14]);
+    assert(page < header.values[15]);
     auto* value = new ResultPage{int(page)};
     assert(results.pages.insert(value).second); return value;
   };

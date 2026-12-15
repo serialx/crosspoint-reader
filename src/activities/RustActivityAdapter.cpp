@@ -1,5 +1,11 @@
 #include "RustActivityAdapter.h"
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+#include <Memory.h>
+
+#include "reader/ReaderChromeListActivity.h"
+#endif
+
 #include "components/RustInputSnapshot.h"
 
 RustActivityAdapter::RustActivityAdapter(const char* name, GfxRenderer& renderer, MappedInputManager& input)
@@ -21,13 +27,41 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
       [](void* context, int32_t font) -> int32_t { return static_cast<GfxRenderer*>(context)->getLineHeight(font); }};
 }
 
+#if !FREEINK_BAND_ONLY
+bool RustActivityAdapter::drawProgressWindow(XpUiScene scene, const XpUiPaint& paint, XpUiRect region) const {
+  if (!region.h) return renderer.drawUiScene(scene, &paint);
+  // Clear bypasses clipping, so replace the full-plane clear with a bounded fill.
+  if (scene.command_count && scene.commands[0].kind == XP_UI_CLEAR) {
+    ++scene.commands;
+    --scene.command_count;
+  }
+  const auto saved = renderer.getClipRect();
+  renderer.setClipRect(region.x, region.y, region.w, region.h);
+  renderer.fillRect(region.x, region.y, region.w, region.h, false);
+  const bool ok = renderer.drawUiScene(scene, &paint);
+  renderer.setClipRect(saved[0], saved[1], saved[2], saved[3]);
+  return ok;
+}
+#endif
+
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.usesBandPath()) {
+    rejectRustScene();
+    return false;
+  }
+#endif
   const auto resources = rustResources();
   if (!renderer.drawUiScene(scene, &resources)) {
     LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
     rejectRustScene();
     return false;
   }
+  finishPaintedScene(scene, publish);
+  return true;
+}
+
+void RustActivityAdapter::finishPaintedScene(const XpUiScene& scene, bool publish) {
   if (publish) publishRustScene(scene);
   switch (static_cast<XpUiRefresh>(scene.refresh)) {
     case XP_UI_NONE:
@@ -42,7 +76,6 @@ bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
       renderer.displayBuffer(HalDisplay::FULL_REFRESH);
       break;
   }
-  return true;
 }
 
 void RustActivityAdapter::render(RenderLock&&) {
@@ -111,7 +144,12 @@ void RustActivityAdapter::publishRustScene(const XpUiScene& scene) {
 
 void RustActivityAdapter::rejectRustScene() {
   ModelLock lock(*this);
-  xp_ui_scene_gate_reject(&gate);
+#if FREEINK_UC8253_RESIDENT_ONLY
+  if (display.usesBandPath())
+    xp_ui_scene_gate_reject_until_input(&gate);
+  else
+#endif
+    xp_ui_scene_gate_reject(&gate);
   if (auto* publication = rustPublication()) publication->ready = false;
   rustSceneFailed();
 }
@@ -121,26 +159,167 @@ bool RustActivityAdapter::rustSceneRejected() const {
   return gate.failed;
 }
 
+#if FREEINK_UC8253_RESIDENT_ONLY
+bool RustActivityAdapter::rustSceneRetryQueued() const {
+  ModelLock lock(*const_cast<RustActivityAdapter*>(this));
+  return gate.failed == XP_UI_SCENE_RETRY_QUEUED;
+}
+#endif
+
 bool RustActivityAdapter::consumeRejectedInput() {
   {
     ModelLock lock(*this);
     if (!gate.failed && !gate.suppressed_buttons && !gate.suppressed_contact) return false;
   }
   const auto input = sampleRustInput();
-  bool failed, consume;
+  bool retry, failed, consume;
   {
     ModelLock lock(*this);
     const auto admission = xp_ui_scene_gate_input(&gate, &input);
     consume = (admission & 1) != 0;
-    failed = (admission & 2) != 0;
+    retry = (admission & 2) != 0;
+    failed = gate.failed != 0;
   }
-  if (failed) {
-    requestUpdate();
-    cancelRejectedInput(input);
-  }
+  if (retry) requestUpdate();
+  if (failed) cancelRejectedInput(input);
   return consume;
 }
 
 void RustActivityAdapter::cancelRejectedInput(const XpUiInput& input) {
   if (input.released & XP_UI_BACK) applyRustEffect(XpUiEffect{0, XP_UI_CANCEL, 0, {0, 0}});
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze) {
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame || !frame->prepare(rustResources(), freeze) || !frame->install()) return false;
+  finishPaintedScene(scene, true);
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+[[gnu::noinline]] bool RustActivityAdapter::tryBandList(const XpUiScene& scene, ListBandPresentation::Freeze freeze,
+                                                        ListBandPresentation::Receipt* receipt,
+                                                        PresentationSource::Replay replay, WindowScreen screen,
+                                                        RowCuts* cuts, XpChapterCuts* chapters) {
+  if (!receipt) return tryBandList(scene, freeze);
+  ListBandPresentation::Receipt committed{{this, replay}, {}, 0, scene.command_count};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame) return false;
+  if (receipt) frame->record(committed, cuts);
+  frame->chapterCuts = chapters;
+  if (!frame->prepare(rustResources(), freeze, true) || !frame->install() ||
+      (screen != WindowScreen::None && !frame->listWindow(screen)))
+    return false;
+  finishPaintedScene(scene, true);
+  if (receipt) {
+    ::new (receipt) ListBandPresentation::Receipt(committed);
+    renderer.publishPresentation(&receipt->source);
+  }
+  LOG_INF("FBF", "%s bands=%u", name.c_str(), frame->bands());
+  return true;
+}
+
+bool RustActivityAdapter::replayList(const XpUiBuffer& buffer, const ListBandPresentation::Receipt& receipt,
+                                     ListBandPresentation::Freeze freeze, PresentationSource::Use use, void* context,
+                                     DetachedRows* serial) {
+  if (renderer.presentationSource() != &receipt.source || !receipt.commands ||
+      receipt.commands > buffer.command_capacity)
+    return false;
+  const XpUiScene scene{buffer.commands, nullptr, nullptr, 1, receipt.commands, 0, 0, XP_UI_NONE, 0};
+  auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, scene);
+  if (!frame) return false;
+  frame->replay(receipt);
+  if (!frame->prepare(rustResources(), freeze, true) || !frame->reproducesOriginal()) return false;
+  return ListBandPresentation::deliver(std::move(frame), use, context, serial);
+}
+
+namespace {
+struct RecordedList {
+  ListBandPresentation::Receipt receipt;
+  ListBandPresentation::Freeze freeze;
+  XpUiCommand* commands;
+  DescribeSleepLeaf describe;
+};
+static_assert(alignof(RecordedList) <= alignof(XpUiCommand));
+}  // namespace
+
+bool RustActivityAdapter::captureDialogUnderlay(const PresentationSource* source, DetachedRows& out) {
+  if (!source || source->replay != replayRecordedList) return false;
+  const auto& record = *reinterpret_cast<const RecordedList*>(source);
+  auto& activity = *static_cast<RustActivityAdapter*>(source->owner);
+  return record.describe &&
+         captureSuspendedList(activity.renderer, record.commands, record.receipt, record.describe, out);
+}
+
+void RustActivityAdapter::renderRowList(ReaderChromeCommands& commands, ListBandPresentation::Receipt& receipt,
+                                        ListBandPresentation::Freeze freeze, PresentationSource::Replay replay,
+                                        bool (*build)(RustActivityAdapter&, XpUiScene&, RowCuts*)) {
+  UiPlanMetrics metrics(renderer.getFontMap().raw());
+  if (!metrics.active()) {
+    renderBandList(freeze, &receipt, replay);
+    return;
+  }
+  RowCuts cuts;
+  if (renderer.presentationSource() == &receipt.source) cuts.read(commands.buffer().commands, receipt.commands);
+  renderer.forgetPresentation(&receipt.source);
+  XpUiScene scene{};
+  if (!build(*this, scene, &cuts)) {
+    rejectRustScene();
+    return;
+  }
+  if (tryBandList(scene, freeze, &receipt, replay, WindowScreen::List, &cuts))
+    cuts.save(commands.buffer().commands, scene.command_count);
+  else
+    paintRustScene(scene);
+}
+
+void RustActivityAdapter::forgetListPresentation() {
+  auto* source = renderer.presentationSource();
+  if (source && source->owner == this) renderer.forgetPresentation(source);
+}
+
+bool RustActivityAdapter::replayRecordedList(void* raw, PresentationSource::Use use, void* context,
+                                             DetachedRows* detached, bool repeat) {
+  auto& owner = *static_cast<RustActivityAdapter*>(raw);
+  const auto* source = owner.renderer.presentationSource();
+  if (!source || source->owner != raw || source->replay != replayRecordedList) return false;
+  const auto& record = *reinterpret_cast<const RecordedList*>(source);
+  if (repeat && detached && record.describe &&
+      captureSleepList(owner.renderer, record.commands, record.receipt.commands, record.receipt, raw, record.describe,
+                       *detached))
+    return true;
+  const XpUiBuffer arena{record.commands, nullptr, record.receipt.commands, 0};
+  UiPlanMetrics metrics(owner.renderer.getFontMap().raw());
+  return owner.replayList(arena, record.receipt, record.freeze, use, context, detached);
+}
+
+void RustActivityAdapter::renderBandList(ListBandPresentation::Freeze freeze, ListBandPresentation::Receipt* receipt,
+                                         PresentationSource::Replay replay,
+                                         const std::unique_ptr<XpUiCommand[]>* commands, const uint16_t* capacity,
+                                         DescribeSleepLeaf describe) {
+  if (receipt)
+    renderer.forgetPresentation(&receipt->source);
+  else if (commands)
+    forgetListPresentation();
+  XpUiScene scene{};
+  if (!buildRustScene(scene)) {
+    rejectRustScene();
+    return;
+  }
+  if (commands && capacity) {
+    constexpr auto slots = (sizeof(RecordedList) + sizeof(XpUiCommand) - 1) / sizeof(XpUiCommand);
+    if (scene.commands && !scene.text_len && scene.commands == commands->get() &&
+        scene.command_count + slots <= *capacity) {
+      auto* saved = ::new (commands->get() + *capacity - slots) RecordedList{};
+      saved->commands = commands->get();
+      saved->freeze = freeze;
+      saved->describe = describe;
+      receipt = &saved->receipt;
+      replay = replayRecordedList;
+    }
+  }
+  const auto windows = commands ? WindowScreen::PopupUnderlay : WindowScreen::List;
+  if (!tryBandList(scene, freeze, receipt, replay, windows)) paintRustScene(scene);
+}
+#endif

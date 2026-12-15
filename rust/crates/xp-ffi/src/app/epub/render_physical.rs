@@ -43,7 +43,7 @@ impl physical::Physical for XpEpubLeaves {
     fn image_window(&self, bytes: *mut u8, length: u32) {
         unsafe { (self.image_read_window)(bytes, length) };
     }
-    #[cfg(feature = "reader-strips")]
+    #[cfg(any(feature = "reader-strips", feature = "display-uc8253"))]
     fn source(&self, source: *mut crate::display_source::DisplaySource) -> bool {
         unsafe { (self.display_source)(source) != 0 }
     }
@@ -87,6 +87,7 @@ impl EpubSession {
             let old = match query {
                 Query::FreeHeap => xp_ui::reader::render::Query::FreeHeap,
                 Query::MaxBlock => xp_ui::reader::render::Query::MaxBlock,
+                Query::Mode => return self.leaves.query(query),
                 Query::IsBw => xp_ui::reader::render::Query::IsBw,
                 _ => panic!("legacy physical query"),
             };

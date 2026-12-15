@@ -17,18 +17,6 @@ fn decimal(mut value: u64, bytes: &mut [u8; 20]) -> &[u8] {
 }
 
 impl EpubSession {
-    fn move_clipping_store(&self, source: &Text, destination: &Text) -> bool {
-        #[cfg(feature = "app-test")]
-        if let Some(legacy) = self.legacy_read_folder.get() {
-            return unsafe { (legacy.move_book)(source.wire(), destination.wire()) != 0 };
-        }
-        self.clipping_store()
-            .and_then(|store| store.operation())
-            .is_some_and(|operation| {
-                operation.read(|store| store.move_book(source.bytes(), destination.bytes()))
-            })
-    }
-
     pub(super) fn read_folder_destination(&self, source: &Text) -> Option<Text> {
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.lifetime_overrides {
@@ -72,7 +60,7 @@ impl EpubSession {
         Some(destination)
     }
 
-    pub(super) fn move_to_read_folder(&self, source: &Text, destination: &Text, old_cache: &Text) {
+    pub(super) fn move_to_read_folder(&self, source: &Text, destination: &Text, _old_cache: &Text) {
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.lifetime_overrides {
             unsafe {
@@ -80,22 +68,9 @@ impl EpubSession {
                     hook.context,
                     source.wire(),
                     destination.wire(),
-                    old_cache.wire(),
+                    _old_cache.wire(),
                 )
             };
-            return;
-        }
-        // Reserve the largest scratch paths before moving anything. Reusing them
-        // keeps allocation failure out of the sidecar rollback sequence.
-        let mut from = Text::default();
-        let mut to = Text::default();
-        let mut cache = Text::default();
-        if from.assign_parts(&[source.bytes(), b".rights"]).is_err()
-            || to.assign_parts(&[destination.bytes(), b".rights"]).is_err()
-            || cache
-                .assign_parts(&[b"/.crosspoint/epub_", b"18446744073709551615"])
-                .is_err()
-        {
             return;
         }
         self.loop_log_parts(
@@ -107,95 +82,46 @@ impl EpubSession {
                 destination.bytes(),
             ],
         );
-        let moved = self.move_clipping_store(source, destination);
+        let moved = self
+            .clipping_store()
+            .and_then(|store| store.operation())
+            .is_some_and(|operation| {
+                operation
+                    .read(|store| store.move_book_with_state(source.bytes(), destination.bytes()))
+            });
         if !moved {
-            self.loop_log_parts(
-                1,
-                &[b"Failed to move finished book and clippings to '/Read' folder"],
-            );
-            return;
+            self.loop_log_parts(1, &[b"Failed to move finished book to '/Read' folder"]);
         }
-        const SIDECARS: [&[u8]; 2] = [b".key", b".rights"];
-        for (index, sidecar) in SIDECARS.iter().enumerate() {
-            from.assign_parts(&[source.bytes(), sidecar])
-                .expect("reserved source sidecar");
-            if unsafe { (self.resources.path_exists)(from.wire()) } == 0 {
-                continue;
+    }
+}
+
+pub(in crate::app) fn book_moved(
+    leaves: &super::abi::XpEpubLeaves,
+    from: &[u8],
+    to: &[u8],
+    old: &[u8],
+    new: &[u8],
+) {
+    let source = app_abi::Text::from_bytes(from);
+    let destination = app_abi::Text::from_bytes(to);
+    unsafe {
+        #[cfg(not(feature = "app-test"))]
+        {
+            unsafe extern "C" {
+                fn xp_reader_sleep_moved(from: app_abi::Text, to: app_abi::Text);
             }
-            to.assign_parts(&[destination.bytes(), sidecar])
-                .expect("reserved destination sidecar");
-            if unsafe { (self.leaves.path_rename)(from.wire(), to.wire()) } != 0 {
-                continue;
-            }
-            self.loop_log_parts(
-                1,
-                &[
-                    b"Failed to move sidecar ",
-                    from.bytes(),
-                    b" -> ",
-                    to.bytes(),
-                ],
-            );
-            for prior in &SIDECARS[..index] {
-                from.assign_parts(&[source.bytes(), prior])
-                    .expect("reserved source rollback");
-                to.assign_parts(&[destination.bytes(), prior])
-                    .expect("reserved destination rollback");
-                unsafe { (self.leaves.path_rename)(to.wire(), from.wire()) };
-            }
-            if unsafe { (self.leaves.path_rename)(destination.wire(), source.wire()) } == 0 {
-                self.loop_log_parts(
-                    1,
-                    &[
-                        b"Failed to restore epub after sidecar move failure: ",
-                        destination.bytes(),
-                        b" -> ",
-                        source.bytes(),
-                    ],
-                );
-            }
-            return;
+            xp_reader_sleep_moved(source, destination);
         }
-        let hash = unsafe { (self.leaves.native_path_hash)(destination.wire()) };
-        let mut number = [0; 20];
-        cache
-            .assign_parts(&[b"/.crosspoint/epub_", decimal(hash, &mut number)])
-            .expect("reserved cache path");
-        let mut moved = false;
-        if !old_cache.is_empty() && unsafe { (self.resources.path_exists)(old_cache.wire()) } != 0 {
-            moved = unsafe { (self.leaves.path_rename)(old_cache.wire(), cache.wire()) } != 0;
-            if !moved {
-                self.loop_log_parts(
-                    1,
-                    &[
-                        b"Failed to rename cache dir ",
-                        old_cache.bytes(),
-                        b" -> ",
-                        cache.bytes(),
-                        b" (non-fatal)",
-                    ],
-                );
-            }
-        }
-        unsafe {
-            super::stores::update_path(
-                self.leaves,
-                source.wire(),
-                destination.wire(),
-                old_cache.wire(),
-                if moved {
-                    cache.wire()
-                } else {
-                    old_cache.wire()
-                },
-            )
-        };
-        let matches = unsafe { (self.leaves.state_open_path)().bytes() == Some(source.bytes()) };
-        if matches {
-            unsafe {
-                (self.leaves.state_set_open_path)(destination.wire());
-                super::stores::save_state(self.leaves);
-            }
+        super::stores::update_path(
+            leaves,
+            source,
+            destination,
+            app_abi::Text::from_bytes(old),
+            app_abi::Text::from_bytes(new),
+        );
+        if (leaves.state_open_path)().bytes() == Some(from) {
+            (leaves.state_set_open_path)(destination);
+            super::stores::save_state(leaves);
         }
     }
 }

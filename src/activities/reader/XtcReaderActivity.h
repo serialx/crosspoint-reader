@@ -4,11 +4,14 @@
 #include <xp_ui_boot.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "ReaderActivity.h"
 
-class XtcReaderActivity final : public ReaderActivity {
+struct XtcPresentation;
+
+class XtcReaderActivity : public ReaderActivity {
   std::shared_ptr<Xtc> xtc;
   XpUiXtcState state{};
 
@@ -19,7 +22,23 @@ class XtcReaderActivity final : public ReaderActivity {
     std::string title;
   };
 
-  void renderPage();
+  bool renderPage();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+ protected:
+  struct Retry {
+    uint32_t committed = 0;
+    std::optional<uint32_t> requested;
+  };
+  virtual Retry* retryState() { return nullptr; }
+  virtual XtcPresentation* displayedPage() { return nullptr; }
+
+ private:
+  enum class PageRenderResult { Drawn, Memory, Unreadable };
+  PageRenderResult renderResidentPage();
+  bool retryPage();
+  static bool replayPage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+  static bool replayBarePage(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+#endif
   void openChapterSelection();
   void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position) const;
   StatusBarInfo getStatusBarInfo() const;
@@ -35,6 +54,9 @@ class XtcReaderActivity final : public ReaderActivity {
   void applyInitialOrientation() override;
 
  public:
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  static std::unique_ptr<XtcReaderActivity> create(GfxRenderer&, MappedInputManager&, std::string, bool);
+#endif
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                              bool allowFastInitialRefresh)
       : ReaderActivity("XtcReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}

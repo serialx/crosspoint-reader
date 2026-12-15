@@ -24,7 +24,9 @@ impl EpubSession {
             return;
         }
         let access = self.lock_resources();
-        self.settle_overlay_refresh(&access);
+        if self.settle_and_replace_toolbar(&access, false) {
+            return;
+        }
         if self.model(|state| state.page_stored) {
             unsafe { (self.leaves.render_restore_bw)(0) };
             let stored = self.render_operation(&access, Command::StoreBw) != 0;
@@ -38,7 +40,9 @@ impl EpubSession {
 
     pub(super) fn redraw_overlay(&self) {
         let access = self.lock_resources();
-        self.settle_overlay_refresh(&access);
+        if self.settle_and_replace_toolbar(&access, false) {
+            return;
+        }
         self.render_overlay(&access);
         self.push_overlay_refresh(&access);
     }
@@ -48,6 +52,17 @@ impl EpubSession {
         if self.model(|state| state.page_stored) {
             {
                 let access = self.lock_resources();
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    target_os = "none",
+                    not(feature = "app-test")
+                ))]
+                if self.page_resources(&access).overlay_backing() {
+                    drop(access);
+                    self.redraw_overlay();
+                    return;
+                }
                 self.settle_overlay_refresh(&access);
                 unsafe { (self.leaves.render_restore_bw)(0) };
                 let stored = self.render_operation(&access, Command::StoreBw) != 0;
@@ -229,6 +244,9 @@ impl EpubSession {
             }
             Overlay::Page => {}
         }
+        // Publish and paint under the same render loan. A finishing page cannot
+        // see the new toolbar and paint it before we capture the clean page.
+        let access = self.lock_resources();
         self.model(|state| {
             state.overlay = target;
             state.focused_tool = focus;
@@ -238,8 +256,9 @@ impl EpubSession {
             state.panel_hold_jumped = false;
         });
         if self.model(|state| state.facts.section.is_some() && !state.facts.frame_stale) {
-            let access = self.lock_resources();
-            self.settle_overlay_refresh(&access);
+            if self.settle_and_replace_toolbar(&access, matches!(previous, Overlay::Page)) {
+                return;
+            }
             if matches!(previous, Overlay::Page) {
                 let stored = self.render_operation(&access, Command::StoreBw) != 0;
                 self.model(|state| state.page_stored = stored);
@@ -251,6 +270,7 @@ impl EpubSession {
             self.render_overlay(&access);
             self.push_overlay_refresh(&access);
         } else {
+            drop(access);
             self.request_update();
         }
     }

@@ -24,9 +24,10 @@ project = Path(env.subst("$PROJECT_DIR"))
 workspace = project / "rust"
 target_dir = Path(env.subst("$BUILD_DIR")) / "rust"
 mcu = env.BoardConfig().get("build.mcu")
+riscv = mcu in ("esp32c3", "esp32c61")
 command = [cargo]
-if mcu == "esp32c3":
-    target = "riscv32imc-unknown-none-elf"
+if riscv:
+    target = "riscv32imac-unknown-none-elf" if mcu == "esp32c61" else "riscv32imc-unknown-none-elf"
 elif mcu == "esp32s3":
     target = "xtensa-esp32s3-none-elf"
     rustup = shutil.which("rustup")
@@ -42,10 +43,16 @@ else:
 command += ["build", "--locked", "--release", "-p", "xp-ffi", "--target", target]
 sys.path.insert(0, str(project / "scripts"))
 from rust_display_features import display_features
+from rust_sysroot import library
+
+try:
+    library([] if riscv else ["+esp"])
+except (OSError, subprocess.CalledProcessError) as error:
+    fail(f"{error}; check the Rust setup in docs/contributing/rust.md")
 
 defines = env.ParseFlags(env.get("BUILD_FLAGS", [])).get("CPPDEFINES", [])
-toolchain_package = "toolchain-riscv32-esp" if mcu == "esp32c3" else "toolchain-xtensa-esp-elf"
-compiler_name = "riscv32-esp-elf-g++" if mcu == "esp32c3" else "xtensa-esp32s3-elf-g++"
+toolchain_package = "toolchain-riscv32-esp" if riscv else "toolchain-xtensa-esp-elf"
+compiler_name = "riscv32-esp-elf-g++" if riscv else "xtensa-esp32s3-elf-g++"
 compiler = Path(env.PioPlatform().get_package_dir(toolchain_package)) / "bin" / compiler_name
 try:
     panel_features = display_features(
@@ -53,19 +60,40 @@ try:
 except (OSError, subprocess.CalledProcessError) as error:
     fail(f"cannot preprocess SDK panel selection: {error}\n{getattr(error, 'stderr', '')}")
 env.Append(CPPDEFINES=["XP_SD_FONT_CATALOG"])
-features = panel_features + ["sd-font-catalog"]
-if any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in defines):
+features = panel_features + ["sd-font-catalog", "complex-shaping"]
+compare = "display-uc8253" in panel_features and any(
+    d == "XP_FBF_COMPARE" or
+    isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "XP_FBF_COMPARE" and str(d[1]) == "1"
+    for d in defines
+)
+env["XP_SIMPLE_BAND_COMPARE"] = compare
+env["XP_SSD1677_RESIDENT"] = "ssd1677-resident" in panel_features
+if compare:
+    features.append("simple-band-compare")
+# Sticky inherits BOARD_HAS_PSRAM from the board manifest.
+board_flags = env.BoardConfig().get("build.extra_flags", [])
+board_defines = env.ParseFlags(board_flags).get("CPPDEFINES", []) + defines
+has_psram = any((d[0] if isinstance(d, (tuple, list)) else d) == "BOARD_HAS_PSRAM" for d in board_defines)
+if has_psram:
+    features.append("paired-gray")
+if mcu == "esp32c61" or has_psram:
     features.append("vector-fonts")
-command += ["--features", ",".join(features)]
 if mcu == "esp32s3":
-    # Building the sysroot needs registry crates, even with only local dependencies.
-    command += ["-Zbuild-std=core,alloc"]
-else:
+    disabled = any(
+        isinstance(d, (tuple, list)) and len(d) == 2 and d[0] == "CROSSPOINT_ACCELERATED_IMAGES" and str(d[1]) == "0"
+        for d in board_defines
+    )
+    if has_psram and not disabled:
+        features.append("s3-images")
+command += ["--features", ",".join(features)]
+command += ["-Zbuild-std=core,alloc"]
+if riscv:
     command += ["--offline"]
 
 process_env = os.environ.copy()
 process_env["XP_I18N_BUILTIN_LANGS"] = env.GetProjectOption("custom_i18n_builtin_langs", "all")
 process_env["XP_I18N_STRIP_UNUSED"] = "1"
+process_env["XP_I18N_EEGO_A4"] = "1" if "-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags") else "0"
 process_env["PYTHON"] = env.subst("$PYTHONEXE")
 for name in ("FREEINK_UC8279X4_GRAY_SPEED", "FREEINK_UC8279X4_QUALITY_COVERAGE_PCT"):
     value = next((str(d[1]) for d in defines
@@ -74,15 +102,16 @@ for name in ("FREEINK_UC8279X4_GRAY_SPEED", "FREEINK_UC8279X4_QUALITY_COVERAGE_P
         process_env.pop(name, None)
     else:
         process_env[name] = value
-if mcu == "esp32c3":
+if riscv:
+    process_env["RUSTC_BOOTSTRAP"] = "1"
     # Preserve offline Rust backtraces in non-flashed DWARF before filtering EH.
-    flag = "-Cllvm-args=--force-dwarf-frame-section"
+    flags = ["-Cllvm-args=--force-dwarf-frame-section", "-Ctarget-feature=+relax"]
     if "CARGO_ENCODED_RUSTFLAGS" in process_env:
         process_env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
-            value for value in (process_env["CARGO_ENCODED_RUSTFLAGS"], flag) if value
+            value for value in (process_env["CARGO_ENCODED_RUSTFLAGS"], *flags) if value
         )
     else:
-        process_env["RUSTFLAGS"] = process_env.get("RUSTFLAGS", "") + " " + flag
+        process_env["RUSTFLAGS"] = process_env.get("RUSTFLAGS", "") + " " + " ".join(flags)
 process_env["CARGO_TARGET_DIR"] = str(target_dir)
 # Setup is explicit: rustup must not fetch a missing pinned toolchain during pio.
 process_env["RUSTUP_AUTO_INSTALL"] = "0"
@@ -92,11 +121,11 @@ except (OSError, subprocess.CalledProcessError) as error:
     fail(f"{error}; install the required toolchain first (docs/contributing/rust.md)")
 
 library_dir = target_dir / target / "release"
-# Prebuilt C3 core/alloc retain unwind metadata through LTO despite panic=abort.
 # Keep Cargo's archive intact; only its LTO object is filtered in the link copy.
-# Prebuilt compiler_builtins keep their original EH metadata.
-if mcu == "esp32c3":
-    framework = Path(env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs"))
+# Other archive members keep their original EH metadata.
+if riscv:
+    package = "framework-arduino-c61-skeleton-lib" if mcu == "esp32c61" else "framework-arduinoespressif32-libs"
+    framework = Path(env.PioPlatform().get_package_dir(package))
     config = (framework / mcu / "sdkconfig").read_text()
     if "# CONFIG_ESP_SYSTEM_USE_EH_FRAME is not set" in config:
         toolchain = Path(env.PioPlatform().get_package_dir("toolchain-riscv32-esp"))
@@ -142,5 +171,13 @@ def rust_libflags(target, source, env, for_signature):
 env["_RUST_LIBFLAGS"] = rust_libflags
 env["_LIBFLAGS"] = "${_RUST_LIBFLAGS}"
 env.Append(CPPPATH=[str(workspace / "crates" / "xp-ffi" / "include")])
+# The SDK factory owns the storage sized by the Rust display ABI.
+def panel_factory(build_env, node):
+    header = workspace / "crates" / "xp-display" / "include" / "xp_display.h"
+    build_env.Depends(node.get_abspath() + ".o", str(header))
+    return node
+
+
+env.AddBuildMiddleware(panel_factory, "*/driver/RustPanelDriver.cpp")
 # Track the real archive so Rust-only edits relink the ELF without a stamp file.
 env.Depends("$BUILD_DIR/${PROGNAME}.elf", str(library_dir / "libxp_ffi.a"))

@@ -116,6 +116,24 @@ pub(crate) unsafe fn paint_request_current(arena: &[u8], request: &Request) -> u
     }
     paint(arena, target, request)
 }
+#[cfg(feature = "paired-gray")]
+pub(crate) unsafe fn paint_pair(arena: &[u8], request: &Request, bytes: &mut [u8]) -> bool {
+    let mut target = core::mem::MaybeUninit::uninit();
+    if xp_native_render_target(target.as_mut_ptr(), ptr::null_mut()) == 0 {
+        return false;
+    }
+    let target = target.assume_init_mut();
+    let glyphs = &mut target.glyphs;
+    glyphs.strip = 2;
+    glyphs.origin_y = 0;
+    glyphs.rows = glyphs.height;
+    glyphs.buffer = bytes.as_mut_ptr();
+    glyphs.buffer_len = bytes.len() as u32;
+    if !glyphs.valid() || glyphs.scanning != 0 {
+        return false;
+    }
+    paint(arena, target, request) == 0
+}
 impl Resources for Direct<'_> {
     fn context(&self) -> *mut c_void {
         (self as *const Self).cast_mut().cast()
@@ -203,7 +221,7 @@ unsafe fn resolved_scan_style(owner: *const Owner, font: i32, style: u8) -> Opti
 unsafe extern "C" fn miss(
     context: *mut c_void,
     cp: u32,
-    resolved: *const xp_core::font::raw::Glyph,
+    resolved: *const core::ffi::c_void,
     draw: *mut Draw,
     source: *mut BitmapSource,
 ) -> xp_core::glyph::Bitmap {
@@ -218,9 +236,12 @@ unsafe extern "C" fn miss(
 
 /// The caller holds the Page, physical target and font owners for the pass.
 /// This function creates no native Page facade and no page callback table.
-#[inline(never)]
+#[inline(always)]
 pub(crate) unsafe fn paint(arena: &[u8], target: &Target, request: &Request) -> u32 {
-    if !target.glyphs.valid() || target.glyphs.buffer.is_null() || target.fonts.is_null() {
+    if !target.glyphs.valid()
+        || (target.glyphs.scanning == 0 && target.glyphs.buffer.is_null())
+        || target.fonts.is_null()
+    {
         return 1;
     }
     let provider = fonts::xp_font_registry_provider(target.fonts.cast());
@@ -267,9 +288,51 @@ pub(crate) unsafe fn paint(arena: &[u8], target: &Target, request: &Request) -> 
         request.y,
         request.mode,
         observer(),
+        #[cfg(feature = "display-uc8253")]
+        None,
         #[cfg(feature = "strip-spike")]
         None,
     )
+}
+
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+fn screen_text_ready(arena: &[u8], fonts: &Owner, section: i32) -> page::Result<bool> {
+    let page = page::Page::open(arena)?;
+    let loaded = |id| id == section || fonts.registry.contains(id);
+    for i in 0..page.element_count() {
+        let element = page.element(i)?;
+        match element.tag()? {
+            1 => {
+                let line = element.line()?;
+                if !loaded(line.block_font(section)?)
+                    || line
+                        .fonts()?
+                        .is_some_and(|ids| ids.iter().any(|&id| id != 0 && !loaded(id)))
+                {
+                    return Ok(false);
+                }
+            }
+            2 => return Ok(false),
+            4 if !loaded(element.record()?.values[2] as i32) => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+/// # Safety
+/// The caller lends a decoded page and its loaded-font owner for this check.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_page_screen_text_ready(
+    arena: *const u8,
+    len: usize,
+    fonts: &Owner,
+    section: i32,
+) -> bool {
+    !arena.is_null()
+        && len <= isize::MAX as usize
+        && screen_text_ready(slice::from_raw_parts(arena, len), fonts, section).unwrap_or(false)
 }
 
 /// # Safety
@@ -285,4 +348,45 @@ pub unsafe extern "C" fn xp_page_paint(
         return 1;
     }
     paint(slice::from_raw_parts(arena, len), &*target, &*request)
+}
+
+#[cfg(feature = "display-uc8253")]
+pub(crate) unsafe fn record(
+    arena: &[u8],
+    target: &Target,
+    provider: &Provider,
+    plan: Recording<'_>,
+    font: i32,
+    x: i32,
+    y: i32,
+) -> u32 {
+    let mut paint = GlyphPaint {
+        target: ptr::read(&target.glyphs),
+        source: core::mem::zeroed(),
+        x: 0,
+        y: 0,
+        state: 1,
+    };
+    let direct = Direct {
+        arena,
+        target,
+        font: Cell::new(font),
+        style: Cell::new(0),
+        dither_images: false,
+    };
+    render(
+        arena.as_ptr(),
+        arena.len(),
+        provider,
+        &direct,
+        &mut paint,
+        font,
+        x,
+        y,
+        0,
+        None,
+        Some(plan),
+        #[cfg(feature = "strip-spike")]
+        None,
+    )
 }

@@ -29,7 +29,7 @@ def make_fixture(work):
         offset += len(row)
     cache = work / 'cache'
     cache.mkdir()
-    (cache / 'book.bin').write_bytes(struct.pack('<BIHH', 10, table, 2, 1) + metadata +
+    (cache / 'book.bin').write_bytes(struct.pack('<BIHH', 11, table, 2, 1) + metadata +
                                    struct.pack('<III', *offsets) + b''.join(rows))
     (cache / 'source.css').write_text('p { margin-top: 2em; }\n')
     source = work / 'source.epub'

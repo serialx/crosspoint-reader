@@ -56,6 +56,7 @@ struct BuildStats {
   bool indexReplaced = false;
   bool ranksDegraded = false;
   bool dedupDegraded = false;
+  bool outOfMemory = false;
 };
 
 // Walk `rootPath`, write `/.crosspoint/library.idx`, and report what happened.

@@ -156,7 +156,7 @@ pub fn label(language: u8, kind: u8, index: u8, value: u8, scratch: &mut [u8]) -
             if value == 0 {
                 TABS.get((idx + 1) % 4).copied()
             } else {
-                Some(if index == 3 || index == 2 && value == 4 {
+                Some(if index == 3 && value != 5 || index == 2 && value == 4 {
                     TOGGLE
                 } else {
                     SELECT

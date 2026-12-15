@@ -8,7 +8,7 @@
 
 #include "CrossPointSettings.h"
 
-FontInstaller::FontInstaller(FontInstallCatalog& registry) : registry_(registry) {}
+FontInstaller::FontInstaller(const FontInstallCatalog& registry) : registry_(registry) {}
 
 bool FontInstaller::isValidFamilyName(const char* name) {
   if (name == nullptr || name[0] == '\0') return false;
@@ -97,11 +97,15 @@ bool FontInstaller::validateCpfontFile(const char* path) {
   }
 
   uint8_t magic[CPFONT_MAGIC_LEN];
-  size_t bytesRead = file.read(magic, CPFONT_MAGIC_LEN);
+  const int bytesRead = file.read(magic, CPFONT_MAGIC_LEN);
   file.close();
 
-  if (bytesRead < CPFONT_MAGIC_LEN) {
-    LOG_ERR("FONT", "File too small: %s (%zu bytes)", path, bytesRead);
+  if (bytesRead < 0) {
+    LOG_ERR("FONT", "Failed to read magic in: %s", path);
+    return false;
+  }
+  if (bytesRead != static_cast<int>(CPFONT_MAGIC_LEN)) {
+    LOG_ERR("FONT", "File too small: %s (%d bytes)", path, bytesRead);
     return false;
   }
 
@@ -156,7 +160,5 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
 
   return Error::OK;
 }
-
-void FontInstaller::refreshRegistry() { registry_.discover(); }
 
 bool FontInstaller::isFamilyInstalled(const char* familyName) const { return bool(registry_.findFamily(familyName)); }

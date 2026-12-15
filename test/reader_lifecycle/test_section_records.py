@@ -4,14 +4,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
+def main(output):
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = (ROOT / 'test/reader_lifecycle/section_records_oracle.cpp').read_text()
     allocators = '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';'
@@ -19,8 +19,6 @@ def main():
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', allocators)
     host = (ROOT / 'test/cmake/xp_ffi_host.cpp').read_text()
     source += host[host.index('// Suites without keyboard physical services'):]
-    output = Path(os.environ.get('XP_SECTION_RECORDS_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='section-records-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'
     cpp.write_text(source)
     flags = rust_link_flags()
@@ -40,4 +38,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_SECTION_RECORDS_EVIDENCE_DIR', 'section-records-') as output:
+        main(output)

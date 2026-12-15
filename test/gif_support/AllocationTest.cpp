@@ -85,7 +85,19 @@ TEST(GifAllocations, ReleasesEveryOwnerWhenEachRequestFails) {
 }
 
 TEST(GifAllocations, PropagatesInputAndOutputFailures) {
-  for (int failure = -3; failure < 6; ++failure) {
+  int writes = 0;
+  {
+    Source source;
+    const auto input = source.input();
+    Sink sink;
+    const XpImageConfig frame{0, 0, 4, 4, 8, 8, 0, 0, 1, 1, 0, 2};
+    const XpImageCallbacks callbacks{&sink, Sink::target, Sink::io};
+    ASSERT_TRUE(xp_gif_frame(&input, &frame, &callbacks, true));
+    writes = sink.writes;
+  }
+  // The cache stages rows, so fail each write it actually makes.
+  ASSERT_GT(writes, 1);
+  for (int failure = -3; failure < writes; ++failure) {
     Source source;
     const auto input = source.input();
     Sink sink;

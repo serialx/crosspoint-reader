@@ -10,6 +10,7 @@ use xp_ui::{
 };
 
 impl EpubSession {
+    #[optimize(speed)]
     pub(super) fn try_idle_loop(&self) -> bool {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.loop_hooks {

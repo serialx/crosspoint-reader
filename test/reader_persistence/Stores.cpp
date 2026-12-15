@@ -12,11 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "../support/StoreWire.h"
+
 struct Leaves {
   void (*rows)(void*, XpStoreRows*);
   void (*rowsClose)(void*);
   void (*move)(size_t, size_t);
-  void (*document)(uint8_t, void*, XpStoreJsonOps*, XpStorePersistOps*, XpStoreState*);
+  void (*document)(uint8_t, void*, XpStoreSink*, XpStorePersistOps*, XpStoreState*);
   void (*log)(uint8_t, XpAppText, XpAppText);
 };
 struct Resources {
@@ -43,8 +45,8 @@ struct Result {
 };
 Result run(bool rust, int failAt, bool failMkdir) {
   JsonDocument empty;
-  RECENT_BOOKS.fromJson(empty.as<JsonVariantConst>());
-  APP_STATE.fromJson(empty.as<JsonVariantConst>());
+  wire_test::load(RECENT_BOOKS, empty.as<JsonVariantConst>());
+  wire_test::load(APP_STATE, empty.as<JsonVariantConst>());
   APP_STATE.openEpubPath = "/old.epub";
   APP_STATE.readerActivityLoadCount = 7;
   APP_STATE.sleepCycle.state = 65535;
@@ -59,8 +61,8 @@ Result run(bool rust, int failAt, bool failMkdir) {
   Result out;
   auto capture = [&](bool result) {
     JsonDocument state, recent;
-    APP_STATE.toJson(state);
-    RECENT_BOOKS.toJson(recent);
+    wire_test::save(APP_STATE, state);
+    wire_test::save(RECENT_BOOKS, recent);
     std::string a, b;
     serializeJson(state, a);
     serializeJson(recent, b);

@@ -77,6 +77,7 @@ struct ActivityResult {};
 struct {void loadFromFile(){}} OPDS_STORE;
 struct RustActivityAdapter:CatalogUiActivity {
  void render(RenderLock&&);bool paintRustScene(const XpUiScene&);
+ void finishPaintedScene(const XpUiScene&,bool);
  virtual void rustSceneFailed() {}
  bool rustSceneCurrent()const{return true;}void requestUpdate(){}
 };
@@ -89,10 +90,12 @@ struct RustActivityAdapter:CatalogUiActivity {
                                       'XpUiSceneGate gate{};\n'
                                       'uint32_t lastHeld=0;bool lastContact=false;')
             fixture += method(adapter, '::rejectRustScene(') + '\n' + method(adapter, '::publishRustScene(')
+        if 'void RustActivityAdapter::finishPaintedScene(' in adapter:
+            fixture += method(adapter, '::finishPaintedScene(') + '\n'
         fixture += method(adapter, '::render(') + '\n' + method(adapter, '::paintRustScene(')
         fixture += r'''
 struct OpdsServerListActivity:RustActivityAdapter {
- struct {bool processRender(Renderer&,int){return false;}} optionPopup;
+ struct {bool processOver(Renderer&,int,OpdsServerListActivity*){return false;}} optionPopup;
  int mappedInput=0;
  void render(RenderLock&&);void resetSelection(){}
  void reload(){auto resultHandler = ''' + callback + r''' resultHandler(ActivityResult{});}

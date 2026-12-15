@@ -88,7 +88,6 @@ pub union LaunchValue {
     pub keyboard: *const KeyboardLaunch,
     pub opds_server: u32,
     pub settings_section: u8,
-    pub plugins_show_opds: u8,
     pub transfer_join_network: u8,
     pub sleep_from_timeout: u8,
 }
@@ -114,7 +113,6 @@ pub enum LaunchPayload {
     Reader(ReaderLaunch),
     Opds(u32),
     Settings(u8),
-    Plugins(u8),
     Transfer(u8),
     Sleep(u8),
     // First production consumer: P17-L1 or S3.
@@ -125,6 +123,7 @@ pub enum LaunchPayload {
 }
 
 impl Launch {
+    #[inline(always)]
     pub fn new(kind: LaunchKind, payload: LaunchPayload) -> Self {
         use LaunchPayload::*;
         assert!(
@@ -135,14 +134,19 @@ impl Launch {
                     | (READER, Reader(_))
                     | (OPDS, Opds(_))
                     | (SETTINGS, Settings(_))
-                    | (PLUGINS, Plugins(_))
                     | (FILE_TRANSFER, Transfer(_))
                     | (SLEEP, Sleep(_))
                     | (DIALOG, Dialog(_))
                     | (KEYBOARD, Keyboard(_))
                     | (SETTINGS_SECTION, SettingsSection(0..=5))
                     | (
-                        LIBRARY | OPDS_PICKER | USB_DRIVE | BOOT | CRASH | FRONTLIGHT_PANEL,
+                        LIBRARY
+                            | OPDS_PICKER
+                            | PLUGINS
+                            | USB_DRIVE
+                            | BOOT
+                            | CRASH
+                            | FRONTLIGHT_PANEL,
                         None
                     )
             ),
@@ -155,7 +159,6 @@ impl Launch {
             Reader(reader) => LaunchValue { reader },
             Opds(opds_server) => LaunchValue { opds_server },
             Settings(settings_section) => LaunchValue { settings_section },
-            Plugins(plugins_show_opds) => LaunchValue { plugins_show_opds },
             Transfer(transfer_join_network) => LaunchValue {
                 transfer_join_network,
             },
@@ -186,7 +189,8 @@ pub struct RemoteTurn {
 #[derive(Clone, Copy)]
 pub struct BootInput {
     pub allow_sleep_at: u32,
-    pub wake_release_pending: u8,
+    pub suppress_power: u8,
+    pub power_held: u8,
 }
 
 pub type EventKind = u8;
@@ -260,6 +264,7 @@ pub struct XpAppClipResult {
     pub start_offset: u32,
     pub end_offset: u32,
     pub action: u8,
+    pub cursor_at_start: u8,
 }
 
 #[repr(C)]
@@ -389,7 +394,7 @@ pub struct Compatibility {
 pub struct MappedSnapshot {
     pub input: xp_ui::model::Input,
     pub power_held_ms: u32,
-    pub power_pressed: u8,
+    pub power_physical: u8,
     pub power_released: u8,
     pub power_held: u8,
     pub physical_down: u8,
@@ -408,6 +413,7 @@ pub struct MappedSnapshot {
     pub status_bar_tap: u8,
     pub suppressed_release: u8,
     pub cpu_hold: u8,
+    pub shared_confirm_release: u8,
 }
 
 #[repr(C)]
@@ -420,7 +426,7 @@ pub struct Settings {
     pub home_double: u8,
     pub home_long: u8,
     pub short_power: u8,
-    pub double_power_light: u8,
+    pub double_power: u8,
     pub slide_action: u8,
     pub tilt: u8,
     pub reader_orientation: u8,
@@ -428,7 +434,7 @@ pub struct Settings {
     pub screen_inverted: u8,
     pub touch_reader: u8,
     pub frontlight_on: u8,
-    pub is_x4pro: u8,
+    pub can_double_power: u8,
     pub is_papermono: u8,
 }
 
@@ -439,6 +445,7 @@ pub struct DisplayGeometry {
     pub height: i32,
     pub orientation: i32,
     pub frame_available: u8,
+    pub uc8253: u8,
 }
 
 #[repr(C)]
@@ -495,6 +502,7 @@ pub struct Theme {
     pub columns: u8,
     pub touch: u8,
     pub body_bold: u8,
+    pub inverted: u8,
 }
 
 #[repr(C)]
@@ -640,7 +648,10 @@ pub struct Runtime {
     pub input_shared_power_mode: unsafe extern "C" fn(u8),
     #[cfg(not(feature = "app-test"))]
     pub input_poll: unsafe extern "C" fn(u8, u8) -> crate::hal::gpio::Poll,
+    #[cfg(feature = "app-test")]
     pub input_power_confirm: unsafe extern "C" fn(u8),
+    #[cfg(not(feature = "app-test"))]
+    pub input_power_suppressed: unsafe extern "C" fn(u8),
     pub input_remote_click: unsafe extern "C" fn(u8) -> u8,
     pub loop_settings: unsafe extern "C" fn(*mut Settings),
     pub display_geometry: unsafe extern "C" fn() -> DisplayGeometry,
@@ -661,9 +672,12 @@ pub struct Runtime {
     #[cfg(not(feature = "app-test"))]
     pub tilt_context: unsafe extern "C" fn(*mut crate::hal::tilt::Context),
     pub battery_capacity_step: unsafe extern "C" fn() -> u8,
+    #[cfg(feature = "app-test")]
     pub fading_fix: unsafe extern "C" fn(u8),
+    #[cfg(not(feature = "app-test"))]
+    pub display_poll: unsafe extern "C" fn(u8, u8),
     pub memory_diagnostic: unsafe extern "C" fn(),
-    pub console_service: unsafe extern "C" fn(),
+    pub console_service: unsafe extern "C" fn(u8) -> u8,
     pub screenshot: unsafe extern "C" fn(),
     pub touch_feedback: unsafe extern "C" fn(u8),
     pub frontlight_present: unsafe extern "C" fn() -> u8,
@@ -755,6 +769,7 @@ pub const INPUT_POLLED: u8 = 12;
 pub const RESET_HOME_INPUT: u8 = 13;
 pub const BOOT_INPUT_STATE: u8 = 14;
 pub const MEMORY_DEFAULT: u8 = 0;
+#[cfg(not(all(feature = "band-only", target_os = "none")))]
 pub const MEMORY_PSRAM_ONLY: u8 = 1;
 pub const BOOK_REFLOWABLE: u8 = 0;
 pub const BOOK_XTC: u8 = 1;

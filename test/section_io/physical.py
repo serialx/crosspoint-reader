@@ -74,12 +74,13 @@ def main():
         args.output = binary.parent / f'section-physical-{time.time_ns()}'
     args.output.mkdir(parents=True, exist_ok=False)
     approved = json.loads(gzip.decompress((Path(__file__).parent / 'physical_baselines.json.gz').read_bytes()))
+    hashes = json.loads(Path(__file__).with_name("physical-v80.json").read_text())
     source = synthetic()
     baselines, schedule = {}, []
     for mode in MODES:
         baseline = run_owner(binary, mode, source)
         trace = baseline['physical_trace']
-        if hashlib.sha256(trace.encode()).hexdigest() != approved[mode]['sha256']:
+        if hashlib.sha256(trace.encode()).hexdigest() != hashes[mode]:
             raise ValueError(f'{mode}: physical baseline differs from accepted mapping')
         extra = [row for row in baseline['mapping'] if 'extra' in row]
         if extra != approved[mode]['extra']:

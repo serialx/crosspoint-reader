@@ -5,6 +5,48 @@ fn punctuation(cp: u32) -> bool {
     (cp < 128 && (cp as u8).is_ascii_punctuation())
         || matches!(cp,0xa1|0xab|0xbb|0xbf|0x2010..=0x205e|0x3008..=0x3011)
 }
+fn transform_word(word: &mut [u8], transform: crate::css::Transform, pending: &mut bool) -> usize {
+    use crate::{css::Transform, text};
+    if matches!(transform, Transform::Unset | Transform::None) && !*pending {
+        return word.len();
+    }
+    let mut read = 0;
+    let mut written = 0;
+    while read < word.len() {
+        let start = read;
+        let Some(cp) = utf8::next(word, &mut read) else {
+            break;
+        };
+        let mapped = match transform {
+            Transform::Uppercase => text::small_caps_upper(cp),
+            Transform::Capitalize if *pending => text::small_caps_upper(cp),
+            Transform::Lowercase => text::lower(cp),
+            _ => cp,
+        };
+        if *pending && cp != 32 && !punctuation(cp) && !text::combining(cp) {
+            *pending = false;
+        }
+        if mapped == cp {
+            if written != start {
+                word.copy_within(start..read, written);
+            }
+            written += read - start;
+        } else {
+            let mut buf = [0; 4];
+            let size = utf8::encode(mapped, &mut buf);
+            word[written..written + size].copy_from_slice(&buf[..size]);
+            written += size;
+        }
+        if !*pending && !matches!(transform, Transform::Uppercase | Transform::Lowercase) {
+            if written != read {
+                word.copy_within(read.., written);
+            }
+            return written + word.len() - read;
+        }
+    }
+    written
+}
+
 impl State {
     pub(super) fn cancel_drop(&mut self) {
         #[cfg(feature = "chapter-trace")]
@@ -28,7 +70,10 @@ impl State {
     #[inline(never)]
     fn capture_drop(&mut self, bytes: &[u8]) -> bool {
         let length = usize::from(self.drop_cap.length);
-        if length + bytes.len() > 12 || self.drop_cap.codepoints >= 3 {
+        if crate::text::contains_indic(bytes)
+            || length + bytes.len() > 12
+            || self.drop_cap.codepoints >= 3
+        {
             self.cancel_drop();
             return false;
         }
@@ -54,6 +99,7 @@ impl State {
     }
     // Keep the event frame separate from the XML driver on the 8 KiB render stack.
     #[inline(never)]
+    #[optimize(speed)]
     pub fn characters(&mut self, text: &[u8]) {
         if self.stopped || self.oom {
             return;
@@ -152,6 +198,9 @@ impl State {
                         4
                     })
                     .min(text.len() - i);
+                    if self.drop_cap.length == 0 {
+                        self.word_offset = offset;
+                    }
                     if self.capture_drop(&text[i..i + length]) {
                         i += length;
                         continue;
@@ -160,6 +209,7 @@ impl State {
             }
             if self.space && whitespace(c) {
                 self.flush_word();
+                self.capitalize = true;
                 self.call_suppress_indent();
                 if c == b'\n' {
                     let style = self.paragraph_style().without_top().without_bottom();
@@ -183,6 +233,7 @@ impl State {
                     self.flush_word();
                 }
                 self.continued = false;
+                self.capitalize = true;
                 i += 1;
                 continue;
             }
@@ -256,6 +307,7 @@ impl State {
             self.make_pages(false);
         }
     }
+    #[optimize(speed)]
     pub fn flush_word(&mut self) {
         if !self.paragraph_exists() {
             self.word_len = 0;
@@ -281,6 +333,11 @@ impl State {
         } else if self.sub {
             style |= 32;
         }
+        self.word_len = transform_word(
+            &mut self.word[..self.word_len],
+            self.transform,
+            &mut self.capitalize,
+        );
         self.word[self.word_len] = 0;
         let bytes = self.word_len;
         if self.inside_cell
@@ -323,6 +380,35 @@ impl State {
                 base * entry.scale
             };
         }
+        #[cfg(feature = "publisher-fonts")]
+        let slot = {
+            let family = self
+                .inline
+                .iter()
+                .filter_map(|entry| entry.family)
+                .last()
+                .unwrap_or(0);
+            let block_scale = self.call_paragraph_scale();
+            let scaled = scale > 0.0 && (self.inline_size.valid || scale != block_scale);
+            let marker = self.marker_only;
+            let paragraph = unsafe { self.paragraph.as_mut().unwrap() };
+            if paragraph.tokens.is_empty() || marker {
+                paragraph.families[0] = family;
+            }
+            if scaled || family != paragraph.families[0] {
+                paragraph.family_slot(
+                    if scale > 0.0 {
+                        scale.clamp(0.5, 3.0)
+                    } else {
+                        block_scale
+                    },
+                    family,
+                )
+            } else {
+                0
+            }
+        };
+        #[cfg(not(feature = "publisher-fonts"))]
         let slot =
             if scale > 0.0 && (self.inline_size.valid || scale != self.call_paragraph_scale()) {
                 self.call_size_slot(scale.clamp(0.5, 3.0))
@@ -371,4 +457,22 @@ impl State {
         self.continued = false;
         self.marker_only = false;
     }
+}
+
+#[test]
+fn capitalizes_across_inline_fragments_and_shrinks_in_place() {
+    use crate::css::Transform::*;
+    let mut pending = true;
+    let mut quote = *b"(";
+    assert_eq!(transform_word(&mut quote, Capitalize, &mut pending), 1);
+    assert!(pending);
+    let mut a = *b"abc";
+    transform_word(&mut a, Capitalize, &mut pending);
+    assert_eq!(&a, b"Abc");
+    let mut b = *b"def";
+    transform_word(&mut b, Capitalize, &mut pending);
+    assert_eq!(&b, b"def");
+    let mut c = *b"\xe1\xba\x9e\xce\x86\xd2\x90Z";
+    let len = transform_word(&mut c, Lowercase, &mut pending);
+    assert_eq!(&c[..len], "ßάґz".as_bytes());
 }

@@ -26,7 +26,7 @@ families = {
     'SettingsUiActivity': {
         'folder': 'settings',
         'fields': '''XpUiListState state{},next{}; int renderingScroll=0;
- XpUiSettingsHits publishedHits{},nextHits{}; bool longTouch=false,touchActivated=false;
+ XpUiSettingsHits publishedHits{}; struct { XpUiSettingsHits hits{}; } building; bool longTouch=false,touchActivated=false;
  int touchX=0,touchY=0; int listCount()const{return 3;}''',
         'init': 'state.navigation_revision=1;',
         'snapshot': 'next=state;',
@@ -53,7 +53,7 @@ families = {
     'CatalogUiActivity': {
         'folder': '',
         'fields': '''XpUiCatalogState ui{},paintState{}; XpUiListState next{};
- XpUiCatalogHits publishedHits{},nextHits{}; int consumedScroll=0; bool touchActivated=false;
+ XpUiCatalogHits publishedHits{},nextHits{}; bool touchActivated=false;
  int listCount()const{return 3;} bool hasSearch()const{return false;} uint8_t pageLinks()const{return 0;}''',
         'init': 'xp_ui_catalog_init(&ui,XP_UI_CATALOG_SERVERS,0,0);',
         'snapshot': 'paintState=ui;next=ui.list;',

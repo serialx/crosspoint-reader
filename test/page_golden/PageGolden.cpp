@@ -1,6 +1,8 @@
 #include <xp_book.h>
 
 #include <array>
+
+#include "../panel_reference/BandPaint.h"
 extern "C" void xp_epub_test_image_stream(void*, uint8_t (*)(void*, const uint8_t*, size_t, XpBookSink, void*));
 #include <Epub.h>
 #include <Epub/Page.h>
@@ -349,6 +351,17 @@ static bool pixels(const Page& page, GfxRenderer& renderer, FontCacheManager& ca
             for (auto count : owners) std::cout << ',' << count;
             for (auto count : scanOwners) std::cout << ',' << count;
             std::cout << '\n';
+            if (band == 0 && sample) {
+              display.pixels.fill(0x5a);
+              checkBandPaint(assembled, HalDisplay::DISPLAY_HEIGHT, HalDisplay::DISPLAY_WIDTH_BYTES, clear,
+                             [&](uint8_t* pixels, int row, int rows) {
+                               renderer.beginStripTarget(pixels, row, rows);
+                               draw();
+                               renderer.endStripTarget();
+                             });
+              for (auto byte : display.pixels)
+                if (byte != 0x5a) return false;
+            }
             if (sample && orientation == config.orientation && !placeholders && !absolute && !band) {
               std::ofstream pbm("sample-" + std::to_string(plane) + ".pbm", std::ios::binary);
               pbm << "P4\n800 480\n";
@@ -461,13 +474,23 @@ static bool stripPixels(const Page& page, GfxRenderer& renderer, FontCacheManage
                       << plane << '\t' << elapsedUs << ',' << prepareUs << ',' << stripStats.records << ','
                       << stripStats.drawn << ',' << stripStats.glyphs << ',' << prepareStats.records << ','
                       << prepareStats.glyphs << '\n';
-            stripPhase = 0;
             std::cout << "pixels\t" << orientation << ',' << placeholders << ',' << absolute << ',' << band << ','
                       << plane << '\t' << hashBytes(assembled.data(), assembled.size()) << '\n';
             std::cout << "calls\t" << nativeCalls << ',' << emissions << ',' << scaledCalls;
             for (auto count : owners) std::cout << ',' << count;
             for (auto count : scanOwners) std::cout << ',' << count;
             std::cout << '\n';
+            if (band == 37) {
+              checkBandPaint(reference[plane], HalDisplay::DISPLAY_HEIGHT, HalDisplay::DISPLAY_WIDTH_BYTES, clear,
+                             [&](uint8_t* pixels, int row, int rows) {
+                               renderer.beginStripTarget(pixels, row, rows);
+                               draw();
+                               renderer.endStripTarget();
+                             });
+              for (auto byte : display.pixels)
+                if (byte != 0x5a) return false;
+            }
+            stripPhase = 0;
             if (sample && orientation == config.orientation && !placeholders && !absolute && !band) {
               std::ofstream pbm("sample-" + std::to_string(plane) + ".pbm", std::ios::binary);
               pbm << "P4\n800 480\n";
@@ -575,10 +598,10 @@ int main(int argc, char** argv) {
     XpSecRecord header;
     if (!sectioncodec::read(source, XP_SEC_HEADER, header)) return 11;
     std::vector<uint32_t> positions(section.pageCount + 1);
-    if (!source.seek(header.values[15])) return 12;
+    if (!source.seek(header.values[16])) return 12;
     for (int i = 0; i < section.pageCount; ++i)
       if (!sectioncodec::readValue(source, XP_SEC_U32, positions[i])) return 13;
-    positions.back() = header.values[15];
+    positions.back() = header.values[16];
     std::cout << "section\t" << spine << '\t' << section.pageCount << '\n';
     for (int index = 0; index < section.pageCount; ++index) {
       xp_assets_image_reset(false);

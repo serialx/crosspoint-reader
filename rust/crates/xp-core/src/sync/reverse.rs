@@ -90,7 +90,7 @@ pub fn chapter_start(s: &[u8]) -> bool {
     let Some(mut p) = find(s, b"]/body").map(|i| i + 6) else {
         return false;
     };
-    if p == s.len() {
+    if p == s.len() || &s[p..] == b".0" {
         return true;
     }
     if s[p] != b'/' {
@@ -730,4 +730,10 @@ impl Reverse {
             }
         }
     }
+}
+
+#[test]
+fn dotted_body_is_at_chapter_start() {
+    assert!(chapter_start(b"/body/DocFragment[2]/body.0"));
+    assert!(!chapter_start(b"/body/DocFragment[2]/body.1"));
 }

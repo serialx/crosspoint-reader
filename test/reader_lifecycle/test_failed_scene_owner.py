@@ -2,6 +2,7 @@
 
 Use actual native toolbar/command faults and fail on unexpected physical calls.
 """
+from test_part import positive_only
 import argparse
 import hashlib
 import json
@@ -62,8 +63,6 @@ def write_stubs(root, out):
     stub = once(stub, 'return 20;', 'return fontHeight;')
     stub = once(stub, '  bool paintOk = true;', '''  int fontHeight=20;
   int getTextWidth(int, const char*, int) const {return 24;}
-  std::array<int,4> getClipRect() const {return {};}
-  void setClipRect(int,int,int,int) {}
   void drawUiText(const XpUiCommand&,XpUiRect,const char*) {}
   bool paintOk = true;''')
     (out / 'Activity.h').write_text(stub)
@@ -217,6 +216,8 @@ def main():
                 records.append({'case': case, 'returncode': result.returncode,
                                 'stdout_sha256': digest(result.stdout), 'stderr_sha256': digest(result.stderr)})
                 assert result.returncode == 0, (case, result.returncode, result.stderr.decode(errors='replace'))
+            if positive_only():
+                return
             copied = work / 'source'
             shutil.copytree(root / 'rust', copied / 'rust', ignore=shutil.ignore_patterns('target', '__pycache__'))
             for name in ('scripts', 'lib', 'src'):

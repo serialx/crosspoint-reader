@@ -43,7 +43,7 @@ static XpEpubLeaves physicalLeaves() {
     *out = {spec.fontId, spec.lineCompression, width, height, spec.extraParagraphSpacing,
             spec.paragraphIndentSpaces, spec.characterSpacing, spec.wordSpacingPercent,
             spec.paragraphAlignment, spec.hyphenationEnabled, spec.embeddedStyle,
-            spec.imageRendering, spec.focusReadingEnabled};
+            spec.imageRendering, spec.focusReadingEnabled, static_cast<uint8_t>(spec.publisherFonts)};
   };
   legacySection.page.page_info = [](void* p, XpEpubPageInfo* out) {
     assert(out); *out = {}; out->elements = page(p).elementCount();

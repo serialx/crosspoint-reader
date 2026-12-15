@@ -15,15 +15,19 @@ enum {
   XP_DISPLAY_ROWS_FORWARD = 0,
   XP_DISPLAY_ROWS_REVERSE = 1,
   XP_DISPLAY_BYTES_IDENTITY = 0,
-  XP_DISPLAY_STATE_BYTES = 64,
+  XP_DISPLAY_STATE_BYTES = sizeof(void*) == 8 ? 88 : 64,
   XP_DISPLAY_STATE_ALIGN = 8,
   // Factory capacities are checked against each Rust state on the target.
-  XP_DISPLAY_UC8253_X3_STATE_BYTES = 16 + sizeof(void*),
+  XP_DISPLAY_UC8253_X3_STATE_BYTES = 20 + 2 * sizeof(void*),
+#if CONFIG_IDF_TARGET_ESP32C3
   XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 2 * sizeof(void*),
-  XP_DISPLAY_UC8279_X3_STATE_BYTES = 16,
-  XP_DISPLAY_UC8179_STATE_BYTES = 16 + 4 * sizeof(void*),
+#else
+  XP_DISPLAY_SSD1677_STATE_BYTES = 16 + 6 * sizeof(void*),
+#endif
+  XP_DISPLAY_UC8279_X3_STATE_BYTES = 24,
+  XP_DISPLAY_UC8179_STATE_BYTES = 20 + 5 * sizeof(void*),
   XP_DISPLAY_UC8279_X4_STATE_BYTES = XP_DISPLAY_UC8179_STATE_BYTES,
-  XP_DISPLAY_UC8279C_A4_STATE_BYTES = 8 + 7 * sizeof(void*),
+  XP_DISPLAY_UC8279C_A4_STATE_BYTES = 16 + 9 * sizeof(void*),
   XP_DISPLAY_UC8253_X3 = 1,
   XP_DISPLAY_OK = 0,
   XP_DISPLAY_INVALID = 1,
@@ -31,6 +35,7 @@ enum {
   XP_DISPLAY_FLAG_TURN_OFF = 1,
   XP_DISPLAY_FLAG_FACTORY = 2,
   XP_DISPLAY_FLAG_RESTORE_WINDOW = 4,
+  XP_DISPLAY_FLAG_RESIDENT_SOURCE = 8,  // Paint may run while the panel owns SPI.
   XP_DISPLAY_RESULT_ASYNC = 1,
   XP_DISPLAY_RESULT_ABORTED = 2,
   XP_DISPLAY_RESULT_COMMITTED = 4,
@@ -76,6 +81,17 @@ enum {
   XP_DISPLAY_OP_HOLD_FULL = 30,
   XP_DISPLAY_OP_CUSTOM_LUT = 31,
   XP_DISPLAY_OP_POWER_OFF_BETWEEN_FRAMES = 32,
+  XP_DISPLAY_OP_READER_REFRESH = 33,
+  XP_DISPLAY_OP_OVERLAY_FULL_TONE = 34,
+  XP_DISPLAY_OP_GRAY_BASE_START = 35,
+  XP_DISPLAY_OP_REFRESH_VCOM = 36,
+  XP_DISPLAY_OP_SET_VCOM = 37,
+  XP_DISPLAY_OP_CAN_GRAY_WINDOW = 38,
+  XP_DISPLAY_OP_GRAY_WINDOW = 39,
+  XP_DISPLAY_RESULT_GRAY_IN_FLIGHT = 16,
+  XP_DISPLAY_PROBE_A4_IDLE_HOOK = 1,
+  XP_DISPLAY_SSD1677_WS397 = 6,
+  XP_DISPLAY_SSD1677_ONEPAGE = 7,
   XP_DISPLAY_TAG_NONE = 0,
   XP_DISPLAY_TAG_X3_PON = 1,
   XP_DISPLAY_TAG_X3_POF = 2,
@@ -100,6 +116,35 @@ typedef struct {
 } XpDisplaySsd1677Config;
 // Writes version 1 X4 defaults, with borrowed Rust-owned immutable LUTs.
 uint32_t xp_display_ssd1677_default_config(XpDisplaySsd1677Config* out);
+
+// SSD buffered shim. TEXT borrows this descriptor in request.data for one call.
+typedef struct {
+  void* context;
+  uint32_t size;
+  const uint8_t* high;
+  const uint8_t* low;
+  const uint8_t* base;
+  void (*finish)(void*, int32_t, int32_t, int32_t, int32_t);
+  void (*mask)(void*, uint8_t*);
+} XpDisplaySsdText;
+enum {
+  XP_DISPLAY_TAG_SSD_OPM_FILL = 69,
+  XP_DISPLAY_TAG_SSD_OPM_WHITE = 70,
+  XP_DISPLAY_TAG_SSD_PICCO_GRAY = 71,
+  XP_DISPLAY_TAG_SSD_TEXT = 72,
+  XP_DISPLAY_TAG_SSD_TURN = 73,
+  XP_DISPLAY_DIAG_SSD_RAM = 167,
+  XP_DISPLAY_DIAG_SSD_LUT = 168,
+  XP_DISPLAY_OP_SSD_TEXT_BEGIN = 160,
+  XP_DISPLAY_OP_SSD_TEXT = 161,
+  XP_DISPLAY_OP_SSD_TEXT_FAILED = 162,
+  XP_DISPLAY_OP_SSD_TEXT_CLEANUP = 163,
+  XP_DISPLAY_OP_SSD_RESTORE_INK = 164,
+  XP_DISPLAY_OP_SSD_OVERLAY = 165,
+  XP_DISPLAY_OP_SSD_GRAY_PENDING = 166,
+  XP_DISPLAY_OP_SSD2677_INIT = 168,
+  XP_DISPLAY_OP_SSD2677_HISTORY = 169,
+};
 
 // SSD1677 board selection and mount/debug flags. A custom descriptor supersedes board defaults.
 enum {
@@ -336,6 +381,8 @@ uint32_t xp_display_init_v2(void* storage, uint32_t size, const XpDisplayConfig*
 // May race execute, but not init/drop. Returns the incremented generation.
 uint32_t xp_display_abort(void* storage);
 uint32_t xp_display_generation(const void* storage);
+// X4 extra(version=1, operation=1) takes a pointer to a static UltraChipText
+// table pointer. Its context stays exclusive to the panel until drop.
 // Serialized controller-specific operation. Payload is borrowed for the call.
 uint32_t xp_display_extra(void* storage, uint32_t operation, const void* payload, uint32_t payload_size,
                           uint32_t payload_version);
@@ -354,6 +401,22 @@ typedef struct {
   uint16_t width;
   uint32_t (*paint)(void*, uint8_t*, uint16_t y, uint16_t rows);
 } XpDisplaySource;
+// Set source.struct_size to sizeof(XpDisplayPlaneSource) for independent plane replay.
+// Plane 0 is BW, 1 is LSB and 2 is MSB. The destination may be a subrange of source.scratch.
+typedef struct {
+  XpDisplaySource source;
+  uint32_t (*paint_plane)(void*, uint8_t*, uint16_t y, uint16_t rows, uint8_t plane);
+} XpDisplayPlaneSource;
+// Identifies this frozen Home frame and the frame its byte-column damage was compared with.
+// Zero previous or an empty interval requests full planes. End is exclusive.
+typedef struct {
+  uint32_t previous, current;
+  uint16_t first, end;
+} XpDisplayHomeWindow;
+typedef struct {
+  XpDisplaySource source;
+  XpDisplayHomeWindow window;
+} XpDisplayHomeSource;
 uint32_t xp_display_execute_source(void* storage, const XpDisplayBus* bus, const XpDisplayRequest* request,
                                    XpDisplaySource* source, uint32_t* result);
 

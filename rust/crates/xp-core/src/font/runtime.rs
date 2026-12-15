@@ -175,6 +175,14 @@ impl CacheCall<'_> {
 enum ScanMode {
     None,
     Scanning,
+    CollectingScreen,
+    ResidentScreen,
+    FileMetrics,
+    MissingFilePixels,
+    CheckingPixels,
+    ScanningPixels,
+    MissingPixels,
+    DeclinedScreen,
 }
 #[repr(C)]
 struct Scan {
@@ -186,6 +194,8 @@ struct Scan {
     warned: bool,
     mode: ScanMode,
 }
+// Each group follows the 21-bit Unicode scalar in a packed key.
+const _: () = assert!(GROUPS <= 1 << (u32::BITS - 21));
 impl Scan {
     fn reset(&mut self) {
         self.count = 0;
@@ -193,7 +203,8 @@ impl Scan {
         self.warned = false;
         self.groups.fill(0);
     }
-    unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical) {
+    #[optimize(speed)]
+    unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical, ui: bool) {
         if text.is_empty() || text[0] == 0 {
             return;
         }
@@ -208,7 +219,16 @@ impl Scan {
                 self.font_count += 1;
                 slot
             }
-            None => return,
+            None if ui => return,
+            None => {
+                if matches!(
+                    self.mode,
+                    ScanMode::CollectingScreen | ScanMode::ScanningPixels | ScanMode::MissingPixels
+                ) {
+                    self.warned = true;
+                }
+                return;
+            }
         };
         let group = slot * 4 + usize::from(style & 3);
         let mut position = 0;
@@ -222,10 +242,15 @@ impl Scan {
                 cp
             };
             let packed = ((slot as u32) << 23) | (u32::from(style & 3) << 21) | cp;
-            if self.codepoints[..usize::from(self.count)].contains(&packed) {
+            let keys = &mut self.codepoints[..usize::from(self.count)];
+            if keys.contains(&packed) {
                 continue;
             }
-            if usize::from(self.count) == CODEPOINTS {
+            if keys.len() == CODEPOINTS {
+                // Plans only submit visible keys. Keep admitted keys stable at the limit.
+                if ui {
+                    return;
+                }
                 if !self.warned {
                     io.log(
                         ptr::null(),
@@ -246,7 +271,8 @@ impl Scan {
     }
     fn prepare(&mut self) -> usize {
         self.mode = ScanMode::None;
-        self.codepoints[..usize::from(self.count)].sort_unstable();
+        let keys = &mut self.codepoints[..usize::from(self.count)];
+        keys.sort_unstable();
         usize::from(self.count)
     }
     fn batch(&mut self, group: usize, start: &mut usize) -> Option<(i32, Prewarm<'_>)> {
@@ -286,6 +312,12 @@ impl Scan {
     }
 }
 
+#[repr(C)]
+pub struct PresentationState {
+    pub bits: core::sync::atomic::AtomicU32,
+    _reserved: usize,
+}
+
 /// One cache/scan owner in final storage. Calls are serialized; vector pressure
 /// may reenter eviction while the scan's immutable input remains borrowed.
 #[repr(C)]
@@ -293,8 +325,8 @@ pub struct FontCacheOwner {
     cache: UnsafeCell<Cache>,
     decoder: UnsafeCell<Decoder>,
     scan: UnsafeCell<Scan>,
-    // Reserved words keep the aggregate registry/cache footprint unchanged.
-    _placement: [usize; 2],
+    // Uses the reserved cache storage on both supported word sizes.
+    pub presentation: PresentationState,
 }
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<FontCacheOwner>() == 3604);
@@ -308,6 +340,165 @@ impl FontCacheOwner {
     pub fn scanning(&self) -> bool {
         unsafe { (*self.scan.get()).mode == ScanMode::Scanning }
     }
+    /// Borrow the existing scan storage without clearing the reader's font caches.
+    /// The render owner serializes the entire screen capture/seal/replay scope.
+    pub fn begin_screen(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        if scan.mode != ScanMode::None {
+            return false;
+        }
+        scan.reset();
+        scan.mode = ScanMode::CollectingScreen;
+        true
+    }
+
+    pub fn begin_file_metrics(&self) -> bool {
+        if !self.begin_screen() {
+            return false;
+        }
+        unsafe { (*self.scan.get()).mode = ScanMode::FileMetrics };
+        true
+    }
+
+    pub fn file_metrics(&self) -> bool {
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::FileMetrics | ScanMode::MissingFilePixels
+        )
+    }
+
+    // Keep declared metric dependencies when switching to the clipped pixel set.
+    pub fn bind_file_metrics(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        scan.mode = match scan.mode {
+            ScanMode::FileMetrics => ScanMode::ScanningPixels,
+            ScanMode::MissingFilePixels => ScanMode::MissingPixels,
+            _ => return false,
+        };
+        true
+    }
+
+    pub fn begin_pixel_check(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        if scan.mode != ScanMode::None {
+            return false;
+        }
+        scan.warned = false;
+        scan.mode = ScanMode::CheckingPixels;
+        true
+    }
+
+    pub fn begin_pixel_scan(&self) -> bool {
+        if !self.begin_screen() {
+            return false;
+        }
+        unsafe { (*self.scan.get()).mode = ScanMode::ScanningPixels };
+        true
+    }
+
+    pub fn scanning_pixels(&self) -> bool {
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::ScanningPixels | ScanMode::MissingPixels
+        )
+    }
+
+    /// Preserve the recorded groups for the shallow prewarm after all glyph loans end.
+    pub fn take_pixel_scan(&self) -> bool {
+        let scan = unsafe { &mut *self.scan.get() };
+        if matches!(
+            scan.mode,
+            ScanMode::ScanningPixels | ScanMode::MissingPixels
+        ) {
+            scan.mode = ScanMode::CollectingScreen;
+            return true;
+        }
+        false
+    }
+
+    pub fn checking_pixels(&self) -> bool {
+        (unsafe { (*self.scan.get()).mode == ScanMode::CheckingPixels }) || self.scanning_pixels()
+    }
+
+    pub fn reject_pixels(&self) {
+        let scan = unsafe { &mut *self.scan.get() };
+        match scan.mode {
+            ScanMode::FileMetrics | ScanMode::MissingFilePixels => {
+                scan.mode = ScanMode::MissingFilePixels
+            }
+            ScanMode::ScanningPixels | ScanMode::MissingPixels => {
+                scan.mode = ScanMode::MissingPixels
+            }
+            _ => scan.warned = true,
+        }
+    }
+
+    pub fn pixels_valid(&self) -> bool {
+        let scan = unsafe { &*self.scan.get() };
+        scan.mode != ScanMode::MissingPixels
+            && (scan.mode != ScanMode::CheckingPixels || !scan.warned)
+    }
+
+    pub fn screen_resident(&self) -> bool {
+        matches!(
+            unsafe { (*self.scan.get()).mode },
+            ScanMode::ResidentScreen
+                | ScanMode::FileMetrics
+                | ScanMode::MissingFilePixels
+                | ScanMode::CheckingPixels
+                | ScanMode::ScanningPixels
+                | ScanMode::MissingPixels
+        )
+    }
+
+    pub fn collecting_screen(&self) -> bool {
+        unsafe { (*self.scan.get()).mode == ScanMode::CollectingScreen }
+    }
+
+    pub fn decline_screen(&self) {
+        let scan = unsafe { &mut *self.scan.get() };
+        if scan.mode == ScanMode::CollectingScreen {
+            scan.mode = ScanMode::DeclinedScreen;
+        }
+    }
+
+    pub fn end_screen(&self) {
+        let scan = unsafe { &mut *self.scan.get() };
+        if matches!(
+            scan.mode,
+            ScanMode::CollectingScreen
+                | ScanMode::ResidentScreen
+                | ScanMode::FileMetrics
+                | ScanMode::MissingFilePixels
+                | ScanMode::CheckingPixels
+                | ScanMode::ScanningPixels
+                | ScanMode::MissingPixels
+                | ScanMode::DeclinedScreen
+        ) {
+            scan.mode = ScanMode::None;
+        }
+    }
+
+    /// # Safety
+    /// The caller owns the active capture and serializes all face operations.
+    pub unsafe fn seal_screen(&self, mut admit: impl FnMut(i32, Prewarm<'_>) -> bool) -> bool {
+        let scan = self.scan.get();
+        if !self.collecting_screen() || (*scan).warned {
+            return false;
+        }
+        let mut start = (*scan).prepare();
+        for group in (0..GROUPS).rev() {
+            if let Some((font, mut request)) = (*scan).batch(group, &mut start) {
+                request.load_kern_lig = false;
+                if !admit(font, request) {
+                    return false;
+                }
+            }
+        }
+        (*scan).mode = ScanMode::ResidentScreen;
+        true
+    }
+
     pub fn cache(&self) -> &Cache {
         unsafe { &*self.cache.get() }
     }
@@ -391,7 +582,14 @@ impl FontCacheOwner {
     /// # Safety
     /// Canonical style; scan mutation excludes every active batch/scan loan.
     pub unsafe fn record_resolved(&self, font: i32, text: &[u8], style: u8, io: &Physical) {
-        (*self.scan.get()).record(font, text, style, io);
+        (*self.scan.get()).record(font, text, style, io, false);
+    }
+
+    /// A UI face has a flash fallback for requests beyond the scan capacity.
+    /// # Safety
+    /// Same serialized scan contract as record_resolved.
+    pub unsafe fn record_ui(&self, font: i32, text: &[u8], style: u8, io: &Physical) {
+        (*self.scan.get()).record(font, text, style, io, true);
     }
     /// # Safety
     /// Same contract as begin. No cache/decoder/scan reference crosses compat;
@@ -554,6 +752,7 @@ unsafe fn prewarm(
 
 // SD prewarm must not pay for the built-in cache's call/service frame.
 #[inline(never)]
+#[optimize(speed)]
 unsafe fn prewarm_builtin(
     cache: &mut Cache,
     decoder: &mut Decoder,

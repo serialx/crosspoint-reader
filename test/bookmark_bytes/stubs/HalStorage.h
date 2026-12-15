@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -44,6 +45,22 @@ class FsFile {
   FsFile(std::string p, bool ok) : path(std::move(p)), opened(ok), epoch(bookmark_test::lockEpoch) {}
   explicit operator bool() const { return opened; }
   bool available() const { return position < std::min(bookmark_test::files.at(path).size(), bookmark_test::readLimit); }
+  size_t size() const { return bookmark_test::files.at(path).size(); }
+  int read(void* buffer, size_t count) {
+    assert(bookmark_test::lockDepth == 1 && epoch == bookmark_test::lockEpoch);
+    using namespace bookmark_test;
+    if (!available()) return 0;
+    if (!event("read", std::to_string(position))) return -1;
+    const auto& data = files.at(path);
+    const size_t length = std::min(count, std::min(data.size(), readLimit) - position);
+    std::memcpy(buffer, data.data() + position, length);
+    position += length;
+    return static_cast<int>(length);
+  }
+  bool sync() {
+    assert(bookmark_test::lockDepth == 1 && epoch == bookmark_test::lockEpoch);
+    return bookmark_test::event("sync", bookmark_test::hex(path));
+  }
   int read() {
     assert(bookmark_test::lockDepth == 1 && epoch == bookmark_test::lockEpoch);
     using namespace bookmark_test;
@@ -123,10 +140,12 @@ class SDCardManager {
   PhysicalVolume volume;
   bool initialized = true;
   PhysicalVolume& vol() { return volume; }
+  bool openFileForReadWithBackup(const char* path, FsFile& file);
 
  public:
   bool ready() const { return initialized; }
   String readFile(const char* path);
+  bool recoverWrittenFile(const char* path);
   bool writeFile(const char* path, const String& content);
   bool openFileForRead(const char* moduleName, const char* path, FsFile& file);
   bool openFileForWrite(const char* moduleName, const char* path, FsFile& file);

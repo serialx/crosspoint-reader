@@ -16,7 +16,7 @@
 #include "parsers/PackageDiagnostics.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 10;  // v10: ignore ambiguous guide text references
+constexpr uint8_t BOOK_CACHE_VERSION = 11;  // v11 strips soft hyphens from TOC titles
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
@@ -69,8 +69,13 @@ struct BookMetadataCache::ReadContext {
         break;
       }
       case XP_BOOK_CACHE_SEEK: {
-        const_cast<BookMetadataCache&>(self).bookFile.seek(argument);
-        break;
+        return const_cast<BookMetadataCache&>(self).bookFile.seek(argument);
+      }
+      case XP_BOOK_CACHE_POSITION: {
+        return const_cast<BookMetadataCache&>(self).bookFile.position();
+      }
+      case XP_BOOK_CACHE_SIZE: {
+        return const_cast<BookMetadataCache&>(self).bookFile.size();
       }
 
       case XP_BOOK_CACHE_ADD_WINDOW_START: {
@@ -511,6 +516,37 @@ bool BookMetadataCache::cleanupTmpFiles() const {
 }
 
 /* ============= READING / LOADING FUNCTIONS ================ */
+
+bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before,
+                                          uint32_t& through, uint32_t& total, uint32_t& first) {
+  HalFile file;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return false;
+  const XpBookCacheServices io{&file,
+                               [](void* ctx, uint32_t op, uint32_t arg) -> uint32_t {
+                                 auto& input = *static_cast<HalFile*>(ctx);
+                                 switch (op) {
+                                   case XP_BOOK_CACHE_SIZE:
+                                     return input.size();
+                                   case XP_BOOK_CACHE_POSITION:
+                                     return input.position();
+                                   case XP_BOOK_CACHE_SEEK:
+                                     return input.seek(arg);
+                                   default:
+                                     return 0;
+                                 }
+                               },
+                               [](void* ctx, uint32_t, uint8_t* bytes, size_t len) -> size_t {
+                                 return static_cast<HalFile*>(ctx)->read(bytes, len);
+                               },
+                               [](void*, uint32_t, size_t) -> uint8_t* { return nullptr; }, nullptr};
+  uint32_t sizes[4];
+  if (!xp_book_metadata_progress(&io, spine, sizes)) return false;
+  before = sizes[0];
+  through = sizes[1];
+  total = sizes[2];
+  first = sizes[3];
+  return true;
+}
 
 bool BookMetadataCache::load() {
   ReadContext context{*this};

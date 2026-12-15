@@ -8,7 +8,7 @@ root, out = map(pathlib.Path, sys.argv[1:])
 subprocess.run([sys.executable, str(root / 'test/text_golden/instrument.py'), str(root), str(out)], check=True)
 source = (out / 'GfxRenderer.cpp').read_text().replace('#include "Trace.h"', '#include "PageTrace.h"')
 for anchor, hook in (
-    ('  xp_native_draw_pixels_traced(\n', '  pageGoldenNativeDraw();\n'),
+    ('  xp_native_draw_pixels_traced(', '  pageGoldenNativeDraw();\n'),
 ):
     if source.count(anchor) != 1:
         raise SystemExit('Page counter anchor changed: ' + anchor)

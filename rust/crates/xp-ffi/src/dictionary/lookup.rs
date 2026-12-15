@@ -97,18 +97,33 @@ pub unsafe extern "C" fn xp_dictionary_lookup(io: *const Lookup) -> u8 {
         return XP_DICTIONARY_LOOKUP_READ_ERROR;
     }
     let mut from_syn = false;
-    let mut failed = io.probe(io.view(XP_DICTIONARY_VIEW_CLEANED, 0), false);
-    let group = io.group();
-    if group.count > 0 && !group.low_memory {
-        io.title(false);
-    }
-    if group.count == 0 && !group.low_memory && io.synonyms {
-        failed |= io.probe(io.view(XP_DICTIONARY_VIEW_CLEANED, 0), true);
-        let group = io.group();
-        if group.count > 0 && !group.low_memory {
-            from_syn = true;
-            io.title(true);
+    let mut failed = false;
+    let mut lowered = false;
+    loop {
+        let query = io.view(XP_DICTIONARY_VIEW_CLEANED, 0);
+        failed |= io.probe(query, false);
+        let mut group = io.group();
+        if group.count == 0 && !group.low_memory && io.synonyms {
+            failed |= io.probe(query, true);
+            group = io.group();
+            from_syn = group.count != 0;
         }
+        if group.low_memory {
+            break;
+        }
+        if group.count > 0 {
+            io.title(from_syn);
+            break;
+        }
+        if lowered {
+            // Stemming uses the original spelling, even after a lowercase retry.
+            io.prepare(XP_DICTIONARY_PREPARE_CLEAN);
+            break;
+        }
+        if !io.prepare(XP_DICTIONARY_PREPARE_LOWER) {
+            break;
+        }
+        lowered = true;
     }
     let group = io.group();
     if group.count == 0 && !group.low_memory {

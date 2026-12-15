@@ -75,9 +75,27 @@ def steps_for(group, machine):
     return steps
 
 
+def check_bookmark_save(console):
+    # The first page opens the book. Count only paints between the save and the next menu.
+    pages = None
+    for row in console:
+        line = row['line']
+        if 'Toggle bookmark at spine' in line:
+            pages = 0
+        elif pages is not None:
+            if 'Entering activity: EpubReaderMenu' in line:
+                break
+            if 'Rendered page in ' in line:
+                pages += 1
+    if pages != 1:
+        raise RuntimeError(f'Expected one page after bookmark save, got {pages}')
+
+
 def summarize(run, group, machine):
     rows = records(run / 'run.jsonl')
     console = records(run / 'console.jsonl')
+    if group['id'] == 'bookmarks':
+        check_bookmark_save(console)
     by_name = {r['name']: r for r in rows if r.get('step') in ('mark', 'shot')}
     trace_path = run.parent / 'panel.trace'
     waveforms = [line[line.index('uc8279_refresh '):] for line in trace_path.read_text().splitlines()

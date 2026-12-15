@@ -10,14 +10,14 @@ type Block = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, i32, *const u
 #[derive(Clone, Copy)]
 pub struct JpegServices {
     context: *mut c_void,
-    write: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
     progress: unsafe extern "C" fn(*mut c_void),
     diagnostic: unsafe extern "C" fn(*mut c_void, u32, i32, i32, i32, i32),
     decode: unsafe extern "C" fn(*mut c_void, *mut c_void, Block) -> bool,
 }
 impl Output for JpegServices {
-    fn write(&mut self, bytes: &[u8]) {
-        unsafe { (self.write)(self.context, bytes.as_ptr(), bytes.len()) };
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        unsafe { (self.write)(self.context, bytes.as_ptr(), bytes.len()) }
     }
     fn progress(&mut self) {
         unsafe { (self.progress)(self.context) };
@@ -104,6 +104,7 @@ pub unsafe extern "C" fn xp_assets_screenshot(
     len: usize,
     width: u32,
     height: u32,
+    orientation: u8,
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
 ) -> u32 {
@@ -114,6 +115,7 @@ pub unsafe extern "C" fn xp_assets_screenshot(
         unsafe { slice::from_raw_parts(frame, len) },
         width as usize,
         height as usize,
+        orientation,
         &mut |bytes| unsafe { write(context, bytes.as_ptr(), bytes.len()) },
     )
 }
@@ -194,6 +196,36 @@ pub unsafe extern "C" fn xp_assets_qr_draw(
     );
 }
 
+/// Paint the stock module rectangles into the detached sleep band.
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_assets_qr_band(
+    target: *const xp_core::glyph::GlyphTarget,
+    modules: *const u8,
+    len: usize,
+    size: u8,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    let Some(target) = (unsafe { target.as_ref() }) else {
+        return;
+    };
+    if !target.valid() || target.buffer.is_null() || modules.is_null() || len > isize::MAX as usize
+    {
+        return;
+    }
+    let buffer = unsafe { slice::from_raw_parts_mut(target.buffer, target.buffer_len as usize) };
+    let mut surface = unsafe { xp_core::glyph::Surface::from_validated(target, buffer) };
+    assets::qr_rectangles(
+        unsafe { slice::from_raw_parts(modules, len) },
+        i32::from(size),
+        [x, y, width, height],
+        &mut |left, top, side| surface.fill(left, top, side, side, true),
+    );
+}
+
 use core::cell::UnsafeCell;
 use xp_core::assets::image::{self, Services as ImageServices};
 struct ImageState(UnsafeCell<image::State>);
@@ -203,6 +235,7 @@ unsafe impl Sync for ImageState {}
 static IMAGE_STATE: ImageState = ImageState(UnsafeCell::new(image::State::new()));
 
 // All native and Rust page entries use this one serialized cache owner.
+#[cfg_attr(not(target_arch = "xtensa"), inline(always))]
 pub(crate) unsafe fn render_image(
     path: &[u8],
     config: image::Config,

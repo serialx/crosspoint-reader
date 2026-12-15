@@ -24,6 +24,8 @@ thread_local! { static RECORD: RefCell<Record> = RefCell::new(Record::default())
 unsafe extern "C" fn translate(key: u16) -> abi::Text {
     abi::Text::from_terminated(match key {
         STR_GO_TO_PERCENT => b"Go to percent\0",
+        STR_HOLD_FOR_PERCENT_KEYPAD => b"Hold %s for keypad\0",
+        STR_OK_BUTTON => b"OK\0",
         STR_CONFIRM => b"Confirm\0",
         STR_BACK => b"Back\0",
         STR_SELECT => b"Select\0",
@@ -86,7 +88,7 @@ unsafe extern "C" fn paint(scene: *const SceneView, paint: *const Paint) -> u8 {
     if let Some(owner) = owner {
         (*owner).input(
             model::Input {
-                pressed: model::RIGHT,
+                pressed: model::SCREEN_RIGHT,
                 ..Default::default()
             },
             true,
@@ -139,6 +141,8 @@ fn layout() -> utility::Layout {
             h: 800,
         },
         touch: 1,
+        row_height: 48,
+        min_touch: 44,
         popup_padding: 16,
         popup_gap: 8,
         popup_side_margin: 16,
@@ -151,7 +155,7 @@ fn layout() -> utility::Layout {
 }
 #[test]
 fn percent_adapter_paints_terminated_labels_and_preserves_input_during_paint() {
-    let owner = Percent::try_new(owner_tests::runtime(), 50).unwrap();
+    let owner = Percent::try_new(owner_tests::runtime(), 50, None).unwrap();
     RECORD.with(|r| {
         *r.borrow_mut() = Record {
             owner: Some(&*owner),
@@ -165,26 +169,24 @@ fn percent_adapter_paints_terminated_labels_and_preserves_input_during_paint() {
     }
     RECORD.with(|r| {
         let r = r.borrow();
-        assert_eq!(r.commands, 18);
+        assert_eq!(r.commands, 41);
         assert!(r.labels.iter().any(|s| s == b"50%"));
-        assert_eq!(
-            r.footer,
-            [
-                b"Back".to_vec(),
-                b"Select".to_vec(),
-                b"-".to_vec(),
-                b"+".to_vec()
-            ]
-        );
+        assert!(r.labels.iter().any(|s| s == b"OK"));
+        for digit in b'0'..=b'9' {
+            assert!(r.labels.iter().any(|s| s == &[digit]));
+        }
         assert_eq!(r.refreshes, 1);
     });
-    assert_eq!(owner.model.with(|m| m.state.value()), 51);
+    assert_eq!(
+        owner.model.with(|m| m.state.keypad().unwrap().focus),
+        Some(0)
+    );
     let ok = owner.model.with(|m| {
         *m.controls
             .unwrap()
             .as_slice()
             .iter()
-            .find(|h| h.action == utility::OK)
+            .find(|h| h.action == utility::KEYPAD && h.value == -2)
             .unwrap()
     });
     assert_eq!(
@@ -199,12 +201,12 @@ fn percent_adapter_paints_terminated_labels_and_preserves_input_during_paint() {
                 true
             )
             .outcome,
-        Outcome::Confirm(51)
+        Outcome::Confirm(50)
     );
 }
 #[test]
 fn percent_adapter_rejects_failed_paint_without_publishing_or_refreshing() {
-    let owner = Percent::try_new(owner_tests::runtime(), 0).unwrap();
+    let owner = Percent::try_new(owner_tests::runtime(), 0, None).unwrap();
     RECORD.with(|r| *r.borrow_mut() = Record::default());
     unsafe {
         owner
@@ -232,7 +234,7 @@ fn percent_adapter_rejects_failed_paint_without_publishing_or_refreshing() {
 #[test]
 fn percent_adapter_resolves_contact_index_in_the_new_generation() {
     use xp_ui::scene::{HitSink, Interaction};
-    let owner = Percent::try_new(owner_tests::runtime(), 50).unwrap();
+    let owner = Percent::try_new(owner_tests::runtime(), 50, None).unwrap();
     let mut controls = xp_ui::reader::percent::Controls::default();
     for (action, rect) in [
         (
@@ -279,19 +281,22 @@ fn percent_adapter_resolves_contact_index_in_the_new_generation() {
             .render(services(), log, |out| *out = layout())
             .unwrap();
     }
-    // In the new dialog generation index 1 is minus, even though the old
+    // In the new dialog generation index 1 is the first digit, even though the old
     // generation's index 1 was the slider. SDK highlights the new index.
-    RECORD.with(|r| assert!(r.borrow().text_paints.contains(&(b"-".to_vec(), 1))));
+    RECORD.with(|r| assert!(r.borrow().text_paints.contains(&(b"1".to_vec(), 1))));
 }
 
 #[test]
 fn percent_reuses_owner_labels_and_terminates_shorter_values() {
-    let owner = Percent::try_new(owner_tests::runtime(), 100).unwrap();
+    let owner = Percent::try_new(owner_tests::runtime(), 100, None).unwrap();
     RECORD.with(|r| *r.borrow_mut() = Record::default());
     let backing = unsafe { &(*owner.frame.get()).labels as *const _ };
     unsafe {
         owner
-            .render(services(), log, |out| *out = layout())
+            .render(services(), log, |out| {
+                *out = layout();
+                out.touch = 0;
+            })
             .unwrap();
     }
     RECORD.with(|r| assert!(r.borrow().labels.iter().any(|label| label == b"100%")));
@@ -319,6 +324,10 @@ fn percent_reuses_owner_labels_and_terminates_shorter_values() {
     assert_eq!(backing, unsafe { &(*owner.frame.get()).labels as *const _ });
     RECORD.with(|r| {
         let r = r.borrow();
+        assert!(r
+            .labels
+            .iter()
+            .any(|label| label == b"Hold Select for keypad"));
         assert!(r.labels.iter().any(|label| label == b"1%"));
         assert!(r.labels.iter().any(|label| label == b"F 1%"));
         assert!(r.labels.iter().any(|label| label == b"S 10%"));

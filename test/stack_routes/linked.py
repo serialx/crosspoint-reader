@@ -58,6 +58,27 @@ def _resolve_frame(name, frames):
     raise ConfigError(f"route step {name!r} does not resolve uniquely: {found[:4]}")
 
 
+def post_action(words, uri, read_path, targets):
+    """Resolve exactly one HTTP POST action by URI and its linked function pointer."""
+    require(len(words) % 4 == 0, "truncated POST table")
+    entries = [words[i:i+4] for i in range(0, len(words), 4)
+               if words[i+1] == 3 and read_path(words[i]).startswith(uri.encode() + b"\0")]
+    require(len(entries) == 1, f"ambiguous POST action for {uri}")
+    entry = entries[0]
+    require(entry[2] in targets, f"unknown POST action for {uri}")
+    return entry, targets[entry[2]]
+
+
+def insert_vector_check(chain, edges):
+    """Mirror the measured two-hop vector check in the pinned route."""
+    first, last = edges
+    helper = first["callee"]["name"]
+    require("::_M_check_len(" in helper and last["caller"] == helper, "mismatched vector helper")
+    index = chain.index(first["caller"]) + 1
+    require(chain[index] == last["callee"]["name"], "wrong vector error target")
+    chain.insert(index, helper)
+
+
 def _elf_words(data, address, count):
     phoff = struct.unpack_from("<I", data, 28)[0]
     phsize, phnum = struct.unpack_from("<HH", data, 42)
@@ -443,29 +464,77 @@ def _route_table(cfg, env):
     return source, document["routes"]
 
 
-def routes(cfg, directory, inspection, leaves, calls):
+def aliases(directory, frames):
+    """Only accept a folded name if nm gives it one unambiguous text address."""
+    symbols = {}
+    for line in (directory / "symbols.txt").read_text().splitlines():
+        symbol = re.fullmatch(r"([0-9a-f]+) [0-9a-f]+ [tTwW] (.+)", line)
+        if symbol:
+            symbols.setdefault(symbol[2], set()).add(int(symbol[1], 16))
+    addresses = {int(row["address"], 16): row["name"] for row in frames}
+    names = set(addresses.values())
+    return {name: addresses[pc] for name, pcs in symbols.items() if len(pcs) == 1
+            for pc in pcs if pc in addresses and name not in names}
+
+
+def outlined_call(body, address):
+    """Prove the outlined return through t0 has a matching link at the caller."""
+    if re.search(r"\bjal\s+t0," + address + r" <", body):
+        return True
+    pair = (r"([0-9a-f]+):\s+[0-9a-f]+\s+auipc\s+t0,0x([0-9a-f]+)\n"
+            r"([0-9a-f]+):\s+[0-9a-f]+\s+jalr\s+t0,(-?\d+)\(t0\) # " + address + r" <")
+    for pc, high, link, low in re.findall(pair, body):
+        base = int(pc, 16)
+        target = (base + (int(high, 16) << 12) + int(low)) & 0xfffffffe
+        if int(link, 16) == base + 4 and target == int(address, 16):
+            return True
+    return False
+
+
+def outlined_tail(body):
+    """Identify a function consisting only of a jump to a shared body."""
+    target = r"([0-9a-f]+) <(OUTLINED_FUNCTION_\d+)>"
+    prefix = r"[0-9a-f]+:\s+[0-9a-f]+\s+"
+    jump = re.fullmatch(prefix + r"j\s+" + target, body.strip())
+    if jump:
+        return jump.groups()
+    pair = re.fullmatch(
+        prefix + r"auipc\s+(\w+),0x[0-9a-f]+\s*\n" +
+        prefix + r"(?:jr|jalr)\s+(?:zero,)?-?\d+\(\1\) # " + target, body.strip())
+    return pair.groups()[1:] if pair else None
+
+
+def helper_path(caller, callee, graph, frames):
+    """Choose the largest linked one-hop alternative when an edge was split."""
+    paths = ([middle] for middle in graph.get(caller, ())
+             if middle not in (caller, callee) and callee in graph.get(middle, ()))
+    return max(paths, key=lambda path: (frames[path[0]]["fixed_frame"], path), default=[])
+
+
+def outlined_path(caller, callee, graph, frames):
+    """Count the largest physical path through shared LLVM bodies, including tails."""
+    def visit(node, seen):
+        require(node not in seen, f"recursive outlined body {node}")
+        for child in graph.get(node, ()):
+            if child == callee:
+                yield []
+            elif child.startswith("OUTLINED_FUNCTION_"):
+                for rest in visit(child, seen | {node}):
+                    yield [child, *rest]
+    return max(visit(caller, set()), default=[],
+               key=lambda path: (sum(frames[n]["fixed_frame"] for n in path), len(path), path))
+
+
+def routes(cfg, directory, inspection, leaves, calls, wifi=None):
     """Resolve the curated route table in this image and audit every edge."""
     source, table = _route_table(cfg, directory.name)
+    if wifi:
+        require(not wifi.keys() & table.keys(), "duplicate Wi-Fi route")
+        table.update({k: dict(segments=v) for k, v in wifi.items()})
     frames = {}
     for row in inspection["frames"]:
         if row["name"] not in frames or row["fixed_frame"] > frames[row["name"]]["fixed_frame"]:
             frames[row["name"]] = row
-    selected = {}
-    for label, row in table.items():
-        patterns = row["segments"] if "segments" in row else [frame["name"] for frame in row["frames"]]
-        chain = []
-        for pattern in patterns:
-            name = _resolve_frame(pattern, frames)
-            chain.append(
-                dict(name=name, address=frames[name]["address"], frame=frames[name]["fixed_frame"])
-            )
-        selected[label] = dict(
-            task=row.get("task", "render"),
-            total=sum(item["frame"] for item in chain),
-            frames=chain,
-            notes=row.get("notes", ""),
-            edge_review_pending=True,
-        )
     audit_source = (
         _per_env(cfg, "linked.attestations_source", directory.name)
         if cfg.raw("linked.attestations_source", None)
@@ -480,15 +549,27 @@ def routes(cfg, directory, inspection, leaves, calls):
                 # evidence record that qualified it. Either is accepted data.
                 if edge.get("source") or edge.get("prior"):
                     attestations[(edge["caller"], edge["callee"])] = edge
-    call_index = {row["name"]: row for row in calls}
+    call_index = {}
+    for fn in calls:
+        call_index.setdefault(fn["name"], []).extend(fn["calls"])
     by_address = {int(row["address"], 16): row["name"] for row in inspection["frames"]}
-    tails, tail_lines = {}, {}
+    tails, tail_lines, indirect = {}, {}, {}
     for block in re.split(r"\n(?=[0-9a-f]+ <)", (directory / "all-disassembly.txt").read_text()):
         lines = block.splitlines()
         head = re.match(r"([0-9a-f]+) <(.+)>:", lines[0]) if lines else None
         if not head:
             continue
-        for line in lines[1:]:
+        for index, line in enumerate(lines[1:], 1):
+            if "OUTLINED_FUNCTION_" in line and "jalr" in line:
+                pair = "\n".join(lines[index-1:index+1])
+                outline = outlined_tail(pair)
+                if outline:
+                    address, name = outline
+                    require(by_address.get(int(address, 16)) == name, f"unknown shared body {name}")
+                    tails.setdefault(head[2], set()).add(name)
+                    tail_lines.setdefault((head[2], name), []).append(pair)
+            if re.search(r"\b(?:jalr|jr)\s+(?!ra\b|t0\b)\w+$", line):
+                indirect.setdefault(head[2], []).append(line.strip())
             if not re.search(r"\b(j|jr|jx)\b", line):
                 continue
             target = re.search(r"(?:#\s*)?([0-9a-f]{8}) <", line)
@@ -496,19 +577,102 @@ def routes(cfg, directory, inspection, leaves, calls):
                 callee = by_address[int(target[1], 16)]
                 tails.setdefault(head[2], set()).add(callee)
                 tail_lines.setdefault((head[2], callee), []).append(line.strip())
+    folded = aliases(directory, inspection["frames"])
+    graph = {name: set(tails.get(name, ())) for name in frames}
+    for fn in calls:
+        for edge in fn["calls"]:
+            if edge["target"] and int(edge["target"], 16) in by_address:
+                graph[fn["name"]].add(by_address[int(edge["target"], 16)])
+    # Checked intermediates are alternatives for *specific* pairs. No
+    # unrestricted path search. Every step still needs a linked edge.
+    helpers = {(a,b): paths for a,b,paths in load_json(Path(__file__).parent / "data/linked-helpers.json")}
+    dispatches = load_json(Path(__file__).parent / "data/dispatch.json")
+    callbacks = {}
+    for a, b, path in load_json(Path(__file__).parent / "data/callback-helpers.json"):
+        callbacks.setdefault((a, b), []).append(path)
+
+    def dispatch(node, seen=()):
+        require(node not in seen, f"recursive shared dispatch {node}")
+        if node in indirect:
+            yield []
+        for child in graph.get(node, ()):
+            if child.startswith("OUTLINED_FUNCTION_"):
+                for rest in dispatch(child, (*seen, node)):
+                    yield [child, *rest]
+
+    def charge(path):
+        return sum(frames[x]["fixed_frame"] for x in path), len(path), path
+
+    def direct_path(a, b, middle):
+        path = []
+        for x, y in zip([a, *middle], [*middle, b]):
+            bodies = outlined_path(x, y, graph, frames)
+            if not bodies and y not in graph.get(x, ()):
+                return None
+            path.extend(bodies)
+            path.append(y)
+        return path
+
+    def expand(names):
+        expanded = names[:1]
+        for a, b in zip(names, names[1:]):
+            options = [path for mid in [[], *helpers.get((a, b), [])]
+                       if (path := direct_path(a, b, mid)) is not None]
+            if options:
+                expanded.extend(max(options, key=charge))
+                continue
+            attested = attestations.get((a, b))
+            if not attested:
+                expanded.extend(helper_path(a, b, graph, frames))
+            if attested:
+                alternatives = []
+                for mid in [[], *callbacks.get((a, b), [])]:
+                    site = mid[-1] if mid else a
+                    prefix = direct_path(a, site, mid[:-1]) if mid else []
+                    if prefix is not None:
+                        alternatives.extend(prefix + branch for branch in dispatch(site))
+                via = max(alternatives, default=[], key=charge)
+                if via:
+                    attestations[via[-1], b] = dict(attested, via=a)
+                    expanded.extend(via)
+            expanded.append(b)
+        return expanded
+
+    selected = {}
+    for label, row in table.items():
+        patterns = row["segments"] if "segments" in row else [frame["name"] for frame in row["frames"]]
+        chain = []
+        names = [_resolve_frame(folded.get(pattern, pattern), frames) for pattern in patterns]
+        # Keep separately charged allowances out of the caller/callee proof.
+        extra = [_resolve_frame(folded.get(n, n), frames) for n in row.get("allowance", [])]
+        expanded = expand(names)
+        extra = expand(extra)
+        for name in expanded + extra:
+            chain.append(
+                dict(name=name, address=frames[name]["address"], frame=frames[name]["fixed_frame"])
+            )
+        selected[label] = dict(
+            task=row.get("task", "render"),
+            total=sum(item["frame"] for item in chain),
+            frames=chain,
+            allowance=len(extra),
+            notes=row.get("notes", ""),
+            edge_review_pending=False,
+        )
     edges, unresolved = {}, []
     for label, route in selected.items():
         names = [item["name"] for item in route["frames"]]
-        for caller, callee in zip(names, names[1:]):
+        for index, (caller, callee) in enumerate(zip(names, names[1:]), 1):
+            if route["allowance"] and index == len(names) - route["allowance"]:
+                continue
             edges.setdefault((caller, callee), []).append(label)
     rows = []
     for (caller, callee), labels in edges.items():
-        address = int(frames[callee]["address"], 16)
         found = [
             call
-            for call in call_index.get(caller, {}).get("calls", [])
+            for call in call_index.get(caller, [])
             if call.get("target") is not None
-            and (int(call["target"], 16) == address or call["name"] == callee)
+            and by_address.get(int(call["target"], 16)) == callee
         ]
         row = dict(
             caller=caller,
@@ -520,15 +684,23 @@ def routes(cfg, directory, inspection, leaves, calls):
         attested = attestations.get((caller, callee))
         if found or callee in tails.get(caller, set()):
             row["kind"] = "current linked call/tail; full frames conservatively charged"
-        elif attested:
+        elif (attested and caller in indirect and
+              attested.get("logical_target", callee) in dispatches.get(attested.get("via", caller), {}).get("targets", [])):
+            row["source_anchor"] = dispatches[attested.get("via", caller)]["source"]
+            row["sites"] = indirect[caller]
             row["kind"] = attested["kind"]
-            for key in ("source", "mechanism", "prior"):
+            for key in ("source", "mechanism", "prior", "via"):
                 if attested.get(key):
                     row[key] = attested[key]
         else:
             row["kind"] = "unresolved"
             unresolved.append(dict(caller=caller, callee=callee, routes=labels))
         rows.append(row)
+    if wifi:
+        save_json(directory / "wifi-prefixes.json",
+                  dict(elf_sha256=inspection["elf_sha256"], routes={k: selected.pop(k) for k in wifi}))
+    for row in selected.values():
+        row["edge_review_pending"] = bool(unresolved)
     save_json(
         directory / "selected-production-chains.json",
         dict(
@@ -549,6 +721,4 @@ def routes(cfg, directory, inspection, leaves, calls):
         ),
     )
     require(not unresolved, f"{directory}: unresolved route edges: {unresolved[:3]}")
-    for row in selected.values():
-        row["edge_review_pending"] = False
     return selected, rows

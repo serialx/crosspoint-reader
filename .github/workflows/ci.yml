@@ -4,6 +4,7 @@ on:
   push:
     branches: [develop, serialx/riir-1st]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -61,12 +62,17 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
+      - name: Set up Rust
+        id: rust
+        uses: ./.github/actions/setup-rust-esp
+        with:
+          mcu: esp32c3
+
       - name: Cache PlatformIO packages
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio-v2-${{ runner.os }}-
+          key: pio-v4-${{ runner.os }}-cppcheck-${{ steps.rust.outputs.cache-key }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
 
       - name: Install cppcheck runtime dependency
         run: |
@@ -82,11 +88,6 @@ jobs:
             sudo dpkg -i "${PKG}"
             rm -f "${PKG}"
           fi
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust-esp
-        with:
-          mcu: esp32c3
 
       - name: Run cppcheck
         run: pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high
@@ -128,11 +129,17 @@ jobs:
           - env: picco
             asset: firmware-picco.bin
             mcu: esp32s3
+          - env: onepage
+            asset: firmware-onepage.bin
+            mcu: esp32c61
+          - env: ws397
+            asset: firmware-ws397.bin
+            mcu: esp32s3
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
-
+          fetch-depth: 2
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -154,12 +161,17 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
+      - name: Set up Rust
+        id: rust
+        uses: ./.github/actions/setup-rust-esp
+        with:
+          mcu: ${{ matrix.mcu }}
+
       - name: Cache PlatformIO packages
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-v3-${{ runner.os }}-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio-v3-${{ runner.os }}-${{ matrix.env }}-
+          key: pio-v4-${{ runner.os }}-${{ matrix.env }}-${{ steps.rust.outputs.cache-key }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
 
       - name: Pin pioarduino core inside the platform penv
         run: |
@@ -176,28 +188,10 @@ jobs:
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           ~/.platformio/penv/bin/pio --version
 
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust-esp
-        with:
-          mcu: ${{ matrix.mcu }}
-
       - name: Build ${{ matrix.env }} firmware
         run: |
           set -euo pipefail
           pio run -e ${{ matrix.env }} | tee pio.log
-
-      - name: Extract firmware stats
-        run: |
-          set -euo pipefail
-          ram_line="$(grep -E "RAM:\\s" -m1 pio.log || true)"
-          flash_line="$(grep -E "Flash:\\s" -m1 pio.log || true)"
-          echo "ram_line=${ram_line}" >> "$GITHUB_OUTPUT"
-          echo "flash_line=${flash_line}" >> "$GITHUB_OUTPUT"
-          {
-            echo "## ${{ matrix.env }} firmware build stats"
-            if [ -n "$ram_line" ]; then echo "- ${ram_line}"; else echo "- RAM: not found"; fi
-            if [ -n "$flash_line" ]; then echo "- ${flash_line}"; else echo "- Flash: not found"; fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v6
@@ -206,10 +200,41 @@ jobs:
           path: .pio/build/${{ matrix.env }}/firmware.bin
           if-no-files-found: error
 
+      - name: Extract firmware stats
+        id: stats
+        continue-on-error: true
+        env:
+          STATS_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            BASE_SHA="$(git rev-parse HEAD^1)"
+          fi
+          python3 .github/scripts/firmware-stats.py pio.log "${{ matrix.env }}" "$STATS_SHA" \
+            ".pio/build/${{ matrix.env }}/firmware.bin" "$BASE_SHA" > firmware-stats.json
+          {
+            echo '## ${{ matrix.env }} firmware build stats'
+            echo '```json'
+            cat firmware-stats.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware stats
+        if: steps.stats.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: firmware-stats-${{ matrix.env }}
+          path: firmware-stats.json
+          if-no-files-found: error
+
   unit-tests:
     runs-on: ${{ github.repository == 'serialx/crosspoint-reader' && github.ref == 'refs/heads/serialx/riir-1st' && 'boat-large' || 'ubuntu-latest' }}
     env:
+      RUSTC_BOOTSTRAP: '1'
       RUSTUP_TOOLCHAIN: '1.99.0'
+      CARGO_BUILD_JOBS: '1'
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CTEST_PARALLEL_LEVEL: '4'
       CC: clang-22
       CXX: c++
     steps:
@@ -230,6 +255,11 @@ jobs:
           repository: ricmoo/QRCode
           ref: 5ba5d5bf2790f4a885b0db823cf218e4fa718061 # v0.0.1
           path: .pio/libdeps/default/QRCode
+
+      - name: Test firmware comment and measurements
+        run: |
+          python3 -m unittest discover -s test -p test_firmware_stats.py
+          node --test test/firmware_comment.test.js
 
       - name: Install build tools
         run: |
@@ -266,11 +296,10 @@ jobs:
       - name: Configure
         run: cmake -S test -B build/test -G Ninja -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
-        run: cmake --build build/test
-
-      - name: Run tests
-        run: ctest --test-dir build/test --output-on-failure -j
+      - name: Build and run host tests
+        env:
+          HOST_TEST_LANE: ${{ github.event_name == 'workflow_dispatch' && 'full' || 'default' }}
+        run: test/run_host_tests.sh "$HOST_TEST_LANE" build/test
 
   # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
   # PR requirements.

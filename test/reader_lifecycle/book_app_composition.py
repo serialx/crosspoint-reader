@@ -74,7 +74,7 @@ void bindReaderResults() {
     return write(path, origin);
   };
   leaves.recents_add = [](const XpAppBook* row) {
-    physical("recent-add", 0); assert(row && text(row->path) == f().path && text(row->title) == "Fixture" && f().extractor);
+    physical("recent-add", f().entered == f().exited ? 1 : 0); assert(row && text(row->path) == f().path && text(row->title) == "Fixture" && f().extractor);
   };
 }
 '''

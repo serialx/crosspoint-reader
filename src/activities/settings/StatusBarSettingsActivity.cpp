@@ -70,7 +70,6 @@ const StrId xtcStatusBarNames[XTC_STATUS_BAR_ITEMS] = {StrId::STR_HIDE, StrId::S
 constexpr int STATUS_BAR_CLOCK_ITEMS = CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT;
 const StrId statusBarClockNames[STATUS_BAR_CLOCK_ITEMS] = {StrId::STR_HIDE, StrId::STR_DIR_RIGHT, StrId::STR_DIR_LEFT};
 
-const int verticalPreviewTextPadding = 40;
 }  // namespace
 
 StatusBarSettingsActivity::StatusBarSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -192,12 +191,17 @@ void StatusBarSettingsActivity::prepareRows() {
 }
 
 void StatusBarSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    renderStatusPreview();
+    return;
+  }
+#endif
   SettingsUiActivity::render(std::move(lock));
 }
-void StatusBarSettingsActivity::drawFooter() {
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+MappedInputManager::Labels StatusBarSettingsActivity::footerLabels() const {
+  return mappedInput.mapLabels(tr(STR_BACK), tr(STR_TOGGLE), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
 }
 void StatusBarSettingsActivity::drawPreview() {
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -213,6 +217,6 @@ void StatusBarSettingsActivity::drawPreview() {
 
   renderer.drawCenteredText(UI_10_FONT_ID,
                             renderer.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() -
-                                metrics.buttonHintsHeight - verticalPreviewTextPadding,
+                                metrics.buttonHintsHeight - previewCaptionPadding,
                             tr(STR_PREVIEW));
 }

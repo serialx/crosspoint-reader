@@ -34,7 +34,7 @@ std::vector<uint8_t> readerCacheBytes() {
   }
   const uint32_t table = 9 + uint32_t(metadata.size());
   std::vector<uint8_t> bytes;
-  number(bytes, 10, 1); number(bytes, table, 4); number(bytes, 7, 2); number(bytes, 5, 2);
+  number(bytes, 11, 1); number(bytes, table, 4); number(bytes, 7, 2); number(bytes, 5, 2);
   bytes.insert(bytes.end(), metadata.begin(), metadata.end());
   uint32_t offset = table + 4 * uint32_t(rows.size());
   for (const auto& row : rows) { number(bytes, offset, 4); offset += uint32_t(row.size()); }
@@ -86,7 +86,8 @@ void bindReaderBook() {
   };
   resources.path_exists = [](XpAppText path) -> uint8_t {
     const auto value = text(path);
-    return value == fixtureBookmarkPath() ||
+    // The clipping volume has no book file. The reader can still use its legacy cache.
+    return value == fixtureBookmarkPath() || value == readerCache ||
            readerSectionFiles.count(value) || value == f().path || value == readerCache + "/book.bin" ||
            value == readerCache + "/css_rules.cache" || value == readerCache + "/html/0.html";
   };
@@ -113,9 +114,9 @@ void bindReaderBook() {
     } else if (value == readerCache + "/book.bin") {
       bytes = readerCacheBytes(); ++f().bookLoads; f().physical("cache-read", f().entersGeneration);
     } else if (value == readerCache + "/css_rules.cache") {
-      bytes = {19, 0, 0, 0};
+      bytes = {22, 0, 0, 0};
     } else if (value == readerCache + "/html/0.html") {
-      const std::string tags = "<!-- TXT_CACHE_VERSION: 1 --><!-- MD_CACHE_VERSION: 1 -->";
+      const std::string tags = "<!-- TXT_CACHE_VERSION: 2 --><!-- MD_CACHE_VERSION: 2 -->";
       bytes.assign(tags.begin(), tags.end());
     } else if (value == f().path) {
       bytes.resize(100, 'x');

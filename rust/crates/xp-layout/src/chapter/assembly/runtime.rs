@@ -142,6 +142,7 @@ impl PageSink {
             }
         }
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn extra_ascent(&self, font: i32, fonts: Option<[i32; 3]>, base: i32) -> i32 {
         let Some(fonts) = fonts else {
             return 0;
@@ -155,6 +156,7 @@ impl PageSink {
         }
         ascent - self.quiet_ascender(resolve(font))
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     fn placed_metrics(&mut self, line: &Payload, options: Options, row: bool) -> LineMetrics {
         let (font, fonts, words, ruby, x) = unsafe { (*self.storage).font_data(line) };
         let font = if font == 0 { options.font } else { font };
@@ -236,6 +238,18 @@ impl Sink for PageSink {
     }
     fn record_anchor(&mut self, page: u16) -> Result {
         self.backend.record_anchor(page)
+    }
+    #[cfg(feature = "publisher-fonts")]
+    fn family_variant(&mut self, font: i32, scale: f32, family: u32) -> i32 {
+        if family != 0 {
+            if let crate::chapter::backend::Backend::Reader { services } = self.backend {
+                let id = unsafe { services.as_ref().publisher_font(family, scale) };
+                if id != 0 {
+                    return id;
+                }
+            }
+        }
+        self.font_variant(font, scale)
     }
     fn font_variant(&mut self, font: i32, scale: f32) -> i32 {
         let value = self.backend.font_variant(font, scale);
@@ -388,7 +402,7 @@ impl<B> Paragraph<B> for OwnedParagraph {
                 pointer.as_ptr(),
                 context.allocator,
                 style,
-                options.hyphenation,
+                options.hyphenation && style.keep_with_next == 0,
                 options.focus,
                 options.indent_spaces,
                 native_starts_rtl,
@@ -416,10 +430,20 @@ impl<B> Paragraph<B> for OwnedParagraph {
         self.get_mut().first_consumed = true;
     }
     fn prepare_font<S: Sink<Payload = B>>(&mut self, sink: &mut S, font: i32, scale: f32) -> i32 {
-        let layout_font = sink.font_variant(font, scale);
         let p = self.get_mut();
+        let mut variant = |_slot: usize, scale: f32| {
+            #[cfg(feature = "publisher-fonts")]
+            {
+                sink.family_variant(font, scale, p.families[_slot])
+            }
+            #[cfg(not(feature = "publisher-fonts"))]
+            {
+                sink.font_variant(font, scale)
+            }
+        };
+        let layout_font = variant(0, scale);
         for slot in 1..usize::from(p.slots) {
-            p.fonts[slot] = sink.font_variant(font, p.scales[slot]);
+            p.fonts[slot] = variant(slot, p.scales[slot]);
         }
         p.block.font_id = if layout_font == font { 0 } else { layout_font };
         layout_font

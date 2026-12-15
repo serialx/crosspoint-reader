@@ -5,6 +5,7 @@ pub const HOME_BOOKMARK: u32 = 7;
 pub const HOME_DICTIONARY: u32 = 8;
 pub const HOME_READER_MENU: u32 = 9;
 pub const HOME_CREATE_CLIPPING: u32 = 11;
+pub const HOME_FILE_BROWSER: u32 = 12;
 pub const LONG_MENU_SYNC: u32 = 0;
 pub const LONG_MENU_BOOKMARK: u32 = 2;
 pub const LONG_MENU_DICTIONARY: u32 = 3;

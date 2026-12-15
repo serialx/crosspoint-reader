@@ -1,7 +1,7 @@
 use super::{app_abi, EpubSession};
 use core::fmt;
 
-pub(super) fn sanitize_summary(input: &[u8], output: &mut [u8; 72]) -> usize {
+pub(in crate::app) fn sanitize_summary(input: &[u8], output: &mut [u8; 72]) -> usize {
     let mut previous_space = false;
     let mut length = 0;
     let mut trimmed_length = 0;
@@ -22,7 +22,11 @@ pub(super) fn sanitize_summary(input: &[u8], output: &mut [u8; 72]) -> usize {
             trimmed_length = length;
         }
     }
-    trimmed_length
+    if core::str::from_utf8(&output[..trimmed_length]).is_ok() {
+        return trimmed_length;
+    }
+    let raw = *output;
+    xp_core::utf8::display_prefix(&raw[..trimmed_length], output, trimmed_length == raw.len())
 }
 
 struct LogText {

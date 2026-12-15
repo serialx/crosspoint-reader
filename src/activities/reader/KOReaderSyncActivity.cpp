@@ -21,10 +21,10 @@
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "clippings/ClippingSync.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
+#include "sync/SyncEngine.h"
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
 
@@ -95,7 +95,7 @@ void KOReaderSyncActivity::performSync() {
   const auto config = options();
   const XpKoServices services{this, &KOReaderSyncActivity::service};
   xp_ui_koreader_sync(&config, &services);
-  KOReaderProgress released = std::move(scratch);
+  [[maybe_unused]] KOReaderProgress released = std::move(scratch);
 }
 void KOReaderSyncActivity::performUpload() {
   RunGuard guard(runActive);
@@ -103,7 +103,7 @@ void KOReaderSyncActivity::performUpload() {
   const auto config = options();
   const XpKoServices services{this, &KOReaderSyncActivity::service};
   xp_ui_koreader_upload(&config, &services);
-  KOReaderProgress released = std::move(scratch);
+  [[maybe_unused]] KOReaderProgress released = std::move(scratch);
 }
 void KOReaderSyncActivity::startUpload() {
   if (documentHash.empty()) documentHash = calculateDocumentHashForMethod(epubPath, KOREADER_STORE.getMatchMethod());
@@ -157,8 +157,9 @@ void KOReaderSyncActivity::onEnter() {
     return;
   }
   LOG_DBG("KOSync", "Launching WifiSelectionActivity...");
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                         [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
+  startActivityForResult(
+      std::make_unique<WifiSelectionActivity>(renderer, mappedInput, WifiSelectionActivity::PopupAfter::Cancel),
+      [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 void KOReaderSyncActivity::onExit() {
   KOReaderUiActivity::onExit();
@@ -225,6 +226,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       alternateHash = calculateDocumentHashForMethod(epubPath, alternateMatchMethod(KOREADER_STORE.getMatchMethod()));
       return !alternateHash.empty() && alternateHash != documentHash;
     case XP_KO_FETCH_PRIMARY: {
+      if (!KOREADER_STORE.getSyncClippings()) syncEngine::syncExtensions(epubPath, documentHash);
       const auto result = KOReaderSyncClient::getProgress(documentHash, remoteProgress);
       LOG_DBG("KOSync", "Primary remote (%s): result=%d http=%d doc=%s local=%.6f remote=%.6f xpath=%s",
               matchMethodName(KOREADER_STORE.getMatchMethod()), result, KOReaderSyncClient::lastHttpCode,
@@ -238,7 +240,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
               matchMethodName(alternateMatchMethod(KOREADER_STORE.getMatchMethod())), result,
               KOReaderSyncClient::lastHttpCode, alternateHash.c_str(), localProgress.percentage, scratch.percentage,
               scratch.progress.c_str());
-      std::string released = std::move(alternateHash);
+      std::string{}.swap(alternateHash);
       return result;
     }
     case XP_KO_ADOPT_ALTERNATE:
@@ -289,7 +291,7 @@ uint32_t KOReaderSyncActivity::service(XpKoOperation operation, uint32_t a, uint
       RenderLock lock;
       GfxRenderer::FrameBufferLoan loan(renderer);
 #endif
-      return clippingSync::run(epubPath, documentHash);
+      return syncEngine::syncExtensions(epubPath, documentHash);
     }
     case XP_KO_UPLOAD_BUILD: {
       scratch = {};
@@ -371,8 +373,13 @@ void KOReaderSyncActivity::snapshotResources() {
   if (painting.phase == XP_KO_RESULT) paintingEpub = epub.get();
 }
 void KOReaderSyncActivity::prepareText() {
-  auto* book = paintingEpub;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  const auto* book = painting.phase == XP_KO_RESULT ? paintingEpub : nullptr;
+  presentedSpine = book ? remotePosition.spineIndex : -1;
+#else
+  const auto* book = paintingEpub;
   paintingEpub = nullptr;
+#endif
   {
     std::string released;
     released.swap(remoteChapter);
@@ -391,6 +398,22 @@ void KOReaderSyncActivity::prepareText() {
   if (!remoteProgress.device.empty())
     snprintf(deviceValue, sizeof(deviceValue), tr(STR_DEVICE_FROM_FORMAT), remoteProgress.device.c_str());
 }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+bool KOReaderSyncActivity::restoreChapterLabel() {
+  if (presentedSpine < 0) return true;
+  // Release waits for the Uploading draw. This Result loan holds its render lock.
+  Epub* book;
+  {
+    ModelLock lock(*this);
+    book = epub.get();
+  }
+  if (!book) return false;
+  const int toc = book->getTocIndexForSpineIndex(presentedSpine);
+  remoteChapter =
+      toc >= 0 ? book->getTocItem(toc).title : std::string(tr(STR_SECTION_PREFIX)) + std::to_string(presentedSpine + 1);
+  return true;
+}
+#endif
 const char* KOReaderSyncActivity::resourceText(uint32_t handle) const {
   switch (handle) {
     case 4:

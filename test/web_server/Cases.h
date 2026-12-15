@@ -275,12 +275,12 @@ int main() {
       for (size_t i = 0; i < families.size(); ++i) families[i].name = "Family" + std::to_string(i);
       families.front().name.assign(700, 'F');
       app.handleFontList();
-      const auto listed = collect(192);
+      const auto listed = collect(1024);
       if (listed["families"].size() != 64 || listed["families"][63]["name"] != "Family63") std::abort();
       host::trace.clear();
       extendedSettings = true;
       app.handleGetSettings();
-      const auto settings = collect(512);
+      const auto settings = collect(1024);
       const auto last = settings[settings.size() - 1];
       if (last["key"] != "oversized" || last["options"][0].template as<std::string>() != std::string(600, 'x'))
         std::abort();
@@ -745,6 +745,109 @@ int main() {
           host::beforeResume = [&] { verify(baseline, "service restart"); };
           app.handleRelay();
           host::beforeResume = {};
+        });
+      }
+    }
+    return 0;
+  }
+  if (std::getenv("WEB_STREAM_CHECK")) {
+    record("settings-keys", [](auto& app) {
+      app.server->args["keys"] = "toggle,missing,enum,value2";
+      app.handleGetSettings();
+      std::string body;
+      for (const auto& event : host::trace) {
+        if (event.starts_with("chunk:")) body.append(event, 6);
+      }
+      JsonDocument doc;
+      assert(!deserializeJson(doc, body));
+      assert(doc.size() == 2 && doc[0]["key"] == "toggle" && doc[1]["key"] == "enum");
+    });
+    record("lazy-job-storage", [](auto& app) {
+      app.handlePluginJobClaim();
+      assert(!app.pluginJobs);
+      app.server->args["plain"] = "{}";
+      app.handlePluginJobSubmit();
+      assert(!app.pluginJobs);
+      app.server->args["plain"] = R"({"plugin":"p","action":"run"})";
+      host::failOperation = "alloc";
+      host::failAfter = 0;
+      app.handlePluginJobSubmit();
+      assert(!app.pluginJobs && host::trace.back().starts_with("response:503:"));
+      host::failOperation.clear();
+      app.handlePluginJobSubmit();
+      assert(app.pluginJobs);
+    });
+    record("empty-second-post", [](auto& app) {
+      app.upload.policy.success = true;
+      app.handleUploadPost(app.upload);
+      assert(host::trace.back().starts_with("response:200:"));
+      app.handleUploadPost(app.upload);
+      assert(host::trace.back().starts_with("response:400:"));
+      app.fontUpload.policy.valid = true;
+      app.handleFontUpload();
+      app.handleFontUpload();
+      assert(std::any_of(host::trace.begin(), host::trace.end(),
+                         [](const auto& event) { return event.starts_with("response:400:application/json:"); }));
+    });
+    for (bool chunked : {false, true}) {
+      for (size_t size : {0, 65536, 65537}) {
+        record("relay-stream", [&](auto& app) {
+          pluginhttp::chunked = chunked;
+          pluginhttp::responseSize = size;
+          app.server->args["plain"] = R"({"plugin":"p","url":"https://example.test"})";
+          app.handleRelay();
+          size_t bytes = 0, terminators = 0, responses = 0;
+          for (const auto& event : host::trace) {
+            if (event.starts_with("chunk:")) bytes += event.size() - 6;
+            if (event == "chunk:") ++terminators;
+            if (event.starts_with("response:")) ++responses;
+          }
+          const size_t expected = size <= 65536 ? size : (chunked ? 65536 : 0);
+          if (responses != 1 || bytes != expected || terminators != (chunked && size <= 65536) ||
+              host::connected == (chunked && size > 65536))
+            std::abort();
+        });
+      }
+    }
+    return 0;
+  }
+  if (std::getenv("WEB_RELAY_STRING_LIMIT_CHECK")) {
+    for (size_t size : {65535u, 65536u, 131072u}) {
+      record("relay-decoded-string-limit", [&](auto& app) {
+        app.server->args["plain"] =
+            std::string(R"({"plugin":"p","url":"https://example.test","method":"POST","body":")") +
+            std::string(size, 'x') + "\"}";
+        bool contacted = false;
+        pluginhttp::beforeRequest = [&] { contacted = true; };
+        app.handleRelay();
+        pluginhttp::beforeRequest = {};
+        if (contacted != (size == 65535)) std::abort();
+        if (!contacted && std::find(host::trace.begin(), host::trace.end(),
+                                    R"(response:400:application/json:{"error":"bad json"})") == host::trace.end())
+          std::abort();
+        // The fixture HTTP log includes the entire outbound body.
+        std::erase_if(host::trace, [](const auto& event) { return event.starts_with("relay:"); });
+      });
+    }
+    return 0;
+  }
+  if (std::getenv("WEB_RELAY_SLOT_LIMIT_CHECK")) {
+    for (size_t count : {65525u, 65526u}) {
+      for (bool replace : {false, true}) {
+        record("relay-document-slot-limit", [&](auto& app) {
+          std::string body = R"({"plugin":"p","url":"https://example.test","method":"GET","body":"","ignored":[)";
+          for (size_t i = 0; i < count; ++i) body += i ? ",0" : "0";
+          body += "]";
+          if (replace) body += R"(,"ignored":null,"more":[0,0,0,0])";
+          app.server->args["plain"] = body + "}";
+          bool contacted = false;
+          pluginhttp::beforeRequest = [&] { contacted = true; };
+          app.handleRelay();
+          pluginhttp::beforeRequest = {};
+          if (contacted != (count == 65525)) std::abort();
+          if (!contacted && std::find(host::trace.begin(), host::trace.end(),
+                                      R"(response:400:application/json:{"error":"bad json"})") == host::trace.end())
+            std::abort();
         });
       }
     }

@@ -58,6 +58,8 @@ pub(crate) struct Owner {
     pub(crate) intervals: xp_core::sdfont::parser::IntervalRegistry,
     #[cfg(any(test, feature = "sd-font-catalog"))]
     pub(crate) catalog: crate::font_sd::catalog::State,
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    pub(crate) builtin_ui: [Entry; 3],
 }
 #[repr(C)]
 pub union QueryResult {
@@ -66,9 +68,22 @@ pub union QueryResult {
 }
 
 impl Owner {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    pub(crate) unsafe fn bitmap_ui(owner: *const Self, id: i32) -> bool {
+        #[cfg(feature = "sd-font-catalog")]
+        if id != 0 && (*owner).builtin_ui.iter().any(|e| e.id == id) {
+            return crate::font_sd::control(owner).face(id).is_some();
+        }
+        let _ = (owner, id);
+        false
+    }
+
+    #[optimize(speed)]
     pub(crate) unsafe fn slot(owner: *const Self, id: i32, style: u8) -> *const *const FontData {
         (*owner).registry.slot(id, style)
     }
+    // Keep menu font lookups inline even when other renderers change LTO decisions.
+    #[cfg_attr(feature = "display-uc8253", inline(always))]
     pub(crate) unsafe fn data(owner: *const Self, id: i32, style: u8) -> *const FontData {
         let slot = Self::slot(owner, id, style);
         if slot.is_null() {
@@ -78,6 +93,14 @@ impl Owner {
         }
     }
     pub(crate) unsafe fn ensure(owner: *const Self, id: i32) -> bool {
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).screen_resident() {
+            let present = (*owner).registry.contains(id);
+            if !present && (*(*owner).cache.get()).checking_pixels() {
+                (*(*owner).cache.get()).reject_pixels();
+            }
+            return present;
+        }
         #[cfg(not(any(test, feature = "sd-font-catalog")))]
         {
             let native = (*owner).native;
@@ -104,6 +127,70 @@ impl Owner {
     }
 }
 
+#[cfg(feature = "complex-shaping")]
+#[no_mangle]
+unsafe fn xp_shape_visual(
+    provider: &Provider,
+    id: i32,
+    style: u8,
+    text: &[u8],
+    storage: *mut usize,
+    length: &mut usize,
+) -> *const u8 {
+    #[repr(C)]
+    struct Source {
+        path: *const core::ffi::c_char,
+        style: u32,
+        #[cfg(feature = "vector-fonts")]
+        scale: u32,
+        #[cfg(feature = "vector-fonts")]
+        mode: u8,
+        #[cfg(feature = "vector-fonts")]
+        data: *const u8,
+        #[cfg(feature = "vector-fonts")]
+        len: u32,
+        #[cfg(feature = "vector-fonts")]
+        file: *mut c_void,
+        #[cfg(feature = "vector-fonts")]
+        size: u32,
+    }
+    extern "C" {
+        fn xp_native_shape(
+            storage: *mut usize,
+            source: *mut Source,
+            bytes: *const u8,
+            len: usize,
+            size: &mut usize,
+        ) -> *const u8;
+    }
+    #[cfg(feature = "display-uc8253")]
+    let provider = crate::page_render::gray::shaping_provider(provider);
+    let mut source: Source = core::mem::zeroed();
+    if core::ptr::fn_addr_eq(
+        provider.family,
+        family as unsafe extern "C" fn(*mut c_void, i32, *mut Family),
+    ) {
+        let owner = provider.context.cast::<Owner>();
+        if let Some(actual) = crate::font_sd::resolve(owner, id, style & 3) {
+            source.style = u32::from(actual);
+            if let Some(face) = crate::font_sd::control(owner).face(id) {
+                source.path = face.path().as_ptr();
+            }
+        }
+        #[cfg(feature = "vector-fonts")]
+        if let Some((font, scale)) = crate::font_vector::shape_source(owner, id, style) {
+            source.scale = scale;
+            source.mode = font.mode;
+            source.data = font.data;
+            source.len = font.length;
+            source.file = font.file;
+            source.size = font.size;
+        }
+    }
+    xp_native_shape(storage, &mut source, text.as_ptr(), text.len(), length)
+}
+
+#[optimize(speed)]
 unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
     let owner = context.cast::<Owner>();
     let Some(entry) = (*owner).registry.find(id) else {
@@ -128,6 +215,170 @@ unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
             xp_native_sd_font_view((*owner).native, id, out, ptr::null_mut());
         }
     }
+    // UI coverage is the union of the dynamic face and its built-in.
+    // The ordinary SD advance and interval views describe only the first.
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    if (*out).sd != 0 && (*owner).builtin_ui.iter().any(|e| e.id == id) {
+        (*out).sd = 2;
+        (*out).advance_table = 0;
+    }
+}
+
+#[cfg(any(test, feature = "sd-font-catalog"))]
+#[optimize(speed)]
+pub(crate) unsafe fn glyph_slot(
+    owner: *const Owner,
+    id: i32,
+    style: u8,
+    cp: u32,
+    coverage_only: bool,
+) -> *const *const FontData {
+    let primary = Owner::slot(owner, id, style);
+    #[cfg(feature = "vector-fonts")]
+    if let Some(fallback) = crate::font_vector::publisher::fallback(owner, id) {
+        if !primary.is_null() && !crate::font::xp_font_coverage(primary.read(), cp) {
+            let reader = Owner::slot(owner, fallback, style);
+            if !reader.is_null() && crate::font::xp_font_coverage(reader.read(), cp) {
+                return reader;
+            }
+            if !matches!(cp, 0x2588 | 0x25a0) {
+                return ptr::null();
+            }
+        }
+        return primary;
+    }
+    let Some(saved) = (*owner).builtin_ui.iter().find(|e| e.id != 0 && e.id == id) else {
+        return primary;
+    };
+    let builtin = saved.slot(style);
+    if primary.is_null() || builtin.is_null() || builtin.read().is_null() {
+        return primary;
+    }
+    // Layout needs only the record. Files checks pixel residency once per
+    // distinct visible glyph after clipping.
+    #[cfg(feature = "display-uc8253")]
+    if !coverage_only && (*(*owner).cache.get()).file_metrics() {
+        let data = primary.read();
+        if let Some(record) = crate::font::xp_font_resident_glyph(data, cp).as_ref() {
+            // A reload can replace the previous screen's mini during binding.
+            if cp == 32 {
+                if let Some(face) = crate::font_sd::control(owner).face(id) {
+                    face.admit_space((*data).glyph_miss_ctx.addr() & 3, *record);
+                }
+            }
+            return primary;
+        }
+        if let Some(face) = crate::font_sd::control(owner).face(id) {
+            let index = (*data).glyph_miss_ctx.addr() & 3;
+            if face.resident_overflow(index, cp).is_some()
+                || crate::font_sd::metrics::glyph(face, index, cp).is_some()
+            {
+                return primary;
+            }
+            if crate::font::xp_font_coverage(data, cp) {
+                face.note_screen_miss(index, cp);
+                return builtin;
+            }
+        }
+    }
+    if crate::font::xp_font_coverage(primary.read(), cp) {
+        // File coverage alone cannot supply pixels during a pinned band paint.
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if !coverage_only && (*(*owner).cache.get()).screen_resident() {
+            let data = primary.read();
+            if let Some(face) = crate::font_sd::control(owner).face(id) {
+                let index = (*data).glyph_miss_ctx.addr() & 3;
+                let glyph = crate::font::xp_font_resident_glyph(data, cp);
+                if (glyph.is_null() || face.screen_glyph_bitmap(index, data, glyph).is_none())
+                    && face.resident_overflow(index, cp).is_none()
+                {
+                    if (*(*owner).cache.get()).scanning_pixels() {
+                        (*(*owner).cache.get()).reject_pixels();
+                    }
+                    return builtin;
+                }
+            }
+        }
+        return primary;
+    }
+    if crate::font::xp_font_coverage(builtin.read(), cp) {
+        return builtin;
+    }
+    if coverage_only || matches!(cp, 0x2588 | 0x25a0) {
+        return primary;
+    }
+    // Explicit UI families omit codepoints absent from both faces.
+    ptr::null()
+}
+
+pub(crate) unsafe fn paint_slot(
+    owner: *const Owner,
+    slot: *const *const FontData,
+    cp: u32,
+) -> *const *const FontData {
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    for saved in &(*owner).builtin_ui {
+        if saved.id == 0 {
+            break;
+        }
+        if let Some(entry) = (*owner).registry.find(saved.id) {
+            if let Some(style) = entry.slots.iter().position(|&s| s == slot) {
+                let selected = glyph_slot(owner, saved.id, style as u8, cp, false);
+                #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+                if !selected.is_null()
+                    && selected != slot
+                    && (*(*owner).cache.get()).screen_resident()
+                    && !(*(*owner).cache.get()).file_metrics()
+                    && !(*(*owner).cache.get()).scanning_pixels()
+                    && crate::font::xp_font_coverage(slot.read(), cp)
+                {
+                    crate::font_runtime::screen::report_miss(cp, saved.id, style as u32);
+                }
+                return selected;
+            }
+        }
+    }
+    #[cfg(feature = "vector-fonts")]
+    for handle in crate::font_vector::publisher::handles((*owner).vector.get()) {
+        if let Some(entry) = (*owner).registry.find(handle.id) {
+            if let Some(style) = entry.slots.iter().position(|&s| s == slot) {
+                return glyph_slot(owner, handle.id, style as u8, cp, false);
+            }
+        }
+    }
+    let _ = (owner, cp);
+    slot
+}
+
+unsafe fn glyph_data(
+    owner: *const Owner,
+    id: i32,
+    style: u8,
+    cp: u32,
+    coverage_only: bool,
+) -> *const FontData {
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    {
+        let slot = glyph_slot(owner, id, style, cp, coverage_only);
+        return if slot.is_null() {
+            ptr::null()
+        } else {
+            slot.read()
+        };
+    }
+    #[cfg(not(any(test, feature = "sd-font-catalog")))]
+    {
+        let _ = (cp, coverage_only);
+        Owner::data(owner, id, style)
+    }
+}
+
+unsafe fn before_dynamic_lookup(owner: *const Owner) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if (*(*owner).cache.get()).screen_resident() {
+        return;
+    }
+    (*owner).registry.invalidate();
 }
 unsafe extern "C" fn glyph(
     context: *mut c_void,
@@ -137,16 +388,16 @@ unsafe extern "C" fn glyph(
     out: *mut Glyph,
 ) -> u8 {
     let owner = context.cast::<Owner>();
-    let data = Owner::data(owner, id, style);
+    let data = glyph_data(owner, id, style, cp, false);
     if data.is_null() {
         return 0;
     }
-    (*owner).registry.invalidate();
+    before_dynamic_lookup(owner);
     let glyph = crate::font::xp_font_lookup(data, cp);
     if glyph.is_null() {
         return 0;
     }
-    let g = glyph.read();
+    let g = (*data).decode(glyph);
     out.write(Glyph {
         advance: g.advance_x,
         width: g.width,
@@ -157,19 +408,32 @@ unsafe extern "C" fn glyph(
     1
 }
 unsafe extern "C" fn coverage(context: *mut c_void, id: i32, cp: u32, style: u8) -> u8 {
-    let data = Owner::data(context.cast(), id, style);
+    let data = glyph_data(context.cast(), id, style, cp, true);
     u8::from(!data.is_null() && crate::font::xp_font_coverage(data, cp))
 }
 unsafe extern "C" fn kern(context: *mut c_void, id: i32, left: u32, right: u32, style: u8) -> i8 {
     let owner = context.cast::<Owner>();
     let data = Owner::data(owner, id, style);
-    (*owner).registry.invalidate();
+    before_dynamic_lookup(owner);
     if data.is_null() {
         0
     } else {
         crate::font::xp_font_dynamic_kern(data, left, right)
     }
 }
+#[cfg(all(feature = "sd-font-catalog", feature = "display-uc8253"))]
+pub(crate) unsafe fn observe_ui(provider: &Provider, id: i32, style: u8, text: &[u8]) {
+    if core::ptr::fn_addr_eq(
+        provider.family,
+        family as unsafe extern "C" fn(*mut c_void, i32, *mut Family),
+    ) {
+        let owner = provider.context.cast::<Owner>();
+        if (*(*owner).cache.get()).collecting_screen() && Owner::bitmap_ui(owner, id) {
+            crate::font_runtime::screen::observe(owner, id, style, text);
+        }
+    }
+}
+
 unsafe extern "C" fn prewarm(
     context: *mut c_void,
     id: i32,
@@ -191,11 +455,41 @@ unsafe extern "C" fn diagnostic(
     xp_native_font_diagnostic((*context.cast::<Owner>()).native, event, value);
 }
 pub(crate) unsafe fn report(owner: *const Owner, event: u32, value: u32) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if !(*(*owner).cache.get()).pixels_valid() {
+        return;
+    }
     xp_native_font_diagnostic((*owner).native, event, value);
 }
+#[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+unsafe extern "C" fn companion(ctx: *mut c_void, id: i32, load: u8) -> i32 {
+    include_ids::lookup(ctx.cast(), id, load != 0)
+}
+
+#[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+mod include_ids {
+    use super::*;
+    #[cfg(not(test))]
+    include!(concat!(env!("OUT_DIR"), "/builtin_font_ids.rs"));
+    // xp-layout's standalone registry tests have no firmware build script or built-in fonts.
+    #[cfg(test)]
+    const BUILTIN_FONT_IDS: [i32; 4] = [0; 4];
+    pub(super) unsafe fn lookup(owner: *const Owner, id: i32, load: bool) -> i32 {
+        let builtin = xp_core::sdfont::control::builtin_variant(&BUILTIN_FONT_IDS, id, 0.8);
+        if builtin != 0 {
+            return builtin;
+        }
+        if load {
+            return crate::font_sd::catalog::xp_sd_font_variant(owner, id, 0.8);
+        }
+        crate::font_sd::catalog::companion_id(owner, id)
+    }
+}
+
 /// # Safety
 /// Owner, font slots and native context obey the serialized synchronous provider contract.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_registry_provider(owner: *const c_void) -> Provider {
     let owner = owner.cast::<Owner>();
     Provider {
@@ -209,6 +503,10 @@ pub unsafe extern "C" fn xp_font_registry_provider(owner: *const c_void) -> Prov
         bidi_release: xp_native_bidi_release,
         prewarm,
         diagnostic: Some(diagnostic),
+        #[cfg(all(feature = "sd-font-catalog", not(feature = "app-test")))]
+        companion: Some(companion),
+        #[cfg(any(not(feature = "sd-font-catalog"), feature = "app-test"))]
+        companion: None,
     }
 }
 
@@ -226,6 +524,11 @@ pub unsafe extern "C" fn xp_font_registry_source(
     (*out).captured_generation = (*generation).load(core::sync::atomic::Ordering::Relaxed);
     (*out).font = font;
     if (*font).vector_bitmap_handler.is_some() {
+        #[cfg(any(
+            feature = "app-test",
+            all(feature = "vector-fonts", feature = "display-uc8253")
+        ))]
+        (*(*owner).cache.get()).decline_screen();
         return;
     }
     if (*font).interval_count != 0 {
@@ -238,7 +541,7 @@ pub unsafe extern "C" fn xp_font_registry_source(
             .wrapping_add(last.last.wrapping_sub(last.first))
             .wrapping_add(1);
         if (*font).groups.is_null() && (*out).glyph_count != 0 {
-            let glyph = (*font).glyph.add((*out).glyph_count as usize - 1).read();
+            let glyph = (*font).glyph_at((*out).glyph_count as usize - 1);
             (*out).bitmap_len = glyph.data_offset.wrapping_add(u32::from(glyph.data_length));
         }
     }
@@ -251,29 +554,46 @@ pub unsafe extern "C" fn xp_font_registry_source(
             xp_native_sd_font_view((*owner).native, 0, ptr::null_mut(), out);
             return;
         }
-        xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx)
-            .0
-            .bitmap_view(font, &mut *out);
+        let (face, style) = xp_core::sdfont::owner::FaceOwner::from_context((*font).glyph_miss_ctx);
+        face.bitmap_view(font, &mut *out);
+        #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+        if (*(*owner).cache.get()).checking_pixels() {
+            (*out).bitmap_len = face.screen_bitmap_len(style, font).unwrap_or_else(|| {
+                #[cfg(feature = "sd-font-catalog")]
+                if !(*(*owner).cache.get()).scanning_pixels()
+                    && (*owner)
+                        .builtin_ui
+                        .iter()
+                        .any(|e| e.id != 0 && Owner::data(owner, e.id, style as u8) == font)
+                {
+                    return 0;
+                }
+                (*(*owner).cache.get()).reject_pixels();
+                0
+            });
+        }
+        #[cfg(not(any(feature = "display-uc8253", feature = "app-test")))]
+        let _ = style;
     }
 }
 const _: () = {
     let _: [u8; if cfg!(target_pointer_width = "32") {
         if cfg!(any(test, feature = "sd-font-catalog")) {
-            4336
+            4420
         } else {
             4316
         }
     } else {
         if cfg!(any(test, feature = "sd-font-catalog")) {
-            4968
+            5112
         } else {
             4928
         }
     } + if cfg!(feature = "vector-fonts") {
         if cfg!(target_pointer_width = "32") {
-            260
+            268
         } else {
-            520
+            536
         }
     } else {
         0
@@ -304,6 +624,8 @@ pub unsafe extern "C" fn xp_font_registry_init(
     ptr::addr_of_mut!((*out).intervals).write(xp_core::sdfont::parser::IntervalRegistry::new());
     #[cfg(any(test, feature = "sd-font-catalog"))]
     ptr::addr_of_mut!((*out).catalog).write(crate::font_sd::catalog::State::new());
+    #[cfg(any(test, feature = "sd-font-catalog"))]
+    ptr::addr_of_mut!((*out).builtin_ui).write(core::mem::zeroed());
 }
 /// # Safety
 /// Owner is exclusive; no font/source/cache loan survives its destruction.
@@ -349,6 +671,7 @@ pub unsafe extern "C" fn xp_font_registry_update(
 /// # Safety
 /// `owner` is initialized and shared; `out` is exclusive, disjoint output storage.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_font_registry_query(
     owner: *const Owner,
     query: u32,
@@ -413,5 +736,25 @@ unsafe fn query_descriptor(
         1
     } else {
         0
+    }
+}
+
+#[cfg(feature = "complex-shaping")]
+extern "C" {
+    fn xp_native_shape_scope(begin: bool);
+}
+#[cfg(feature = "complex-shaping")]
+pub(crate) struct ShapeScope(());
+#[cfg(feature = "complex-shaping")]
+impl ShapeScope {
+    pub(crate) fn begin() -> Self {
+        unsafe { xp_native_shape_scope(true) };
+        Self(())
+    }
+}
+#[cfg(feature = "complex-shaping")]
+impl Drop for ShapeScope {
+    fn drop(&mut self) {
+        unsafe { xp_native_shape_scope(false) };
     }
 }

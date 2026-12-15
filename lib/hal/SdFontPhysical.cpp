@@ -23,6 +23,14 @@ extern "C" uint8_t xp_native_sd_file_open(XpSdFileSlot* slot, const char* path, 
   *size = file(slot).fileSize();
   return 1;
 }
+#if CONFIG_IDF_TARGET_ESP32C3
+extern "C" bool xp_native_sd_source_identity(const char* path, uint32_t* identity) {
+  HalFile source;
+  if (!Storage.openFileForRead("SDCF", path, source)) return false;
+  *identity = source.sourceIdentity();
+  return true;
+}
+#endif
 extern "C" int32_t xp_native_sd_file_read(XpSdFileSlot* slot, uint8_t* bytes, size_t length) {
   return file(slot).read(bytes, length);
 }
@@ -58,11 +66,17 @@ unsigned long inspectRead(void* raw, unsigned long offset, unsigned char* bytes,
 extern "C" bool xp_native_sd_inspect(const char* path, uint16_t* weight, bool* italic) {
 #if CROSSPOINT_VECTOR_FONTS
   HalFile source = Storage.open(path);
-  if (!source || source.isDirectory()) return false;
-  freeink::font::FtFont::FaceInfo info;
-  if (freeink::font::FtFont::inspectStream(inspectRead, &source, source.size(), info) !=
-      freeink::font::FtFont::InspectResult::Ok)
+  if (!source || source.isDirectory()) {
+    *weight = UINT16_MAX;
     return false;
+  }
+  freeink::font::FtFont::FaceInfo info;
+  using Result = freeink::font::FtFont::InspectResult;
+  const auto result = freeink::font::FtFont::inspectStream(inspectRead, &source, source.size(), info);
+  if (result != Result::Ok) {
+    if (result == Result::Unavailable) *weight = UINT16_MAX;
+    return false;
+  }
   *weight = info.weight;
   *italic = info.italic;
   return true;

@@ -1,4 +1,4 @@
-use super::{definition, paint, popup, selection};
+use super::{definition, popup, selection};
 use core::mem::{align_of, offset_of, size_of};
 const _: () = {
     assert!(size_of::<selection::Word>() == if size_of::<usize>() == 4 { 36 } else { 48 });
@@ -89,10 +89,6 @@ const _: () = {
     assert!(offset_of!(selection::Update, invalidate) == 1);
     assert!(offset_of!(selection::Update, action) == 2);
     assert!(offset_of!(selection::Update, reserved) == 3);
-    assert!(size_of::<paint::Fonts>() == if size_of::<usize>() == 4 { 8 } else { 16 });
-    assert!(align_of::<paint::Fonts>() == if size_of::<usize>() == 4 { 4 } else { 8 });
-    assert!(offset_of!(paint::Fonts, context) == 0);
-    assert!(offset_of!(paint::Fonts, word) == if size_of::<usize>() == 4 { 4 } else { 8 });
     assert!(size_of::<definition::State>() == 24);
     assert!(align_of::<definition::State>() == 4);
     assert!(offset_of!(definition::State, page) == 0);

@@ -1,4 +1,5 @@
 """Compare real owner status/title/row methods with the immutable historical trace."""
+from test_part import positive_only
 import collections
 import gzip
 import hashlib
@@ -26,7 +27,7 @@ RUST_MUTANTS = (
      b'self.value_label(ids::STR_BT_FAILED)', False),
     ('point-size-unit', b'b" pt"', b'b" px"', False),
     ('real-action-label', b'    ids::STR_SELECT_CHAPTER,', b'    ids::STR_FOOTNOTES,', True),
-    ('peer-name-fallback', b'if peer.name[0] != 0', b'if peer.name[0] == 0', True),
+    ('peer-name-fallback', b'if live.name[0] != 0', b'if live.name[0] == 0', True),
     ('connected-title-limit', b'bytes.len().min(title.len() - 1 - length)',
      b'bytes.len().min(title.len() - length)', True),
 )
@@ -115,6 +116,8 @@ def candidate():
                 'geometry_radio_settings': 'silent physical aggregate snapshots; no invented getter events',
                 'scope': 'ordinary status/title/row methods under caller-held resource proof; no top-level render gate claim',
             }), flush=True)
+            if positive_only():
+                return
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
             shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))

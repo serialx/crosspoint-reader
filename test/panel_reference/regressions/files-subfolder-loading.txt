@@ -1,0 +1,14 @@
+timeout:90
+ready
+press:confirm
+wait-log:Entering activity: FileBrowser
+wait-quiet:2
+press:confirm
+wait-quiet:2
+shot:shelf
+press:confirm
+wait-log:Entering activity: BmpViewer
+wait-quiet:20
+shot:image
+wait-quiet:3
+heap:final

@@ -13,8 +13,15 @@ void ButtonRemapActivity::loop() {
   if (consumeRejectedInput()) return;
   XpUiInput input{};
   input.now_ms = millis();
-  if (mappedInput.wasPressed(MappedInputManager::Button::Up)) input.pressed |= XP_UI_UP;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Down)) input.pressed |= XP_UI_DOWN;
+  using Button = MappedInputManager::Button;
+  if (mappedInput.wasReleased(Button::Up)) input.released |= XP_UI_UP;
+  if (mappedInput.wasReleased(Button::Down)) input.released |= XP_UI_DOWN;
+  if (mappedInput.isPressed(Button::Back)) input.held |= XP_UI_BACK;
+  if (mappedInput.isPressed(Button::Confirm)) input.held |= XP_UI_CONFIRM;
+  if (mappedInput.isPressed(Button::Left)) input.held |= XP_UI_LEFT;
+  if (mappedInput.isPressed(Button::Right)) input.held |= XP_UI_RIGHT;
+  if (mappedInput.isPressed(Button::Up)) input.held |= XP_UI_UP;
+  if (mappedInput.isPressed(Button::Down)) input.held |= XP_UI_DOWN;
   // Raw assignment remains serialized with painting, as on the original screen.
   RenderLock lock(*this);
   if (rustSceneRejected()) {
@@ -89,12 +96,12 @@ const char* ButtonRemapActivity::specialText(uint32_t handle) const {
       return nullptr;
   }
 }
-void ButtonRemapActivity::drawFooter() {
+MappedInputManager::Labels ButtonRemapActivity::footerLabels() const {
   const auto label = [this](uint8_t hardware) {
     for (uint8_t i = 0; i < 4; ++i)
       if (remap.mapping[i] == hardware) return roleName(i);
     return "-";
   };
-  GUI.drawButtonHints(renderer, label(CrossPointSettings::FRONT_HW_BACK), label(CrossPointSettings::FRONT_HW_CONFIRM),
-                      label(CrossPointSettings::FRONT_HW_LEFT), label(CrossPointSettings::FRONT_HW_RIGHT));
+  const auto buttons = MappedInputManager::frontButtonsInPhysicalOrder();
+  return {label(buttons[0]), label(buttons[1]), label(buttons[2]), label(buttons[3])};
 }

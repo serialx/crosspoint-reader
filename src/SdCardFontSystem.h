@@ -2,6 +2,7 @@
 
 #include <SdCardFontRegistry.h>
 
+#include <atomic>
 #include <cstdint>
 class GfxRenderer;
 
@@ -17,6 +18,8 @@ class SdCardFontSystem {
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
   /// Discover SD card fonts and load user's saved selection. Call once during setup.
   void begin(GfxRenderer& renderer);
+  // The caller holds RenderLock after startup. An empty name restores the built-ins.
+  bool applyUiFont(const GfxRenderer& renderer, const char* name);
 
   /// Ensure the correct SD font family is loaded for the current settings.
   /// Call before entering the reader or after settings change.
@@ -41,11 +44,23 @@ class SdCardFontSystem {
   /// If the registry is dirty, re-scan the SD card now and clear the flag.
   /// Used by the web UI so uploaded/deleted fonts appear in the list
   /// without waiting for the reader activity to run ensureLoaded().
+  void refreshRegistry() { registry_.discover(); }
+  static bool supportsUiFont(const SdSystemFamily& family);
+#if CROSSPOINT_VECTOR_FONTS
+  bool usesUiVector() const { return uiVector_.load(std::memory_order_relaxed); }
+  bool recoverUiFont(const GfxRenderer& renderer);
+#endif
+  const char* activeUiFontName() const { return uiFamily_; }
+  void releaseForStorage(const GfxRenderer& renderer);
   void refreshIfDirty() { registry_.refreshIfDirty(); }
 
  private:
   void runEffects(GfxRenderer& renderer, bool begin);
   SdSystemCatalog registry_;
+  char uiFamily_[128]{};
+#if CROSSPOINT_VECTOR_FONTS
+  std::atomic<bool> uiVector_{false};
+#endif
 };
 
 // Global SD card font system instance (defined in main.cpp).

@@ -67,6 +67,9 @@ target_compile_options(crosspoint_test_common INTERFACE
 
 enable_testing()
 include(GoogleTest)
+include(cmake/test_lanes.cmake)
+include(cmake/reader_archives.cmake)
+add_custom_target(xp_on_demand_binaries)
 
 add_subdirectory(streaming_json_parser)
 add_subdirectory(plugin_catalog_paging)
@@ -91,6 +94,7 @@ add_subdirectory(xml_parser_utils)
 add_subdirectory(token_boundary)
 add_subdirectory(koreader_xpath_resolver)
 add_subdirectory(progress_comparison)
+add_subdirectory(sync_extensions)
 add_subdirectory(font_cache_manager)
 add_subdirectory(nothrow_allocation)
 add_subdirectory(log_lite)
@@ -138,11 +142,14 @@ add_subdirectory(txt_to_html)
 add_subdirectory(absolute_grayscale)
 
 add_subdirectory(gif_support)
+add_subdirectory(png_to_bmp)
 add_subdirectory(bmp_to_bmp)
 
 add_subdirectory(sd_card_font)
+add_subdirectory(font_installer)
 add_subdirectory(sdfont_diff)
 add_subdirectory(sd_font_registry)
+add_subdirectory(font_manifest_reader)
 add_subdirectory(font_registry)
 add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
@@ -158,6 +165,11 @@ add_test(NAME plugin_browse_list_index
 add_subdirectory(protected_paths)
 
 add_test(NAME rust_ports COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_rust_ports.py)
+add_test(NAME release_license COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_release_license.py)
+add_test(NAME rust_speed COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/scripts/rust_speed.py --check)
+add_test(NAME simple_screen_wire_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/simple_screen_wire/test_verify.py)
+add_test(NAME simple_screen_stack_parent COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stack_routes/test_screen_parent.py)
+add_test(NAME stack_route_guards COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stack_routes/test_routes.py)
 add_test(NAME rust_display_features COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_rust_display_features.py)
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME RemoteButtonInputIntegration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_remote_button_input.py)
@@ -177,6 +189,9 @@ add_test(NAME clipping_selection_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURR
 
 add_test(NAME recursive_dictionary COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_recursive_dictionary.py)
 
+set_tests_properties(selection_buttons clipping_highlight_planes PROPERTIES
+  ENVIRONMENT "XP_TEST_RUST_ARCHIVE=${XP_READER_ARCHIVE_app}")
+
 add_subdirectory(expat_compat)
 set_tests_properties(clipping_selection_text recursive_dictionary PROPERTIES
   ENVIRONMENT "XP_TEST_RUST_ARCHIVE=${XP_FFI_HOST_ARCHIVE}")
@@ -188,6 +203,7 @@ add_subdirectory(page_golden)
 add_subdirectory(line_render_golden)
 add_subdirectory(glyph_diff)
 add_subdirectory(xtc_diff)
+add_subdirectory(xtc_parser)
 
 add_subdirectory(inflate_small)
 add_subdirectory(sdfont_pool_diff)
@@ -198,7 +214,8 @@ add_subdirectory(page_diagnostics)
 add_subdirectory(chapter_diagnostics)
 
 add_subdirectory(display_trace)
-add_test(NAME i18n_oracle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/i18n_oracle/run.py)
+add_test(NAME i18n_oracle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/i18n_oracle/run.py
+  --archives ${XP_READER_ARCHIVE_i18n_all} ${XP_READER_ARCHIVE_i18n_en_fr} ${XP_READER_ARCHIVE_i18n_stripped})
 add_subdirectory(settings_store)
 add_subdirectory(bookmark_bytes)
 add_subdirectory(clipping_bytes)
@@ -222,6 +239,7 @@ add_subdirectory(ui_utility)
 add_subdirectory(keyboard_oracle)
 
 add_subdirectory(plugin_policy)
+add_subdirectory(plugin_event_budget)
 
 add_subdirectory(hal_policy)
 set_tests_properties(TrustedTimeTimezone RemoteButtonInputIntegration PROPERTIES
@@ -262,3 +280,31 @@ add_subdirectory(runtime_ble)
 add_subdirectory(image_probe)
 add_subdirectory(jpeg_header_guard)
 add_subdirectory(reader_document_id)
+
+add_test(NAME PanelReferenceReaders
+  COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/panel_reference -p "test_*.py")
+
+file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
+set(OT_SHAPER_INCLUDE_DIR ${REPO_ROOT}/lib/OtShaper)
+add_subdirectory(ot_shaper)
+add_subdirectory(indic_text)
+add_subdirectory(complex_shaper)
+add_subdirectory(scaled_glyph)
+add_subdirectory(flash_blob_cache)
+add_subdirectory(bmp_stream_writer)
+add_subdirectory(queued_turns)
+add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+  "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)
+
+add_executable(progress_window progress_window/ProgressWindowTest.cpp)
+add_test(NAME progress_window COMMAND progress_window)
+
+xp_test_lanes()
+get_property(suite_dirs DIRECTORY PROPERTY SUBDIRECTORIES)
+foreach(dir IN LISTS suite_dirs)
+  get_property(mixed DIRECTORY "${dir}" PROPERTY XP_MIXED_LANES)
+  if(NOT mixed)
+    set_property(DIRECTORY "${dir}" APPEND PROPERTY LABELS default)
+  endif()
+endforeach()

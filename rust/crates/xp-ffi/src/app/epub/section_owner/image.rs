@@ -73,7 +73,11 @@ fn resolve(base: &Text, source: &[u8]) -> Result<Text, Error> {
     Text::copy(&normalized).map_err(|_| Error::Allocation)
 }
 
-unsafe fn dimensions(book: NonNull<c_void>, path: &Text) -> Option<(u16, u16)> {
+unsafe fn dimensions(
+    book: NonNull<c_void>,
+    path: &Text,
+    checked: bool,
+) -> Result<Option<(u16, u16)>, Error> {
     unsafe extern "C" fn sink(raw: *mut c_void, data: *const u8, length: usize) -> u8 {
         let bytes = if length == 0 {
             &[]
@@ -84,19 +88,62 @@ unsafe fn dimensions(book: NonNull<c_void>, path: &Text) -> Option<(u16, u16)> {
     }
     let mut probe = Probe::default();
     // A short probe write is the existing intentional early-stop path.
-    unsafe {
-        queries::stream(
-            book.as_ptr(),
-            path.wire(),
-            1024,
-            1,
-            sink,
-            (&mut probe as *mut Probe).cast(),
-        )
-    };
-    probe
+    let context = (&mut probe as *mut Probe).cast();
+    if checked {
+        unsafe {
+            queries::checked_image_stream(book.as_ptr(), path.bytes(), 1024, true, sink, context)
+        }
+        .map_err(|()| Error::Allocation)?;
+    } else {
+        unsafe { queries::stream(book.as_ptr(), path.wire(), 1024, 1, sink, context) };
+    }
+    Ok(probe
         .dimensions()
-        .map(|(width, height)| (width as u16, height as u16))
+        .map(|(width, height)| (width as u16, height as u16)))
+}
+
+// Opening for write truncates a previous extraction. Wait for the stream to acquire its scratch.
+unsafe fn checked_extract(
+    book: NonNull<c_void>,
+    leaves: &'static XpEpubLeaves,
+    physical: &Physical,
+    source: &Text,
+    path: &Text,
+) -> Result<bool, Error> {
+    struct Output<'a> {
+        file: FileSlot,
+        leaves: &'static XpEpubLeaves,
+        path: &'a Text,
+    }
+    impl Output<'_> {
+        fn open(&mut self) -> bool {
+            self.file.is_open() || self.file.open(self.leaves, self.path, true, c"EHP")
+        }
+    }
+    unsafe extern "C" fn write(raw: *mut c_void, bytes: *const u8, len: usize) -> u8 {
+        let out = unsafe { &mut *raw.cast::<Output<'_>>() };
+        (out.open() && unsafe { out.file.write(bytes, len) } == len).into()
+    }
+    let mut out = Output {
+        file: FileSlot::new(),
+        leaves,
+        path,
+    };
+    let ok = unsafe {
+        queries::checked_image_stream(
+            book.as_ptr(),
+            source.bytes(),
+            4096,
+            false,
+            write,
+            (&mut out as *mut Output<'_>).cast(),
+        )
+    }
+    .map_err(|()| Error::Allocation)?;
+    let opened = out.open();
+    out.file.flush(physical.flush);
+    out.file.close();
+    Ok(ok && opened)
 }
 
 #[allow(clippy::too_many_arguments)] // Borrows disjoint book, path, physical and popup owners.
@@ -138,10 +185,11 @@ pub(super) unsafe fn probe(
         ])
         .map_err(|_| Error::Allocation)?;
     *counter = counter.wrapping_add(1);
-    let mut size = unsafe { dimensions(book, &resolved) };
+    let checked = super::retain_on_shortage(leaves);
+    let mut size = unsafe { dimensions(book, &resolved, checked) }?;
     if size.is_none() {
         let _loan = FramebufferLoan::new(physical.lend, physical.restore);
-        size = unsafe { dimensions(book, &resolved) };
+        size = unsafe { dimensions(book, &resolved, checked) }?;
     }
     if size.is_none() {
         if let Some(popup) = popup.filter(|_| !*shown) {
@@ -149,7 +197,9 @@ pub(super) unsafe fn probe(
             popup();
         }
         let mut file = FileSlot::new();
-        let extracted = if file.open(leaves, &cached, true, c"EHP") {
+        let extracted = if checked {
+            unsafe { checked_extract(book, leaves, physical, &resolved, &cached) }?
+        } else if file.open(leaves, &cached, true, c"EHP") {
             unsafe extern "C" fn sink(raw: *mut c_void, data: *const u8, length: usize) -> u8 {
                 (unsafe { (&mut *raw.cast::<FileSlot>()).write(data, length) } == length).into()
             }

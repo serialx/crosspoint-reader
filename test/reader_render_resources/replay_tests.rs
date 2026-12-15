@@ -93,6 +93,7 @@ impl physical::Physical for Panel {
                 Kind::Cleanup,
                 Kind::CopyLsb,
                 Kind::CopyMsb,
+                Kind::StoreBw,
                 Kind::RestoreBw,
             ]
             .iter()

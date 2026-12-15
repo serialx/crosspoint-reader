@@ -37,11 +37,15 @@ inline void* selection(GfxRenderer& renderer, MappedInputManager& input, XpEpubO
   auto child = makeLegacyActivity<ClipSelectionActivity>(renderer, input, std::move(pages), args.left, args.top, args.x,
                                                          args.y, static_cast<ClipSelectionActivity::Mode>(args.mode));
   if (!child) return nullptr;
+  if (args.restore) {
+    static_cast<ClipSelectionActivity*>(nativeActivity(child.get()))
+        ->setInitialSelection({0, 0, args.anchor, args.cursor, true});
+  }
   // No allocation or callback may interrupt this all-or-nothing commit.
   for (uint8_t i = 0; i < count; ++i) adopt(*borrowed[i], sources[i]);
   return child.release();
 }
 
-inline int32_t fontAscent(GfxRenderer& renderer, int32_t font) { return renderer.getFontAscenderSize(font); }
+inline int32_t fontAscent(const GfxRenderer& renderer, int32_t font) { return renderer.getFontAscenderSize(font); }
 
 }  // namespace epubPage

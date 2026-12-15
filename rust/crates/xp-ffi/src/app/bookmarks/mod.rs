@@ -8,14 +8,14 @@ pub mod export;
 mod export_host;
 #[cfg(feature = "app-test")]
 pub mod host;
-mod json;
 pub mod keyboard_name;
 pub mod mutations;
-mod number;
-mod parse_number;
+use xp_core::json::number;
+mod path;
 pub mod persistence;
 pub use decode::{decode, Name};
 pub use encode::encode;
+pub(crate) use encode::with_state;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {

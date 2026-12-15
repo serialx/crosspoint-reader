@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import zipfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,9 +16,7 @@ sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
-    output = Path(os.environ.get('XP_BOOK_ITEMS_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-items-'))
-    output.mkdir(parents=True, exist_ok=True)
+def main(output):
     stubs = output / 'stubs'; stubs.mkdir(exist_ok=True)
     storage = (ROOT / 'test/book_io/epub-stubs/HalStorage.h').read_text()
     storage = replace_once(storage, 'size_t read(void* buffer, size_t count)', 'int read(void* buffer, size_t count)')
@@ -83,4 +81,6 @@ def main():
     print(f'{len(results)} item cases and every reached physical fault: native/Rust trace, status, bytes and cleanup match.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_ITEMS_EVIDENCE_DIR', 'book-items-') as output:
+        main(output)

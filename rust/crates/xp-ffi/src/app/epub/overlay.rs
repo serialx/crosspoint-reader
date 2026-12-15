@@ -49,6 +49,17 @@ impl EpubSession {
         if !self.model(|state| state.page_stored) {
             return;
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if self.page_resources(access).overlay_backing() {
+            self.page_resources(access).set_overlay_backing(false);
+            self.model(|state| state.page_stored = false);
+            return;
+        }
         unsafe { (self.leaves.render_discard_bw)() };
         self.model(|state| state.page_stored = false);
     }
@@ -59,9 +70,8 @@ impl EpubSession {
             unsafe { (hooks.push)(hooks.context) };
             return;
         }
-        let mut geometry = MaybeUninit::<abi::XpEpubGeometry>::uninit();
-        unsafe { (self.leaves.render_geometry)(geometry.as_mut_ptr()) };
-        let asynchronous = unsafe { geometry.assume_init() }.async_refresh != 0;
+        use super::render_resources::physical::{Physical, Query};
+        let asynchronous = self.leaves.query(Query::AsyncRefresh) != 0;
         self.render_operation(
             access,
             if asynchronous {
@@ -87,6 +97,33 @@ impl EpubSession {
         self.render_operation(access, Command::Cleanup);
     }
 
+    pub(super) fn settle_and_replace_toolbar(
+        &self,
+        access: &ResourceAccess<'_>,
+        opening: bool,
+    ) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            return self.replace_toolbar(access, opening, || {});
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        )))]
+        {
+            let _ = opening;
+            self.settle_overlay_refresh(access);
+            false
+        }
+    }
+
     pub(super) fn paint_overlay_popup(&self) {
         #[cfg(feature = "app-test")]
         if let Some(hooks) = self.overlay_input_hooks {
@@ -106,7 +143,9 @@ impl EpubSession {
             return;
         }
         let access = self.lock_resources();
-        self.settle_overlay_refresh(&access);
+        if self.settle_and_replace_toolbar(&access, false) {
+            return;
+        }
         let popup = self.overlay_popup(&access).expect("overlay popup");
         unsafe { (self.leaves.popup_paint)(popup.as_ptr()) };
         self.push_overlay_refresh(&access);

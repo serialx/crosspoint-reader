@@ -10,15 +10,26 @@ struct GrayscaleCapabilities {
 };
 }  // namespace freeink
 struct EInkDisplay {
+  void setReaderRefresh(bool) {}
+  const char* getControllerName() const { return "test"; }
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   enum GrayPlane { GRAY_PLANE_LSB, GRAY_PLANE_MSB };
   static constexpr uint16_t DISPLAY_WIDTH = 792, DISPLAY_HEIGHT = 528;
   EInkDisplay(int, int, int, int, int, int) {}
+  const char* getPanelName() const { return "UC8253"; }
+  void imageGrayLevels(uint8_t levels[4]) const {
+    for (int i = 0; i < 4; ++i) levels[i] = i * 85;
+  }
+  void setOverlayFullTone(bool full) { printf("full tone %d\n", full); }
+  void refreshVcom() {}
+  bool displayRetainedGrayscaleOverlay(uint16_t, uint16_t, uint16_t, uint16_t, bool) { return false; }
+  void controllerIdle() { puts("controller idle"); }
   void setDisplayX3() { puts("display x3"); }
   void begin() { puts("display begin"); }
   void skipInitialResync() { puts("skip resync"); }
   void requestResync(int n = 0) { printf("resync %d\n", n); }
   void displayBuffer(RefreshMode mode, bool off) { printf("buffer %d %u\n", mode, off); }
+  void displayWindow(uint16_t, uint16_t, uint16_t, uint16_t, bool) {}
   void displayBufferAsyncNoShadow(RefreshMode mode) { printf("async %d\n", mode); }
   void refreshDisplay(RefreshMode mode, bool off) { printf("refresh %d %u\n", mode, off); }
   bool displayGrayscaleBase(freeink::GrayscaleMode mode, RefreshMode fallback, bool off) {

@@ -19,12 +19,12 @@ pub struct PreparedTexts {
     pub keys: [u8; 6],
     pub count: usize,
     progress: [u8; 12],
-    pub grid: bool,
+    pub reading_progress: i32,
     pub body_bold: bool,
 }
 
 impl PreparedTexts {
-    pub fn new(progress: i32, grid: bool) -> Self {
+    pub fn new(progress: i32) -> Self {
         let mut text = [0; 12];
         if progress >= 0 {
             struct Writer<'a>(&'a mut [u8], usize);
@@ -48,16 +48,37 @@ impl PreparedTexts {
             keys: [0; 6],
             count: 0,
             progress: text,
-            grid,
+            reading_progress: progress,
             body_bold: false,
         }
     }
 }
 
 pub struct Texts<'a> {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    pub fits: Option<&'a mut xp_ui::scene::Command>,
     pub identities: &'a [Identity],
     pub prepared: &'a mut PreparedTexts,
     pub services: &'static abi::Resources,
+}
+
+fn measured_lines(
+    services: &abi::Resources,
+    lines: &[Text],
+    book: usize,
+    font: i32,
+    bold: bool,
+) -> Result<view::Lines, Error> {
+    let mut max_width = 0;
+    for text in lines {
+        max_width =
+            max_width.max(unsafe { services.text_width(text.wire(), font, u8::from(bold)) });
+    }
+    Ok(view::Lines {
+        book: book as u8,
+        count: lines.len() as u8,
+        max_width: i16::try_from(max_width).map_err(|_| Error::Invalid)?,
+    })
 }
 
 impl Texts<'_> {
@@ -88,7 +109,7 @@ impl Texts<'_> {
                 return (usize::from(index) < self.prepared.count)
                     .then(|| self.prepared.menu[usize::from(index)].wire())
             }
-            TextResource::Progress if self.prepared.grid => {
+            TextResource::Progress if self.prepared.reading_progress >= 0 => {
                 let length = self
                     .prepared
                     .progress
@@ -147,6 +168,16 @@ impl view::Texts for Texts<'_> {
         self.is_empty(handle)
     }
 
+    fn progress(&self, font: i32, width: i16) -> Option<i32> {
+        let progress = self.prepared.reading_progress;
+        if progress < 0 {
+            return None;
+        }
+        let widest = abi::Text::from_terminated(b"100%\0");
+        let min_width = unsafe { self.services.text_width(widest, font, 1) };
+        (i32::from(width) >= min_width).then_some(progress.clamp(0, 100))
+    }
+
     fn wrap(
         &mut self,
         handle: TextResource,
@@ -155,12 +186,41 @@ impl view::Texts for Texts<'_> {
         max: u8,
         bold: bool,
     ) -> Result<view::Lines, Error> {
-        let TextResource::Title(book) = handle else {
-            return Err(Error::Invalid);
+        let book = match handle {
+            TextResource::Title(book) => book,
+            // Empty Home can reuse the first two title slots.
+            TextResource::NoOpenBook => 0,
+            TextResource::StartReading => 1,
+            _ => return Err(Error::Invalid),
         };
         let text = self.lookup(handle).ok_or(Error::Invalid)?;
         let book = usize::from(book);
         let lines = &mut self.prepared.wrapped[book];
+        // The three covers use the same font and wrap rule. The clear command's
+        // unused alignment byte marks which prepared titles share that fit.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if let Some(key) = self
+            .fits
+            .as_deref_mut()
+            .filter(|_| matches!(handle, TextResource::Title(_)))
+        {
+            if key.font != font
+                || key.text_start != width as u16
+                || key.style != u8::from(bold)
+                || key.max_lines != max
+            {
+                key.font = font;
+                key.text_start = width as u16;
+                key.style = u8::from(bold);
+                key.max_lines = max;
+                key.align = 0;
+                key.text_len = 0;
+                key.resource = 0;
+            }
+            if key.align & (1 << book) != 0 {
+                return measured_lines(self.services, lines, book, font, bold);
+            }
+        }
         lines
             .try_reserve_exact(usize::from(max).saturating_sub(lines.len()))
             .map_err(|_| Error::Capacity)?;
@@ -210,16 +270,11 @@ impl view::Texts for Texts<'_> {
             return Err(Error::Capacity);
         }
         capture.lines.truncate(capture.count);
-        let mut max_width = 0;
-        for text in &*capture.lines {
-            max_width = max_width
-                .max(unsafe { self.services.text_width(text.wire(), font, u8::from(bold)) });
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if let Some(key) = self.fits.as_deref_mut() {
+            key.align |= 1 << book;
         }
-        Ok(view::Lines {
-            book: book as u8,
-            count: capture.lines.len() as u8,
-            max_width: i16::try_from(max_width).map_err(|_| Error::Invalid)?,
-        })
+        measured_lines(self.services, capture.lines, book, font, bold)
     }
 
     fn truncate(
@@ -230,6 +285,22 @@ impl view::Texts for Texts<'_> {
         bold: bool,
     ) -> Result<TextResource, Error> {
         let source = self.lookup(handle).ok_or(Error::Invalid)?;
+        // Classic and Lyra fit the first author to the title width, one regular line.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if let Some(key) = self
+            .fits
+            .as_deref_mut()
+            .filter(|_| matches!(handle, TextResource::Author(0)))
+        {
+            if !bold && key.text_start == width as u16 && key.align & 1 != 0 {
+                if font != 0 && key.resource == font as u32 {
+                    return Ok(TextResource::ClippedAuthor);
+                }
+                key.resource = font as u32;
+            } else {
+                key.resource = 0;
+            }
+        }
         let layout = abi::TextLayout {
             font,
             width: width.into(),

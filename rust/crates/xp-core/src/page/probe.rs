@@ -78,7 +78,17 @@ pub fn probe_detailed(
                     r.skip(Kind::Position.size())?;
                     let h = r.record(Kind::TextHeader)?.values;
                     let n = h[0] as u16;
-                    let len = section::arena_size(n, h[1] != 0, h[2] as u16);
+                    let focus = h[1] & 1 != 0;
+                    let display = if h[1] & 2 != 0 {
+                        let len = r.record(Kind::U16)?.values[0] as u16;
+                        if len == 0 {
+                            return Err(Error::Invalid);
+                        }
+                        len
+                    } else {
+                        0
+                    };
+                    let len = section::line_size(n, focus, h[2] as u16, display);
                     r.skip(len)
                         .inspect_err(|_| r.detail.set(D::ArenaRead, len as u32, 0))?;
                     let mut ruby_bytes = 0usize;

@@ -79,7 +79,7 @@ def definition(text, signature):
 
 def popup_class(text):
     result = definition(text, 'class OptionPopup {') + ';'
-    return replace_once(result, '\n private:\n', '\n public:\n')
+    return result.replace('\n private:\n', '\n public:\n')
 
 
 def native_leaf(text, name):
@@ -164,8 +164,8 @@ def exercise(output, compiler):
         (output / 'results.json').write_text(json.dumps(manifest, indent=2) + '\n')
     execute('baseline', popup, native)
     # Alter the actual button-confirm ordering, not the test's expected event list.
-    old = '      if (onSelectCallback) onSelectCallback(selectedIndex.load());\n      requestUpdate();'
-    reordered = replace_once(popup, old, '      requestUpdate();\n      if (onSelectCallback) onSelectCallback(selectedIndex.load());')
+    old = '      confirmSelection();\n      requestUpdate();'
+    reordered = replace_once(popup, old, '      requestUpdate();\n      confirmSelection();')
     execute('choice-after-update', reordered, native, 'choice must precede requestUpdate')
     # Native truncation would lose labels beyond the widget's displayed cap.
     clipped = replace_once(native, 'pathText(title), pathText(message), static_cast<int>(count), selected,',

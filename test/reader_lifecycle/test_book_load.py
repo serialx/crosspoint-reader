@@ -9,9 +9,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import zipfile
+from evidence_directory import evidence_directory
 from book_items_composition import compose
 from test_popup_resource import definition, replace_once
 ROOT = Path(__file__).resolve().parents[2]
@@ -82,8 +82,6 @@ inline void logPrintf(const char* level, const char* origin, const char* format,
     common = (HERE / 'book_items_oracle.cpp').read_text().split('extern "C" int64_t xp_epub_test_items')[0]
     common = replace_once(common, definition(common, 'class Txt {') + ';', '')
     common = replace_once(common, definition(common, 'struct BookMetadataCache {') + ';', '')
-    common = replace_once(common, 'bool readItemContentsToStream(const std::string&, Print&, size_t, bool) const;',
-                          'bool readItemContentsToStream(const std::string&, Print&, size_t, bool = false) const;')
     common = replace_once(common, '  struct ItemContext;', '''  std::string cachePath, contentBasePath, tocNcxItem, tocNavItem, protectionError;
   std::vector<std::string> cssFiles;
   std::unique_ptr<BookMetadataCache> bookMetadataCache;
@@ -92,7 +90,7 @@ inline void logPrintf(const char* level, const char* origin, const char* format,
   struct DocumentContext;
   static XpBookDocumentServices documentServices(DocumentContext&);
   bool findContentOpfFile(std::string*, ZipFile* = nullptr) const;
-  bool parseContentOpf(BookMetadataCache::BookMetadata&, bool = false, bool = false, ZipFile* = nullptr);
+  bool parseContentOpf(BookMetadataCache::BookMetadata&, bool = false, bool = false, ZipFile* = nullptr, bool* = nullptr);
   bool parseTocNcxFile() const;
   bool parseTocNavFile() const;
   void discoverCssFilesFromZip();
@@ -224,11 +222,13 @@ def load_trace(data):
 
 
 def healthy_load_trace(data):
-    # H2 validates LUT targets and TOC rows on load. Keep every write, close,
-    # allocation and policy event; only metadata validation reads/seeks differ.
+    # H2 validates LUT targets and TOC rows on load. The Rust reader also
+    # shares one plain ZIP handle across metadata and stylesheet parsing.
     lines = load_trace(data).splitlines()
     return b'\n'.join(re.sub(rb'^io \d+ ', b'io ', line) for line in lines
-                      if not re.match(rb'^io \d+ (read|seek) cache/book\.bin ', line))
+                      if not re.match(rb'^io \d+ (read|seek) cache/book\.bin ', line)
+                      and not re.match(rb'^(io \d+ (read|seek|rb) |close )source\.epub( |$)', line)
+                      and not line.startswith(b'steps '))
 
 
 def restore(cache, seed):
@@ -244,13 +244,11 @@ def persisted_files(cache):
             for path in cache.rglob('*') if path.is_file()}
 
 
-def main():
+def main(output):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--success-only', action='store_true',
                         help='CTest success matrix; omit for the full physical-fault campaign')
     args = parser.parse_args()
-    output = Path(os.environ.get('XP_BOOK_LOAD_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-load-'))
-    output.mkdir(parents=True, exist_ok=True)
     binary, command, source = build(output)
     cases = []
     for path in sorted((ROOT / 'test/epubs').glob('*.epub')):
@@ -293,6 +291,12 @@ def main():
                               physical_faults=0, capped_fault_points=0)
                 results.append(record)
                 save()
+                opens = [load_trace(log).count(b' rb source.epub ') for log in captures]
+                assert opens[1] <= opens[0], opens
+                if stage == 'cold' and opens[0] > 1:
+                    assert 0 < opens[1] < opens[0], opens
+                for log, count in zip(captures, opens):
+                    assert load_trace(log).count(b'close source.epub') == count
                 assert all(record[key] for key in ('values_equal', 'query_equal', 'files_equal', 'load_trace_equal')), record
                 if args.success_only:
                     seed = persisted[0]
@@ -335,4 +339,6 @@ def main():
           f'{sum(row["physical_faults"] for row in results)} physical faults match complete query digests.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_LOAD_EVIDENCE_DIR', 'book-load-') as output:
+        main(output)

@@ -30,6 +30,12 @@ pub const ACTION_LABEL: u32 = 24;
 pub const MORE_LABEL: u32 = 25;
 pub const MINUS: u32 = 26;
 pub const PLUS: u32 = 27;
+pub const KEYPAD: u32 = 113;
+pub const KEYPAD_HINT: u32 = 28;
+pub const KEY_ZERO: u32 = 30;
+pub const KEY_OK: u32 = 40;
+pub const KEY_DELETE: u32 = 41;
+pub const KEY_FOOTER: u32 = 42;
 pub const HEADER: u32 = 1000;
 pub const FOOTER: u32 = 1001;
 pub const COVER: u32 = 1002;
@@ -83,7 +89,7 @@ pub struct Layout {
     pub html_description: u8,
     pub switch_owns_night: u8,
     pub switch_owns_touch: u8,
-    pub reserved: u8,
+    pub screen_orientation: u8,
 }
 pub trait Texts {
     fn present(&self, handle: u32) -> Result<bool, Error>;
@@ -419,6 +425,7 @@ impl View<'_, '_> {
                 } else {
                     self.stroke(control, 2, l.control_radius)?
                 }
+                let rotation = l.screen_orientation.wrapping_sub(self.state.orientation) % 4;
                 let icon = rect(control.x + 12, control.y + 12, 32, 32);
                 self.arena.push(Command {
                     kind: Kind::Bitmap as u8,
@@ -426,15 +433,11 @@ impl View<'_, '_> {
                     resource: handle,
                     generation: 1,
                     paint: u8::from(enabled),
-                    style: if i == 2 {
-                        self.state.orientation % 4
-                    } else {
-                        0
-                    },
+                    style: if i == 2 { rotation } else { 0 },
                     ..Command::default()
                 })?;
                 if i == 2 {
-                    let r = match self.state.orientation % 4 {
+                    let r = match rotation {
                         0 => rect(4, 29, 24, 3),
                         1 => rect(0, 4, 3, 24),
                         2 => rect(4, 0, 24, 3),
@@ -487,8 +490,8 @@ pub fn view(
         v.resource(FOOTER, layout.screen)?;
     }
     match screen {
-        Screen::Confirmation => v.popup(false)?,
-        Screen::Interval => v.popup(true)?,
+        Screen::Confirmation => v.popup(false, false, None)?,
+        Screen::Interval => v.popup(true, false, None)?,
         Screen::Details => {
             v.resource(
                 HEADER,
@@ -530,7 +533,7 @@ pub fn interval_view(
     layout: &Layout,
     metrics: &mut dyn Metrics,
     texts: &dyn Texts,
-    _previous: Feedback,
+    pad: Option<crate::reader::percent::Keypad>,
 ) -> Result<(Feedback, Refresh), Error> {
     if validate(state, layout)? != Screen::Interval {
         return Err(Error::Invalid);
@@ -542,8 +545,11 @@ pub fn interval_view(
         metrics,
         texts,
     };
-    widgets.popup(true)?;
-    widgets.resource(FOOTER, layout.screen)?;
+    widgets.popup(true, true, pad)?;
+    widgets.resource(
+        if pad.is_some() { KEY_FOOTER } else { FOOTER },
+        layout.screen,
+    )?;
     Ok((
         Feedback {
             clean_revision: state.clean_revision,

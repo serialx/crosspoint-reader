@@ -58,13 +58,14 @@ class DefinitionPayload {
   void* selectionChild(GfxRenderer& renderer, MappedInputManager& input, const XpDefinitionSelectionRequest& request,
                        XpUiRect body);
   void drawBody(GfxRenderer& renderer, int fontId, int x, int startY, int currentPage) const;
+  std::unique_ptr<Page> bandPlainPage(const GfxRenderer& renderer, int fontId, int page) const;
   void drawHeader(GfxRenderer& renderer, XpUiRect bounds, int page, int pages) const;
 
  private:
   struct PlainSelectionLine;
   static void drawPlainBody(const GfxRenderer& renderer, const Slot& content, int fontId, int x, int startY,
                             int currentPage);
-  static bool convertHtmlToPlain(const GfxRenderer& renderer, Slot& next);
+  static void convertHtmlToPlain(const GfxRenderer& renderer, Slot& next);
   static bool layoutHtmlPages(GfxRenderer& renderer, Slot& next, XpUiRect body);
   static bool wrapText(GfxRenderer& renderer, Slot& next, XpUiRect body);
   static bool reserveLines(Slot& next, size_t count);

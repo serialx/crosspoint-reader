@@ -9,8 +9,6 @@ use super::{
 };
 use core::{ffi::c_void, ptr::NonNull};
 
-pub(super) use queries::decimal;
-
 // Firmware has one implementation. The alternative type exists only for frozen
 // synthetic session inputs, never for actual-owner composition or qualification.
 #[cfg(feature = "app-test")]
@@ -39,18 +37,79 @@ pub(super) enum Pending {
     },
 }
 
+const CACHE_ROOT: &[u8] = b"/.crosspoint";
+
+pub(super) fn find_cache_path(
+    path: &Text,
+    leaves: &'static abi::XpEpubLeaves,
+    resources: &'static app_abi::Resources,
+) -> Option<Text> {
+    use crate::app::{
+        clippings::io::{File, Io, Mode},
+        clippings_native::Native,
+    };
+    use xp_core::book::cache_key;
+    let hash = unsafe { (leaves.native_path_hash)(path.wire()) };
+    let mut legacy = Text::default();
+    let mut buf = [0; cache_key::MAX_LEN];
+    legacy
+        .assign_parts(&[CACHE_ROOT, cache_key::key(hash, false, &mut buf)])
+        .ok()?;
+    let physical = unsafe { leaves.clipping_physical.as_ref() };
+    #[cfg(feature = "app-test")]
+    if physical.is_none() {
+        return Some(legacy);
+    }
+    let io = Native {
+        leaves,
+        resources,
+        physical: physical?,
+    };
+    let identity = io
+        .open(path.bytes(), Mode::Read)
+        .map(|file| file.identity());
+    let mut current = Text::default();
+    let mut key = [0; cache_key::IDENTIFIED_MAX];
+    current
+        .assign_parts(&[
+            CACHE_ROOT,
+            cache_key::identified(hash, identity.unwrap_or_default(), &mut key),
+        ])
+        .ok()?;
+    unsafe {
+        if (resources.path_exists)(current.wire()) != 0
+            || (resources.path_exists)(legacy.wire()) == 0
+        {
+            return Some(current);
+        }
+        if identity.is_none() {
+            return Some(legacy);
+        }
+        let mut sections = Text::default();
+        sections
+            .assign_parts(&[legacy.bytes(), b"/sections"])
+            .ok()?;
+        if (resources.path_exists)(sections.wire()) != 0
+            && (leaves.path_remove_tree)(sections.wire()) == 0
+        {
+            return Some(legacy);
+        }
+        if (leaves.path_rename)(legacy.wire(), current.wire()) == 0 {
+            return Some(legacy);
+        }
+    }
+    Some(current)
+}
+
 impl Factory {
-    pub(super) fn open(&self, path: &Text, leaves: &'static abi::XpEpubLeaves) -> Option<Pending> {
+    pub(super) fn open(
+        &self,
+        path: &Text,
+        leaves: &'static abi::XpEpubLeaves,
+        resources: &'static app_abi::Resources,
+    ) -> Option<Pending> {
         match self {
-            Self::Reader => {
-                let hash = unsafe { (leaves.native_path_hash)(path.wire()) };
-                let mut number = [0; 20];
-                let mut cache = Text::default();
-                cache
-                    .assign_parts(&[b"/.crosspoint/epub_", decimal(hash, &mut number)])
-                    .ok()?;
-                Some(Pending::Reader(cache))
-            }
+            Self::Reader => find_cache_path(path, leaves, resources).map(Pending::Reader),
             #[cfg(feature = "app-test")]
             Self::Legacy(services) => Some(Pending::Legacy {
                 handle: Some(NonNull::new(unsafe { (services.book_open)(path.wire()) })?),
@@ -96,6 +155,12 @@ impl Pending {
                     skip_css,
                 )?;
                 let raw = ReaderBook::into_raw(book);
+                #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+                if !skip_css {
+                    unsafe {
+                        ReaderBook::open_publisher(raw);
+                    }
+                }
                 #[cfg(feature = "app-test")]
                 {
                     let Ok(loaded) = allocate(Loaded::Reader(raw)) else {
@@ -425,13 +490,15 @@ pub(super) unsafe fn add_recent(
     };
     let mut value = unsafe { queries::book_view(raw) };
     let cache = unsafe { queries::cache_bytes(raw) };
-    let mut cover = [0; 64];
-    let suffix = b"/thumb_[HEIGHT].bmp";
-    let length = cache.len() + suffix.len();
-    assert!(length < cover.len());
-    cover[..cache.len()].copy_from_slice(cache);
-    cover[cache.len()..length].copy_from_slice(suffix);
-    value.cover = app_abi::Text::from_bytes(&cover[..length]);
+    const CACHE_MAX: usize = CACHE_ROOT.len() + xp_core::book::cache_key::IDENTIFIED_MAX;
+    const SUFFIX: &[u8] = b"/thumb_[HEIGHT].bmp";
+    let mut cover = [0; CACHE_MAX + SUFFIX.len() + 1];
+    if cache.len() <= CACHE_MAX {
+        let length = cache.len() + SUFFIX.len();
+        cover[..cache.len()].copy_from_slice(cache);
+        cover[cache.len()..length].copy_from_slice(SUFFIX);
+        value.cover = app_abi::Text::from_bytes(&cover[..length]);
+    }
     unsafe { super::stores::add(leaves, resources, &value) };
 }
 

@@ -215,3 +215,322 @@ pub unsafe extern "C" fn xp_image_probe_dimensions(
     *height = h;
     true
 }
+
+/// # Safety
+/// The viewer lends a valid writable band and height complete packed source rows.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_viewer_packed_rows(
+    t: &xp_core::image::frame::Target,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    pixels: *const u8,
+    packing: u8,
+) {
+    if width <= 0 || height <= 0 || t.data.is_null() {
+        return;
+    }
+    let stride = match packing {
+        0 => (width as usize).div_ceil(4),
+        1 => (width as usize).div_ceil(8),
+        2 => ((width as usize).div_ceil(5) * 12).div_ceil(8),
+        _ => return,
+    };
+    let data = core::slice::from_raw_parts(pixels, stride * height as usize);
+    if x >= 0 && y >= 0 {
+        let dest = core::slice::from_raw_parts_mut(t.data, t.len);
+        use xp_core::image::span::{self, Packing};
+        if packing < 2
+            && span::paint(
+                t,
+                dest,
+                &[data],
+                x as usize,
+                y as usize,
+                width as usize,
+                if packing == 1 {
+                    Packing::Paper
+                } else {
+                    Packing::Levels
+                },
+            )
+        {
+            return;
+        }
+        if packing == 2 && paint_scaled(t, dest, x, y, width, height, data, stride) {
+            return;
+        }
+    }
+    let mut writer = xp_core::image::frame::Writer::new(*t);
+    for (dy, row) in data.chunks_exact(stride).enumerate() {
+        if packing == 2 {
+            writer.begin_row(y + dy as i32);
+            let (start, end) = writer.columns(x, width);
+            for col in start..end {
+                let group = col as usize / 5;
+                let at = group * 3 / 2;
+                let word = u16::from_le_bytes([row[at], row[at + 1]]);
+                let value = (word >> ((group & 1) * 4)) & 0xfff;
+                let digit = (value / [1, 5, 25, 125, 625][col as usize % 5]) % 5;
+                let level = match digit {
+                    0 => 3,
+                    4 if t.mode == 0 => 0,
+                    _ => digit as u8 - 1,
+                };
+                writer.pixel(x + col, level, false);
+            }
+        } else if packing == 1 {
+            writer.begin_row(y + dy as i32);
+            let (start, end) = writer.columns(x, width);
+            for col in start..end {
+                if row[col as usize / 8] & (0x80 >> (col & 7)) == 0 {
+                    writer.pixel(x + col, 0, false);
+                }
+            }
+        } else {
+            writer.packed_row(x, y + dy as i32, width, row);
+        }
+    }
+}
+
+// The scalar writer handles off-panel placements and 16-bit destination-offset wrap.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+fn visible_image(
+    t: &xp_core::image::frame::Target,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<(core::ops::Range<i32>, core::ops::Range<i32>)> {
+    if x < 0 || y < 0 || w <= 0 || h <= 0 {
+        return None;
+    }
+    let range =
+        xp_core::image::span::band_range(t, t.len, x as usize, y as usize, w as usize, h as usize)?;
+    let (first, last) = (range.start as i32, range.end as i32);
+    let vertical = t.orientation & 1 == 0;
+    Some(if vertical {
+        ((first - x).clamp(0, w)..(last - x).clamp(0, w), 0..h)
+    } else {
+        (0..w, (first - y).clamp(0, h)..(last - y).clamp(0, h))
+    })
+}
+
+// Three base-five digits fit in one small table. The upper two use its first two lanes.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+const fn five_levels(black_pass: bool) -> [u8; 125] {
+    let mut table = [0; 125];
+    let mut n = 0;
+    while n < 125 {
+        let mut value = n;
+        let mut i = 0;
+        while i < 3 {
+            let digit = value % 5;
+            let level = match digit {
+                0 => 3,
+                4 if black_pass => 0,
+                _ => digit - 1,
+            };
+            table[n] |= (level as u8) << (4 - 2 * i);
+            value /= 5;
+            i += 1;
+        }
+        n += 1;
+    }
+    table
+}
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+static FIVE_LEVELS: [[u8; 125]; 2] = [five_levels(false), five_levels(true)];
+
+// Five samples fit in 12 bits. Expand only tiles intersecting this strip.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+fn paint_scaled(
+    t: &xp_core::image::frame::Target,
+    dest: &mut [u8],
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    data: &[u8],
+    stride: usize,
+) -> bool {
+    use xp_core::image::span::{self, Packing};
+    let Some((columns, lines)) = visible_image(t, x, y, w, h) else {
+        return false;
+    };
+    if columns.is_empty() || lines.is_empty() {
+        return true;
+    }
+    let (left, right, top, bottom) = (columns.start, columns.end, lines.start, lines.end);
+    let mut tile = [0u8; 160];
+    // Narrow hint bands leave space for more rows in the same tile.
+    for dx in (left / 5 * 5..right).step_by(80) {
+        let width = (right - dx).min(80) as usize;
+        let pitch = width.div_ceil(4);
+        let tile_rows = tile.len() / pitch;
+        for dy in (top..bottom).step_by(tile_rows) {
+            let rows = (bottom - dy).min(tile_rows as i32);
+            for r in 0..rows as usize {
+                let source = &data[(dy as usize + r) * stride..];
+                let row = &mut tile[r * pitch..][..pitch];
+                let table = &FIVE_LEVELS[(t.mode == 0) as usize];
+                // Four five-sample groups produce five complete output bytes.
+                let mut bits = 0u32;
+                let mut pending = 0;
+                let mut byte = 0;
+                for c in (0..width).step_by(5) {
+                    let group = (dx as usize + c) / 5;
+                    let at = group * 3 / 2;
+                    let word = ((u16::from_le_bytes([source[at], source[at + 1]])
+                        >> ((group & 1) * 4))
+                        & 4095) as usize;
+                    let levels =
+                        ((table[word % 125] as u32) << 4) | (table[word / 125] >> 2) as u32;
+                    bits = (bits << 10) | levels;
+                    pending += 10;
+                    while pending >= 8 && byte < pitch {
+                        pending -= 8;
+                        row[byte] = (bits >> pending) as u8;
+                        byte += 1;
+                    }
+                }
+                if byte < pitch {
+                    row[byte] = (bits << (8 - pending)) as u8;
+                }
+            }
+            if !span::paint(
+                t,
+                dest,
+                &[&tile[..rows as usize * pitch]],
+                (x + dx) as usize,
+                (y + dy) as usize,
+                width,
+                Packing::Levels,
+            ) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// # Safety
+/// Each source row supplies ceil(width/4) packed bytes and ceil(width/8) coverage bytes.
+/// Both arrays remain readable and disjoint from the writable target for this call.
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+#[no_mangle]
+pub unsafe extern "C" fn xp_sleep_overlay_rows(
+    t: &xp_core::image::frame::Target,
+    y: i32,
+    w: i32,
+    rows: i32,
+    pixels: *const u8,
+    coverage: *const u8,
+) {
+    if w <= 0 || rows <= 0 || t.data.is_null() {
+        return;
+    }
+    if y >= 0 {
+        let dest = core::slice::from_raw_parts_mut(t.data, t.len);
+        let data = core::slice::from_raw_parts(pixels, (w as usize).div_ceil(4) * rows as usize);
+        let mask = core::slice::from_raw_parts(coverage, (w as usize).div_ceil(8) * rows as usize);
+        if paint_covered(t, dest, y, w, rows, data, mask) {
+            return;
+        }
+    }
+    let mut writer = xp_core::image::frame::Writer::new(*t);
+    let stride = (w as usize).div_ceil(4);
+    let mask_stride = (w as usize).div_ceil(8);
+    for dy in 0..rows as usize {
+        writer.begin_row(y + dy as i32);
+        let (left, right) = writer.columns(0, w);
+        for x in left..right {
+            let i = x as usize;
+            if *coverage.add(dy * mask_stride + i / 8) & (0x80 >> (i % 8)) != 0 {
+                let level = (*pixels.add(dy * stride + i / 4) >> (6 - 2 * (i % 4))) & 3;
+                writer.pixel(x, level, true);
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+fn paint_covered(
+    t: &xp_core::image::frame::Target,
+    dest: &mut [u8],
+    y: i32,
+    w: i32,
+    h: i32,
+    data: &[u8],
+    mask: &[u8],
+) -> bool {
+    use xp_core::image::frame::MODE_DITHER_BW;
+    use xp_core::image::span;
+    let Some((columns, lines)) = visible_image(t, 0, y, w, h) else {
+        return false;
+    };
+    if columns.is_empty() || lines.is_empty() || t.mode > MODE_DITHER_BW {
+        return true;
+    }
+    let (left, right, top, bottom) = (columns.start, columns.end, lines.start, lines.end);
+    if t.orientation & 1 == 0 {
+        span::covered_portrait(
+            t,
+            dest,
+            y as usize,
+            w as usize,
+            h as usize,
+            left as usize..right as usize,
+            data,
+            mask,
+        );
+        return true;
+    }
+    let mask_stride = (w as usize).div_ceil(8);
+    let stride = (w as usize).div_ceil(4);
+    if t.orientation == 1 && t.width % 8 != 0 {
+        return false;
+    }
+    for sy in top..bottom {
+        let ly = y + sy;
+        let native_y = if t.orientation == 1 {
+            t.height - 1 - ly
+        } else {
+            ly
+        };
+        let row = (native_y - t.origin) as usize * t.stride as usize;
+        let source = &data[sy as usize * stride..][..stride];
+        for (i, &covered) in mask[sy as usize * mask_stride..][..mask_stride]
+            .iter()
+            .enumerate()
+        {
+            if covered == 0 {
+                continue;
+            }
+            let valid = 0xff << (8 - (w as usize - 8 * i).min(8));
+            let nibble = |b| span::selected_nibble(b, t.mode, t.absolute != 0, 0, ly);
+            let selected =
+                (nibble(source[2 * i]) << 4) | nibble(source.get(2 * i + 1).copied().unwrap_or(0));
+            let mask = valid & covered;
+            let (mask, bits) = match t.mode {
+                0 | MODE_DITHER_BW => (mask, !selected),
+                _ if t.absolute != 0 => (mask, selected),
+                _ => (mask & selected, selected),
+            };
+            let (col, mask, bits) = if t.orientation == 1 {
+                (
+                    t.width as usize / 8 - 1 - i,
+                    mask.reverse_bits(),
+                    bits.reverse_bits(),
+                )
+            } else {
+                (i, mask, bits)
+            };
+            let byte = &mut dest[row + col];
+            *byte = (*byte & !mask) | (bits & mask);
+        }
+    }
+    true
+}

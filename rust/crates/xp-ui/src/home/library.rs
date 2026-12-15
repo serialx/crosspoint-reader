@@ -24,7 +24,8 @@ pub struct State {
     pub suppress_confirm: u8,
     pub suppress_back: u8,
     pub started_on_tabs: u8,
-    pub reserved: [u8; 3],
+    pub opened_only: u8,
+    pub reserved: [u8; 2],
 }
 impl Default for State {
     fn default() -> Self {
@@ -42,7 +43,8 @@ impl Default for State {
             suppress_confirm: 0,
             suppress_back: 0,
             started_on_tabs: 0,
-            reserved: [0; 3],
+            opened_only: 0,
+            reserved: [0; 2],
         }
     }
 }
@@ -525,7 +527,10 @@ impl State {
             | (u8::from(self.sort & 1 != 0) << 5)
     }
     pub fn pinned(&self, total: u8) -> u8 {
-        if self.active_tab == 0 && self.queried == 0 && self.sort & 1 != 0 {
+        if self.active_tab == 0
+            && self.queried == 0
+            && (self.opened_only != 0 || self.sort & 1 != 0)
+        {
             total
         } else {
             0
@@ -534,6 +539,8 @@ impl State {
     pub fn books(&self, indexed: u16, filtered: u16, pins: u8, overlap: u8) -> u16 {
         if self.queried != 0 {
             filtered
+        } else if self.active_tab == 0 && self.opened_only != 0 {
+            u16::from(pins)
         } else {
             let p = self.pinned(pins);
             indexed
@@ -591,4 +598,26 @@ pub fn overlap(ascending: &[u16], total: u16, descending: bool, out: &mut [u16])
         out[j] = value;
     }
     count
+}
+
+#[cfg(test)]
+#[test]
+fn opened_only_applies_to_both_recent_orders_but_never_search() {
+    let mut state = State {
+        opened_only: 1,
+        ..State::default()
+    };
+    for sort in [0, 1] {
+        state.sort = sort;
+        state.filter_started(false);
+        assert_eq!(state.pinned(3), 3);
+        assert_eq!(state.books(9, 0, 3, 2), 3);
+        assert_eq!(state.books(9, 0, 0, 0), 0);
+        state.filter_started(true);
+        assert_eq!(state.pinned(3), 0);
+        assert_eq!(state.books(9, 5, 3, 2), 5);
+    }
+    state.filter_started(false);
+    state.active_tab = 1;
+    assert_eq!(state.books(9, 0, 3, 2), 9);
 }

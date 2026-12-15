@@ -1,4 +1,10 @@
 //! Persistence policy. All storage, codec and container leaves are synchronous C callbacks.
+#[path = "settings/ble.rs"]
+mod ble;
+#[path = "settings/sync.rs"]
+mod sync;
+#[path = "settings/wire.rs"]
+pub(crate) mod wire;
 use core::ffi::c_void;
 use core::ptr;
 
@@ -19,6 +25,7 @@ enum JsonQuery {
     Bool = 11,
     IsString = 12,
     IsU16 = 13,
+    ConvertedU8 = 14,
 }
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -346,9 +353,9 @@ pub struct Rows {
     // 0 clear, 1 reserve, 2 reset scratch, 3 append scratch, 4 erase, 5 rotate to front.
     edit: unsafe extern "C" fn(*mut c_void, u32, usize),
     get: unsafe extern "C" fn(*mut c_void, usize, u32) -> Bytes,
-    set: unsafe extern "C" fn(*mut c_void, usize, u32, Bytes),
+    set: unsafe extern "C" fn(*mut c_void, usize, u32, Bytes, usize) -> *mut u8,
     decode: unsafe extern "C" fn(*mut c_void, u32, Bytes, usize) -> u32,
-    emit: unsafe extern "C" fn(*mut c_void, usize, u32, *const JsonOps, *const JsonPath, bool),
+    encoded: unsafe extern "C" fn(*mut c_void, usize, u32) -> Bytes,
     diagnostic: Option<unsafe extern "C" fn(*mut c_void, u32, usize, usize, usize)>,
 }
 impl Rows {
@@ -362,7 +369,24 @@ impl Rows {
         (self.get)(self.ctx, row, field)
     }
     pub(crate) unsafe fn set(&self, row: usize, field: u32, bytes: Bytes) {
-        (self.set)(self.ctx, row, field, bytes)
+        (self.set)(self.ctx, row, field, bytes, bytes.len);
+    }
+    unsafe fn set_recent(&self, row: usize, field: u32, bytes: Bytes) {
+        if !matches!(field, 1 | 2) || bytes.len == 0 {
+            self.set(row, field, bytes);
+            return;
+        }
+        let raw = core::slice::from_raw_parts(bytes.data, bytes.len);
+        if core::str::from_utf8(raw).is_ok() {
+            self.set(row, field, bytes);
+            return;
+        }
+        let capacity = xp_core::utf8::display_text_size(raw);
+        let dest = (self.set)(self.ctx, row, field, bytes, capacity);
+        xp_core::utf8::repair_display_text(
+            core::slice::from_raw_parts_mut(dest, capacity),
+            bytes.len,
+        );
     }
     unsafe fn diagnostic(&self, event: RowEvent, a: usize, b: usize, c: usize) {
         if let Some(f) = self.diagnostic {
@@ -383,7 +407,12 @@ impl Rows {
         field: u32,
         obfuscated: bool,
     ) {
-        (self.emit)(self.ctx, row, field, json, path, obfuscated);
+        let value = if obfuscated {
+            (self.encoded)(self.ctx, row, field)
+        } else {
+            self.get(row, field)
+        };
+        (json.put)(json.ctx, path, JsonWrite::String as u32, 0, value);
     }
 }
 
@@ -463,7 +492,7 @@ pub unsafe extern "C" fn xp_store_rows_load(
         match kind {
             StoreKind::Recent => {
                 for (field, key) in keys.iter().enumerate().skip(1) {
-                    rows.load(json, &root.field(index, key), field as u32);
+                    rows.set_recent(usize::MAX, field as u32, json.text(&root.field(index, key)));
                 }
             }
             StoreKind::Wifi => {
@@ -684,6 +713,12 @@ pub struct PersistOps {
     // Platform/third-party leaves: exists, read, parse, mkdir, serialize, write.
     call: unsafe extern "C" fn(*mut c_void, u32) -> bool,
 }
+impl PersistOps {
+    pub(crate) unsafe fn save(&self, finish: impl FnOnce() -> bool) -> bool {
+        (self.call)(self.ctx, PersistLeaf::Mkdir as u32);
+        finish() && (self.call)(self.ctx, PersistLeaf::Write as u32)
+    }
+}
 /// # Safety
 /// The context and callbacks remain valid until return.
 /// Status: 0 success, 1 missing, 2 empty read, 3 parse error, 4 write failure.
@@ -691,9 +726,7 @@ pub struct PersistOps {
 pub unsafe extern "C" fn xp_store_document(ops: *const PersistOps, save: bool) -> u32 {
     let ops = &*ops;
     if save {
-        (ops.call)(ops.ctx, PersistLeaf::Mkdir as u32);
-        (ops.call)(ops.ctx, PersistLeaf::Serialize as u32);
-        if (ops.call)(ops.ctx, PersistLeaf::Write as u32) {
+        if ops.save(|| (ops.call)(ops.ctx, PersistLeaf::Serialize as u32)) {
             0
         } else {
             4
@@ -954,6 +987,12 @@ pub struct Settings {
     has_home: bool,
     long_press_count: u8,
     short_power_count: u8,
+    double_power: *mut u8,
+    double_default: u8,
+    side_orientation: *mut u8,
+    horizontal_keys: bool,
+    ui_font: *mut u8,
+    ui_capacity: usize,
 }
 const FRONT_KEYS: [&core::ffi::CStr; 4] = [
     c"frontButtonBack",
@@ -1001,16 +1040,20 @@ pub unsafe extern "C" fn xp_settings_tail(
     settings: *const Settings,
     json: *const JsonOps,
     save: bool,
+    family_written: bool,
 ) -> bool {
     let (s, json) = (&*settings, &*json);
     if save {
         for (field, key) in s.front.iter().zip(FRONT_KEYS) {
             json.root_put(key, JsonWrite::Number, **field as u64);
         }
-        json.root_put(c"fontFamily", JsonWrite::Number, 1);
+        if !family_written {
+            json.root_put(c"fontFamily", JsonWrite::Number, 1);
+        }
         json.root_put(c"fontSize", JsonWrite::Number, *s.font_size as u64);
         for (data, key) in [
             (s.sd_font, c"sdFontFamilyName"),
+            (s.ui_font, c"uiFontFamilyName"),
             (s.dictionary, c"dictionaryName"),
         ] {
             if *data != 0 {
@@ -1029,6 +1072,7 @@ pub unsafe extern "C" fn xp_settings_tail(
             *s.long_press as u64,
         );
         json.root_put(c"shortPwrBtn", JsonWrite::Number, *s.short_power as u64);
+        json.root_put(c"doublePwrBtn", JsonWrite::Number, *s.double_power as u64);
         (json.put)(
             json.ctx,
             &JsonPath::root(c"language"),
@@ -1089,7 +1133,34 @@ pub unsafe extern "C" fn xp_settings_tail(
             i as u8,
         );
     }
-    xp_setting_front(s.front.as_ptr());
+    if s.horizontal_keys {
+        xp_setting_front(s.front.as_ptr());
+    } else {
+        for (i, field) in s.front.iter().enumerate() {
+            **field = i as u8;
+        }
+    }
+    if json.root_num(c"sideButtonFollowOrientation", JsonQuery::Null, 0) != 0 {
+        *s.side_orientation = 0;
+        resave = true;
+    }
+    let legacy = if json.root_num(c"doubleClickPwrLight", JsonQuery::Null, 0) != 0 {
+        s.double_default
+    } else if json.root_num(c"doubleClickPwrLight", JsonQuery::U8, 1) != 0 {
+        10
+    } else {
+        0
+    };
+    *s.double_power = clamp(
+        json.root_num(c"doublePwrBtn", JsonQuery::U8, u64::from(legacy)) as u8,
+        s.short_power_count,
+        s.double_default,
+    );
+    copy_field(
+        s.ui_font,
+        s.ui_capacity,
+        json.root_text(c"uiFontFamilyName"),
+    );
     *s.font_size = json.root_num(c"fontSize", JsonQuery::U8, 14) as u8;
     if *s.font_size <= 3 {
         *s.font_size = 12 + *s.font_size * 2;
@@ -1203,13 +1274,13 @@ pub unsafe extern "C" fn xp_store_mutate(
                 for field in 1..4 {
                     let value = *args.add(field);
                     if !same(r.get(0, field as u32), value) {
-                        r.set(0, field as u32, value);
+                        r.set_recent(0, field as u32, value);
                     }
                 }
                 MutationResult::Updated as u32
             } else {
                 for field in 0..4 {
-                    r.set(usize::MAX, field as u32, *args.add(field));
+                    r.set_recent(usize::MAX, field as u32, *args.add(field));
                 }
                 r.edit(RowEdit::InsertFront, 0);
                 if r.count() > 10 {
@@ -1223,7 +1294,7 @@ pub unsafe extern "C" fn xp_store_mutate(
                 return MutationResult::Rejected as u32;
             }
             for field in 1..4 {
-                r.set(index, field as u32, *args.add(field));
+                r.set_recent(index, field as u32, *args.add(field));
             }
             MutationResult::Updated as u32
         }

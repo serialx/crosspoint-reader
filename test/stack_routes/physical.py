@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 from graph_inventory import graph, reachable, scc
+from linked import outlined_call
 
 p = argparse.ArgumentParser()
 p.add_argument("--metadata", action="store_true")
@@ -93,12 +94,51 @@ g["tlsf_walk_pool"] -= {"default_walker"}
 mask = None
 if a.metadata:
     mask = next(n for n in f if n.startswith("xp_ffi::plugin::metadata_mask"))
+    if "xp_ffi::plugin::sidecar::parse" in g[mask]:
+        # readMetadataDocument rejects sidecars above 2048 bytes. The slot count
+        # pass is reachable only on source buffers larger than 65535 bytes.
+        pool = "<xp_ffi::json::Value>::pool_end"
+        for owner in g:
+            if pool in g[owner] and owner != pool:
+                g[owner].remove(pool)
+                notes.append(dict(function=owner, excluded=pool, reason="2048-byte metadata file cap"))
     g[mask].update(n for n in roots if n.startswith("PluginJson"))
     roots += (
         [mask]
         + [n for n in f if "::parseVariant<" in n and n in g["xp_native_plugin_metadata"]]
         + [n for n in f if "VariantData::clear(" in n]
     )
+sink_calls = set()
+if not a.metadata and "xp_store_input" in f:
+    writer = "<xp_ffi::settings::wire::Output>"
+    # settings/wire.rs:245-275. raw owns the append call when not inlined.
+    raw, quoted = writer + "::raw", writer + "::quoted"
+    if quoted not in f:
+        quoted, = [n for n in f if n.startswith("xp_core::json::write_string::<") and writer + "::quoted" in n]
+    writers = {"xp_store_output", "xp_ffi::settings::wire::put", quoted} | {
+        writer + "::" + name for name in ("close", "field", "next", "row")
+    }
+    if raw in f:
+        assert all(raw in reachable(g, [n]) for n in writers)
+        sink_calls = {raw} | {n for n in writers if u.get(n)}
+    else:
+        sink_calls = writers
+    sink = "store_bridge::append(void*, unsigned char const*, unsigned int)"
+    for n in sorted(sink_calls):
+        assert n in u and (n == "xp_store_output" or re.search(r"lw\s+\w+,16\(\w+\)", b[n]))
+        g[n].add(sink)
+        typed.append(dict(caller=n, callee=sink, sites=u[n],
+                          reason="StoreJson.h Output installs the append sink at construction. The writer retains its pointer at offset 16."))
+    roots.append("xp_store_output")
+    roots += ["xp_store_input", "xp_store_output_finish",
+              "xp_ffi::settings::wire::get_number", "xp_ffi::settings::wire::put"]
+    # SDCardManager::readFile returns at most 50,000 bytes. check_pool_limit
+    # enters pool_end only above 65,535 bytes, including the legacy-string pass.
+    pool = "<xp_ffi::json::Value>::pool_end"
+    for owner in g:
+        if pool in g[owner] and owner != pool:
+            g[owner].remove(pool)
+            notes.append(dict(function=owner, excluded=pool, reason="50000-byte persistence read cap"))
 for n in set(caps) | throw:
     g[n] = set()
 for n in ["StreamFile<FsBaseFile, unsigned long long>::~StreamFile()", "FsFile::~FsFile()"]:
@@ -281,6 +321,7 @@ allowed = (
 )
 allowed.update(n for n in unknown if "ArduinoJson::" in n)
 allowed.update(["tlsf_walk_pool", mask])
+allowed.update(sink_calls)
 assert set(unknown) <= allowed, set(unknown) - allowed
 notes.append(
     dict(
@@ -301,9 +342,37 @@ for n in sorted(reached):
         continue
     for line in b[n].splitlines():
         if re.search(r"\bjr\s+(?!ra\b)", line) and not re.search(r"\b[0-9a-f]{8}\s+<", line):
+            if n.startswith("OUTLINED_FUNCTION_") and line.endswith("jr\tt0"):
+                # LLVM uses t0 as the link register for shared prologues.
+                callers = [caller for caller in reached if n in g[caller]]
+                assert callers and all(outlined_call(b[caller], f[n]["address"]) for caller in callers)
+                continue
+            if n == "<xp_ffi::settings::wire::Output>::quoted" and n not in sink_calls:
+                from linked import _elf_words
+                table = re.search(r"addi\s+s11,s11,[^#]+# ([0-9a-f]+) <", b[n])
+                assert table and re.search(r"bltu\s+s6,a3,[^\n]+\n[^\n]+slli\s+a3,a3,0x2\n"
+                                           r"[^\n]+add\s+a3,a3,s11\n[^\n]+lw\s+a3,0\(a3\)\n[^\n]+jr\s+a3", b[n])
+                assert any(re.search(r"li\s+s6,5\n", b[child]) for child in g[n] if child.startswith("OUTLINED_FUNCTION_"))
+                targets = _elf_words((a.image / "firmware.elf").read_bytes(), int(table[1], 16), 6)
+                assert targets and all(re.search(rf"^{pc:x}:", b[n], re.M) for pc in targets)
+                notes.append(dict(function=n, table=targets))
+                continue
+            if n == "<xp_ffi::json::Span>::kind":
+                # xp-core/src/json/reader.rs:10 and xp-ffi/src/json.rs:21.
+                # Seven Kind variants, including a single entry for both Bool values.
+                from linked import _elf_words
+                switch = re.search(r"slli\s+(\w+),\1,0x2\n[^\n]+lui\s+(\w+),[^\n]+\n"
+                                   r"[^\n]+addi\s+\2,\2,[^#]+# ([0-9a-f]+) [^\n]+\n"
+                                   r"[^\n]+add\s+\1,\1,\2\n[^\n]+lw\s+\1,0\(\1\)\n[^\n]+jr\s+\1$", b[n], re.M)
+                assert switch and switch[0].endswith(line)
+                entries = _elf_words((a.image / "firmware.elf").read_bytes(), int(switch[3], 16), 7)
+                assert entries and all(re.search(rf"^{pc:x}:", b[n], re.M) for pc in entries)
+                notes.append(dict(function=n, table=entries, instruction=switch[0]))
+                continue
             assert (
                 "StringNode::destroy(" in n
                 or "ResourceManager::~ResourceManager" in n
+                or (n in sink_calls and n == quoted)
                 or n
                 in {
                     "Print::write(char const*)",
@@ -311,6 +380,14 @@ for n in sorted(reached):
                     "esp_timer_get_time",
                     "_svfprintf_r",
                     "get_arg.isra.0",
+                    "<xp_ffi::json::Value>::coerced_i32",
+                    "xp_ffi::settings::wire::get_number",
+                    "xp_ffi::saved_json::parse",
+                    "xp_store_input",
+                    "xp_core::json::reader::string_unit::<hifijson::SliceLexer>",
+                    "xp_core::json::reader::string_unit::<xp_core::json::reader::Input<hifijson::SliceLexer>>",
+                    "xp_core::json::reader::parse::<hifijson::SliceLexer, xp_ffi::json::Select>",
+                    "<xp_ffi::json::Select as xp_core::json::reader::Visitor>::begin",
                 }
             ), (n, line)
             why = (

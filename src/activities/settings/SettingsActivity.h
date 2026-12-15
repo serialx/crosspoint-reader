@@ -1,12 +1,14 @@
 #pragma once
 #include <I18n.h>
 
+#include <atomic>
 #include <functional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "SettingsRowsLock.h"
 #include "SettingsSection.h"
 #include "SettingsUiActivity.h"
 #include "components/OptionPopup.h"
@@ -32,6 +34,15 @@ enum class SettingAction {
   KeyboardLayouts,
   HomeButton,
   About,
+  ControlsPower,
+  ControlsFront,
+  ControlsSide,
+  ControlsTouch,
+  UiFont,
+  RefreshLibrary,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -181,15 +192,23 @@ struct SettingInfo {
   }
 };
 
+enum class ControlsGroup : uint8_t { Root, Power, Front, Side, Touch };
+
 // The rows of one SettingsSection; activating a row toggles/cycles it, opens
 // its option popup, or launches its sub-screen.
 class SettingsActivity final : public SettingsUiActivity {
   const SettingsSection section;
+  const ControlsGroup controlsGroup;
+  std::atomic<bool> entryReady{false};
+  bool rowsNeedRebuild = false;
+  SettingsRowsLock::State rowsState;
+  XpUiSettingsQuickResume quickResume{};
   std::vector<SettingInfo> settings;
 
-  XpUiSettingsQuickResume quickResume{};
-
   OptionPopup optionPopup;
+#if !FREEINK_UC8253_RESIDENT_ONLY
+  bool redrawPopupBackground = false;
+#endif
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every
@@ -201,20 +220,25 @@ class SettingsActivity final : public SettingsUiActivity {
   void rebuildRowItems();
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
+  void openUiFontPicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
 
   int listCount() const override { return static_cast<int>(settings.size()); }
-  const SettingsUiRow* rowAt(int i) const override { return i >= 0 && i < listCount() ? &rowItems_[i] : nullptr; }
+  const SettingsUiRow* rowAt(int i) const override {
+    return i >= 0 && static_cast<size_t>(i) < rowItems_.size() ? &rowItems_[i] : nullptr;
+  }
+  bool buildRustScene(XpUiScene&) override;
   void prepareRows() override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
   const char* headerTitle() const override;
-  void drawFooter() override;
+  MappedInputManager::Labels footerLabels() const override;
 
  public:
-  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section);
+  SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
+                   ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;
   void render(RenderLock&& lock) override;
 };

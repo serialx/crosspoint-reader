@@ -1,7 +1,7 @@
 # ArduinoJson source for host oracles.
 #
-# The oracles compile against the release the firmware pins in platformio.ini
-# (bblanchon/ArduinoJson 7.4.2). Fetching it into the build tree keeps the suite
+# The oracles compare against the serializer used by released firmware,
+# bblanchon/ArduinoJson 7.4.2. Fetching it into the build tree keeps the suite
 # independent of a PlatformIO install: .pio/libdeps only exists after a firmware
 # build, so it cannot be a test input. To reuse a checkout offline, set
 # XP_TEST_ARDUINOJSON_SRC to its "src" directory, or set
@@ -20,7 +20,7 @@ include(FetchContent)
 set(XP_TEST_ARDUINOJSON_REPOSITORY "https://github.com/bblanchon/ArduinoJson.git" CACHE STRING
   "ArduinoJson repository for host oracles")
 set(XP_TEST_ARDUINOJSON_COMMIT "733bc4ee82630c88c0a619a883cd3a206efae977" CACHE STRING
-  "ArduinoJson commit for host oracles (v7.4.2, the platformio.ini pin)")
+  "ArduinoJson commit for host oracles (v7.4.2)")
 FetchContent_Declare(arduinojson
   GIT_REPOSITORY "${XP_TEST_ARDUINOJSON_REPOSITORY}"
   GIT_TAG "${XP_TEST_ARDUINOJSON_COMMIT}"

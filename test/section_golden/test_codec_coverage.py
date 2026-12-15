@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from read_oracle import HERE, Fields
+from v80 import upgrade
 
 
 def fixture(partial=False, spacing=0, version=68):
@@ -43,7 +44,7 @@ def fixture(partial=False, spacing=0, version=68):
     struct.pack_into('<HIIIII', data, 22, len(bodies), lut, anchors, paragraphs, items, visible)
     if partial:
         data += struct.pack('<II', 100, 200)
-    return bytes(data), cap
+    return (upgrade(data) if version == 80 else bytes(data)), cap
 
 
 def invoke(exe, data, mode, setting=0):
@@ -100,7 +101,7 @@ if __name__ == '__main__':
     parser.add_argument('--baseline', type=Path, default=HERE / 'goldens/codec-coverage.json')
     parser.add_argument('--capture', action='store_true')
     args = parser.parse_args()
-    ACTUAL = observations(args.dump.resolve(), 68 if args.capture else 73)
+    ACTUAL = observations(args.dump.resolve(), 68 if args.capture else 80)
     if not args.capture:
         for partial in (False, True):
             obsolete, _ = fixture(partial=partial, version=68)

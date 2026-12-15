@@ -85,23 +85,21 @@ fn fill(bus: &mut impl Bus, cmd: u8, height: u16, stride: u16) {
 }
 
 #[cfg(feature = "uc8279-x3")]
-fn flipped(bus: &mut impl Bus, cmd: u8, data: &[u8], stride: u16, invert: bool) {
-    let mut row = [0; 128];
-    bus.cmd(cmd);
-    bus.txn_begin();
-    for src in data.chunks_exact(stride as usize).rev() {
-        if invert {
-            for chunk in src.chunks(row.len()) {
-                for (dst, src) in row.iter_mut().zip(chunk) {
-                    *dst = !src;
-                }
-                bus.txn_write(&row[..chunk.len()]);
-            }
-        } else {
-            bus.txn_write(src);
+fn flipped(bus: &mut impl Bus, cmd: u8, data: &[u8], stride: u16) -> Result<(), u32> {
+    // The resident transfer fits 80 rows. Legacy transports may omit the plane callback.
+    if data.len() <= usize::from(stride) * 80 {
+        match bus.plane(cmd, data, stride, crate::RowOrder::Reverse) {
+            Err(crate::constants::UNSUPPORTED) => {}
+            result => return result,
         }
     }
+    bus.cmd(cmd);
+    bus.txn_begin();
+    for row in data.rchunks_exact(stride as usize) {
+        bus.txn_write(row);
+    }
     bus.txn_end();
+    Ok(())
 }
 
 #[cfg(any(feature = "uc8179", feature = "uc8279-x4", feature = "uc8279-x3"))]

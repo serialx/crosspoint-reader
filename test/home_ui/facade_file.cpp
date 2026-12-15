@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 constexpr int GO_HOME_MS = 1000;
@@ -26,7 +29,9 @@ struct MappedInputManager {
 };
 class OptionPopup {
  public:
-  static constexpr int MAX_OPTIONS = 16;
+  int pendingScroll = 0;
+  bool followSelection = false;
+  int firstOption = 0, visibleOptions = 1;
   std::atomic<bool> active{false}, uiReady{false};
   std::string title, headline, message;
   std::vector<std::string> ownedStrings;
@@ -62,6 +67,13 @@ class RustActivityAdapter {
   }
   void requestUpdate() {}
 };
+constexpr size_t NAME_BUFFER_SIZE = 512;
+void utf8ComposeNfcInPlace(char*) {}
+#define tr(id) I18N.get(StrId::id)
+struct RenderLock {
+  explicit RenderLock(RustActivityAdapter&) {}
+  void unlock() {}
+};
 class FileBrowserActivity : public RustActivityAdapter {
  public:
   enum class Mode { Books, Firmware };
@@ -77,12 +89,14 @@ class FileBrowserActivity : public RustActivityAdapter {
   std::string basepath = "/";
   std::vector<std::string> files{"first.epub", "second.epub", "folder/"};
   OptionPopup optionPopup;
+  std::unique_ptr<char[]> fileNameBuffer = std::make_unique<char[]>(NAME_BUFFER_SIZE);
   std::vector<XpUiEffect> effects;
   FileBrowserActivity() {
     xp_ui_file_init(&state, 0);
     state.list.selected = 1;
   }
   int listCount() const { return files.size(); }
+  std::string_view entryName(size_t index) const { return files[index]; }
   XpUiFileFacts facts(int selected) const;
   void activateSelected();
   void showEntryActions();

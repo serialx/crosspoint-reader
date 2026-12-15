@@ -72,15 +72,41 @@ impl EpubSession {
                 super::stores::save_state(self.leaves);
             }
         }
-        #[cfg(feature = "sd-font-catalog")]
-        self.ensure_fonts();
-        #[cfg(not(feature = "sd-font-catalog"))]
-        unsafe {
-            (self.leaves.fonts_ensure_loaded)()
-        };
+        {
+            let _access = self.lock_resources();
+            #[cfg(all(
+                feature = "sd-font-catalog",
+                feature = "display-uc8253",
+                not(feature = "app-test")
+            ))]
+            unsafe {
+                // Retire the previous list's SD bitmaps before EPUB allocates its inflate window.
+                let fonts: *const crate::font_registry::Owner =
+                    self.resources.font_owner.get().cast();
+                for entry in (*fonts).builtin_ui {
+                    if entry.id != 0 {
+                        crate::font_sd::clear(
+                            fonts,
+                            entry.id,
+                            xp_core::font::runtime::ClearKind::Resident,
+                        );
+                    }
+                }
+            }
+            #[cfg(feature = "sd-font-catalog")]
+            self.ensure_fonts();
+            #[cfg(not(feature = "sd-font-catalog"))]
+            unsafe {
+                (self.leaves.fonts_ensure_loaded)()
+            };
+        }
         self.apply_reader_initial_orientation();
+        self.finish_entry_load();
+    }
+
+    pub(super) fn finish_entry_load(&self) {
         if !self.entry_load_book() {
-            if !self.handle_load_failure() {
+            if !self.waiting_for_index_memory() && !self.handle_load_failure() {
                 self.finish();
             }
             return;
@@ -121,6 +147,40 @@ impl EpubSession {
             return;
         }
         let (session, worthy) = self.base_session_snapshot();
+        #[cfg(not(feature = "app-test"))]
+        if worthy {
+            unsafe extern "C" {
+                fn xp_reader_history(
+                    path: app_abi::Text,
+                    title: app_abi::Text,
+                    start: i64,
+                    chip: bool,
+                    seconds: u32,
+                    from: u16,
+                    to: u16,
+                );
+            }
+            let append = |title| unsafe {
+                xp_reader_history(
+                    self.path().wire(),
+                    title,
+                    session.start_epoch,
+                    session.start_chip,
+                    session.duration,
+                    session.start_progress,
+                    session.end_progress,
+                )
+            };
+            if self
+                .loop_book()
+                .and_then(|book| {
+                    super::book::with_book_text(book, super::session_book::title, append)
+                })
+                .is_none()
+            {
+                append(app_abi::Text::from_bytes(b""));
+            }
+        }
         if !worthy || unsafe { self.leaves.has_session_subscriber() } == 0 {
             self.reset_session();
             return;
@@ -163,7 +223,22 @@ impl EpubSession {
     }
 
     pub(super) fn exit(&self, access: &ResourceAccess<'_>) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            use crate::page_render::images::resident::history;
+            history::publish(0, history::Fingerprints::Empty);
+            super::render::xp_native_reader_source(
+                self as *const Self as *mut core::ffi::c_void,
+                0,
+            );
+        }
         self.activity_log(false);
+        self.remember_book();
         unsafe { self.leaves.font_release(self.resources.font_owner) };
         self.log_memory(false);
         self.flush_session();
@@ -296,6 +371,14 @@ impl EpubSession {
         unsafe { input::buttons(self.input_services(), self.input_config()) }
     }
 
+    pub(super) fn open_reader_files(&self) {
+        let app = super::super::app().expect("application initialized");
+        app.navigate(app_abi::Launch::new(
+            app_abi::FILES,
+            app_abi::LaunchPayload::Files(self.path().wire()),
+        ));
+    }
+
     pub(super) fn handle_back(&self) -> bool {
         #[cfg(feature = "app-test")]
         if let Some(hook) = self.base_hooks {
@@ -308,11 +391,7 @@ impl EpubSession {
             )
         } {
             1 => {
-                let app = super::super::app().expect("application initialized");
-                app.navigate(app_abi::Launch::new(
-                    app_abi::FILES,
-                    app_abi::LaunchPayload::Files(self.path().wire()),
-                ));
+                self.open_reader_files();
                 true
             }
             2 => {
@@ -466,12 +545,15 @@ impl EpubSession {
                 }
             }
             self.render_operation(access, Command::Clear(255));
+            let mut presented = false;
             if let Some(end) = self.end_options(access) {
                 unsafe { (self.leaves.end_load)(end.as_ptr(), self.path().wire()) };
                 self.mark_end_ready(access);
-                unsafe { (self.leaves.end_paint)(end.as_ptr()) };
+                presented = unsafe { (self.leaves.end_paint)(end.as_ptr()) } != 0;
             }
-            self.render_operation(access, Command::Display(Refresh::Fast));
+            if !presented {
+                self.render_operation(access, Command::Display(Refresh::Fast));
+            }
             self.end_rendered();
             self.mark_page_rendered(access);
             self.complete_session(access);

@@ -5,6 +5,7 @@
 #include <Logging.h>
 #include <xp_ui_reader.h>
 
+#include <algorithm>
 #include <optional>
 #include <span>
 
@@ -38,12 +39,10 @@ inline const PageLink* linkAtPoint(const std::span<const PageLink> links, const 
   constexpr int MIN_TOUCH_WIDTH = 28;
   const int pageX = x - marginLeft;
   const int pageY = y - marginTop;
-  for (const auto& link : links) {
-    if (link.contains(pageX, pageY, TOUCH_SLOP, MIN_TOUCH_WIDTH)) {
-      return &link;
-    }
-  }
-  return nullptr;
+  const auto match = std::find_if(links.begin(), links.end(), [&](const PageLink& link) {
+    return link.contains(pageX, pageY, TOUCH_SLOP, MIN_TOUCH_WIDTH);
+  });
+  return match == links.end() ? nullptr : &*match;
 }
 
 }  // namespace EpubReaderUtils

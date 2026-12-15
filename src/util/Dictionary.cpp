@@ -447,9 +447,10 @@ bool Dictionary::readDefinition(const DictLocation& location, DictionaryBuffer& 
 std::string Dictionary::cleanWord(const char* word) {
   if (!word) return "";
   size_t start = 0, end = 0;
-  xp_dictionary_clean_bounds(reinterpret_cast<const uint8_t*>(word), strlen(word), &start, &end);
-  std::string result(word + start, end - start);
-  xp_dictionary_lower(reinterpret_cast<uint8_t*>(result.data()), result.size());
+  std::string result(word);
+  xp_dictionary_clean_bounds(reinterpret_cast<uint8_t*>(result.data()), result.size(), &start, &end);
+  result.resize(end);
+  result.erase(0, start);
   return result;
 }
 
@@ -503,6 +504,12 @@ bool Dictionary::lookup(const char* word, DictionaryBuffer& definitionOut, std::
             return true;
           case DictionaryPrepare::Open:
             return c.dictionary.openSession(c.session);
+          case DictionaryPrepare::Lower: {
+            const auto size = xp_dictionary_lower(reinterpret_cast<uint8_t*>(c.cleaned.data()), c.cleaned.size());
+            if (!size) return false;
+            c.cleaned.resize(size);
+            return true;
+          }
           case DictionaryPrepare::Stem:
             stemVariants(c.cleaned, c.variants);
             return true;

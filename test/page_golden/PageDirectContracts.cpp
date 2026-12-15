@@ -24,14 +24,23 @@ void require(bool value, const char* reason) {
     std::exit(1);
   }
 }
-std::vector<uint8_t> arena(int font, const std::string& word = "Variant") {
+std::vector<uint8_t> arena(int font, const std::string& word = "Variant", int inlineFont = 0, int dropCap = 0,
+                           bool image = false) {
   Page page;
   BlockStyle style;
   style.fontId = font;
   auto text = std::make_unique<TextBlock>(std::vector<std::string>{word}, std::vector<int16_t>{0},
                                           std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR},
                                           std::vector<uint8_t>{}, std::vector<uint16_t>{}, style);
+  if (inlineFont) {
+    const uint8_t slots[] = {1};
+    const int32_t fonts[] = {inlineFont, 0, 0};
+    require(text->setWordFonts(slots, fonts), "create inline font slot");
+  }
   page.elements.push_back(std::make_unique<PageLine>(std::move(text), 0, 0));
+  if (dropCap) page.elements.push_back(std::make_unique<PageDropCap>(dropCap, 256, EpdFontFamily::REGULAR, "A", 0, 0));
+  if (image)
+    page.elements.push_back(std::make_unique<PageImage>(std::make_unique<ImageBlock>("/test.png", "", 8, 8), 0, 0));
   {
     HalFile file("direct-contract.bin");
     require(page.serialize(file), "serialize direct contract");
@@ -78,6 +87,13 @@ int main(int argc, char** argv) {
   Loader state{&renderer, &variant};
   renderer.setFontVariantProvider({&state, nullptr, load});
   const auto requested = arena(101), fallback = arena(1);
+  const auto inlineFace = arena(1, "Variant", 101), cap = arena(1, "Variant", 0, 101);
+  auto canScan = [&](const auto& bytes) {
+    return xp_page_screen_text_ready(bytes.data(), bytes.size(), renderer.getFontMap().raw(), 1);
+  };
+  require(canScan(fallback) && !canScan(requested) && !canScan(inlineFace) && !canScan(cap),
+          "scan must refuse each missing face without loading it");
+  require(!canScan(arena(1, "Variant", 0, 0, true)) && state.calls == 0, "scan must refuse embedded images");
   auto paint = [&](const auto& bytes) {
     renderer.clearScreen();
     XpPageTarget target{};
@@ -88,6 +104,7 @@ int main(int argc, char** argv) {
   };
   const auto fallbackPixels = paint(fallback);
   renderer.insertFont(101, EpdFontFamily(&variant));
+  require(canScan(requested) && canScan(inlineFace) && canScan(cap) && state.calls == 0, "loaded preview faces");
   const auto variantPixels = paint(requested);
   require(variantPixels != fallbackPixels, "fixture must distinguish selected-font pixels");
   renderer.removeFont(101);

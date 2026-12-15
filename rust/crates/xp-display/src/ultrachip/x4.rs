@@ -1,6 +1,10 @@
+#[cfg(feature = "ssd1677-resident")]
+pub mod bands;
+pub mod text;
 use super::tags::*;
 use super::{fill, wait_start, x3_luts::XTH4, x4_luts::*, Memory, Plane};
 use crate::{constants::*, luts::DIRECT, Bus};
+use text::{Page, TextComposer};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -36,7 +40,6 @@ const STATE_BASE_VALID: u16 = 1 << 0;
 const STATE_ABSOLUTE_PLANES: u16 = 1 << 1;
 const STATE_ABSOLUTE_INPUT: u16 = 1 << 2;
 const STATE_DIRECT_PASS: u16 = 1 << 3;
-const STATE_DIRECT_ON_PANEL: u16 = 1 << 4;
 const STATE_DIRECT_CONFIGURED: u16 = 1 << 5;
 const STATE_SCREEN_ON: u16 = 1 << 6;
 const STATE_NEED_FULL: u16 = 1 << 7;
@@ -49,6 +52,49 @@ const STATE_PENDING: u16 = 1 << 13;
 const STATE_PENDING_OFF: u16 = 1 << 14;
 const STATE_PENDING_PARTIAL: u16 = 1 << 15;
 
+/// Pixel values needed for a resident gray transfer. Coverage is measured on the raw MSB.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pixels {
+    Current,
+    Base,
+    Lsb,
+    Msb,
+    LsbOverBase,
+    MsbOverBase,
+    GrayBaseline,
+}
+
+pub trait Image {
+    fn bytes(&self) -> &[u8];
+    fn resident(&self) -> bool;
+    fn send(
+        &mut self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        config: &Config,
+        pixels: Pixels,
+        invert: bool,
+    ) -> Result<u32, u32>;
+}
+impl Image for &[u8] {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn resident(&self) -> bool {
+        false
+    }
+    fn send(
+        &mut self,
+        _: &mut impl Bus,
+        _: u8,
+        _: &Config,
+        _: Pixels,
+        _: bool,
+    ) -> Result<u32, u32> {
+        Err(INVALID)
+    }
+}
+
 pub struct X4 {
     config: &'static Config,
     width: u16,
@@ -58,6 +104,14 @@ pub struct X4 {
     base: Plane,
     direct_planes: u8,
     state_flags: u16,
+    composer: Option<&'static TextComposer>,
+    page: Page,
+    reading: bool,
+    pending_text: bool,
+    restore_owed: bool,
+    pending_base: bool,
+    vcom: u8,
+    default_voltage: bool,
 }
 
 impl X4 {
@@ -81,6 +135,14 @@ impl X4 {
     ) -> Self {
         Self {
             state_flags: STATE_NEED_FULL,
+            composer: None,
+            page: Page::Disabled,
+            reading: false,
+            pending_text: false,
+            restore_owed: false,
+            pending_base: false,
+            vcom: 0x14,
+            default_voltage: false,
             config,
             width,
             height,
@@ -103,7 +165,9 @@ impl X4 {
     }
     pub fn capabilities(&self, mode: u32) -> u32 {
         CAP_ASYNC_DISPLAY
-            | if !self.is8179() && self.variant == 0x67 {
+            | if mode == 0 && self.text_enabled() {
+                CAP_OVERLAY | CAP_COMBINED | CAP_STRIPS
+            } else if !self.is8179() && self.variant == 0x67 && self.packet().is_none() {
                 0
             } else {
                 match mode {
@@ -130,11 +194,52 @@ impl X4 {
             b
         }
     }
+    fn psr1(&self) -> u8 {
+        if self.composer().is_some() {
+            0x48
+        } else {
+            self.config.psr1
+        }
+    }
+    fn pfs(&self) -> u8 {
+        if self.composer().is_some() {
+            0
+        } else {
+            self.config.pfs
+        }
+    }
+    fn pll(&self) -> u8 {
+        if self.composer().is_some() {
+            9
+        } else {
+            self.config.pll
+        }
+    }
+    pub fn set_vcom(&mut self, value: u8) {
+        self.vcom = value;
+        self.default_voltage = false;
+    }
+    pub fn measure(&mut self, bus: &mut impl Bus, memory: &mut impl Memory) -> Result<(), u32> {
+        if self.composer().is_none() {
+            return Err(UNSUPPORTED);
+        }
+        self.begin(bus, memory, false);
+        self.on(bus, self.tag(TAG_UC8179_PON, TAG_UC8279_X4_PON));
+        Ok(())
+    }
     fn on(&mut self, bus: &mut impl Bus, tag: u32) {
+        self.power(bus, tag);
+        if self.composer().is_some() && !self.default_voltage {
+            Self::bytes(bus, 0x82, &[self.vcom]);
+            self.default_voltage = true;
+        }
+    }
+    fn power(&mut self, bus: &mut impl Bus, tag: u32) {
         if !self.has(STATE_SCREEN_ON) {
             bus.cmd(4);
             Self::wait(bus, tag);
             self.set(STATE_SCREEN_ON, true);
+            self.default_voltage = false;
         }
     }
     fn off(&mut self, bus: &mut impl Bus, tag: u32) {
@@ -144,7 +249,7 @@ impl X4 {
     }
     fn init(&mut self, bus: &mut impl Bus) {
         let c = self.config;
-        Self::bytes(bus, 0, &[c.psr0, c.psr1]);
+        Self::bytes(bus, 0, &[c.psr0, self.psr1()]);
         Self::bytes(
             bus,
             0x61,
@@ -156,11 +261,14 @@ impl X4 {
             ],
         );
         Self::bytes(bus, 0x65, &[0; 4]);
-        Self::bytes(bus, 3, &[c.pfs]);
+        Self::bytes(bus, 3, &[self.pfs()]);
         if self.is8179() {
+            if self.composer().is_some() {
+                Self::bytes(bus, 0x30, &[6]);
+            }
             Self::bytes(bus, 6, &c.booster);
         } else if c.classic == 0 {
-            Self::bytes(bus, 0x30, &[c.pll]);
+            Self::bytes(bus, 0x30, &[self.pll()]);
         }
         Self::bytes(bus, 0xe1, &[c.gate_scan]);
         if self.is8179() && c.power_save != 0 {
@@ -168,14 +276,18 @@ impl X4 {
         }
         self.set(STATE_SCREEN_ON, false);
         self.set(STATE_GRAY_ONCE, false);
+        self.default_voltage = false;
+        self.restore_owed = false;
         if self.is8179() {
             self.set(STATE_SYNCED, false);
             self.set(STATE_BASE_VALID, false);
             self.set(STATE_ABSOLUTE_PLANES, false);
         }
     }
-    pub fn begin(&mut self, bus: &mut impl Bus, memory: &mut impl Memory) {
-        self.set(STATE_DIRECT_ON_PANEL, false);
+    pub fn begin(&mut self, bus: &mut impl Bus, memory: &mut impl Memory, resident: bool) {
+        self.reset_text();
+        self.pending_base = false;
+        self.set(STATE_PENDING, false);
         self.set(STATE_DIRECT_PASS, false);
         self.set(STATE_NEED_FULL, true);
         self.set(STATE_OLD_VALID, false);
@@ -184,7 +296,7 @@ impl X4 {
         if self.is8179() {
             self.set(STATE_DIRECT_CONFIGURED, false);
             self.direct_planes = 0;
-            if self.config.psram != 0 {
+            if !resident && self.config.psram != 0 {
                 self.base.ensure(memory, n, true);
             }
         } else {
@@ -194,12 +306,21 @@ impl X4 {
         bus.reset(50);
         self.init(bus);
         if !self.is8179() {
-            self.base.ensure(memory, n, false);
+            if !resident {
+                self.base.ensure(memory, n, true);
+            }
             self.set(STATE_BASE_VALID, false);
             self.set(STATE_ABSOLUTE_PLANES, false);
         }
     }
-    fn stream(&self, bus: &mut impl Bus, cmd: u8, data: &[u8], xor: Option<&[u8]>, invert: bool) {
+    fn buffered_plane(
+        &self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        data: &[u8],
+        xor: Option<&[u8]>,
+        invert: bool,
+    ) {
         let mut row = [0xff; 128];
         let stride = self.width as usize / 8;
         let wb = stride.min(row.len());
@@ -241,15 +362,32 @@ impl X4 {
     }
     fn stream_base(&self, bus: &mut impl Bus, cmd: u8, xor: Option<&[u8]>, invert: bool) {
         if let Some(data) = self.base.bytes(self.size()) {
-            self.stream(bus, cmd, data, xor, invert);
+            self.buffered_plane(bus, cmd, data, xor, invert);
         }
     }
-    fn snapshot(&mut self, data: &[u8]) {
+    fn stream(
+        &self,
+        bus: &mut impl Bus,
+        cmd: u8,
+        image: &mut impl Image,
+        invert: bool,
+    ) -> Result<(), u32> {
+        if image.resident() {
+            image.send(bus, cmd, self.config, Pixels::Current, invert)?;
+        } else {
+            self.buffered_plane(bus, cmd, image.bytes(), None, invert);
+        }
+        Ok(())
+    }
+
+    fn snapshot(&mut self, data: &impl Image) {
         self.set(STATE_BASE_VALID, false);
         self.set(STATE_ABSOLUTE_PLANES, false);
         let n = self.size();
-        if let Some(base) = self.base.bytes_mut(n) {
-            base.copy_from_slice(data);
+        if data.resident() {
+            self.set(STATE_BASE_VALID, !self.is8179());
+        } else if let Some(base) = self.base.bytes_mut(n) {
+            base.copy_from_slice(data.bytes());
             self.set(STATE_BASE_VALID, true);
         }
     }
@@ -288,25 +426,45 @@ impl X4 {
         );
         Self::bytes(bus, 0x2a, &[c[2] & 0xc0, c[4]]);
         Self::bytes(bus, 0x82, &[c[5]]);
+        self.default_voltage = false;
         bus.cmd_data(0x50, &[self.config.cdi_active, 7]);
         self.set(STATE_DIRECT_CONFIGURED, true);
     }
-    pub fn display(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
+    pub fn display(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        let mode = self.mono_mode(bus, mode);
         if mode == 2
             && self.has(STATE_REDRIVE)
             && self.has(STATE_GRAY_ONCE)
             && self.has(STATE_OLD_VALID)
             && !self.has(STATE_NEED_FULL)
         {
-            self.transition(bus, data, off);
-            return;
+            self.transition(bus, data, off)?;
+            return Ok(());
         }
-        self.start(bus, data, mode, off);
-        self.finish(bus, data);
+        self.start(bus, data, mode, off)?;
+        self.finish(bus, data)?;
+        Ok(())
     }
-    pub fn display_window(&mut self, bus: &mut impl Bus, data: &[u8], rect: [u16; 4], off: bool) {
-        let [x, y, w, h] = rect;
-        if self.is8179()
+    pub fn display_window(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        rect: [u16; 4],
+        off: bool,
+    ) -> Result<(), u32> {
+        // UC8179 always scans the entire panel, even for unaligned rectangles.
+        let [x, y, w, h] = if self.is8179() {
+            [0, 0, self.width, self.height]
+        } else {
+            rect
+        };
+        if (self.is8179() && (self.composer().is_none() || self.restore_owed))
             || !x.is_multiple_of(8)
             || !w.is_multiple_of(8)
             || w == 0
@@ -316,25 +474,39 @@ impl X4 {
             || !self.has(STATE_OLD_VALID)
             || self.has(STATE_NEED_FULL | STATE_REDRIVE)
         {
-            self.display(bus, data, 2, off);
-            return;
+            self.display(bus, data, 2, off)?;
+            return Ok(());
         }
-        self.start_refresh(bus, data, 2, off, Some(rect));
-        self.finish(bus, data);
+        if self.start_refresh(bus, data, 2, off, Some(rect)).is_err()
+            || self.finish(bus, data).is_err()
+        {
+            // A partial OLD write no longer describes the glass. Restart from white.
+            self.set(STATE_OLD_VALID, false);
+            self.resync();
+            self.display(bus, data, 2, off)?;
+        }
+        Ok(())
     }
-    pub fn start(&mut self, bus: &mut impl Bus, data: &[u8], mode: u32, off: bool) {
-        self.start_refresh(bus, data, mode, off, None);
+    pub fn start(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.start_refresh(bus, data, mode, off, None)?;
+        Ok(())
     }
     fn start_refresh(
         &mut self,
         bus: &mut impl Bus,
-        data: &[u8],
+        data: &mut impl Image,
         mode: u32,
         off: bool,
         region: Option<[u16; 4]>,
-    ) {
-        let paint = self.has(STATE_DIRECT_ON_PANEL);
-        self.set(STATE_DIRECT_ON_PANEL, false);
+    ) -> Result<(), u32> {
+        let mode = self.mono_mode(bus, mode);
+        self.invalidate_text();
         if self.is8179() {
             self.restore_bw(bus);
             self.direct_planes = 0;
@@ -346,28 +518,16 @@ impl X4 {
         self.set(STATE_DIRECT_PASS, false);
         self.snapshot(data);
         let fast = mode == 2 && !self.has(STATE_NEED_FULL) && self.has(STATE_OLD_VALID);
-        if paint {
-            self.stream(bus, 0x10, data, None, true);
-            self.stream(bus, 0x13, data, None, false);
-            self.bw_refresh(bus, true, region);
-            bus.refresh_wait(self.tag(TAG_UC8179_BW_TARGET_DRF, TAG_UC8279_X4_BW_TARGET_DRF));
-            bus.cmd(0x92);
-        }
-        self.stream(bus, 0x13, data, None, false);
+        self.stream(bus, 0x13, data, false)?;
         if !fast {
-            if mode == 1 {
-                self.stream(bus, 0x10, data, None, true);
-            } else {
-                fill(bus, 0x10, self.config.controller_height, self.width / 8);
-            }
-        } else if !self.is8179() && self.has(STATE_REDRIVE) {
-            self.stream(bus, 0x10, data, None, true);
+            fill(bus, 0x10, self.config.controller_height, self.width / 8);
         }
         self.set(STATE_REDRIVE, false);
         self.bw_refresh(bus, fast, region);
         self.set(STATE_PENDING_PARTIAL, fast);
         self.set(STATE_PENDING_OFF, off);
         self.set(STATE_PENDING, true);
+        Ok(())
     }
     fn window(&self, bus: &mut impl Bus, span: bool, region: Option<[u16; 4]>) {
         let [x, y, w, h] = region.unwrap_or([0, 0, self.width, self.height]);
@@ -392,8 +552,37 @@ impl X4 {
             Self::bytes(bus, 0x90, &data);
         }
     }
+    fn turn_tables(&self, bus: &mut impl Bus, window: bool) {
+        if self.is8179() {
+            let mut held = [0; 42];
+            held[..6].copy_from_slice(&[0, 10, 0, 0, 0, 1]);
+            for (index, row) in PRE8179.iter().enumerate() {
+                bus.cmd(row[0]);
+                bus.data_span(if index == 4 || (window && index == 1) {
+                    &held
+                } else {
+                    &row[1..]
+                });
+            }
+        } else {
+            for (index, level) in [0, 0, 0x80, 0x40, 0].into_iter().enumerate() {
+                let mut row = [0; 49];
+                row[..7].copy_from_slice(&[1, 10 | level, 1 | level, 9 | level, 1, 1, 1]);
+                bus.cmd(0x20 + index as u8);
+                bus.data_span(&row);
+            }
+        }
+    }
     fn bw_refresh(&mut self, bus: &mut impl Bus, fast: bool, region: Option<[u16; 4]>) {
         let c = self.config;
+        let turn = fast
+            && self.composer().is_some()
+            && if self.is8179() {
+                self.reading || region.is_some()
+            } else {
+                self.reading && self.variant != 0x68
+            };
+        let psr = if turn { c.psr0 } else { c.psr0 & 0xdf };
         if self.is8179() {
             Self::bytes(bus, 0x50, &[c.cdi_active, 7]);
         } else {
@@ -402,11 +591,14 @@ impl X4 {
         Self::bytes(bus, 0xe0, &[c.ccset]);
         Self::bytes(bus, 0xe5, &[if fast { c.temp_fast } else { c.temp_full }]);
         if self.is8179() {
-            Self::bytes(bus, 0, &[c.psr0 & 0xdf, c.psr1]);
+            Self::bytes(bus, 0, &[psr, self.psr1()]);
         }
         if fast {
-            Self::bytes(bus, 3, &[c.pfs]);
+            Self::bytes(bus, 3, &[self.pfs()]);
             Self::bytes(bus, 0xe1, &[c.gate_scan]);
+        }
+        if turn {
+            self.turn_tables(bus, region.is_some());
         }
         self.on(bus, self.tag(TAG_UC8179_PON, TAG_UC8279_X4_PON));
         if fast {
@@ -417,14 +609,18 @@ impl X4 {
             }
         }
         if !self.is8179() {
-            Self::bytes(bus, 0, &[c.psr0 & 0xdf, c.psr1]);
+            Self::bytes(bus, 0, &[psr, self.psr1()]);
         }
         bus.cmd(0x12);
         wait_start(bus);
     }
-    pub fn finish(&mut self, bus: &mut impl Bus, data: &[u8]) {
+    pub fn finish(&mut self, bus: &mut impl Bus, data: &mut impl Image) -> Result<(), u32> {
+        self.finish_text(bus);
+        if core::mem::take(&mut self.pending_base) {
+            return self.finish_transition(bus, data, self.has(STATE_PENDING_OFF));
+        }
         if !self.has(STATE_PENDING) {
-            return;
+            return Ok(());
         }
         self.set(STATE_PENDING, false);
         bus.refresh_wait(self.tag(TAG_UC8179_DRF, TAG_UC8279_X4_DRF));
@@ -434,15 +630,18 @@ impl X4 {
         if self.is8179() {
             Self::bytes(bus, 0x50, &[self.config.cdi_idle, 7]);
         }
-        self.stream(bus, 0x10, data, None, false);
+        self.stream(bus, 0x10, data, false)?;
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_SYNCED, true);
         self.set(STATE_NEED_FULL, false);
         if self.has(STATE_PENDING_OFF) {
             self.off(bus, self.tag(TAG_UC8179_POF, TAG_UC8279_X4_POF));
         }
+        Ok(())
     }
     pub fn resync(&mut self) {
+        self.invalidate_text();
+        self.restore_owed = false;
         self.set(STATE_GRAY_IMAGE, false);
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.set(STATE_DIRECT_PASS, false);
@@ -453,7 +652,8 @@ impl X4 {
         self.set(STATE_NEED_FULL, false);
     }
     pub fn sleep(&mut self, bus: &mut impl Bus) {
-        self.set(STATE_DIRECT_ON_PANEL, false);
+        self.invalidate_text();
+        self.restore_owed = false;
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.set(STATE_DIRECT_PASS, false);
         if self.is8179() {
@@ -471,30 +671,87 @@ impl X4 {
         }
         Self::bytes(bus, 7, &[0xa5]);
     }
-    pub fn gray_base(&mut self, bus: &mut impl Bus, data: Option<&[u8]>, mode: u32, off: bool) {
+    pub fn gray_base(
+        &mut self,
+        bus: &mut impl Bus,
+        data: Option<&mut impl Image>,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
+        self.restore_text(bus, mode == 2);
         if mode != 2
             || !self.has(STATE_GRAY_ONCE)
             || !self.has(STATE_OLD_VALID)
             || self.has(STATE_NEED_FULL)
         {
-            self.display(bus, data, mode, off);
+            self.display(bus, data, mode, off)?;
         } else {
-            self.transition(bus, data, off);
+            self.transition(bus, data, off)?;
         }
+        Ok(())
     }
-    fn transition(&mut self, bus: &mut impl Bus, data: &[u8], off: bool) {
+    pub fn gray_base_start(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        mode: u32,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.restore_text(bus, mode == 2);
+        self.set(STATE_ABSOLUTE_INPUT | STATE_DIRECT_PASS, false);
+        self.direct_planes = 0;
+        if mode != 2
+            || !self.has(STATE_GRAY_ONCE)
+            || !self.has(STATE_OLD_VALID)
+            || self.has(STATE_NEED_FULL)
+        {
+            return self.start(bus, data, mode, off);
+        }
+        self.start_transition(bus, data)?;
+        self.pending_base = true;
+        self.set(STATE_PENDING_OFF, off);
+        Ok(())
+    }
+    fn transition(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        off: bool,
+    ) -> Result<(), u32> {
+        self.start_transition(bus, data)?;
+        self.finish_transition(bus, data, off)
+    }
+    fn start_transition(&mut self, bus: &mut impl Bus, data: &mut impl Image) -> Result<(), u32> {
+        self.invalidate_text();
         self.snapshot(data);
         Self::wait(
             bus,
             self.tag(TAG_UC8179_GRAY_BASE_READY, TAG_UC8279_X4_GRAY_BASE_READY),
         );
-        self.stream(bus, 0x13, data, None, false);
+        self.stream(bus, 0x13, data, false)?;
         self.set(STATE_SYNCED, false);
         self.precondition(bus);
-        self.stream(bus, 0x10, data, None, false);
+        Ok(())
+    }
+    fn finish_transition(
+        &mut self,
+        bus: &mut impl Bus,
+        data: &mut impl Image,
+        off: bool,
+    ) -> Result<(), u32> {
+        if self.is8179() {
+            bus.refresh_wait(TAG_UC8179_GRAY_PRE_DRF);
+        } else {
+            Self::wait(bus, TAG_UC8279_X4_GRAY_PRE_DRF);
+        }
+        bus.cmd(0x92);
+        if self.is8179() {
+            Self::bytes(bus, 0x50, &[self.config.cdi_idle, 7]);
+        }
+        self.stream(bus, 0x10, data, false)?;
         self.set(STATE_OLD_VALID, true);
         self.set(STATE_SYNCED, true);
         self.set(STATE_REDRIVE, false);
@@ -505,6 +762,7 @@ impl X4 {
                 self.tag(TAG_UC8179_GRAY_BASE_POF, TAG_UC8279_X4_GRAY_BASE_POF),
             );
         }
+        Ok(())
     }
     fn precondition(&mut self, bus: &mut impl Bus) {
         if !self.has(STATE_OLD_VALID) || !self.has(STATE_GRAY_ONCE) {
@@ -516,8 +774,8 @@ impl X4 {
         );
         self.window(bus, self.is8179(), None);
         let c = self.config;
-        Self::bytes(bus, 0, &[c.psr0, c.psr1]);
-        Self::bytes(bus, 3, &[c.pfs]);
+        Self::bytes(bus, 0, &[c.psr0, self.psr1()]);
+        Self::bytes(bus, 3, &[self.pfs()]);
         Self::bytes(bus, 0xe1, &[c.gate_scan]);
         if self.is8179() {
             Self::bytes(bus, 0x50, &[c.cdi_active, 7]);
@@ -535,23 +793,20 @@ impl X4 {
             self.tag(TAG_UC8179_GRAY_PRE_PON, TAG_UC8279_X4_GRAY_PRE_PON),
         );
         bus.cmd(0x12);
-        Self::wait(
-            bus,
-            self.tag(TAG_UC8179_GRAY_PRE_DRF, TAG_UC8279_X4_GRAY_PRE_DRF),
-        );
-        bus.cmd(0x92);
-        if self.is8179() {
-            Self::bytes(bus, 0x50, &[c.cdi_idle, 7]);
-        }
     }
     pub fn gray_begin(
         &mut self,
         bus: &mut impl Bus,
-        data: Option<&[u8]>,
+        data: Option<&mut impl Image>,
         mode: u32,
         fallback: u32,
         off: bool,
-    ) {
+    ) -> Result<(), u32> {
+        if mode == 0 && self.text_enabled() {
+            return self.begin_text(bus, data, fallback);
+        }
+        self.restore_text(bus, mode != 2 && fallback == 2);
+        self.invalidate_text();
         if !self.is8179() {
             self.set(STATE_GRAY_IMAGE, false);
             self.set(STATE_ABSOLUTE_INPUT, false);
@@ -576,26 +831,47 @@ impl X4 {
             self.set(STATE_SYNCED, false);
             self.set(STATE_NEED_FULL, true);
             self.set(STATE_REDRIVE, false);
-            return;
+            return Ok(());
         }
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.set(STATE_DIRECT_PASS, false);
         self.direct_planes = 0;
-        self.gray_base(bus, data, fallback, off);
+        self.gray_base(bus, data, fallback, off)?;
         self.set(STATE_ABSOLUTE_INPUT, mode == 1);
+        Ok(())
     }
-    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    fn gray_plane(
+        &self,
+        bus: &mut impl Bus,
+        lsb: bool,
+        image: &mut impl Image,
+    ) -> Result<u32, u32> {
+        let (cmd, plane) = if lsb {
+            (0x10, Pixels::Lsb)
+        } else {
+            (0x13, Pixels::Msb)
+        };
+        if image.resident() {
+            return image.send(bus, cmd, self.config, plane, !self.is8179());
+        }
+        self.buffered_plane(bus, cmd, image.bytes(), None, !self.is8179());
+        Ok(0)
+    }
+    pub fn lsb(&mut self, bus: &mut impl Bus, data: Option<&mut impl Image>) -> Result<(), u32> {
+        if self.composer().is_some() && self.page == Page::Staging {
+            return self.strip(bus, 0, data.map(|d| d.bytes()), 0, self.height);
+        }
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if self.has(STATE_ABSOLUTE_INPUT) {
             Self::wait(bus, TAG_ABSOLUTE_PLANE);
-            self.stream(bus, 0x10, data, None, !self.is8179());
+            self.gray_plane(bus, true, data)?;
             if self.has(STATE_DIRECT_PASS) {
                 self.direct_planes |= 1;
             }
             self.set(STATE_SYNCED, false);
-            return;
+            return Ok(());
         }
         if self.is8179() {
             Self::wait(bus, TAG_UC8179_GRAY_LSB);
@@ -603,71 +879,108 @@ impl X4 {
         self.set(STATE_ABSOLUTE_PLANES, false);
         if self.has(STATE_BASE_VALID) {
             let n = self.size();
-            if let Some(base) = self.base.bytes_mut(n) {
-                for (b, d) in base.iter_mut().zip(data) {
-                    *b |= d;
+            if data.resident() {
+                data.send(bus, 0x10, self.config, Pixels::LsbOverBase, !self.is8179())?;
+            } else {
+                if let Some(base) = self.base.bytes_mut(n) {
+                    for (b, d) in base.iter_mut().zip(data.bytes()) {
+                        *b |= d;
+                    }
                 }
+                self.stream_base(bus, 0x10, None, !self.is8179());
             }
-            self.stream_base(bus, 0x10, None, !self.is8179());
             self.set(STATE_ABSOLUTE_PLANES, true);
         } else {
-            self.stream(bus, 0x10, data, None, !self.is8179());
+            self.gray_plane(bus, true, data)?;
         }
         self.set(STATE_BASE_VALID, false);
         self.set(STATE_SYNCED, false);
+        Ok(())
     }
-    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn msb(&mut self, bus: &mut impl Bus, data: Option<&mut impl Image>) -> Result<(), u32> {
+        if self.composer().is_some() && self.page == Page::Staging {
+            return self.strip(bus, 1, data.map(|d| d.bytes()), 0, self.height);
+        }
         let Some(data) = data else {
-            return;
+            return Ok(());
         };
         if self.has(STATE_ABSOLUTE_INPUT) {
             Self::wait(bus, TAG_ABSOLUTE_PLANE);
-            self.stream(bus, 0x13, data, None, !self.is8179());
+            self.gray_plane(bus, false, data)?;
             if self.has(STATE_DIRECT_PASS) {
                 self.direct_planes |= 2;
             }
             self.set(STATE_SYNCED, false);
-            return;
+            return Ok(());
         }
         if self.is8179() {
             Self::wait(bus, TAG_UC8179_GRAY_MSB);
-        } else {
-            let gray: u32 = data.iter().map(|b| b.count_ones()).sum();
+        } else if !data.resident() {
+            let gray: u32 = data.bytes().iter().map(|b| b.count_ones()).sum();
             self.set(
                 STATE_GRAY_IMAGE,
                 gray * 100 > self.size() as u32 * 8 * QUALITY_COVERAGE,
             );
         }
         if self.has(STATE_ABSOLUTE_PLANES) {
-            self.stream_base(bus, 0x13, Some(data), !self.is8179());
+            if data.resident() {
+                let ones =
+                    data.send(bus, 0x13, self.config, Pixels::MsbOverBase, !self.is8179())?;
+                self.set(
+                    STATE_GRAY_IMAGE,
+                    ones * 100 > self.size() as u32 * 8 * QUALITY_COVERAGE,
+                );
+            } else {
+                self.stream_base(bus, 0x13, Some(data.bytes()), !self.is8179());
+            }
             let n = self.size();
             if let Some(base) = self.base.bytes_mut(n) {
-                for (b, d) in base.iter_mut().zip(data) {
+                for (b, d) in base.iter_mut().zip(data.bytes()) {
                     *b &= *b ^ d;
                 }
             }
             self.set(STATE_BASE_VALID, true);
         } else {
-            self.stream(bus, 0x13, data, None, !self.is8179());
+            if data.resident() {
+                let ones = data.send(bus, 0x13, self.config, Pixels::Msb, !self.is8179())?;
+                if !self.is8179() {
+                    self.set(
+                        STATE_GRAY_IMAGE,
+                        ones * 100 > self.size() as u32 * 8 * QUALITY_COVERAGE,
+                    );
+                }
+            } else {
+                self.stream(bus, 0x13, data, !self.is8179())?;
+            }
         }
+        Ok(())
     }
-    pub fn gray(&mut self, bus: &mut impl Bus, off: bool, factory: bool) {
+    pub fn gray(
+        &mut self,
+        bus: &mut impl Bus,
+        off: bool,
+        factory: bool,
+        data: Option<&mut impl Image>,
+    ) -> Result<(), u32> {
+        if self.composer().is_some() && self.page == Page::Staging {
+            return self.display_text(bus, off);
+        }
         if self.is8179() {
-            self.gray8179(bus, off, factory);
+            self.gray8179(bus, off, factory)?;
         } else {
-            self.gray8279(bus, off, factory);
+            self.gray8279(bus, off, factory, data)?;
         }
+        Ok(())
     }
-    fn gray8179(&mut self, bus: &mut impl Bus, off: bool, factory: bool) {
+    fn gray8179(&mut self, bus: &mut impl Bus, off: bool, factory: bool) -> Result<(), u32> {
         if self.has(STATE_DIRECT_PASS) {
             if self.direct_planes != 3 {
-                return;
+                return Ok(());
             }
             Self::wait(bus, TAG_UC8179_DIRECT_READY);
-            self.on(bus, TAG_UC8179_DIRECT_PON);
+            self.power(bus, TAG_UC8179_DIRECT_PON);
             bus.cmd(0x12);
             Self::wait(bus, TAG_UC8179_DIRECT_GRAY_DRF);
-            self.set(STATE_DIRECT_ON_PANEL, true);
             self.set(STATE_DIRECT_PASS, false);
             self.direct_planes = 0;
             self.set(STATE_ABSOLUTE_INPUT, false);
@@ -677,11 +990,11 @@ impl X4 {
             if off {
                 self.off(bus, TAG_UC8179_DIRECT_POF);
             }
-            return;
+            return Ok(());
         }
         Self::wait(bus, TAG_UC8179_GRAY_READY);
         self.set(STATE_SYNCED, false);
-        Self::bytes(bus, 0, &[self.config.psr0, self.config.psr1]);
+        Self::bytes(bus, 0, &[self.config.psr0, self.psr1()]);
         for (i, row) in AA8179.iter().enumerate() {
             bus.cmd(0x20 + i as u8);
             bus.data_span(if i == 3 { &DARK8179[0] } else { row });
@@ -714,14 +1027,37 @@ impl X4 {
         if factory && off && self.has(STATE_SCREEN_ON) {
             self.off(bus, TAG_UC8179_ABSOLUTE_POF);
         }
+        Ok(())
     }
-    fn gray8279(&mut self, bus: &mut impl Bus, off: bool, factory: bool) {
-        Self::bytes(bus, 0, &[self.config.psr0, self.config.psr1]);
-        if self.has(STATE_DIRECT_PASS)
+    fn gray8279(
+        &mut self,
+        bus: &mut impl Bus,
+        off: bool,
+        factory: bool,
+        mut data: Option<&mut impl Image>,
+    ) -> Result<(), u32> {
+        Self::bytes(bus, 0, &[self.config.psr0, self.psr1()]);
+        let image = self.has(STATE_DIRECT_PASS)
             || self.has(STATE_ABSOLUTE_INPUT)
             || factory
-            || self.has(STATE_GRAY_IMAGE)
-        {
+            || self.has(STATE_GRAY_IMAGE);
+        let packet = self.packet().filter(|_| image);
+        if let Some(p) = packet {
+            Self::bytes(bus, 0x30, &[p[0]]);
+            Self::bytes(bus, 1, &[0x17]);
+            bus.data_span(&p[1..5]);
+            bus.cmd(0x2a);
+            bus.data_span(&p[6..9]);
+            Self::bytes(bus, 0x82, &[p[5]]);
+            self.default_voltage = false;
+            for (reg, row) in [0x20, 0x21, 0x23, 0x22, 0x24]
+                .into_iter()
+                .zip(p[9..].chunks_exact(49))
+            {
+                bus.cmd(reg);
+                bus.data_span(row);
+            }
+        } else if image {
             for (reg, row) in [0x20, 0x21, 0x23, 0x22, 0x24].iter().zip(QUALITY.iter()) {
                 bus.cmd(*reg);
                 bus.data_span(row);
@@ -742,8 +1078,12 @@ impl X4 {
         self.set(STATE_GRAY_IMAGE, false);
         Self::bytes(bus, 0x50, &[self.config.cdi_active]);
         self.set(STATE_GRAY_ONCE, true);
-        self.on(bus, TAG_UC8279_X4_GRAY_PON);
-        Self::bytes(bus, 0, &[self.config.psr0, self.config.psr1]);
+        if packet.is_some() {
+            self.power(bus, TAG_UC8279_X4_GRAY_PON);
+        } else {
+            self.on(bus, TAG_UC8279_X4_GRAY_PON);
+        }
+        Self::bytes(bus, 0, &[self.config.psr0, self.psr1()]);
         bus.cmd(0x12);
         Self::wait(
             bus,
@@ -753,18 +1093,32 @@ impl X4 {
                 TAG_UC8279_X4_GRAY
             },
         );
+        if packet.is_some() {
+            Self::bytes(bus, 0x30, &[self.pll()]);
+            Self::bytes(bus, 3, &[self.pfs()]);
+            Self::bytes(bus, 0xe1, &[self.config.gate_scan]);
+        }
         if off {
             self.off(bus, TAG_UC8279_X4_GRAY_POF);
         }
         if self.has(STATE_BASE_VALID) {
-            self.stream_base(bus, 0x10, None, false);
-            self.stream_base(bus, 0x13, None, false);
+            if let Some(image) = data.as_deref_mut().filter(|image| image.resident()) {
+                let pixels = if self.has(STATE_ABSOLUTE_PLANES) && !self.has(STATE_ABSOLUTE_INPUT) {
+                    Pixels::GrayBaseline
+                } else {
+                    Pixels::Base
+                };
+                image.send(bus, 0x10, self.config, pixels, false)?;
+                image.send(bus, 0x13, self.config, pixels, false)?;
+            } else {
+                self.stream_base(bus, 0x10, None, false);
+                self.stream_base(bus, 0x13, None, false);
+            }
             self.set(STATE_OLD_VALID, true);
             self.set(STATE_NEED_FULL, false);
         }
         self.set(STATE_BASE_VALID, false);
         self.set(STATE_ABSOLUTE_PLANES, false);
-        self.set(STATE_DIRECT_ON_PANEL, self.has(STATE_DIRECT_PASS));
         self.set(STATE_REDRIVE, !self.has(STATE_DIRECT_PASS));
         if self.has(STATE_DIRECT_PASS) {
             self.set(STATE_NEED_FULL, true);
@@ -772,8 +1126,16 @@ impl X4 {
         self.set(STATE_GRAY_IMAGE, false);
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.set(STATE_DIRECT_PASS, false);
+        Ok(())
     }
-    pub fn cleanup(&mut self, bus: &mut impl Bus, data: Option<&[u8]>) {
+    pub fn cleanup(
+        &mut self,
+        bus: &mut impl Bus,
+        mut data: Option<&mut impl Image>,
+    ) -> Result<(), u32> {
+        if self.cleanup_text(bus, data.as_deref_mut())? {
+            return Ok(());
+        }
         if self.is8179() {
             Self::wait(bus, TAG_UC8179_GRAY_CLEANUP);
         }
@@ -787,22 +1149,23 @@ impl X4 {
             self.set(STATE_NEED_FULL, true);
             self.set(STATE_OLD_VALID, false);
             self.set(STATE_SYNCED, false);
-            return;
+            return Ok(());
         }
         let Some(data) = data else {
             self.set(STATE_NEED_FULL, true);
             self.set(STATE_OLD_VALID, false);
-            return;
+            return Ok(());
         };
         if self.is8179() && self.has(STATE_SYNCED) && self.has(STATE_OLD_VALID) {
-            return;
+            return Ok(());
         }
-        self.stream(bus, 0x10, data, None, false);
+        self.stream(bus, 0x10, data, false)?;
         if self.is8179() {
-            self.stream(bus, 0x13, data, None, false);
+            self.stream(bus, 0x13, data, false)?;
             self.set(STATE_SYNCED, true);
         }
         self.set(STATE_OLD_VALID, true);
+        Ok(())
     }
 }
 

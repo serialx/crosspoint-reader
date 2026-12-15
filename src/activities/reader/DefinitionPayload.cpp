@@ -51,7 +51,6 @@ namespace {
 // Longest measurable/drawable span. Wrapped lines stay under the screen width
 // (far below this); only pathological unbreakable tokens are split at this cap.
 constexpr size_t MAX_LINE_BYTES = 191;
-constexpr float PLAIN_TEXT_LINE_SPACING = 2.0f;
 constexpr size_t HEAP_HEADROOM = 8 * 1024;
 constexpr size_t SELECTION_PAGE_WINDOW = 3;
 // ASCII tokens need separators; Han/Kana tokens take at least three bytes.
@@ -193,21 +192,21 @@ bool DefinitionPayload::prepareDefinition(GfxRenderer& renderer, Slot& next, con
   }
   if (htmlDefinition && !forcePlain && view.size() <= MAX_STYLED_HTML_BYTES && layoutHtmlPages(renderer, next, body))
     return true;
-  if (htmlDefinition && !convertHtmlToPlain(renderer, next)) return false;
+  if (htmlDefinition) convertHtmlToPlain(renderer, next);
   return wrapText(renderer, next, body);
 }
 
-// Keep the fallback string allocation off the styled parser's stack route.
-[[gnu::noinline]] bool DefinitionPayload::convertHtmlToPlain(const GfxRenderer& renderer, Slot& next) {
+void DefinitionPayload::convertHtmlToPlain(const GfxRenderer& renderer, Slot& next) {
   if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
-  const auto view = next.textView();
-  const auto heap = HalMemory::getDefaultHeap();
-  if (heap.largestBlockBytes < view.size() + 1 || heap.freeBytes < view.size() + HEAP_HEADROOM) {
-    LOG_ERR("DICT", "Low heap for plain definition (%u bytes)", static_cast<unsigned>(view.size() + 1));
-    return false;
+  if (auto* buffer = std::get_if<DictionaryBuffer>(&next.text)) {
+    if (buffer->size()) {
+      auto* bytes = buffer->resize(buffer->size());
+      buffer->resize(htmlToPlainTextInPlace(bytes, buffer->size(), DICTIONARY_PLAIN_HEADWORD_MARKER));
+    }
+  } else {
+    auto& text = std::get<std::string>(next.text);
+    text.resize(htmlToPlainTextInPlace(text.data(), text.size(), DICTIONARY_PLAIN_HEADWORD_MARKER));
   }
-  next.text = htmlToPlainText(view, DICTIONARY_PLAIN_HEADWORD_MARKER);
-  return true;
 }
 
 bool DefinitionPayload::layoutHtmlPages(GfxRenderer& renderer, Slot& next, const XpUiRect body) {
@@ -260,7 +259,7 @@ bool DefinitionPayload::wrapText(GfxRenderer& renderer, Slot& next, const XpUiRe
 
   const int maxWidth = body.w;
   const int spaceWidth = renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR);
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   next.linesPerPage = std::max(1, body.h / lineHeight);
 
   const char* text = definition.data();
@@ -371,7 +370,7 @@ bool DefinitionPayload::buildPlainSelectionPages(GfxRenderer& renderer, const in
   const auto& content = slots[0];
   // Only the selection window gets packed word arenas; the definition keeps its cheap line spans.
   const int fontId = SETTINGS.getReaderFontId();
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   const int pageCount = std::min<int>(SELECTION_PAGE_WINDOW, content.totalPages() - selectionPage);
   const size_t scratchBytes = sizeof(PlainSelectionLine) + MAX_LINE_BYTES + MAX_PLAIN_WORDS + 1 +
                               MAX_PLAIN_WORDS * (2 * sizeof(std::string) + sizeof(int16_t) +
@@ -445,6 +444,54 @@ bool DefinitionPayload::buildPlainSelectionPages(GfxRenderer& renderer, const in
   return true;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3 && !XP_STRIP_RENDER && !defined(XP_APP_TEST)
+// Encode each original drawText call as one run, preserving its kerning, spacing and style.
+std::unique_ptr<Page> DefinitionPayload::bandPlainPage(const GfxRenderer& renderer, int fontId, int page) const {
+  const Slot& slot = slots[0];
+  const int first = page * slot.linesPerPage;
+  const int end = std::min(first + slot.linesPerPage, static_cast<int>(slot.lines.size()));
+  const auto text = slot.textView();
+  const auto length = [&](const Line& l) {
+    return utf8SafeTruncateBuffer(text.data() + l.start, std::min<size_t>(l.len, MAX_LINE_BYTES));
+  };
+  size_t count = 0, total = 0;
+  for (int n = first; n < end; ++n) {
+    if (!slot.lines[n].len) continue;
+    ++count;
+    total += length(slot.lines[n]) + 1;
+  }
+  const auto capacity = LinePageBuilder::capacityForLines(count, count, total);
+  if (capacity > 8192 || Page::plainLineAllocationSize(capacity, count) > 8192) return {};
+  LinePageBuilder builder(capacity);
+  if (!builder.reset()) return {};
+  const auto lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
+  for (int n = first; n < end; ++n) {
+    const auto& span = slot.lines[n];
+    if (!span.len) continue;
+    const size_t size = length(span);
+    char run[MAX_LINE_BYTES + 1];
+    memcpy(run, text.data() + span.start, size);
+    run[size] = 0;
+    const uint16_t offset = 0;
+    const int16_t position = 0;
+    const uint32_t range[2] = {span.start, static_cast<uint32_t>(span.start + size)};
+    const uint8_t style = span.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    XpParaBlock block{};
+    XpParaLine line{};
+    line.text = {reinterpret_cast<const uint8_t*>(run), static_cast<uint32_t>(size + 1)};
+    line.offsets = &offset;
+    line.positions = &position;
+    line.styles = &style;
+    line.sources = range;
+    line.count = 1;
+    line.block = &block;
+    line.paragraph_start = UINT16_MAX;
+    if (!builder.addLine(line, 0, (n - first) * lineHeight)) return {};
+  }
+  return builder.finish();
+}
+#endif
+
 void DefinitionPayload::drawBody(GfxRenderer& renderer, const int fontId, const int x, const int startY,
                                  const int currentPage) const {
   const auto& content = slots[0];
@@ -462,7 +509,7 @@ void DefinitionPayload::drawBody(GfxRenderer& renderer, const int fontId, const 
   const auto& lines = content.lines;
   const auto definition = content.textView();
   const int linesPerPage = content.linesPerPage;
-  const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
+  const int lineHeight = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   char buf[MAX_LINE_BYTES + 1];
   const int firstLine = currentPage * linesPerPage;
   const int lastLine = std::min(firstLine + linesPerPage, static_cast<int>(lines.size()));

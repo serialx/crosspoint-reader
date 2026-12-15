@@ -1,3 +1,4 @@
+from test_part import positive_only
 from legacy_page_native import source as legacy_page_source
 """Join shipping child factories and legacy callbacks through the real Rust App.
 
@@ -60,7 +61,7 @@ void* operator new(size_t bytes, const std::nothrow_t&) noexcept {
                           'struct ResultPage { int page; ~ResultPage(); };\nusing Page = ResultPage;')
     physical = (HERE / 'child_handle_composition.inc').read_text()
     xtc = (ROOT / 'src/activities/reader/XtcReaderActivity.h').read_text()
-    xtc_base = re.search(r'class XtcReaderActivity final : public (\w+)', xtc).group(1)
+    xtc_base = re.search(r'class XtcReaderActivity(?: final)? : public (\w+)', xtc).group(1)
     physical = replace_once(physical, '// ACTUAL_XTC_BASE',
                             f'struct XtcReaderActivity final : {xtc_base} {{ using {xtc_base}::{xtc_base}; }};')
     for marker, path, signature in [
@@ -306,7 +307,7 @@ def main():
         (out/'result.json').write_text(json.dumps(records,indent=2)+'\n')
         print('production child composition:',len(records),'cases passed')
         rejected = []
-        if args.mutants:
+        if args.mutants and not positive_only():
             for mutant in mutants(native, owner, manager):
                 name = mutant['name']
                 changed = fixture(mutant['native'], mutant['owner'], mutant['manager'])

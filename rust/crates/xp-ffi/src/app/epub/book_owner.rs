@@ -12,11 +12,14 @@ pub(super) mod css;
 #[cfg(not(feature = "app-test"))]
 pub(super) mod document;
 mod facade;
+#[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+mod publisher;
 #[cfg(feature = "app-test")]
 mod reference;
 #[cfg(feature = "app-test")]
 pub(super) use reference::NativeReference;
 mod inflate;
+pub(super) use inflate::ChapterScratch;
 mod items;
 mod load;
 pub(in crate::app) mod log;
@@ -40,6 +43,8 @@ mod open_tests;
 mod load_tests;
 
 pub(super) struct ReaderBook {
+    #[cfg(all(feature = "vector-fonts", not(feature = "app-test")))]
+    publisher_paths: Vec<Vec<u8>>,
     resources: &'static app_abi::Resources,
     now: unsafe extern "C" fn() -> u32,
     path: Text,
@@ -287,12 +292,13 @@ impl Protection {
         path: &[u8],
         sink: Sink,
         context: *mut c_void,
+        #[cfg(not(feature = "app-test"))] scratch: Option<&mut ChapterScratch>,
     ) -> bool {
         match self {
             Self::Plain => false,
             #[cfg(not(feature = "app-test"))]
             Self::Encrypted(loan) => unsafe {
-                protection::stream(loan, resources, path, sink, context)
+                protection::stream(loan, resources, path, sink, context, scratch)
             },
             #[cfg(feature = "app-test")]
             Self::Encrypted(loan) => unsafe {

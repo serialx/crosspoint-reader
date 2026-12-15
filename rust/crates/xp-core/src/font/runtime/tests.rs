@@ -214,6 +214,56 @@ fn request(text: &CStr, styles: u8, accumulate: bool) -> Prewarm<'_> {
 }
 
 #[test]
+fn compact_records_keep_their_address_through_hot_and_prewarmed_reads() {
+    use crate::font::{raw::BuiltinGlyph, Font, GlyphResult};
+
+    reset(0);
+    let records = GLYPHS.map(|g| BuiltinGlyph {
+        width: g.width,
+        height: g.height,
+        advance_x: g.advance_x,
+        left: -2,
+        top: -1,
+        data_offset: g.data_offset as u16,
+    });
+    let font = FontData {
+        compact: true,
+        glyph: records.as_ptr().cast(),
+        ..compressed()
+    };
+    let slot = &font as *const _;
+    let epoch = AtomicU32::new(0);
+    let mut r = registry(&epoch);
+    register(&mut r, 7, &slot);
+    let o = owner();
+    let io = physical();
+    let mut sd = Sd::default();
+    unsafe {
+        for warm in [false, true] {
+            if warm {
+                assert_eq!(o.prewarm(&r, 7, request(c"AB", 1, true), &io, &mut sd), 0);
+            }
+            let (result, record) = Font::new(&font).glyph_with_pointer(66);
+            let GlyphResult::Resident(g) = result else {
+                panic!()
+            };
+            assert_eq!(record, ptr::addr_of!(records[1]).cast());
+            assert_eq!(
+                (g.left, g.top, g.data_length, g.data_offset),
+                (-2, -1, 2, 2)
+            );
+            assert_eq!(
+                core::slice::from_raw_parts(o.bitmap(&font, &g, 1, &io), 2),
+                [0x55, 0xaa]
+            );
+        }
+        assert_eq!(o.cache().stats.hits, 1);
+        o.clear(&r, ClearKind::Frame, &io, &mut sd);
+    }
+    HEAP.with(|h| assert!(h.borrow().live.is_empty()));
+}
+
+#[test]
 fn direct_decoder_preserves_glyph_bytes_and_allocation_order() {
     reset(0);
     let font = compressed();
@@ -740,4 +790,85 @@ fn vector_pressure_can_reenter_eviction_while_the_scan_text_stays_live() {
     }
     assert_eq!(pressure.calls, 1);
     HEAP.with(|h| assert!(h.borrow().live.is_empty()));
+}
+
+#[test]
+fn screen_capture_releases_scan_after_capacity_and_residency_failures() {
+    let cache = owner();
+    let io = physical();
+    assert!(cache.begin_screen());
+    assert!(!cache.begin_screen());
+    unsafe {
+        for id in 1..=4 {
+            cache.record_resolved(id, b"A", 0, &io);
+        }
+        let mut admitted = Vec::new();
+        assert!(cache.seal_screen(|id, _| {
+            admitted.push(id);
+            true
+        }));
+        admitted.sort_unstable();
+        assert_eq!(admitted, [1, 2, 3, 4]);
+        cache.end_screen();
+        assert!(cache.begin_screen());
+        for id in 1..=5 {
+            cache.record_resolved(id, b"A", 0, &io);
+        }
+        admitted.clear();
+        assert!(!cache.seal_screen(|id, _| {
+            admitted.push(id);
+            true
+        }));
+        assert!(admitted.is_empty());
+    }
+    assert!(!cache.screen_resident());
+    cache.end_screen();
+    assert!(cache.begin_screen());
+    let text: String = (0x400..0x602).filter_map(char::from_u32).collect();
+    unsafe {
+        cache.record_resolved(1, text.as_bytes(), 0, &io);
+        assert!(!cache.seal_screen(|_, _| panic!("over-capacity batch")));
+        cache.end_screen();
+        assert!(cache.begin_screen());
+        // Repeated visible keys share a slot. Overflow must not evict earlier styles.
+        cache.record_ui(2, "한글…한".as_bytes(), 1, &io);
+        cache.record_ui(1, text.as_bytes(), 0, &io);
+        cache.record_ui(3, b"A", 0, &io);
+        let mut total = 0;
+        assert!(cache.seal_screen(|id, batch| {
+            let labels = batch.text.to_str().unwrap();
+            total += labels.chars().count();
+            match id {
+                1 => assert!(labels.starts_with('\u{400}')),
+                2 => {
+                    assert_eq!(batch.styles, 2);
+                    assert_eq!(labels, "…글한");
+                }
+                _ => unreachable!(),
+            }
+            true
+        }));
+        assert_eq!(total, super::CODEPOINTS);
+    }
+    cache.end_screen();
+    assert!(cache.begin_screen());
+    unsafe {
+        cache.record_resolved(1, b"abc", 0, &io);
+        assert!(!cache.seal_screen(|_, _| false));
+    }
+    assert!(!cache.screen_resident());
+    cache.end_screen();
+    assert!(cache.begin_screen());
+    unsafe {
+        cache.record_resolved(1, b"baca", 0, &io);
+        assert!(cache.seal_screen(|id, batch| {
+            assert_eq!(id, 1);
+            assert_eq!(batch.text.to_bytes(), b"abc");
+            assert!(!batch.metadata_only && !batch.load_kern_lig && !batch.accumulate);
+            true
+        }));
+    }
+    assert!(cache.screen_resident());
+    cache.end_screen();
+    assert!(!cache.screen_resident());
 }

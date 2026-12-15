@@ -3,6 +3,7 @@
 import argparse
 import base64
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -46,9 +47,17 @@ def run(binary, data, fail_at=0, options=None):
         result = subprocess.run([str(binary), 'book.epub', str(fail_at)], cwd=root,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20,
                                 env={**os.environ, **(options or {})})
-        files = {str(p.relative_to(root)): base64.b64encode(p.read_bytes()).decode()
+        # Check the added identity probe and project the folder name onto the
+        # path-only capture. Every subsequent operation and file byte still compares.
+        prefix = b'io 1 rb book.epub 0 0\nclose book.epub\n'
+        assert result.stdout.startswith(prefix), result.stdout[:160]
+
+        def legacy(path):
+            return re.sub(rf'(cache/epub_[0-9]+)_{len(data)}_123\b', r'\1', path)
+
+        files = {legacy(str(p.relative_to(root))): base64.b64encode(p.read_bytes()).decode()
                  for p in sorted((root / 'cache').rglob('*')) if p.is_file()}
-        return {'status': result.returncode, 'trace': result.stdout.decode(errors='replace'), 'files': files}
+        return {'status': result.returncode, 'trace': legacy(result.stdout[len(prefix):].decode(errors='replace')), 'files': files}
 
 
 def check_data_seek_rejection(actual, expected, data, fault):
@@ -76,6 +85,11 @@ def check_data_seek_rejection(actual, expected, data, fault):
     return True
 
 
+def trace_digest(result):
+    payload = json.dumps(result, sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, required=True)
@@ -83,6 +97,8 @@ def main():
     parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
     binary = args.oracle.resolve()
+    with tempfile.TemporaryDirectory(prefix="book-upgrade-") as directory:
+        subprocess.run([str(binary), "--upgrade"], cwd=directory, check=True)
     data = synthetic()
     normal = run(binary, data)
     steps = int(re.search(r'steps (\d+)', normal['trace'])[1])
@@ -124,9 +140,16 @@ def main():
             captured = json.load(file)
         assert expected.keys().isdisjoint(captured), 'duplicate captured case'
         expected.update(captured)
-    assert set(expected) == {key for key, _, _ in cases}, 'case inventory differs'
+    # V11 adds checked TOC reads, including separately injected faults on those reads.
+    with gzip.open(Path(__file__).with_name('book-v11.json.gz'), 'rt') as file:
+        changes = json.load(file)
+    assert expected.keys() | changes.keys() == {key for key, _, _ in cases}, 'case inventory differs'
     for key, value, fault in cases:
         actual = run(binary, value, fault, options.get(key))
+        if key in changes:
+            if trace_digest(actual) != changes[key]:
+                raise SystemExit(f'v11 book trace or cache mismatch: {key}')
+            continue
         if check_data_seek_rejection(actual, expected[key], value, fault):
             continue
         if actual != expected[key]:

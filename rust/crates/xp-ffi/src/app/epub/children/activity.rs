@@ -90,7 +90,21 @@ impl ChildTarget {
                 .commands
                 .recover(parent.resources),
             Self::Footnote(owner) => {
-                unsafe { owner.as_ref().enter(parent.resources) };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                let source = unsafe { owner.as_ref().enter_from_page(parent.leaves) };
+                #[cfg(not(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                )))]
+                let source = false;
+                if !source {
+                    unsafe { owner.as_ref().enter(parent.resources) };
+                }
                 true
             }
             Self::Lookup(_) => true,
@@ -109,6 +123,12 @@ impl ChildTarget {
         match self {
             Self::Menu(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare")
+                ))]
+                super::menu_underlay::handoff(parent, owner);
                 owner.model.with(|model| model.list.ready = false);
                 unsafe { &mut *owner.frame.get() }.list.commands.clear();
                 if let Some(popup) = unsafe { &mut *owner.popup.get() }.handle.take() {
@@ -119,6 +139,14 @@ impl ChildTarget {
             }
             Self::Chapters(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "simple-band-compare"),
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                super::menu_underlay::handoff_chapters(parent, owner);
                 owner.model.with(|model| model.ready = false);
                 unsafe { &mut *owner.frame.get() }.list.commands.clear();
             }
@@ -128,18 +156,35 @@ impl ChildTarget {
                     .as_ref()
                     .exit(|handle| (parent.leaves.popup_close)(handle))
             },
-            Self::Percent(owner) => unsafe { owner.as_ref() }
-                .model
-                .with(|model| model.controls = None),
+            Self::Percent(owner) => {
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                {
+                    let access = unsafe { parent.borrowed_resources() };
+                    if parent.page_resources(&access).restored_percent() {
+                        parent.page_resources(&access).set_overlay_backing(false);
+                    }
+                }
+                unsafe { owner.as_ref() }
+                    .model
+                    .with(|model| model.controls = None);
+            }
             Self::Qr(owner) => unsafe { &mut *owner.as_ref().frame.get() }.commands.clear(),
             Self::Footnote(owner) => {
                 let owner = unsafe { owner.as_ref() };
+                owner.forget_source();
                 owner.model.with(|model| model.ready = false);
                 unsafe { (*owner.frame.get()).snapshot.take() };
             }
-            Self::Lookup(owner) => unsafe { owner.as_ref() }
-                .model
-                .with(|model| model.ready = false),
+            Self::Lookup(owner) => {
+                let lookup = unsafe { owner.as_ref() };
+                lookup.forget_source();
+                lookup.model.with(|model| model.ready = false);
+            }
         }
         self.activity_log(parent, false);
     }
@@ -154,7 +199,19 @@ impl ChildTarget {
                 if let Some(handle) = unsafe { (*owner.popup.get()).handle } {
                     if unsafe { (parent.leaves.popup_active)(handle.as_ptr()) } != 0 {
                         unsafe {
-                            (parent.leaves.popup_process_render)(handle.as_ptr());
+                            #[cfg(all(
+                                feature = "display-uc8253",
+                                target_os = "none",
+                                not(feature = "simple-band-compare")
+                            ))]
+                            super::menu_underlay::obscured(parent);
+                            if !(*owner.frame.get()).list.present_popup(parent, handle) {
+                                (parent.leaves.popup_process_render)(
+                                    handle.as_ptr(),
+                                    core::ptr::null(),
+                                    0,
+                                );
+                            }
                         }
                         return true;
                     }
@@ -169,6 +226,12 @@ impl ChildTarget {
                             bluetooth: settings.ble_enabled != 0,
                             frontlight: parent.runtime.frontlight_state() != 0,
                         },
+                        #[cfg(all(
+                            feature = "display-uc8253",
+                            target_os = "none",
+                            not(feature = "simple-band-compare")
+                        ))]
+                        parent,
                     )
                 }
                 .is_ok()
@@ -184,11 +247,30 @@ impl ChildTarget {
                 owner.as_ref().render_bookmarks(parent, &access, physical)
             },
             Self::Percent(owner) => unsafe {
-                owner
-                    .as_ref()
-                    .render(parent.resources, parent.leaves.log, |layout| {
+                owner.as_ref().render(
+                    parent.resources,
+                    parent.leaves.log,
+                    |layout| {
                         (physical.utility_layout)(layout);
-                    })
+                    },
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "simple-band-compare")
+                    ))]
+                    (parent, physical),
+                    #[cfg(all(
+                        feature = "display-uc8253",
+                        target_os = "none",
+                        not(feature = "reader-strips"),
+                        not(feature = "app-test"),
+                        not(feature = "simple-band-compare")
+                    ))]
+                    parent
+                        .page_resources(&access)
+                        .restored_percent()
+                        .then_some(parent),
+                )
             }
             .is_ok(),
             Self::Footnote(owner) => unsafe { owner.as_ref().activity_render(parent) },

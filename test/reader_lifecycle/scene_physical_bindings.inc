@@ -90,7 +90,10 @@ static void bindScenePhysical() {
   };
   leaves.render_geometry = [](XpEpubGeometry* out) {
     sceneLeaf(); *out = {}; out->width = 528; out->height = 792;
-    out->has_framebuffer = 1; out->async_refresh = 1; out->title_mode = 2; out->ui_font_12 = 1;
+    out->has_framebuffer = 1; out->title_mode = 2; out->ui_font_12 = 1;
+  };
+  leaves.render_physical_query = [](uint8_t query) -> uint32_t {
+    sceneLeaf(1); assert(query == XP_EPUB_RENDER_ASYNC_REFRESH); return 1;
   };
   leaves.render_margins = [](int32_t* out) { sceneLeaf(1); for (int i = 0; i < 4; ++i) out[i] = 0; };
   leaves.settings_render_spec = [](uint16_t width, uint16_t height, XpEpubRenderSpec* out) {
@@ -149,10 +152,11 @@ static void bindScenePhysical() {
   leaves.radio_after_paint = [] { sceneLeaf(1); };
   leaves.fonts_take_corrupt_notice = []() -> uint8_t { sceneLeaf(1); return 0; };
   leaves.trusted_now = []() -> int64_t { sceneLeaf(); return 1000; };
-  leaves.state_set_open_path = [](XpAppText path) { sceneLeaf(0); assert(text(path) == f().path); };
+  // Exit remembers a late first render under the manager lock. Loop publication remains unlocked.
+  leaves.state_set_open_path = [](XpAppText path) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   leaves.state_save = [] { sceneLeaf(); };
-  legacyBook.recents_add = [](void* book) { sceneLeaf(0); assert(book == f().extractor); };
-  leaves.emit_open = [](XpAppText path) { sceneLeaf(0); assert(text(path) == f().path); };
+  legacyBook.recents_add = [](void* book) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(book == f().extractor); };
+  leaves.emit_open = [](XpAppText path) { sceneLeaf(f().entered == f().exited ? 1 : 0); assert(text(path) == f().path); };
   static auto entryLog = leaves.log;
   leaves.log = [](uint8_t severity, XpAppText origin, XpAppText message) {
     sceneLeaf();

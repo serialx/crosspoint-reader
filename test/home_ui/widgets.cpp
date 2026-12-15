@@ -43,6 +43,9 @@ int main() {
             props.labelText.maxLines = 2;
             props.valueInset = 8;
             props.balanceWrappedLabelWithValue = false;
+          } else {
+            props.labelText = theme.bodyText;
+            props.labelText.maxLines = 2;
           }
           screen.syncListViewport(nav, props, 19);
           screen.list(props);

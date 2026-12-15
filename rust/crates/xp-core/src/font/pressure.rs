@@ -11,7 +11,7 @@ pub trait Pressure {
 }
 /// Same target and sink order as MemoryManager::ensureFree; the active family
 /// is excluded by the pressure context, and scan/registration loans stay intact.
-pub fn reclaim(pressure: &mut impl Pressure) {
+pub fn reclaim(pressure: &mut (impl Pressure + ?Sized)) {
     let have = pressure.free_default();
     if have >= 16 * 1024 {
         return;
@@ -20,11 +20,11 @@ pub fn reclaim(pressure: &mut impl Pressure) {
 }
 
 /// Clear every registered cache, in the same order as MemoryManager::clearCaches(0).
-pub fn clear_all(pressure: &mut impl Pressure) {
+pub fn clear_all(pressure: &mut (impl Pressure + ?Sized)) {
     evict(pressure, None);
 }
 
-fn evict(pressure: &mut impl Pressure, target: Option<usize>) {
+fn evict(pressure: &mut (impl Pressure + ?Sized), target: Option<usize>) {
     let mut freed = pressure.render();
     if target.is_none_or(|target| freed < target) {
         freed += pressure.sd();

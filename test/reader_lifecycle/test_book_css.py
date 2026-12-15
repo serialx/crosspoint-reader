@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = (HERE / 'book_css_oracle.cpp').read_text()
@@ -30,8 +30,6 @@ def main():
     leaves += '\n  value.path_remove = [](XpAppText path) -> uint8_t { removed.push_back(owned(path)); return (' + native_leaf(native, 'path_remove') + ')(path); };'
     source = replace_once(source, '// ACTUAL_LEAVES', leaves)
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';' for name in ('buffer_allocate', 'buffer_release', 'path_exists')))
-    output = Path(os.environ.get('XP_BOOK_CSS_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-css-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'; cpp.write_text(source)
     binary = output / 'oracle'
     command = [os.environ.get('CXX', 'c++'), '-std=c++20', '-O0', '-g', '-UNDEBUG',
@@ -55,4 +53,6 @@ def main():
     print('Actual native close/Rust CSS: failed-close persistence, once-only destruction, success/partial/restore/zero-rule/OOM cleanup and 128 native/Rust diagnostic cases pass.')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_CSS_EVIDENCE_DIR', 'book-css-') as output:
+        main(output)

@@ -1,3 +1,4 @@
+from test_part import positive_only
 from legacy_page_native import source as legacy_page_source
 """Exercise real EpubSession render composition and extracted native frame ownership."""
 import argparse
@@ -60,6 +61,30 @@ def fixture(native):
     return replace_once(source, '#include "render_session_rust.inc"', bridge)
 
 
+# 6e7caa22 and b9c23473 change image passes on A4 and absolute gray panels.
+IMAGE_SHA = {
+    'on': 'ec1ca6c06ae4c867c60f10cf96c2dabb5e1e667975afe13096d478af945d6b39',
+    'off': 'efa391ad61a0746a7949beb50520bbcf9f6509b71a531764d04bf56466a115a4',
+}
+
+
+def image_expectation(raw, mode):
+    images = gzip.decompress((HERE / f'render-images-{mode}.overlay.gz').read_bytes())
+    assert digest(images) == IMAGE_SHA[mode]
+    updates = {case.split(b'\n', 1)[0]: case for case in images.split(b'case ')[1:]}
+    assert len(updates) == 864
+    prefix, *cases = raw.split(b'case ')
+    for i, case in enumerate(cases):
+        key = case.split(b'\n', 1)[0]
+        board, image, flags, _, failure = map(int, key.split())
+        absolute = board == 2 and ((flags & 4 and failure != 4) or failure == 5)
+        a4 = board == 4 and (not flags & 1 or flags & 6 == 6)
+        if image and (absolute or a4):
+            cases[i] = updates.pop(key)
+    assert not updates
+    return b'case '.join([prefix, *cases])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=GOLDENS, required=True)
@@ -72,6 +97,9 @@ def main():
     assert digest(compressed) == gzip_sha and digest(expected) == raw_sha
     counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected.splitlines())
     assert len(expected.splitlines()) == expected_lines and counts['case'] == counts['end'] == 5120
+    expected = image_expectation(expected, args.mode)
+    counts = collections.Counter(line.split(b' ', 1)[0].decode() for line in expected.splitlines())
+    expected_lines = len(expected.splitlines())
     production_file = ROOT / 'rust' / PRODUCTION
     production = production_file.read_text()
     native_production = (ROOT / NATIVE).read_text()
@@ -127,52 +155,53 @@ def main():
                                (['actual bound strip painter callback during source detach'] if args.mode == 'on' else []),
             }), flush=True)
 
-            # This is a mutation of the actual native resource class, not of a test expectation.
-            root = definition(native, 'struct NativeResources {')
-            wrong_root = replace_once(root,
-                '      case XP_UI_READER_RENDER_FREQUENCY:\n        return SETTINGS.getRefreshFrequency();',
-                '      case XP_UI_READER_RENDER_FREQUENCY:\n        return 0;')
-            wrong_native = replace_once(native, root, wrong_root)
-            (work / 'RustEpubResources-unbound-frequency.cpp').write_text(wrong_native)
-            wrong = compile_run('unbound-frequency', wrong_native, lifetime=True)
-            assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_FREQUENCY' in wrong.stderr
-            print(json.dumps({'test_name': name, 'mutant': 'unbound-frequency', 'kind': 'production-native',
-                              'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
-                              'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
-                              'stderr_sha256': digest(wrong.stderr)}), flush=True)
+            if not positive_only():
+                # This is a mutation of the actual native resource class, not of a test expectation.
+                root = definition(native, 'struct NativeResources {')
+                wrong_root = replace_once(root,
+                    '      case XP_UI_READER_RENDER_FREQUENCY:\n        return SETTINGS.getRefreshFrequency();',
+                    '      case XP_UI_READER_RENDER_FREQUENCY:\n        return 0;')
+                wrong_native = replace_once(native, root, wrong_root)
+                (work / 'RustEpubResources-unbound-frequency.cpp').write_text(wrong_native)
+                wrong = compile_run('unbound-frequency', wrong_native, lifetime=True)
+                assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_FREQUENCY' in wrong.stderr
+                print(json.dumps({'test_name': name, 'mutant': 'unbound-frequency', 'kind': 'production-native',
+                                  'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
+                                  'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
+                                  'stderr_sha256': digest(wrong.stderr)}), flush=True)
 
-            wrong_root = replace_once(root,
-                '      case XP_UI_READER_RENDER_FREE_HEAP:\n        return ESP.getFreeHeap();',
-                '      case XP_UI_READER_RENDER_FREE_HEAP:\n        return 0;')
-            wrong_native = replace_once(native, root, wrong_root)
-            wrong = compile_run('unbound-free-heap', wrong_native, lifetime=True)
-            assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_FREE_HEAP' in wrong.stderr
-            print(json.dumps({'test_name': name, 'mutant': 'unbound-free-heap', 'kind': 'production-native',
-                              'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
-                              'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
-                              'stderr_sha256': digest(wrong.stderr)}), flush=True)
+                wrong_root = replace_once(root,
+                    '      case XP_UI_READER_RENDER_FREE_HEAP:\n        return ESP.getFreeHeap();',
+                    '      case XP_UI_READER_RENDER_FREE_HEAP:\n        return 0;')
+                wrong_native = replace_once(native, root, wrong_root)
+                wrong = compile_run('unbound-free-heap', wrong_native, lifetime=True)
+                assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_FREE_HEAP' in wrong.stderr
+                print(json.dumps({'test_name': name, 'mutant': 'unbound-free-heap', 'kind': 'production-native',
+                                  'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
+                                  'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
+                                  'stderr_sha256': digest(wrong.stderr)}), flush=True)
 
-            wrong_root = replace_once(root,
-                '      case XP_UI_READER_RENDER_MAX_BLOCK:\n        return ESP.getMaxAllocHeap();',
-                '      case XP_UI_READER_RENDER_MAX_BLOCK:\n        return 0;')
-            wrong_native = replace_once(native, root, wrong_root)
-            wrong = compile_run('unbound-max-block', wrong_native, lifetime=True)
-            assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_MAX_BLOCK' in wrong.stderr
-            print(json.dumps({'test_name': name, 'mutant': 'unbound-max-block', 'kind': 'production-native',
-                              'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
-                              'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
-                              'stderr_sha256': digest(wrong.stderr)}), flush=True)
+                wrong_root = replace_once(root,
+                    '      case XP_UI_READER_RENDER_MAX_BLOCK:\n        return ESP.getMaxAllocHeap();',
+                    '      case XP_UI_READER_RENDER_MAX_BLOCK:\n        return 0;')
+                wrong_native = replace_once(native, root, wrong_root)
+                wrong = compile_run('unbound-max-block', wrong_native, lifetime=True)
+                assert wrong.returncode != 0 and b'XP_UI_READER_RENDER_MAX_BLOCK' in wrong.stderr
+                print(json.dumps({'test_name': name, 'mutant': 'unbound-max-block', 'kind': 'production-native',
+                                  'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
+                                  'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
+                                  'stderr_sha256': digest(wrong.stderr)}), flush=True)
 
-            wrong_root = replace_once(root,
-                '      case XP_UI_READER_RENDER_STORE_BW:\n        return renderer.storeBwBuffer();',
-                '      case XP_UI_READER_RENDER_STORE_BW:\n        return 0;')
-            wrong_native = replace_once(native, root, wrong_root)
-            wrong = compile_run('unbound-store', wrong_native, lifetime=True)
-            assert wrong.returncode != 0 and b'services->execute' in wrong.stderr
-            print(json.dumps({'test_name': name, 'mutant': 'unbound-store', 'kind': 'production-native',
-                              'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
-                              'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
-                              'stderr_sha256': digest(wrong.stderr)}), flush=True)
+                wrong_root = replace_once(root,
+                    '      case XP_UI_READER_RENDER_STORE_BW:\n        return renderer.storeBwBuffer();',
+                    '      case XP_UI_READER_RENDER_STORE_BW:\n        return 0;')
+                wrong_native = replace_once(native, root, wrong_root)
+                wrong = compile_run('unbound-store', wrong_native, lifetime=True)
+                assert wrong.returncode != 0 and b'services->execute' in wrong.stderr
+                print(json.dumps({'test_name': name, 'mutant': 'unbound-store', 'kind': 'production-native',
+                                  'replacement_count': 1, 'original_source_sha256': digest(native.encode()),
+                                  'mutant_source_sha256': digest(wrong_native.encode()), 'returncode': wrong.returncode,
+                                  'stderr_sha256': digest(wrong.stderr)}), flush=True)
 
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
@@ -183,6 +212,8 @@ def main():
             assert copied_source.read_text() == production
             target = work / 'target'
             for mutant, before, after, check_lifetime in RUST_MUTANTS:
+                if positive_only() and not check_lifetime:
+                    continue
                 changed = replace_once(production, before, after)
                 copied_source.write_text(changed)
                 command = ['cargo', 'build', '--manifest-path', str(copied_rust / 'Cargo.toml'),
@@ -229,7 +260,7 @@ def main():
         assert golden.read_bytes() == compressed, 'immutable original golden changed'
         assert production_file.read_text() == production, 'real production Rust source changed'
         assert (ROOT / NATIVE).read_text() == native_production, 'real production native source changed'
-    print(f'{name}: 5120 exact cases; lifetime facts; five Rust and three native mutants rejected')
+    print(f'{name}: 5120 exact cases; native lifetime and Rust page-loan checks passed')
 
 
 if __name__ == '__main__':

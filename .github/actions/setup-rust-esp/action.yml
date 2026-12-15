@@ -2,18 +2,24 @@ name: Set up Rust for ESP32
 description: Install the Rust toolchain required by the selected firmware MCU
 inputs:
   mcu:
-    description: Firmware MCU (esp32c3 or esp32s3)
+    description: Firmware MCU (esp32c3, esp32c61 or esp32s3)
     required: true
+outputs:
+  cache-key:
+    description: Rust compiler, target, sysroot and workspace locks, and build options
+    value: ${{ steps.identity.outputs.key }}
 runs:
   using: composite
   steps:
-    - name: Install Rust for ESP32-C3
-      if: inputs.mcu == 'esp32c3'
+    - name: Install Rust for ESP32-C3 and ESP32-C61
+      if: inputs.mcu == 'esp32c3' || inputs.mcu == 'esp32c61'
       shell: bash
+      env:
+        RUST_TARGET: ${{ inputs.mcu == 'esp32c61' && 'riscv32imac-unknown-none-elf' || 'riscv32imc-unknown-none-elf' }}
       run: |
-        rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
-        rustup target add --toolchain 1.99.0 riscv32imc-unknown-none-elf
-        cargo +1.99.0 fetch --manifest-path rust/Cargo.toml --locked --target riscv32imc-unknown-none-elf
+        rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy,rust-src
+        rustup target add --toolchain 1.99.0 "$RUST_TARGET"
+        python3 scripts/rust_sysroot.py "$RUST_TARGET"
 
     - name: Install Rust for ESP32-S3
       if: inputs.mcu == 'esp32s3'
@@ -27,3 +33,21 @@ runs:
           --output "$RUNNER_TEMP/espup"
         chmod +x "$RUNNER_TEMP/espup"
         "$RUNNER_TEMP/espup" install --targets esp32s3 --toolchain-version 1.97.0.0
+
+    - name: Identify Rust build inputs
+      id: identity
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.mcu == 'esp32s3' && 'esp' || '1.99.0' }}
+        MCU: ${{ inputs.mcu }}
+      run: |
+        library="$(rustc "+$TOOLCHAIN" --print sysroot)/lib/rustlib/src/rust/library"
+        digest="$(
+          {
+            rustc "+$TOOLCHAIN" -vV
+            cat "$library/Cargo.lock" rust/Cargo.lock rust/rust-toolchain.toml rust/Cargo.toml \
+              scripts/build_rust.py scripts/rust_sysroot.py scripts/rust_display_features.py \
+              .github/actions/setup-rust-esp/action.yml
+          } | sha256sum | cut -d' ' -f1
+        )"
+        echo "key=$MCU-$digest" >> "$GITHUB_OUTPUT"

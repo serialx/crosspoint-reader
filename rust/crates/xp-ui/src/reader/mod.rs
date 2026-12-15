@@ -23,6 +23,8 @@ pub struct Session {
     pub end_progress: u16,
     pub has_anchor: u8,
     pub pending_forward: u8,
+    pub anchor_chip: u8,
+    pub start_chip: u8,
 }
 impl Session {
     pub fn note(&mut self, forward: bool, succeeded: bool) {
@@ -52,6 +54,8 @@ impl From<&Session> for SessionAccounting {
             end_progress: value.end_progress,
             has_anchor: value.has_anchor != 0,
             pending_forward: value.pending_forward != 0,
+            anchor_chip: value.anchor_chip != 0,
+            start_chip: value.start_chip != 0,
         }
     }
 }
@@ -68,6 +72,8 @@ impl From<SessionAccounting> for Session {
             end_progress: value.end_progress,
             has_anchor: u8::from(value.has_anchor),
             pending_forward: u8::from(value.pending_forward),
+            anchor_chip: u8::from(value.anchor_chip),
+            start_chip: u8::from(value.start_chip),
         }
     }
 }

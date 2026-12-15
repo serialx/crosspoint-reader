@@ -16,6 +16,8 @@ enum Entry {
     Initializing,
     PaintRequested,
     Ready,
+    WaitingForCoverInput,
+    RetryCovers,
 }
 
 pub enum InputResult {
@@ -39,6 +41,7 @@ impl Model {
     pub fn begin_render(&mut self) -> Option<HomeState> {
         match self.entry {
             Entry::Ready => Some(self.state),
+            Entry::WaitingForCoverInput | Entry::RetryCovers => None,
             Entry::Initializing | Entry::PaintRequested => {
                 self.entry = Entry::PaintRequested;
                 None
@@ -71,7 +74,25 @@ impl Model {
         self.state.last_repeat = 0;
     }
 
+    pub fn wait_for_cover_input(&mut self) {
+        self.entry = Entry::WaitingForCoverInput;
+    }
+
+    pub fn take_cover_retry(&mut self) -> bool {
+        if matches!(self.entry, Entry::RetryCovers) {
+            self.entry = Entry::Ready;
+            return true;
+        }
+        false
+    }
+
     pub fn input(&mut self, input: Input) -> InputResult {
+        if matches!(self.entry, Entry::WaitingForCoverInput)
+            && (input.released != 0 || input.touch_flags & crate::model::TOUCH_RELEASED != 0)
+        {
+            self.entry = Entry::RetryCovers;
+            return InputResult::RetryPaint;
+        }
         if !matches!(self.entry, Entry::Ready) {
             return InputResult::Idle;
         }
@@ -86,9 +107,6 @@ impl Model {
             self.suppress_buttons &= input.held;
             if input.touch_flags & (TOUCH_PRESSED | TOUCH_HELD) == 0 {
                 self.suppress_contact = false;
-            }
-            if self.failed {
-                return InputResult::RetryPaint;
             }
             if consume {
                 return InputResult::Idle;
@@ -115,8 +133,8 @@ impl Model {
         InputResult::Update(update)
     }
 
-    pub fn painted(&mut self, changed: bool) -> super::AfterPaint {
-        self.state.painted(changed)
+    pub fn painted(&mut self) -> super::AfterPaint {
+        self.state.painted()
     }
 
     pub fn loaded(&mut self) {
@@ -160,13 +178,17 @@ mod tests {
         let mut model = Model::default();
         model.complete_entry(HomeState::new(1, false, false, false, true));
         model.reject();
+        // The font owner requests a fresh paint only after switching to built-ins.
+        for _ in 0..3 {
+            assert!(matches!(model.input(Input::default()), InputResult::Idle));
+        }
         assert!(matches!(
             model.input(Input {
                 held: CONFIRM,
                 released: BACK,
                 ..Input::default()
             }),
-            InputResult::RetryPaint
+            InputResult::Idle
         ));
         // Back opens the continuing book; rejection must not treat it as Cancel.
         model.publish(Geometry::Standard(HomeTouch::default()));

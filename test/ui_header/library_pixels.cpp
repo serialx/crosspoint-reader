@@ -33,9 +33,10 @@ std::atomic<const fui::ThemeTokens*>& sharedUiThemeCell() {
 struct BaseTheme {
   static fui::Rect headerBand(const GfxRenderer&, fui::Rect rect, fui::HeaderProps&) { return rect; }
 };
+struct HeaderSample {};
 struct Status {
   bool enabled = false;
-  void applyHeaderStatus(const GfxRenderer&, fui::HeaderProps& props) const {
+  void applyHeaderStatus(const GfxRenderer&, fui::HeaderProps& props, const HeaderSample* = nullptr) const {
     if (!enabled) return;
     props.status.showBattery = true;
     props.status.battery.label = "57%";
@@ -64,6 +65,8 @@ struct HeaderOwner {
   }
   const char* headerTitle() const { return title; }
   void paintHeader(const XpUiCommand&);
+  fui::Rect prepareHeader(const XpUiCommand&, const HeaderSample* = nullptr);
+  void drawHeader(fui::Rect, fui::DrawTarget&, bool);
   void paintBaseline(const XpUiCommand&);
 };
 

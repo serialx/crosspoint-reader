@@ -10,9 +10,8 @@ use super::{
     selection_owned::{Footnote, Lookup, LookupData},
 };
 use crate::app::{abi, resources::Text, stable_owner::StableOwner, sync::ModelCell};
-use alloc::{alloc::alloc, boxed::Box};
+use alloc::boxed::Box;
 use core::{
-    alloc::Layout,
     cell::UnsafeCell,
     ffi::c_void,
     ptr::{self, NonNull},
@@ -26,13 +25,7 @@ use xp_ui::{
     utility,
 };
 
-// Initialize fields directly so the largest child never occupies a task stack.
-// The initializer must initialize every field without failing or unwinding.
-pub(super) unsafe fn allocate<T>(initialize: impl FnOnce(*mut T)) -> Option<Box<T>> {
-    let owner = NonNull::new(alloc(Layout::new::<T>()).cast::<T>())?;
-    initialize(owner.as_ptr());
-    Some(Box::from_raw(owner.as_ptr()))
-}
+pub(super) use crate::app::stable_owner::allocate;
 
 pub(crate) enum ReaderChild {
     Menu(StableOwner<Menu>),
@@ -118,7 +111,52 @@ pub(super) struct ListFrame {
     pub(super) next_hits: hits::Layout,
     pub(super) consumed_scroll: i32,
 }
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+impl Drop for ListFrame {
+    fn drop(&mut self) {
+        self.forget_source();
+    }
+}
 impl ListFrame {
+    pub(super) fn present_popup(
+        &self,
+        parent: &super::super::EpubSession,
+        handle: NonNull<c_void>,
+    ) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        unsafe {
+            return (parent.leaves.popup_process_render)(
+                handle.as_ptr(),
+                core::ptr::from_ref(&self.theme).cast(),
+                0,
+            ) != 0;
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        )))]
+        {
+            let _ = (handle, parent);
+            false
+        }
+    }
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "simple-band-compare")
+        ))]
+        crate::app::scene::forget_command_source((core::ptr::from_ref(&self.theme).cast(), 1));
+    }
     pub(super) unsafe fn initialize(out: *mut Self, start: u16) {
         ptr::addr_of_mut!((*out).commands).write(Commands::new(start));
         ptr::addr_of_mut!((*out).theme).write(list::Theme::default());
@@ -157,6 +195,7 @@ pub(crate) struct Menu {
     pub(super) popup: UnsafeCell<MenuPopup>,
 }
 impl Menu {
+    #[inline(never)]
     pub(super) fn try_new(
         runtime: &'static abi::Runtime,
         items: Items,
@@ -273,14 +312,17 @@ pub(super) struct PercentLabels {
     pub(super) readout: Fixed<16>,
     pub(super) front: Fixed<64>,
     pub(super) side: Fixed<64>,
+    pub(super) keypad: Fixed<64>,
 }
+const PERCENT_COMMANDS: usize = 4 + 12 * 3 + 1;
 pub(super) struct PercentFrame {
-    pub(super) commands: [Command; 18],
+    pub(super) commands: [Command; PERCENT_COMMANDS],
     pub(super) labels: PercentLabels,
     pub(super) controls: percent::Controls,
     pub(super) layout: utility::Layout,
 }
 pub(crate) struct Percent {
+    pub(super) leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
     pub(super) model: ModelCell<PercentPublication>,
     pub(super) frame: UnsafeCell<PercentFrame>,
     pub(super) result: UnsafeCell<Option<ReaderChildResult>>,
@@ -296,8 +338,11 @@ impl Percent {
         })
     }
 
-    pub(super) fn begin_render(&self) -> percent::State {
+    pub(super) fn begin_render(&self, touch: bool) -> percent::State {
         self.model.with(|model| {
+            if touch {
+                model.state.enable_touch();
+            }
             model.state.render_begin();
             model.state
         })
@@ -308,9 +353,14 @@ impl Percent {
         self.model.with(|model| model.controls = Some(controls));
     }
 
-    pub(super) fn try_new(runtime: &'static abi::Runtime, value: i32) -> Option<Box<Self>> {
+    pub(super) fn try_new(
+        runtime: &'static abi::Runtime,
+        value: i32,
+        leaves: Option<&'static crate::app::epub::abi::XpEpubLeaves>,
+    ) -> Option<Box<Self>> {
         unsafe {
             allocate(|out: *mut Self| {
+                ptr::addr_of_mut!((*out).leaves).write(leaves);
                 ptr::addr_of_mut!((*out).model).write(ModelCell::new(
                     PercentPublication {
                         state: percent::State::new(value),
@@ -320,7 +370,7 @@ impl Percent {
                     runtime,
                 ));
                 let frame = ptr::addr_of_mut!((*out).frame).cast::<PercentFrame>();
-                for index in 0..18 {
+                for index in 0..PERCENT_COMMANDS {
                     ptr::addr_of_mut!((*frame).commands)
                         .cast::<Command>()
                         .add(index)
@@ -387,7 +437,7 @@ pub(super) struct ToolbarPublication {
     pub(super) hits: hits::Layout,
     pub(super) ready: bool,
 }
-pub(super) struct ToolbarFrame {
+pub(in crate::app::epub) struct ToolbarFrame {
     pub(super) commands: Commands,
     pub(super) theme: list::Theme,
     pub(super) rows: [ToolbarRow; 16],
@@ -397,11 +447,75 @@ pub(super) struct ToolbarFrame {
     pub(super) next: ListState,
     pub(super) next_hits: hits::Layout,
 }
+impl ToolbarFrame {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) fn staged_bytes(&self) -> usize {
+        // Charge the saved model and each live allocation until the new receipt commits.
+        let charge = |bytes| if bytes == 0 { 0 } else { bytes + 8 };
+        let mut used = charge(core::mem::size_of::<Self>())
+            + charge(core::mem::size_of_val(self.commands.as_slice()));
+        for row in &self.rows {
+            used += charge(row.label.allocated_bytes()) + charge(row.value.allocated_bytes());
+        }
+        used
+    }
+
+    unsafe fn initialize(frame: *mut Self) {
+        ptr::addr_of_mut!((*frame).commands).write(Commands::new(24));
+        ptr::addr_of_mut!((*frame).theme).write(list::Theme::default());
+        for index in 0..16 {
+            ptr::addr_of_mut!((*frame).rows)
+                .cast::<ToolbarRow>()
+                .add(index)
+                .write(ToolbarRow::default());
+        }
+        ptr::addr_of_mut!((*frame).first).write(0);
+        ptr::addr_of_mut!((*frame).count).write(0);
+        ptr::addr_of_mut!((*frame).page_indicator).write([0; 16]);
+        ptr::addr_of_mut!((*frame).next).write(ListState::new(0));
+        ptr::addr_of_mut!((*frame).next_hits).write(hits::Layout::default());
+    }
+}
+
 pub(crate) struct Toolbar {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) damage: UnsafeCell<crate::app::column_damage::Visit>,
     pub(super) model: ModelCell<ToolbarPublication>,
     pub(super) frame: UnsafeCell<ToolbarFrame>,
 }
 impl Toolbar {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) unsafe fn stage_replacement(&self) -> Option<Box<ToolbarFrame>> {
+        let mut previous = allocate(|frame: *mut ToolbarFrame| ToolbarFrame::initialize(frame))?;
+        core::ptr::swap_nonoverlapping(self.frame.get(), &mut *previous, 1);
+        Some(previous)
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(in crate::app::epub) unsafe fn restore_replacement(&self, mut previous: Box<ToolbarFrame>) {
+        core::ptr::swap_nonoverlapping(self.frame.get(), &mut *previous, 1);
+    }
+
     pub(super) fn reset_navigation(&self, selected: i32, top: i32) {
         self.model.with(|model| {
             xp_ui::reader::input::toolbar_reset(&mut model.navigation);
@@ -431,6 +545,13 @@ impl Toolbar {
     pub(super) fn try_new(runtime: &'static abi::Runtime) -> Option<Box<Self>> {
         unsafe {
             allocate(|out: *mut Self| {
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    target_os = "none",
+                    not(feature = "reader-strips"),
+                    not(feature = "app-test")
+                ))]
+                ptr::addr_of_mut!((*out).damage).write(UnsafeCell::default());
                 ptr::addr_of_mut!((*out).model).write(ModelCell::new(
                     ToolbarPublication {
                         navigation: ListState::new(0),
@@ -441,19 +562,7 @@ impl Toolbar {
                     runtime,
                 ));
                 let frame = ptr::addr_of_mut!((*out).frame).cast::<ToolbarFrame>();
-                ptr::addr_of_mut!((*frame).commands).write(Commands::new(24));
-                ptr::addr_of_mut!((*frame).theme).write(list::Theme::default());
-                for index in 0..16 {
-                    ptr::addr_of_mut!((*frame).rows)
-                        .cast::<ToolbarRow>()
-                        .add(index)
-                        .write(ToolbarRow::default());
-                }
-                ptr::addr_of_mut!((*frame).first).write(0);
-                ptr::addr_of_mut!((*frame).count).write(0);
-                ptr::addr_of_mut!((*frame).page_indicator).write([0; 16]);
-                ptr::addr_of_mut!((*frame).next).write(ListState::new(0));
-                ptr::addr_of_mut!((*frame).next_hits).write(hits::Layout::default());
+                ToolbarFrame::initialize(frame);
             })
         }
     }

@@ -277,7 +277,6 @@ impl State {
         let x = i32::from(l.safe.x).max(l.left.into());
         let y = i32::from(l.safe.y).max(l.top.into()) + i32::from(l.top_padding.max(l.spacing));
         let safe_width = right - x;
-        let _safe_height = bottom - y;
         let (_, count) = self.action_span(l);
         let padding = i32::from(l.padding);
         let width = safe_width
@@ -297,17 +296,36 @@ impl State {
         {
             anchor += 1;
         }
-        let top = words
-            .get(first..=last)
-            .unwrap_or(&[])
-            .iter()
-            .filter(|w| i32::from(w.pageOffset) == self.page)
-            .map(|w| i32::from(w.y))
-            .fold(i32::from(l.screen.h), i32::min);
+        let mut top = i32::from(l.screen.h);
+        let mut end = 0;
+        for word in words.get(first..=last).unwrap_or(&[]) {
+            if i32::from(word.pageOffset) == self.page {
+                top = top.min(i32::from(word.y));
+                end = end.max(i32::from(word.y) + i32::from(word.height));
+            }
+        }
+        let gap = i32::from(l.spacing);
+        let mut popup = top - height - gap;
+        if popup < y && end > 0 {
+            let word = &words[anchor];
+            let h = i32::from(if word.height > 0 {
+                word.height
+            } else {
+                l.line_height
+            });
+            let handles = 24.max(gap * 2);
+            let start = if word.y >= 0 { i32::from(word.y) } else { top };
+            popup = start + h + handles + gap;
+            let below = end + handles + gap;
+            if popup + height + gap > end - h && below + height <= bottom {
+                popup = below;
+            }
+            popup = popup.min(bottom - height);
+        }
         let anchor_x = words.get(anchor).map_or(0, |w| i32::from(w.x)) - padding;
         rect(
             anchor_x.clamp(x, (x + safe_width - width).max(x)),
-            y.max(top - height - i32::from(l.spacing)),
+            y.max(popup),
             width,
             height,
         )
@@ -596,9 +614,6 @@ impl State {
         }
         if event.pressed != 0 {
             if self.range_start >= 0 {
-                if self.action_at(words, layout, x, y).is_some() {
-                    return Update::default();
-                }
                 let (first, last) = self.bounds();
                 for (index, other, start) in [(first, last, true), (last, first, false)] {
                     if i32::from(words[index].pageOffset) != self.page

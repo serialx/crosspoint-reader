@@ -116,7 +116,7 @@ pub unsafe extern "C" fn xp_css_clear(handle: *mut Css) {
 /// end marks the stylesheet boundary; 0/1/2 are Complete/Partial/Error.
 #[no_mangle]
 pub unsafe extern "C" fn xp_css_feed(handle: *mut Css, data: *const u8, len: usize, end: u8) -> u8 {
-    feed(handle, data, len, end, ptr::null())
+    feed(handle, data, len, end, ptr::null(), b"")
 }
 /// # Safety
 /// Same as xp_css_feed; diagnostics is null or borrowed for this call only.
@@ -127,6 +127,7 @@ pub(crate) unsafe fn feed(
     len: usize,
     end: u8,
     diagnostics: *const Diagnostics,
+    path: &[u8],
 ) -> u8 {
     let diagnostics = diagnostics.as_ref().copied().unwrap_or_default();
     let h = &mut *handle;
@@ -152,7 +153,7 @@ pub(crate) unsafe fn feed(
         h.stream = Some(stream);
     }
     let stream = h.stream.as_mut().unwrap();
-    stream.feed_with_diagnostics(&mut h.store, bytes(data, len), &diagnostics);
+    stream.feed_source(&mut h.store, bytes(data, len), &diagnostics, path);
     if end != 0 {
         let result = stream.finish_with_diagnostics(&mut h.store, &diagnostics);
         h.stream = None;

@@ -1,0 +1,488 @@
+"""Physical successors for the resident X3 inventory. Every inserted hop is checked by linked.routes."""
+
+import json
+import re
+from functools import cache
+
+from linked import _elf_words, aliases, require
+
+
+def sd_free_helper(label, blocks):
+    """Check the Services.free load in the cache or its resident caller."""
+    method, = [fn for tag, fn in (
+        ("-ligatures-", "Resident>::free_ligatures"),
+        ("-pool-0-", "Cache>::clear_overflow"),
+        ("-pool-1-", "Cache>::clear_advances"),
+        ("-pool-2-", "Resident>::free_mini"),
+    ) if tag in label]
+    helper = "<xp_core::sdfont::pool::" + method
+    clear = blocks["xp_ffi::font_sd::clear"]
+    assert f"<{helper}>" in clear
+    # Services starts at sp+40. LLVM may outline its initializer.
+    init = [clear] + [blocks[n] for n in re.findall(r"jal\s+t0,\w+ <(OUTLINED_FUNCTION_\d+)>", clear)]
+    assert re.search(r"addi\s+\w+,sp,40\b", clear)
+    assert any(re.search(r"addi\s+(\w+),\1,-?\d+ # \w+ <xp_native_sd_free>\n"
+                         r"(?:[^\n]*\n){0,6}[^\n]*sw\s+\1,60\(sp\)", body) for body in init)
+    if method.startswith("Resident"):
+        assert re.search(r"lw\s+a1,60\(sp\)\n(?:[^\n]*\n){0,3}[^\n]*<" + re.escape(helper) + ">", clear)
+        load = r"mv\s+(\w+),a1\n"
+    else:
+        load = r"lw\s+(\w+),20\(\w+\)\n"
+    assert re.search(load + r"[\s\S]*?\bjalr\s+\1\b", blocks[helper])
+    return helper
+
+
+def bind_reader_record(chain, i, functions):
+    caller, record, decode = chain[i-1:i+2]
+    calls = functions[caller]["calls"]
+    if any(edge["name"] == record for edge in calls):
+        return
+    require(decode in functions and any(
+        edge["name"] == decode and edge["target"]
+        and int(edge["target"], 16) == int(functions[decode]["address"], 16)
+        for edge in calls), f"Missing direct call from {caller} to {decode}")
+    chain.pop(i)
+
+
+def qualify(spec, functions, blocks, att, work, proof):
+    @cache
+    def one(prefix, contains=""):
+        name, = [n for n in functions if n.startswith(prefix) and contains in n and
+                 ("::{lambda" in prefix or "::{lambda" in contains or "::{lambda" not in n)]
+        return name
+
+    @cache
+    def bind(a, b, source):
+        if a.startswith("void freeink::ui::button<0u>(") and a not in blocks:
+            att["edges"].append(dict(caller=a, callee=b, source=source, kind="typed callback"))
+            return
+        sites = re.findall(r"^.*\b(?:jalr|jr)\s+(?!ra\b)\w+$", blocks[a], re.M)
+        assert sites, (a, b)
+        att["edges"].append(dict(caller=a, callee=b, source=source, kind="typed callback",
+                                 mechanism=sites))
+
+    image = (work / "firmware.elf").read_bytes()
+    symbols = (work / "symbols.txt").read_text().splitlines()
+
+    def vtable(owner, offset, target):
+        line, = [s for s in symbols if s.endswith(" vtable for " + owner)]
+        slot = int(line.split()[0], 16) + 8 + offset
+        assert _elf_words(image, slot, 1) == [int(functions[target]["address"], 16)]
+
+    # ActivityManager.cpp:304-314. The virtual task entry is an actual frame.
+    trampoline = "ActivityManager::renderTaskTrampoline(void*)"
+    loop = "ActivityManager::renderTaskLoop()"
+    vtable("ActivityManager", 0, loop)
+    bind("vPortTaskWrapper", trampoline, "src/activities/ActivityManager.cpp:304")
+    bind(trampoline, loop, "src/activities/ActivityManager.cpp:314, vtable +0")
+
+    callback = one("ListBandPresentation::recordList(", "::{lambda(void*, XpUiPlan*")
+    record = callback.split("::{lambda")[0]
+    owner = record if record in blocks else one("ListBandPresentation::freezeResources(")
+    freeze = one("(anonymous namespace)::SimpleBands::freeze(")
+    prepare = one("(anonymous namespace)::SimpleBands::prepare(")
+    stamp = one("ListBandPresentation::stamp(")
+    assert f"<{callback}>" in blocks[owner] and f"<{freeze}>" in blocks[prepare]
+    bind("xp_ui_plan_scene", callback, "rust/crates/xp-ffi/src/ui_plan.rs:1557 and src/components/ListBandPresentation.cpp:486-499")
+    bind(callback, freeze, "src/components/ListBandPresentation.cpp:489 and src/components/SimpleScreenPresentation.cpp:344")
+    capture = ["xp_native_simple_band_prepare", prepare, one("ListBandPresentation::prepare("),
+               one("ListBandPresentation::freezeResources("), *([record] if record in blocks else []), "xp_ui_plan_scene", callback, freeze, stamp]
+    session = "<xp_ffi::app::epub::EpubSession>::"
+    engine = "<xp_ui::reader::render::Engine>::"
+    direct = "<xp_ffi::page_render::Renderer<xp_ffi::page_render::direct::Direct>>::paint_visual"
+    glyph = "xp_ffi::font_registry::glyph"
+    old_font = "xp_ffi::font::lookup"
+    bind("xp_font_lookup", "xp_ffi::font_sd::miss", "rust/crates/xp-ffi/src/font.rs:179, font_sd.rs:469")
+    folded = aliases(work, functions.values())
+    for label, route in spec["routes"].items():
+        chain = route["segments"]
+        if chain[:2] == ["vPortTaskWrapper", loop]:
+            chain.insert(1, trampoline)
+        if label.startswith("rust-keyboard-sdk-key-") and "xp_ffi::app::scene::paint" in chain:
+            i = chain.index("xp_ffi::app::scene::paint")
+            target = chain[i+4]
+            assert f"<{target}>" in blocks[chain[i-1]], (label,target)
+            bind(stamp, target, "src/components/ListBandPresentation.cpp:138, SimpleScreenPresentation.cpp:337 and rust/crates/xp-ffi/src/app/keyboard.rs:166-180")
+            chain[i:i+4] = capture
+            for i, name in enumerate(chain):
+                if name.startswith("freeink::ui::GfxRendererTarget::text("):
+                    recorder = name.replace("freeink::ui::GfxRendererTarget", "RecordingUiTarget")
+                    vtable("RecordingUiTarget", 44, recorder)
+                    owner = next((n for n in functions if n.startswith("KeyboardEntryActivity::paintKey(")),
+                                 "xp_keyboard_draw_key")
+                    assert "vtable for RecordingUiTarget+0x8" in blocks[owner]
+                    bind(chain[i-1], recorder, "src/activities/util/KeyboardEntryActivity.cpp:160-166, src/components/RecordingUiTarget.h:32 and FreeInkUI/include/components/controls/button.h:84,91")
+                    chain.insert(i, recorder)
+                    break
+            if old_font in chain:
+                i = chain.index(old_font)
+                chain[i:i+3] = [glyph + "_slot", "xp_ffi::font_sd::metrics::glyph"]
+        # textm.rs:661-668,735. The miss callback is inside walk_glyphs.
+        draw = "xp_ffi::textm::draw_pixels::{closure#0}"
+        if draw in chain:
+            i = chain.index(draw)
+            walk = one("xp_core::textm::draw::walk_glyphs::", draw)
+            bind(walk, chain[i+1], "rust/crates/xp-ffi/src/textm.rs:661-668,735")
+            chain[i] = walk
+        for i in reversed(range(len(chain))):
+            n = chain[i]
+            if n in functions:
+                continue
+            if n == "Activity::onEnter()" and n in folded:
+                # Activity.cpp:10 and platformio.ini:343-344. LOG_DBG is
+                # compiled out. The folded entry must be just a return.
+                target = folded[n]
+                assert re.search(r"\bret$", blocks[target].strip()) and not functions[target]["calls"]
+                assert any(line.startswith(functions[target]["address"] + " 00000002 ") and line.endswith(n)
+                           for line in symbols)
+                if target == "Activity::onExit()":
+                    n = target
+                bind(chain[i-1], n, "src/activities/Activity.cpp:10, release empty entry")
+                proof.setdefault("release empty entry", {})[label] = blocks[target]
+                chain[i:] = [n]
+            elif n == "KOReaderSyncActivity::onWifiSelectionComplete(bool) [clone .part.0]":
+                owner = n.split(" [clone")[0]
+                chain[i:i+1] = [] if chain[i-1] == owner else [owner]
+            elif n.startswith("logImageDiagnostic("):
+                assert chain[i-1] == "xp_native_page_image_codec_log" and chain[i+1].startswith("logPrintf(")
+                chain.pop(i)
+            elif n == old_font:
+                chain[i] = "xp_font_lookup"
+            elif n.startswith(("freeink::SecureHttpClient::sendRequestOnce(", "freeink::SecureHttpClient::writeRequest(",
+                               "HttpDownloader::downloadToFile(", "SettingsActivity::SettingsActivity(")):
+                chain[i] = one(n.split("(")[0] + "(")
+            elif n.endswith("::connectionMatches() const") or n in ("SDCardManager::ready() const",
+                    "xp_ffi::app::bookmarks::persistence::path", engine + "allocate",
+                    "std::function<void (int)>::operator()(int) const", "xp_core::font::cache::decompress"):
+                chain.pop(i)
+            elif n.endswith("ReaderSection>::create") and chain[i+1].endswith("ReaderSection>::start"):
+                chain.pop(i)
+            elif n.endswith(("ReaderSection>::open", "ReaderSection>::create", "ReaderSection>::load_cache")):
+                chain[i] = session + "book_initial_section"
+            elif n.endswith("SdFontCacheCompat>::clear"):
+                chain[i] = "xp_ffi::font_sd::clear"
+            elif n.endswith(">>::move_book"):
+                chain[i] += "_with_state"
+            elif n.endswith(">>::move_book::{closure#0}"):
+                chain.pop(i)
+            elif n.endswith("Engine>::advance::{closure#0}"):
+                chain[i:i+1] = ["xp_core::textm::native::with_shaping::<i32, " + n + ">",
+                                "<xp_core::textm::native::Engine>::visual_advance",
+                                one("xp_core::textm::advance_pair::<xp_core::textm::native::Face, xp_core::textm::native::Codepoints")]
+            elif n.endswith("::Canvas>::text::{closure#0}::{closure#0}"):
+                chain[i-1:i+1] = [direct, direct + "::{closure#3}"]
+            elif n == "xp_ui_scene_gate_reject":
+                chain[i] += "_until_input"
+            elif n.startswith(("FileBrowserActivity::rows()", "LibraryListActivity::rows()")):
+                chain[i] = n.replace("rows()", "rows(" + n.split("::")[0] + "::RowContext&)")
+            elif n == engine + "fits":
+                band = one("<xp_ffi::app::epub::render_resources::renderer::bands::BandTurn<", ">::query")
+                bind(chain[i-1], band, "rust/crates/xp-ui/src/reader/render.rs:278-279")
+                chain[i] = band
+        # gh_release removes LOG_DBG (platformio.ini:344). Require its empty
+        # Activity::onEnter and prove that these exact log sites are gone.
+        if "Activity::onEnter()" in folded:
+            for i, n in enumerate(chain[:-1]):
+                if n == "xp_native_page_image_codec_log" and chain[i+1].startswith("GifCommon::Source::diagnostic("):
+                    # ImageBlock.cpp:170-198 handles probe errors itself.
+                    assert chain[i+2].startswith("logPrintf(")
+                    chain.pop(i+1)
+                    break
+                if chain[i+1].startswith("logPrintf(") and n.startswith((
+                    "UpdateUiActivity::rustResources()",  # UpdateUiActivity.cpp:512
+                    "KOReaderCredentialStore::setCustomHeader(",  # KOReaderCredentialStore.cpp:216
+                    "Activity::onExit()",  # Activity.cpp:12
+                    "XP_NETWORK_MODES_PHYSICAL::{lambda(long, unsigned short)",  # NetworkModeSelectionActivity.cpp:165
+                )):
+                    assert f"<{chain[i+1]}>" not in blocks[n if n in blocks else chain[i-1]]
+                    proof.setdefault("release LOG_DBG removed", {})[label] = chain[i:]
+                    del chain[i+1:]
+                    break
+        # section_owner/book.rs:54-65 calls chapter_toc (queries.rs:99),
+        # which accesses BookCache directly when the wrapper is inlined.
+        toc = "xp_ffi::app::epub::section_owner::book::toc"
+        if toc in chain and "xp_ffi::app::epub::book_owner::queries::toc" in chain:
+            i = chain.index(toc) + 1
+            if chain[i] == "xp_ffi::app::epub::book_owner::queries::toc":
+                chain[i] = "<xp_ffi::app::epub::book_owner::BookCache>::toc"
+        for i, n in enumerate(chain[:-1]):
+            if n.startswith("rustEpubResources(") and ">::assign(char const*, unsigned int)" in chain[i+1]:
+                # The native string assignment now calls _M_replace directly.
+                chain[i+1], = {c["name"] for c in functions[n]["calls"] if ">::_M_replace(" in c["name"] or ">::assign(char const*, unsigned int)" in c["name"]}
+            if "_M_construct<char const*>" in n and chain[i+1].startswith("std::char_traits<char>::copy("):
+                chain[i+1] = one("std::__cxx11::basic_string<char,", ">::_S_copy(char*, char const*, unsigned int)")
+            if n == "xp_ffi::app::clippings::append" and chain[i+1].startswith("rustEpubResources("):
+                # clippings/mod.rs:52 builds a path in memory. Only persist
+                # writes records here (transaction.rs:152-180, codec.rs:41).
+                if chain[i-1].endswith("16>>::persist"):
+                    writer = one("xp_ffi::app::clippings::codec::write_string::")
+                    write = "xp_ffi::app::clippings::codec::write::<xp_ffi::app::clippings_native::Handle>"
+                    steps = [writer]
+                    if write in functions:
+                        steps += [write, one("<xp_ffi::app::clippings_native::Handle as ", "File>::write")]
+                    att["edges"].append(dict(caller=steps[-1], callee=chain[i+1], kind="typed callback",
+                                             source="rust/crates/xp-ffi/src/app/clippings/native.rs:51"))
+                    chain[i:i+1] = steps
+                else:
+                    # sync.rs:122-164 and paths.rs:77-89,424. Keep the old
+                    # file-write bound as independent padding after path assembly.
+                    proof.setdefault("extra write allowance", {})[label] = chain[i+1:]
+                    route["allowance"] = chain[i+1:]
+                    del chain[i+1:]
+                break
+        # SdFat read-only lookup uses cmpName. createLFN is for writes.
+        create = "FatFile::createLFN(unsigned short, FatLfn_t*, unsigned char)"
+        if create in chain and "xp_native_sd_file_open" in chain:
+            chain[chain.index(create)] = create.replace("createLFN", "cmpName")
+        # The SDK reads in blocks (SDCardManager.cpp:406), and HalStorage.cpp:184
+        # now uses printf for errors. No single-byte concat/read wrappers remain.
+        if "SDCardManager::readFile(char const*)" in chain:
+            i = chain.index("SDCardManager::readFile(char const*)") + 1
+            if chain[i] in ("String::concat(char)", "FsBaseFile::read()"):
+                chain.pop(i)
+            elif chain[i] == "FsBaseFile::available() const":
+                chain[i] = "FsBaseFile::read(void*, unsigned int)"
+            elif chain[i].startswith("SDCardManager::openFileForRead("):
+                chain[i] = one("SDCardManager::openFileForReadWithBackup(")
+        if "HalStorage::rename(char const*, char const*)" in chain:
+            i = chain.index("HalStorage::rename(char const*, char const*)") + 1
+            if chain[i].startswith("FsVolume::rename("):
+                chain.pop(i)
+        for i, n in enumerate(chain[:-1]):
+            if n.startswith("HalStorage::writeFileAtomic(") and chain[i+1] == "Print::println(char const*)":
+                chain[i+1:] = [one("Print::printf(")]
+            if n == "InputManager::getState()" and chain[i+1] == "__analogReadMilliVolts":
+                # FreeInk InputManager.cpp:216 now samples an uncalibrated ADC.
+                chain[i+1:] = ["__analogRead"]
+            if n == "GfxRenderer::storeBwBuffer()" and chain[i+1].startswith("logPrintf("):
+                # GfxRenderer.cpp:2402. Resident store is a constant success.
+                assert not functions[n]["calls"]
+                del chain[i+1:]
+            if n.startswith("void OptionPopup::paintContent<false"):
+                leaves = json.loads((work / "linked-epub-leaves.json").read_text())["leaves"]
+                leaf, = [item for item in leaves if item["field"] == "popup_paint"]
+                chain[i-1] = leaf["function"]
+                bind(chain[i-2], chain[i-1], "src/activities/reader/RustEpubResources.cpp:1698, popup_paint")
+            if n.startswith("OptionPopup::handleInput(") and chain[i+1].startswith("std::_Function_handler<void (int)"):
+                confirm = "OptionPopup::confirmSelection()"
+                bind(confirm, chain[i+1], "src/components/OptionPopup.h:384, selected option callback")
+                chain.insert(i+1, confirm)
+            if n.endswith(">>::move_book_with_state") and chain[i+1].startswith("CLIPPING_PHYSICAL::"):
+                bind(n, chain[i+1], "rust/crates/xp-ffi/src/app/clippings_native.rs, CLIPPING_PHYSICAL")
+            if n.startswith(("FileBrowserActivity::rows(", "LibraryListActivity::rows(")):
+                bind(chain[i-1], n, "rust/crates/xp-ui/src/home/list_ffi.rs, Rows height/window")
+            if n.startswith(("FileBrowserActivity::rows(", "LibraryListActivity::rows(", "TextSettingsActivity::rows(")) and chain[i+1].startswith("freeink::ui::measureWrappedText("):
+                if f"<{chain[i+2]}>" in blocks[n]:
+                    chain.pop(i+1)
+        if label.startswith("rust-keyboard-sdk-key-") and "xp_native_sd_diagnostic" in chain:
+            # File metrics return None silently. The diagnostic belongs to the
+            # general cache miss, before the file-metrics-only substitution.
+            i = chain.index(glyph)
+            j = chain.index("xp_native_sd_diagnostic")
+            chain[i+1:j] = ["xp_font_lookup", "xp_ffi::font_sd::miss", "xp_ffi::font_sd::diagnostic"]
+        if label.startswith("r4-cold-"):
+            extract = "<xp_ffi::page_render::images::Physical as xp_core::assets::image::Services>::extract"
+            decode = extract.removesuffix("extract") + "decode"
+            if extract in chain or decode in chain:
+                target = extract if extract in chain else decode
+                if label.startswith("r4-cold-reader-"):
+                    i = chain.index(session + "render") + 1
+                    placement = "<xp_ffi::page_render::images::resident::Placement>::decode"
+                    via = ["xp_ffi::app::epub::render_resources::renderer::bands::render_image::<xp_ffi::app::epub::abi::XpEpubLeaves, xp_ffi::app::epub::render::RenderContext>",
+                           placement + "_missing", placement]
+                    if session + "book_contents" in chain:
+                        via.insert(0, session + "book_contents")
+                    chain[i:chain.index(target)] = via
+                elif "<xp_ffi::app::App>::definition_render" in chain:
+                    i = chain.index("<xp_ffi::app::App>::definition_render") + 1
+                    present = "xp_ffi::app::epub::children::lookup_bands::definition_bands::present"
+                    via = ["<xp_ffi::app::epub::children::definition_owned::DefinitionSession>::render_bands",
+                           present, present + "_page", "<xp_ffi::app::epub::children::lookup_bands::Frame>::prepare_page"]
+                    if target == decode:
+                        target = "xp_ffi::page_render::images::decode::render_into"
+                        via.extend(["<xp_ffi::page_render::images::resident::ResidentImage>::load_for_page",
+                                    "xp_ffi::page_render::images::resident::recovery::decode"])
+                    else:
+                        via.extend(["<xp_ffi::page_render::gray::OwnedGlyphs>::prepare",
+                                    "xp_ffi::page_render::gray::prepare", "xp_ffi::page_render::direct::record",
+                                    "xp_ffi::page_render::render::<xp_ffi::page_render::direct::Direct>"])
+                    chain[i:chain.index(target)] = via
+        # Physical leaves and inlined successors in the resident builds.
+        for i in reversed(range(1, len(chain))):
+            n, a = chain[i], chain[i-1]
+            if n.startswith("ClippingStoreFacade::moveBook(") and a.startswith(("WebFileBridge::", "(anonymous namespace)::operation(")):
+                chain[i:i+1] = [n.replace("moveBook", "moveNetworkBook"), "xp_clippings_p17_p18_move_network_book"]
+            elif n.endswith("::footnote::Number>::draw"):
+                # footnote.rs:261-297 now builds a highlight with empty resources.
+                j = next(j for j,t in enumerate(chain) if t.endswith("Footnote>::highlight::<true>"))
+                proof.setdefault("retired footnote number", {})[label] = chain[j+1:]
+                chain[j+1:] = ["xp_ui::reader_chrome::footnote_view"]
+                break
+            elif n.endswith("::Loaded>>::truncate") and n not in functions:
+                chain.pop(i)
+            elif a.endswith(">::book_initial_section") and n.startswith("rustEpubResources("):
+                bind(a, n, "rust/crates/xp-ffi/src/app/epub/section_owner/owner.rs, inlined load_cache file_read")
+            elif "Uc8279X3>::finish_bw" in a and n.startswith("freeink::(anonymous namespace)::busTable"):
+                bind(a, n, "rust/crates/xp-display/src/ultrachip/x3.rs:289, wait for busy")
+            elif n in ("OUTLINED_FUNCTION_1", "OUTLINED_FUNCTION_9") and a.endswith(("ListState>::update", "hits::Layout>::hit")) and label not in ("o5a-rebased-liststate-epilogue", "o5a-complete-child-input-1574-prologue"):
+                # Companion to the independently verified prologue or epilogue.
+                other = "o5a-rebased-liststate-epilogue" if a.endswith("ListState>::update") else "o5a-complete-child-input-1574-prologue"
+                known = spec["routes"][other]["segments"][-1]
+                chain[i], = {c["name"] for c in functions[a]["calls"] if c["name"].startswith("OUTLINED_FUNCTION_") and c["name"] != known}
+            elif n == "xp_ffi::page_render::direct::miss" and f"<{chain[i+1]}>" in blocks[a]:
+                chain.pop(i)
+            elif n.endswith("::measure_split") and not any(c["name"] == n for c in functions[a]["calls"]):
+                assert f"<{n}>" in blocks[a]
+                choose = "xp_layout::para::layout_split::choose::{closure#0}"
+                bind(choose, n, "rust/crates/xp-layout/src/para/paragraph_layout.rs:split, measurement callback")
+                chain.insert(i, choose)
+            elif (a.endswith("SdFontCacheCompat>::clear")
+                  and n in ("xp_native_sd_free", "<xp_core::sdfont::pool::Resident>::free_mini")
+                  and "clear_overflow>" in blocks["xp_ffi::font_sd::clear"]):
+                clear = "xp_ffi::font_sd::clear"
+                helper = sd_free_helper(label, blocks)
+                bind(helper, "xp_native_sd_free", "rust/crates/xp-ffi/src/font_sd.rs:327, scoped Services.free")
+                chain[i:i + int(n == helper)] = [clear, helper]
+            elif a.endswith("SdFontCacheCompat>::clear") and n.endswith(">::free_mini"):
+                chain[i] = "xp_ffi::font_sd::clear"
+            elif a == "xp_ffi::font_sd::metrics::glyph" and n.endswith(">>::read") and f"<{chain[i+1]}>" in blocks[a]:
+                chain.pop(i)
+            elif (a == "<xp_core::page::Reader>::string" and n == "<xp_core::page::Reader>::record"
+                  and i + 1 < len(chain) and chain[i+1] == "xp_core::section::decode_detailed"):
+                bind_reader_record(chain, i, functions)
+            elif n not in functions:
+                if n.startswith("xp_core::textm::native::with_shaping::") or n.endswith((">::open_dictionary_word_select", "Reader>::record", "Kind>::widths", ">>::preview", "RawVecInner>::deallocate")):
+                    chain.pop(i)
+                elif n.endswith(("Cache>::build_records::{closure#1}", ">::show_clipping_options")):
+                    bind(a, chain[i+1], "rust/crates/xp-core/src/epub/cache.rs:build_records" if "build_records" in n else "rust/crates/xp-ffi/src/app/epub/children:show_clipping_options")
+                    chain.pop(i)
+                elif n.startswith("miniz_oxide::inflate::core::init_tree::"):
+                    chain[i:i+1] = [n.replace("init_tree", "decompress"), one("<miniz_oxide::inflate::core::tables::FastTables as ", ">::build")]
+                elif n.endswith("FontCacheOwner>::begin"):
+                    chain[i] = "xp_ffi::font_runtime::begin"
+        flush = "<xp_ffi::dictionary::html::Writer>::flush"
+        if flush in functions:
+            for i, n in enumerate(chain[1:],1):
+                if "writeNormalizedXhtml" in n and (chain[i-1] == "xp_dictionary_html" or chain[i-1].endswith("html::Writer>::append")):
+                    bind(flush, n, "src/util/DictHtmlPages.cpp:writeNormalizedXhtml, 128-byte writer flush")
+                    chain.insert(i, flush)
+                    break
+        rebind_screen(chain, label, one, bind, blocks, callback, capture, stamp, proof)
+
+
+def rebind_screen(chain, label, one, bind, blocks, callback, capture, stamp, proof):
+    clip = "ClipSelectionActivity::render(RenderLock&&)"
+    adapter = "RustActivityAdapter::render(RenderLock&&)"
+    original = "RustActivityAdapter::paintRustScene(XpUiScene const&, bool)"
+    update = "UpdateUiActivity::render(RenderLock&&)"
+    hints = one("RoundedRaffTheme::drawButtonHints(")
+    if clip in chain and original in chain:
+        # ClipSelectionActivity.cpp:460-466,485. The buffered fallback rejects
+        # (RustActivityAdapter.cpp:30-35). Selected words use dictionary rows.
+        i = chain.index(clip) + 1
+        rows = "<xp_ffi::app::epub::children::lookup_bands::redraw::Rows>::prepare"
+        prefix = [one("ClipSelectionActivity::paintSelectionBands("), "xp_dictionary_words_present",
+                  "xp_ffi::app::epub::children::lookup_bands::redraw::selection_redraw::present", rows]
+        if "xp_page_paint" in chain:
+            chain[i:chain.index("xp_page_paint")+1] = prefix + [
+                "<xp_ffi::page_render::gray::OwnedGlyphs>::prepare", "xp_ffi::page_render::gray::prepare",
+                "xp_ffi::page_render::direct::record"]
+        elif any(n.startswith("logPrintf(") for n in chain):
+            j = next(j for j,n in enumerate(chain) if n.startswith("logPrintf("))
+            chain[i:j] = []  # Scene build failure at ClipSelectionActivity.cpp:456.
+        elif any(n.startswith(("GfxRenderer::drawText(", "GfxRenderer::getTextWidth(")) for n in chain):
+            footer = one("rustAppResources(GfxRenderer&, MappedInputManager&)::{lambda(XpAppText const*)")
+            bind(rows, footer, "selection_redraw.rs:58-69 and src/activities/RustAppResources.cpp:291-295")
+            bind(footer, hints, "src/activities/RustAppResources.cpp:295, current theme")
+            j = next(j for j,n in enumerate(chain) if n.startswith(("GfxRenderer::drawText(", "GfxRenderer::getTextWidth(")))
+            chain[i:j] = prefix + [footer, hints]
+        elif chain[-1] == "xp_ui_selection_paint":
+            chain[i:] = [original, "RustActivityAdapter::rejectRustScene()", "xp_ui_scene_gate_reject_until_input"]
+        else:
+            # Selection no longer invokes the buffered frame prewarmer.
+            # The page instead prepares the resident glyph plan.
+            proof.setdefault("replaced selection prewarm", {})[label] = chain[i:]
+            chain[i:] = prefix + ["<xp_ffi::page_render::gray::OwnedGlyphs>::prepare",
+                                  "xp_ffi::page_render::gray::prepare", "xp_ffi::page_render::direct::record",
+                                  "xp_ffi::page_render::render::<xp_ffi::page_render::direct::Direct>"]
+        return
+    if adapter not in chain and update not in chain:
+        return
+    if adapter in chain:
+        i = chain.index(adapter)
+        owner = chain[i-1].split("::")[0]
+        if owner == "ActivityManager":
+            owner = "SettingsUiActivity"
+            chain[i] = owner + "::render(RenderLock&&)"
+            bind(chain[i-1], chain[i], "src/activities/ActivityManager.cpp:begin, active settings render")
+            i += 1
+        else:
+            chain.pop(i)
+    else:
+        owner = "UpdateUiActivity"
+        i = chain.index(update) + 1
+        if not chain[i].startswith("GfxRenderer::drawUiScene("):
+            return
+    if owner == "TextSettingsActivity":
+        prefix = [one(owner+"::renderTextBands(")]
+        freeze = one(owner+"::prepareTextBands(", "::{lambda(void*, ListBandPresentation&, XpUiCommand const&, XpUiRect)#1}::_FUN")
+        prepare = [one(owner+"::tryTextBands("), one(owner+"::prepareTextBands(")]
+    elif owner == "UpdateUiActivity":
+        prefix = [one(owner+"::prepareUpdateBands(")]
+        freeze = one(owner+"::freeze(")
+        prepare = capture[2:3]
+    else:
+        if owner == "SettingsUiActivity":
+            prefix = [one("RustActivityAdapter::renderBandList(")]
+            freeze = one(owner+"::render(RenderLock&&)::{lambda(void*, ListBandPresentation&")
+        else:
+            prefix = [one("RustActivityAdapter::renderRowList(")]
+            freeze = one(owner+"::freezeResource(")
+        prepare = [one("RustActivityAdapter::tryBandList(", "Receipt*"), capture[2]]
+    if chain[i] == "RustActivityAdapter::rejectRustScene()":
+        chain[i:i] = prefix
+        return
+    if chain[i].startswith(owner+"::buildRustScene("):
+        if owner in ("FileBrowserActivity", "LibraryListActivity"):
+            build = one(owner+"::render(RenderLock&&)::{lambda(RustActivityAdapter&")
+            bind(prefix[-1], build, "src/activities/home/"+owner+".cpp:render, renderRowList builder")
+            chain[i:i+1] = prefix + [build, one(owner+"::buildRows(")]
+        else:
+            if owner == "SettingsUiActivity":
+                bind(prefix[-1], chain[i], "src/activities/settings/SettingsUiActivity.cpp:428, virtual builder")
+            chain[i:i] = prefix
+        return
+    if original in chain and chain[chain.index(original)+1].startswith("RustActivityAdapter::publishRustScene("):
+        chain[i:chain.index(original)+1] = prefix + prepare[:1] + [one("RustActivityAdapter::finishPaintedScene(")]
+        return
+    source = "src/components/ListBandPresentation.cpp:469-499 and " + owner + "::render"
+    bind(callback, freeze, source)
+    path = prefix + prepare + capture[3:-2] + [freeze]
+    if owner == "FileBrowserActivity":
+        path.append(one("freezeListLeaf("))
+    if hints in chain:
+        if owner != "UpdateUiActivity":
+            footer = one("ListBandPresentation::footer(")
+            paint = one(footer+"::{lambda(")
+            bind(stamp, paint, "src/components/ListBandChrome.cpp:15-26")
+            bind(paint, hints, "src/components/ListBandChrome.cpp:22")
+            path += [footer, stamp, paint]
+            chain[i:chain.index(hints)] = path
+        else:
+            j = next(j for j,n in enumerate(chain) if n.startswith("UpdateUiActivity::rustResources("))
+            bind(stamp, chain[j], source)
+            chain[i:j] = path + [stamp]
+    elif any(n.startswith("GfxRenderer::drawUiText(") for n in chain):
+        j = next(j for j,n in enumerate(chain) if n.startswith("GfxRenderer::drawUiText("))
+        chain[i:j] = path + [one("ListBandPresentation::text(")]
+    elif owner == "LibraryListActivity":
+        j = next(j for j,n in enumerate(chain) if n.startswith(owner+"::paintHeader("))
+        head = [one("ListBandPresentation::captureHeader(")] if any(n.startswith("ListBandPresentation::captureHeader(") for n in blocks) else []
+        paint = one(owner+"::freezeResource(", "::{lambda(")
+        bind(stamp, paint, source)
+        chain[i:j+1] = path + [*head, stamp, paint]
+    else:
+        assert any(n.startswith("refreshSharedUiThemeTokens(") for n in chain), (label,owner,chain[i][:55])
+        j = next(j for j,n in enumerate(chain) if n.startswith("refreshSharedUiThemeTokens("))
+        chain[i:j] = path + [one("ListBandPresentation::screenHeader("), *([one("PreparedHeader::capture(")] if any(n.startswith("PreparedHeader::capture(") for n in blocks) else []),
+                            one("BaseTheme::prepareHeader(")]

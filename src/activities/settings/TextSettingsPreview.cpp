@@ -45,9 +45,7 @@ bool relayout(PreviewLayout& layout, const GfxRenderer& renderer, const XpUiText
   return layout.page != nullptr;
 }
 }  // namespace
-void renderPreview(GfxRenderer& renderer, PreviewLayout& layout, int padding, int labelGap, Rect bounds,
-                   const char* caption) {
-  XpUiTextPreviewKey key{};
+Preview::Preview(const GfxRenderer& renderer, int padding, int labelGap, Rect bounds) {
   key.font_id = SETTINGS.getReaderFontId();
   key.point_size = SETTINGS.fontPointSize;
   key.margin = SETTINGS.screenMargin;
@@ -59,16 +57,19 @@ void renderPreview(GfxRenderer& renderer, PreviewLayout& layout, int padding, in
   key.word_spacing = SETTINGS.wordSpacing;
   key.focus = SETTINGS.focusReadingEnabled != 0;
   key.hyphenation = SETTINGS.hyphenationEnabled != 0;
-  const int lineHeight = key.font_id ? renderer.getTextHeight(key.font_id) : 0;
-  XpUiTextPreviewGeometry geometry{};
+  lineHeight = key.font_id ? renderer.getTextHeight(key.font_id) : 0;
   xp_ui_text_preview_geometry({static_cast<int16_t>(bounds.x), static_cast<int16_t>(bounds.y),
                                static_cast<int16_t>(bounds.width), static_cast<int16_t>(bounds.height)},
                               padding, labelGap, renderer.getTextHeight(UI_10_FONT_ID), lineHeight,
                               key.font_id ? renderer.getLineHeight(key.font_id, key.compression) : 0, &key, &geometry);
-  if (geometry.caption_visible) renderer.drawText(UI_10_FONT_ID, geometry.caption.x, geometry.caption.y, caption);
-  if (!geometry.text_visible) return;
   key.width = geometry.text.w;
   key.height = geometry.text.h;
+}
+void Preview::drawCaption(const GfxRenderer& renderer, const char* caption) const {
+  if (geometry.caption_visible) renderer.drawText(UI_10_FONT_ID, geometry.caption.x, geometry.caption.y, caption);
+}
+void Preview::layOut(const GfxRenderer& renderer, PreviewLayout& layout) {
+  if (!geometry.text_visible) return;
   if (!xp_ui_text_preview_same(&key, &layout.key) || !layout.page) {
     if (auto* cache = renderer.getFontCacheManager())
       cache->prewarmCache(key.font_id, I18N.get(StrId::STR_FONT_PREVIEW_TEXT), key.focus ? 0x03 : 0x01);
@@ -78,6 +79,16 @@ void renderPreview(GfxRenderer& renderer, PreviewLayout& layout, int padding, in
     }
     layout.key = key;
   }
-  if (layout.page) layout.page->render(renderer, key.font_id, geometry.text.x, geometry.text.y);
+  page = layout.page.get();
+}
+bool Preview::drawPage(GfxRenderer& renderer) const {
+  return !page || page->render(renderer, key.font_id, geometry.text.x, geometry.text.y);
+}
+void renderPreview(GfxRenderer& renderer, PreviewLayout& layout, int padding, int labelGap, Rect bounds,
+                   const char* caption) {
+  Preview preview(renderer, padding, labelGap, bounds);
+  preview.drawCaption(renderer, caption);
+  preview.layOut(renderer, layout);
+  preview.drawPage(renderer);
 }
 }  // namespace textsettings

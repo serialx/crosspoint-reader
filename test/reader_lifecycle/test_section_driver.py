@@ -1,10 +1,11 @@
 """Build through the actual reader Section and compare frozen CP2 cache bytes."""
+from evidence_directory import evidence_directory
+from test_part import positive_only
 from pathlib import Path
 import hashlib
 import json
 import os
 import subprocess
-import tempfile
 import struct
 import shutil
 import zipfile
@@ -13,10 +14,21 @@ from test_popup_resource import definition, replace_once, native_leaf
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def main():
+def historical_section(data, partial):
+    """Undo only the v80 header insertion for the frozen CP2 byte comparison."""
+    assert data[0] == (202 if partial else 80) and data[22] == 0
+    out = bytearray(data)
+    pages, lut = struct.unpack_from('<HI', data, 23)
+    for offset in (*range(25, 45, 4), *range(lut, lut + pages * 4, 4)):
+        value, = struct.unpack_from('<I', data, offset)
+        struct.pack_into('<I', out, offset, value - 1)
+    del out[22]
+    out[0] = 214 if partial else 68
+    return bytes(out)
+
+
+def main(output):
     source = section_owner_source(ROOT) + (ROOT / 'test/reader_lifecycle/section_driver_oracle.cpp').read_text()
-    output = Path(os.environ.get('XP_SECTION_DRIVER_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='section-driver-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp, binary = output / 'oracle.cpp', output / 'oracle'
     cpp.write_text(source)
     book, cache = section_fixture(output)
@@ -72,20 +84,21 @@ def main():
             case_cache, frozen = cases[name]
             data = (case_cache / 'sections/0.bin').read_bytes()
             partial = '-partial-' in name
-            assert data[0] == (209 if partial else 73), (name, data[0])
-            historical = bytes([214 if partial else 68]) + data[1:]
-            actual = dict(bytes=len(data), sha256=hashlib.sha256(historical).hexdigest())
+            historical = historical_section(data, partial)
+            actual = dict(bytes=len(historical), sha256=hashlib.sha256(historical).hexdigest())
             check['cache'] = actual
             assert actual == frozen, (name, actual, frozen)
             if name.startswith('plain-'):
                 legacy['partial' if partial else 'complete'] = historical
         elif name.startswith('upgrade-'):
             rebuilt = section_file.read_bytes()
-            assert rebuilt == bytes([73]) + legacy['complete'][1:], name
+            assert historical_section(rebuilt, False) == legacy['complete'], name
     # The retired native null-popup mutation remains in the historical oracle.
     # This mutant checks the corresponding callback behavior on the actual owner.
     production_path = ROOT / 'rust/crates/xp-ffi/src/app/epub/section_owner/lifecycle.rs'
     production = production_path.read_bytes()
+    if positive_only():
+        return
     copied_repo = output / 'popup-mutant-source'
     copied_rust = copied_repo / 'rust'
     shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))
@@ -131,4 +144,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_SECTION_DRIVER_EVIDENCE_DIR', 'section-driver-') as output:
+        main(output)

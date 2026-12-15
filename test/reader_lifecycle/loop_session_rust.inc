@@ -324,10 +324,10 @@ Bridge::Bridge(EpubReaderActivity& value) : owner(value), seededSection(bool(val
     return {static_cast<uint32_t>(result.heldMs), uint8_t(result.prev), uint8_t(result.next), 0, 0};
   };
   seed.back = [](void* raw) -> uint8_t { unlocked(); return context(raw).owner.handleBackNavigation(); };
-  seed.turn = [](void* raw, uint8_t forward) -> uint8_t { unlocked(); return context(raw).owner.pageTurn(forward != 0); };
+  seed.turn = [](void* raw, uint8_t forward) -> uint8_t { if (lockDepth) locked(); else unlocked(); return context(raw).owner.pageTurn(forward != 0); };
   seed.skip = [](void* raw, int32_t amount) -> uint8_t { unlocked(); return context(raw).owner.skipPages(amount); };
   seed.note = [](void* raw, uint8_t forward, uint8_t success) {
-    unlocked(); context(raw).owner.notePageTurn(forward != 0, success != 0);
+    if (lockDepth) locked(); else unlocked(); context(raw).owner.notePageTurn(forward != 0, success != 0);
   };
   seed.toolbar = [](void* raw) -> uint8_t { unlocked(); return context(raw).owner.usesToolbarMenu(); };
   seed.bookmark = [](void* raw) { unlocked(); context(raw).owner.addBookmark(); };

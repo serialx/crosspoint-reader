@@ -6,7 +6,7 @@
 
 // The test-only ArduinoJson copy increments this in CollectionIterator::next.
 size_t bleJsonIteratorSteps = 0;
-#include "BlePageTurnerJson.h"
+#include "BleStoreWire.h"
 
 namespace {
 struct CountingAllocator : ArduinoJson::Allocator {

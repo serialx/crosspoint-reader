@@ -42,7 +42,7 @@ inline int testSetTime(const timeval* tv, const void*) {
 #define settimeofday testSetTime
 inline bool cpuOk = true;
 inline int cpuFreq = 160;
-constexpr int INPUT = 0;
+constexpr int INPUT = 0, INPUT_PULLUP = 2, LOW = 0;
 inline void pinMode(int pin, int mode) { printf("pinMode %d %d\n", pin, mode); }
 inline int getCpuFrequencyMhz() {
   puts("cpu get");

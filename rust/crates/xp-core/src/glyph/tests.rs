@@ -307,3 +307,129 @@ fn page_shade_matches_pixels_at_byte_clip_and_strip_edges() {
         }
     }
 }
+
+#[test]
+fn packed_glyph_matches_scalar_on_clipped_strips() {
+    let mut seed = 0x643d123fu32;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as u8
+    };
+    let background: [u8; 256] = core::array::from_fn(|_| random());
+    let bits: [u8; 256] = core::array::from_fn(|_| random());
+    for width in [1, 7, 8, 9, 12, 16, 24, 31] {
+        for two in [true, false] {
+            let src = &bits[..((width * 19 * (1 + i32::from(two)) + 7) / 8) as usize];
+            for rotation in 0..4 {
+                for off in 0..8 {
+                    for plane in 0..3 {
+                        for (origin, rows) in [(0, 24), (6, 11), (12, 1)] {
+                            let mut a = background;
+                            let mut b = background;
+                            let mut t = target(&mut a);
+                            t.stride = 7;
+                            t.orientation = rotation;
+                            t.plane = plane;
+                            t.origin_y = origin;
+                            t.rows = rows;
+                            t.clip.left = 2;
+                            t.clip.bottom = 23;
+                            let frame = Frame {
+                                x: off - 2,
+                                y: off - 1,
+                                dx_x: 1,
+                                dx_y: 0,
+                                dy_x: 0,
+                                dy_y: 1,
+                            };
+                            Surface::new(&t, &mut a)
+                                .unwrap()
+                                .bitmap::<true, false>(src, width, 19, frame, two, true);
+                            Surface::new(&t, &mut b)
+                                .unwrap()
+                                .bitmap::<false, false>(src, width, 19, frame, two, true);
+                            assert_eq!(a,b,"width {width}, rotation {rotation}, plane {plane}, offset {off}, band {origin}/{rows}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "paired-gray")]
+#[test]
+fn paired_text_matches_clipped_planes() {
+    for orientation in 0..4 {
+        for two_bit in [true, false] {
+            let mut both = [0; 192];
+            let mut t = target(&mut both);
+            t.strip = 2;
+            t.plane = 1;
+            t.orientation = orientation;
+            t.clip = Clip {
+                left: 3,
+                top: 1,
+                right: 19,
+                bottom: 21,
+            };
+            let draw = |s: &mut Surface<'_>| {
+                s.fill(0, 0, 16, 8, false);
+                s.placed_ink(&[0x1b; 32], -2, 3, 11, 9, two_bit, true, false);
+                s.placed_ink(&[0xb1; 32], 10, 17, 9, 11, two_bit, false, true);
+                s.pixel(7, 6, true);
+                s.checkerboard(4, 12, 3, 5);
+            };
+            draw(&mut Surface::new(&t, &mut both).unwrap());
+            for (n, plane) in both.chunks_exact(96).enumerate() {
+                let mut bytes = [0; 96];
+                let single = GlyphTarget {
+                    strip: 1,
+                    plane: n as u8 + 1,
+                    buffer_len: 96,
+                    buffer: bytes.as_mut_ptr(),
+                    ..t
+                };
+                draw(&mut Surface::new(&single, &mut bytes).unwrap());
+                assert_eq!(plane, bytes);
+            }
+            t.buffer_len = 191;
+            assert!(!t.valid());
+        }
+    }
+}
+
+#[test]
+fn rectangle_rows_match_pixels_across_byte_edges() {
+    for orientation in 0..4 {
+        for (origin_y, rows) in [(0, 24), (7, 9), (14, 1), (24, 0)] {
+            for state in [false, true] {
+                for (x, y, w, h) in [(-2, 3, 11, 19), (7, 0, 2, 24), (2, 4, 25, 9), (9, 2, 4, 5)] {
+                    let mut actual = [0x96; 160];
+                    let mut expected = actual;
+                    let mut t = target(&mut actual);
+                    t.width = 29;
+                    t.stride = 6;
+                    t.origin_y = origin_y;
+                    t.rows = rows;
+                    t.buffer_len = (rows * t.stride) as u32;
+                    t.orientation = orientation;
+                    t.clip.left = 1;
+                    t.clip.bottom = 20;
+                    let mut pixels = Surface::new(&t, &mut expected).unwrap();
+                    for py in y..y + h {
+                        for px in x..x + w {
+                            pixels.pixel(px, py, state);
+                        }
+                    }
+                    Surface::new(&t, &mut actual)
+                        .unwrap()
+                        .fill(x, y, w, h, state);
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
+}

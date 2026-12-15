@@ -1,0 +1,65 @@
+[
+  {
+    "section": "test_kerning_ligature/0/7.layout",
+    "spine": "OEBPS/chapter6.xhtml",
+    "pages": 3,
+    "bytes": 113847,
+    "sha256": "5f5c80abc9e71cb8e01bbce82d99bc3fa00b6dd16fcd7bd240a8ee96943beb5d"
+  },
+  {
+    "section": "test_kerning_ligature/1/2.layout",
+    "spine": "OEBPS/chapter1.xhtml",
+    "pages": 6,
+    "bytes": 47594,
+    "sha256": "8ce11af9d8f8fbe0fac39d23a225a48410146a7fa9a676a9be304c465fc707df"
+  },
+  {
+    "section": "test_kerning_ligature/1/7.layout",
+    "spine": "OEBPS/chapter6.xhtml",
+    "pages": 18,
+    "bytes": 147171,
+    "sha256": "1f4413d3d2f8efd182da390291082694a1df5f41598a95473c82d10de0fb2639"
+  },
+  {
+    "section": "test_kerning_ligature/1/8.layout",
+    "spine": "OEBPS/chapter7.xhtml",
+    "pages": 19,
+    "bytes": 149920,
+    "sha256": "579591653f954f0ac817c152b832b6585eb75e97f8d99d880c2b962e8b02dfba"
+  },
+  {
+    "section": "test_kerning_ligature/1/9.layout",
+    "spine": "OEBPS/chapter8.xhtml",
+    "pages": 16,
+    "bytes": 131199,
+    "sha256": "49f11ed546ca8b93e09b2450ba3e49f283c10e81f4f39510aecee78435b22bfe"
+  },
+  {
+    "section": "test_kerning_ligature/2/7.layout",
+    "spine": "OEBPS/chapter6.xhtml",
+    "pages": 6,
+    "bytes": 114188,
+    "sha256": "8e51eae3b09513905141bf6530fe9ef3e1a33dd23977bcfda53d31ae3e2d2d3f"
+  },
+  {
+    "section": "test_supsub/0/7.layout",
+    "spine": "OEBPS/chapter7.xhtml",
+    "pages": 1,
+    "bytes": 10223,
+    "sha256": "a00626913f60cbbdaab2cd0fa1bef415f857402538097ffb69272989c06d80d1"
+  },
+  {
+    "section": "test_supsub/1/7.layout",
+    "spine": "OEBPS/chapter7.xhtml",
+    "pages": 3,
+    "bytes": 11987,
+    "sha256": "858c844e350b641ce04cf62545a61e0115aec41a37163551f07ac1a05c328786"
+  },
+  {
+    "section": "test_supsub/2/7.layout",
+    "spine": "OEBPS/chapter7.xhtml",
+    "pages": 1,
+    "bytes": 10170,
+    "sha256": "f99403fb25d75974969b4cd37e74b0935b41ad1e6d013cba9b1eaa99d3125fe4"
+  }
+]

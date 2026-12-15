@@ -123,7 +123,7 @@ impl Services<Owner> for Host<'_> {
             self.app.queue(Transition::Push(self.owner(child)));
         }
     }
-    fn home(&self) -> Option<Owner> {
+    fn home(&self, _: bool) -> Option<Owner> {
         assert!(!self.locked.get());
         Some(self.owner(0))
     }

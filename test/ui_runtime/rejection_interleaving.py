@@ -95,6 +95,8 @@ class TextSettingsActivity:public SettingsUiActivity {
  public:
  using SettingsUiActivity::SettingsUiActivity;
  XpUiTextState state{};
+ struct Registry { bool findFamily(const std::string&) const { return true; } };
+ Registry* registry_ = nullptr;
  struct Font {std::string name;bool isBuiltin;uint8_t settingIndex;};
  struct Size {uint8_t pointSize;};
  std::vector<Font> fonts_{{"first",true,0},{"second",true,1}};
@@ -200,6 +202,9 @@ int main(int argc,char** argv){
    input={};a.buildOk=r.paintOk=true;paint(a);
    if(action==0)input.pressed=1u<<unsigned(MappedInputManager::Button::Up);
    else input.rawPressed=3;
+   a.loop();assert(SETTINGS.writes==settings.writes);
+   input={};
+   input.released=1u<<unsigned(action==0?MappedInputManager::Button::Up:MappedInputManager::Button::Right);
    a.loop();assert(SETTINGS.writes==settings.writes+1);
    assert(a.finished==unsigned(action==2)+1);
   }

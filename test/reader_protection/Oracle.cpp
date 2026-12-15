@@ -23,7 +23,7 @@ size_t rustAttempts = 0;
 extern "C" void* xp_app_test_protection_open(const XpAppResources*, const XpEpubLeaves*, XpAppText, XpAppTextSink,
                                              void*);
 extern "C" bool xp_app_test_protection_stream(const XpAppResources*, const XpEpubLeaves*, void*, XpAppText, XpBookSink,
-                                              void*);
+                                              void*, bool*);
 extern "C" size_t heap_caps_get_largest_free_block(uint32_t) { return protection_test::largest; }
 XpAppText wire(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 std::string owned(XpAppText s) { return {reinterpret_cast<const char*>(s.data), s.len}; }
@@ -120,13 +120,15 @@ Result run(bool rust, const std::string& path, size_t fail, int keyKind, int64_t
       std::string entry = "OPS/chapter.xhtml";
       assert(leaves.protection_encrypted(book, wire(entry)));
       assert(leaves.protection_size(book, wire(entry)) > 0);
+      bool shortage = false;
       result.streamed = xp_app_test_protection_stream(
           &resources, &leaves, book, wire(entry),
           [](void* raw, const uint8_t* bytes, size_t length) -> uint8_t {
             static_cast<Result*>(raw)->bytes.append(reinterpret_cast<const char*>(bytes), length);
             return !rejectSink;
           },
-          &result);
+          &result, &shortage);
+      assert(!shortage);
       leaves.protection_close(book);
     }
   } else {

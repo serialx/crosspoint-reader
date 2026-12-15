@@ -10,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <variant>
 #include <vector>
@@ -122,7 +123,11 @@ struct Activity {
   }
 };
 struct WifiSelectionActivity : Activity {
+  enum class PopupAfter { Cancel };
   WifiSelectionActivity(GfxRenderer& r, MappedInputManager& i) : Activity("WifiSelection", r, i) {}
+  WifiSelectionActivity(GfxRenderer& r, MappedInputManager& i, PopupAfter when) : WifiSelectionActivity(r, i) {
+    assert(when == PopupAfter::Cancel);
+  }
 };
 struct FileBrowserActivity : Activity {
   enum class Mode { PickFirmware };
@@ -393,7 +398,14 @@ struct FontInstaller {
 };
 struct {
   int registry() { return 0; }
+  void refreshRegistry() { record("font.registry"); }
+  void releaseForStorage(GfxRenderer&) { record("font.suspend"); }
+  void applyUiFont(GfxRenderer&, const char*) {}
 } sdFontSystem;
+struct {
+  const char* sdFontFamilyName = "";
+  const char* uiFontFamilyName = "";
+} SETTINGS;
 struct HttpDownloader {
   enum { OK, ABORTED, FAIL };
   static constexpr unsigned MIN_TLS_FREE_HEAP = 40000, MIN_TLS_MAX_ALLOC = 20000;

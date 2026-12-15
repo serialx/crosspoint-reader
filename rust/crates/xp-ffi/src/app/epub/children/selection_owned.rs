@@ -26,11 +26,22 @@ pub(super) struct FootnotePublication {
     pub(super) ready: bool,
     pub(super) gate: xp_ui::runtime::SceneGate,
 }
+// The buffered path uses the saved rectangle. After a successful band draw the source uses its layout.
+#[repr(C)]
+pub(super) union FootnoteRegion {
+    pub(super) snapshot: Rect,
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) shown: super::footnote::Layout,
+}
 #[repr(C)]
 pub(super) struct FootnoteFrame {
     pub(super) commands: [Command; 2],
     pub(super) snapshot: Option<Buffer>,
-    pub(super) snapshot_rect: Rect,
+    pub(super) region: FootnoteRegion,
     pub(super) snapshot_index: i32,
     pub(super) rendering_selected: i32,
 }
@@ -69,7 +80,9 @@ impl Footnote {
                 ptr::addr_of_mut!((*out).frame).write(UnsafeCell::new(FootnoteFrame {
                     commands: [Command::default(); 2],
                     snapshot: None,
-                    snapshot_rect: Rect::default(),
+                    region: FootnoteRegion {
+                        snapshot: Rect::default(),
+                    },
                     snapshot_index: -1,
                     rendering_selected: 0,
                 }));
@@ -193,9 +206,52 @@ impl Lookup {
         Some(owner)
     }
 }
+impl Footnote {
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            super::super::render::xp_native_reader_source(
+                ptr::addr_of_mut!((*self.frame.get()).commands).cast(),
+                0,
+            );
+        }
+    }
+}
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "reader-strips"),
+    not(feature = "app-test")
+))]
+impl Drop for Footnote {
+    fn drop(&mut self) {
+        self.forget_source();
+    }
+}
+
 impl LookupData {
+    pub(super) fn forget_source(&self) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "reader-strips"),
+            not(feature = "app-test")
+        ))]
+        unsafe {
+            super::super::render::xp_native_reader_source(
+                ptr::addr_of_mut!((*self.frame.get()).commands).cast(),
+                0,
+            );
+        }
+    }
     /// Caller holds the render lifetime lock. No paint loan may span this call.
     pub(super) unsafe fn release_page(&self) {
+        self.forget_source();
         unsafe { drop((*self.page.get()).take()) };
     }
 }

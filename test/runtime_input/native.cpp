@@ -5,6 +5,16 @@
 #include "MappedInputManager.h"
 std::vector<std::string> trace;
 class GfxRenderer {};
+constexpr unsigned long GO_BACK_OR_HOME_MS = 1000;
+namespace BoardConfig {
+constexpr int PIN_UNASSIGNED = -1;
+struct Board {
+  struct {
+    int back, power;
+  } input;
+};
+constexpr Board ACTIVE{{1, 2}};
+}  // namespace BoardConfig
 unsigned homeReads = 0;
 HomeButtonAction action = HomeButtonAction::Ignore;
 struct {
@@ -14,7 +24,9 @@ struct {
   }
 } activityManager;
 struct CrossPointSettings {
-  enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
+  static bool hasPowerDoubleClick() { return true; }
+  int doublePwrBtn = 0;
+  enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE, IGNORE = 0 };
   int vibration = VIBRATION_TOUCH_PAGE, hapticIntensity = 1;
 } SETTINGS;
 struct HalHaptics {

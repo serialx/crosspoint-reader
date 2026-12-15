@@ -7,6 +7,7 @@ use core::{alloc::Layout as Allocation, ptr};
 use std::{boxed::Box, cell::RefCell, vec::Vec};
 use xp_ui::app::Services as _;
 use xp_ui::{
+    ffi::SceneView,
     list::Style,
     model::{self, Input},
 };

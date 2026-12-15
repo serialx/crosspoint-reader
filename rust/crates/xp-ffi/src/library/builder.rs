@@ -73,6 +73,15 @@ pub struct Stats {
     pub replaced: bool,
     pub ranks_degraded: bool,
     pub dedup_degraded: bool,
+    pub out_of_memory: bool,
+}
+impl Stats {
+    fn allocation<T>(&mut self, result: Option<T>) -> Option<T> {
+        if result.is_none() {
+            self.out_of_memory = true;
+        }
+        result
+    }
 }
 impl Services {
     fn op(&self, op: u8, id: u32, path: &[u8], data: *mut u8, len: usize, arg: u64) -> i64 {
@@ -437,7 +446,35 @@ fn ext(name: &[u8], suffix: &[u8]) -> bool {
 fn hidden(name: &[u8]) -> bool {
     name.first() == Some(&b'.') || crate::system_items::hidden_name(name)
 }
+fn root_name(path: &[u8]) -> &[u8] {
+    path.strip_suffix(&[0])
+        .unwrap_or(path)
+        .split(|&b| b == b'/')
+        .find(|part| !part.is_empty() && *part != b".")
+        .unwrap_or_default()
+}
+
+fn resource_root(path: &[u8]) -> bool {
+    let name = root_name(path);
+    [
+        b"fonts".as_slice(),
+        b"dictionaries",
+        b"plugins",
+        b"sleep",
+        b"sleep-overlay",
+    ]
+    .iter()
+    .any(|root| name.eq_ignore_ascii_case(root))
+}
+
 pub fn book(path: &[u8]) -> bool {
+    let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
+    if resource_root(path)
+        || name.eq_ignore_ascii_case(b"my clippings.txt")
+        || name.eq_ignore_ascii_case(b"crash_report.txt")
+    {
+        return false;
+    }
     !path.split(|&c| c == b'/').any(|p| p != b"." && hidden(p))
         && [b".epub".as_slice(), b".txt", b".md", b".xtc", b".xtch"]
             .iter()
@@ -448,6 +485,7 @@ struct Index<'a> {
     head: Header,
     failed: bool,
     opened: bool,
+    out_of_memory: bool,
     output: Text,
 }
 impl<'a> Index<'a> {
@@ -459,10 +497,16 @@ impl<'a> Index<'a> {
             head: Header::default(),
             failed: false,
             opened: false,
+            out_of_memory: false,
             output: Text::new(),
         };
         if !v.file.valid() {
             v.failed = true;
+            return v;
+        }
+        // Rebuild a short file. An I/O error on a complete index must preserve it.
+        if v.file.value(9) < 64 {
+            v.file.close();
             return v;
         }
         if v.file.read(pod_mut(&mut v.head)) != 64 {
@@ -519,6 +563,7 @@ impl Read for Index<'_> {
         }
         let start = self.output.len();
         if self.output.try_reserve(len).is_err() {
+            self.out_of_memory = true;
             self.failed = true;
             return None;
         }
@@ -714,6 +759,7 @@ impl Walk<'_, '_> {
                 self.next_seen = index.head.next_seen;
                 prior_count = index.head.books as usize;
                 let Some(mut list) = Buffer::<Prior>::new(s, prior_count.max(1)) else {
+                    self.stats.out_of_memory = true;
                     s.event(37);
                     return None;
                 };
@@ -773,7 +819,7 @@ impl Walk<'_, '_> {
             .rposition(|&c| c == b'.')
             .filter(|&i| i != 0)
             .unwrap_or(name.len());
-        let mut title = copy(&name[..stem])?;
+        let mut title = self.stats.allocation(copy(&name[..stem]))?;
         let mut author = Text::new();
         let (mut title_book, mut author_book) = (false, false);
         let mut title_staged = false;
@@ -794,14 +840,14 @@ impl Walk<'_, '_> {
             reuse = old.size == size
                 && mtime != 0
                 && r.mtime == mtime
-                && previous.head.fold == 4
+                && previous.head.fold == 5
                 && previous.head.metadata == u8::from(self.metadata)
                 && r.metadata == u8::from(expected);
             if reuse {
                 if !previous.blob(&r, 2) {
                     return None;
                 }
-                author = copy(&previous.output)?;
+                author = self.stats.allocation(copy(&previous.output))?;
                 let has_title = previous.blob(&r, 1) && !previous.output.is_empty();
                 if !has_title && previous.failed {
                     return None;
@@ -809,7 +855,7 @@ impl Walk<'_, '_> {
                 entry.record = r;
                 author_book = !author.is_empty();
                 if has_title {
-                    title = copy(&previous.output)?;
+                    title = self.stats.allocation(copy(&previous.output))?;
                     title_book = true;
                 }
                 self.stats.reused += 1;
@@ -849,7 +895,9 @@ impl Walk<'_, '_> {
                     title_staged = true;
                 }
                 if author_len > 0 {
-                    author = copy(unsafe { slice::from_raw_parts(author_ptr, author_len) })?;
+                    author = self.stats.allocation(copy(unsafe {
+                        slice::from_raw_parts(author_ptr, author_len)
+                    }))?;
                 }
                 author_book = !author.is_empty();
             }
@@ -857,7 +905,9 @@ impl Walk<'_, '_> {
                 self.s.log(14, 0, 0, 0, 0, path);
             }
         }
-        if !author.is_empty() && &*transformed(&author, text::fold)? == b"unknown" {
+        if !author.is_empty()
+            && &*self.stats.allocation(transformed(&author, text::fold))? == b"unknown"
+        {
             author.clear();
             author_book = false;
         }
@@ -884,18 +934,18 @@ impl Walk<'_, '_> {
         }
         if !reuse {
             if !title_staged {
-                let folded = transformed(&title, text::fold)?;
+                let folded = self.stats.allocation(transformed(&title, text::fold))?;
                 let n = xp_core::utf8::safe_truncate(&folded[..folded.len().min(96)]);
                 e.record.fold_len = n as u8;
                 e.record.fold[..n].copy_from_slice(&folded[..n]);
             }
-            let key = transformed(&author, text::author)?;
+            let key = self.stats.allocation(transformed(&author, text::author))?;
             e.record.author_len = key.len().min(12) as u8;
             e.record.author[..usize::from(e.record.author_len)]
                 .copy_from_slice(&key[..usize::from(e.record.author_len)]);
         }
         e.name[..name.len()].copy_from_slice(name);
-        let display = transformed(&author, text::clean)?;
+        let display = self.stats.allocation(transformed(&author, text::clean))?;
         let n = display.len().min(128);
         e.author_len = n as u8;
         e.author[..n].copy_from_slice(&display[..n]);
@@ -903,23 +953,30 @@ impl Walk<'_, '_> {
         self.books += 1;
         Some(())
     }
-    fn walk(&mut self, path: &[u8], depth: u8, out: &mut Writer<'_, '_>, folders: &File<'_>) {
+    fn walk(
+        &mut self,
+        dir: File<'_>,
+        path: &[u8],
+        depth: u8,
+        out: &mut Writer<'_, '_>,
+        folders: &File<'_>,
+    ) {
         if self.failed || depth > 5 || self.books >= 4096 {
             return;
         }
         let base = self.active;
-        self.walk_dir(path, depth, out, folders, base);
+        self.walk_dir(dir, path, depth, out, folders, base);
         self.active = base;
     }
     fn walk_dir(
         &mut self,
+        dir: File<'_>,
         path: &[u8],
         depth: u8,
         out: &mut Writer<'_, '_>,
         folders: &File<'_>,
         base: usize,
     ) {
-        let mut dir = File::open(self.s, path, 2);
         if !dir.valid() || dir.value(11) == 0 {
             return;
         }
@@ -940,31 +997,35 @@ impl Walk<'_, '_> {
             let is_dir = e.value(11) != 0;
             let size = if is_dir { 0 } else { e.value(9) as u32 };
             let mtime = if is_dir { 0 } else { e.value(10) as u32 };
-            e.close();
+            if !is_dir {
+                e.close();
+            }
             let len = self.name.iter().position(|&b| b == 0).unwrap_or(512);
             if len == 0 || hidden(&self.name[..len]) {
                 continue;
             }
-            let Some(name) = copy(&self.name[..len]) else {
+            let Some(name) = self.stats.allocation(copy(&self.name[..len])) else {
                 self.failed = true;
                 break;
             };
             if is_dir {
-                let position = dir.value(8);
-                dir.close();
-                let Some(child) = path_join(path, &name) else {
+                if depth >= 5 {
+                    continue;
+                }
+                let Some(child) = self.stats.allocation(path_join(path, &name)) else {
                     self.failed = true;
                     return;
                 };
-                self.walk(&child, depth + 1, out, folders);
-                if self.failed || self.books >= 4096 {
-                    return;
+                if resource_root(&child) {
+                    continue;
                 }
-                dir = File::open(self.s, path, 2);
-                if !dir.valid() || dir.value(11) == 0 || !dir.seek(position) {
-                    dir.close();
-                    self.s.log(15, position as u32, 0, 0, 0, path);
-                    self.failed = true;
+                // SdFat trims leading spaces and trailing spaces or dots during lookup.
+                if name.first() == Some(&b' ') || matches!(name.last(), Some(b' ' | b'.')) {
+                    e.close();
+                    e = File::open(self.s, &child, 2);
+                }
+                self.walk(e, &child, depth + 1, out, folders);
+                if self.failed || self.books >= 4096 {
                     return;
                 }
                 continue;
@@ -1008,7 +1069,7 @@ impl Walk<'_, '_> {
                 self.folders += 1;
                 emitted = true;
             }
-            let Some(full) = path_join(path, &name) else {
+            let Some(full) = self.stats.allocation(path_join(path, &name)) else {
                 self.failed = true;
                 break;
             };
@@ -1056,6 +1117,7 @@ fn emit(
     let n = usize::from(head.books);
     let mut units = 0;
     let Some(mut arrival) = Buffer::<u16>::new(s, n.max(1)) else {
+        stats.out_of_memory = true;
         s.event(18);
         return false;
     };
@@ -1272,7 +1334,7 @@ fn emit(
                 } else {
                     transformed(&author[..usize::from(len[0]).min(128)], text::surname)
                 };
-                let Some(key) = key else {
+                let Some(key) = stats.allocation(key) else {
                     failed = true;
                     break;
                 };
@@ -1348,6 +1410,7 @@ fn emit(
         return false;
     }
     let Some(mut staged) = Buffer::<Staged>::new(s, 2) else {
+        stats.out_of_memory = true;
         s.event(29);
         drop(writer);
         out.close();
@@ -1497,10 +1560,12 @@ pub fn build(
     }
     cleanup(s);
     let Some(name) = Buffer::<u8>::new(s, 512) else {
+        stats.out_of_memory = true;
         s.log(34, 512, 0, 0, 0, b"\0");
         return BuildResult::Failed;
     };
     let Some(entry) = Buffer::<Staged>::new(s, 1) else {
+        stats.out_of_memory = true;
         s.log(35, STAGE_STRIDE as u32, 0, 0, 0, b"\0");
         return BuildResult::Failed;
     };
@@ -1547,13 +1612,23 @@ pub fn build(
     let walk_start = s.now();
     let flushed = {
         let mut writer = Writer::new(&stage);
-        walk.walk(root, 0, &mut writer, &folders);
+        let root = if root != b"\0" && root_name(root).is_empty() {
+            b"/\0"
+        } else {
+            root
+        };
+        if !resource_root(root) {
+            walk.walk(File::open(s, root, 2), root, 0, &mut writer, &folders);
+        }
         writer.flush()
     };
     let stage_closed = stage.close();
     let folders_closed = folders.close();
     s.log(42, s.now().wrapping_sub(walk_start), 0, 0, 0, b"\0");
     if walk.failed || !flushed || !stage_closed || !folders_closed {
+        if walk.previous.as_ref().is_some_and(|p| p.out_of_memory) {
+            walk.stats.out_of_memory = true;
+        }
         s.event(43);
         cleanup(s);
         return BuildResult::Failed;
@@ -1590,6 +1665,7 @@ pub fn build(
     let reconcile = s.now();
     let n = walk.books as usize;
     let Some(mut seen) = Buffer::<u16>::new(s, n.max(1)) else {
+        walk.stats.out_of_memory = true;
         s.event(45);
         cleanup(s);
         return BuildResult::Failed;
@@ -1664,6 +1740,7 @@ pub fn build(
     format::layout(&mut head, walk.folder_bytes, 0);
     drop(walk);
     let Some(mut order) = Buffer::<u16>::new(s, n.max(1)) else {
+        stats.out_of_memory = true;
         s.log(50, n as u32, 0, 0, 0, b"\0");
         cleanup(s);
         return BuildResult::Failed;

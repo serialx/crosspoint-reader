@@ -47,11 +47,12 @@ int main(int argc, char** argv) {
     std::putchar(ok);
     std::fwrite(output.bytes.data(), 1, output.bytes.size(), stdout);
   } else if (mode == "screenshot") {
-    if (argc != 5) return 2;
+    if (argc != 6) return 2;
     int w = std::atoi(argv[3]), h = std::atoi(argv[4]);
     std::vector<uint8_t> fb(w * h / 8);
     for (size_t i = 0; i < fb.size(); ++i) fb[i] = (i * 73 + (i >> 5) * 19) ^ 0xa5;
-    bool ok = ScreenshotUtil::saveFramebufferAsBmp(argv[2], fb.data(), w, h);
+    bool ok = ScreenshotUtil::saveFramebufferAsBmp(argv[2], fb.data(), w, h,
+                                                   static_cast<GfxRenderer::Orientation>(std::atoi(argv[5])));
     std::putchar(ok);
     std::ifstream f(argv[2], std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});

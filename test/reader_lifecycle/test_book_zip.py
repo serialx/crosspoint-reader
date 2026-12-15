@@ -5,15 +5,15 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import zipfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition, native_leaf, replace_once
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
-def main():
+def main(output):
     native = (ROOT / 'src/activities/reader/RustEpubResources.cpp').read_text()
     source = (HERE / 'book_zip_oracle.cpp').read_text()
     helpers = '\n'.join(definition(native, signature) for signature in (
@@ -35,8 +35,6 @@ def main():
     source = replace_once(source, '// ACTUAL_LEAVES', leaves)
     app = (ROOT / 'src/activities/RustAppResources.cpp').read_text()
     source = replace_once(source, '// ACTUAL_ALLOCATOR_LEAVES', '\n'.join('  value.' + name + ' = ' + native_leaf(app, name) + ';' for name in ('buffer_allocate', 'buffer_release')))
-    output = Path(os.environ.get('XP_BOOK_ZIP_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-zip-'))
-    output.mkdir(parents=True, exist_ok=True)
     cpp = output / 'oracle.cpp'; cpp.write_text(source)
     binary = output / 'oracle'
     command = [os.environ.get('CXX', 'c++'), '-std=c++20', '-O0', '-g', '-UNDEBUG',
@@ -61,4 +59,6 @@ def main():
         results.append(dict(name=name, returncode=ran.returncode, zip_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     (output / 'results.json').write_text(json.dumps(dict(command=command, results=results, expected_sha256=hashlib.sha256(data).hexdigest()), indent=2) + '\n')
     print('Stored/deflated bytes, ring wraps, early stop, retained open, scratch/heap cleanup and failures pass.')
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_ZIP_EVIDENCE_DIR', 'book-zip-') as output:
+        main(output)

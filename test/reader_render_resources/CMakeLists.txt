@@ -11,10 +11,9 @@ foreach(mode IN ITEMS default strips)
     set(features --features reader-strips)
     set(name ReaderRenderResourcesStrips)
   endif()
-  add_test(NAME ${name} COMMAND ${RENDER_RESOURCES_CARGO} test
-    --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
-    --target-dir ${CMAKE_CURRENT_BINARY_DIR}/${mode}
-    --locked --offline --lib ${features})
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/rust_test.cmake)
+xp_rust_test(${name} ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
+  CARGO ${RENDER_RESOURCES_CARGO} ARGS --locked --offline --lib ${features})
 endforeach()
 
 if(TARGET ReaderPageTransfer)
@@ -25,7 +24,7 @@ if(TARGET ReaderPageTransfer)
   execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/extract_physical.py
     ${PHYSICAL_DIR} COMMAND_ERROR_IS_FATAL ANY)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    extract_physical.py PhysicalFrame.cpp.in LogParity.cpp.in PixelPhysical.cpp.in Frequency.cpp.in SessionFrame.cpp.in
+    extract_physical.py PendingSource.cpp.in ${REPO_ROOT}/lib/hal/HalDisplay.cpp ResourceCallbacks.h PhysicalFrame.cpp.in LogParity.cpp.in PixelPhysical.cpp.in Frequency.cpp.in SessionFrame.cpp.in
     parent_frame.inc
     ${REPO_ROOT}/test/reader_page_owner/extract_frame.py
     ${REPO_ROOT}/test/reader_page_owner/Frame.cpp.in
@@ -36,6 +35,9 @@ if(TARGET ReaderPageTransfer)
     ${REPO_ROOT}/test/page_golden/ReaderStripReplay.cpp
     ${REPO_ROOT}/src/CrossPointSettings.cpp
     ${REPO_ROOT}/src/activities/reader/RustEpubResources.cpp)
+  add_executable(ReaderPendingSource ${PHYSICAL_DIR}/PendingSource.cpp)
+  target_compile_options(ReaderPendingSource PRIVATE -UNDEBUG)
+  add_test(NAME ReaderPendingSource COMMAND ReaderPendingSource)
   get_target_property(RESOURCE_SOURCES ReaderPageTransfer SOURCES)
   get_target_property(RESOURCE_INCLUDES ReaderPageTransfer INCLUDE_DIRECTORIES)
   list(FILTER RESOURCE_SOURCES EXCLUDE REGEX "PageFrame.cpp$")
@@ -58,21 +60,43 @@ if(TARGET ReaderPageTransfer)
     else()
       string(REPLACE ",reader-strips" "" features "${features}")
     endif()
-    set(archive ${CMAKE_CURRENT_BINARY_DIR}/full-${mode}/${XP_FFI_HOST_TRIPLE}/release/libxp_ffi.a)
-    file(GLOB_RECURSE OWNER_INPUTS CONFIGURE_DEPENDS
-      ${REPO_ROOT}/rust/crates/xp-ffi/src/*.rs)
-    add_custom_command(OUTPUT ${archive}
-      COMMAND ${RENDER_RESOURCES_CARGO} build --release --offline --locked
-        --manifest-path ${REPO_ROOT}/rust/Cargo.toml -p xp-ffi --target ${XP_FFI_HOST_TRIPLE}
-        --target-dir ${CMAKE_CURRENT_BINARY_DIR}/full-${mode} --features ${features}
-      DEPENDS ${OWNER_INPUTS}
-      VERBATIM)
-    add_custom_target(ResourceArchive_${mode} DEPENDS ${archive})
+    if(mode STREQUAL default AND features STREQUAL XP_FFI_HOST_FEATURES
+       AND XP_FFI_HOST_WORKSPACE STREQUAL "${REPO_ROOT}/rust" AND RENDER_RESOURCES_CARGO STREQUAL XP_FFI_CARGO
+       AND (NOT XP_FFI_HOST_CARGO_ARGS OR XP_FFI_HOST_CARGO_ARGS STREQUAL "--offline"))
+      set(archive ${XP_FFI_HOST_ARCHIVE})
+      add_custom_target(ResourceArchive_${mode} DEPENDS xp_ffi_host_build)
+    else()
+      set(archive ${CMAKE_CURRENT_BINARY_DIR}/full-${mode}/${XP_FFI_HOST_TRIPLE}/release/libxp_ffi.a)
+      # Cargo tracks the Rust workspace, transitive crates and build-script inputs.
+      add_custom_target(ResourceArchive_${mode}
+        COMMAND ${RENDER_RESOURCES_CARGO} build --release --offline --locked
+          --manifest-path ${REPO_ROOT}/rust/Cargo.toml -p xp-ffi --target ${XP_FFI_HOST_TRIPLE}
+          --target-dir ${CMAKE_CURRENT_BINARY_DIR}/full-${mode} --features ${features}
+        BYPRODUCTS ${archive}
+        VERBATIM)
+    endif()
+    if(mode STREQUAL default AND XP_FFI_HOST_FEATURES MATCHES "(^|,)(display-panel|display-uc8253)(,|$)")
+      foreach(fixture IN ITEMS ResidentPreparation DenseReplay)
+        add_executable(Reader${fixture} ${fixture}.cpp ${REPO_ROOT}/test/cmake/xp_ffi_host.cpp)
+        add_dependencies(Reader${fixture} ResourceArchive_${mode})
+        target_include_directories(Reader${fixture} PRIVATE
+          ${REPO_ROOT}/rust/crates/xp-ffi/include ${REPO_ROOT}/test/reader_lifecycle)
+        target_compile_options(Reader${fixture} PRIVATE -UNDEBUG)
+        target_link_libraries(Reader${fixture} PRIVATE ${archive})
+        add_test(NAME Reader${fixture} COMMAND Reader${fixture})
+      endforeach()
+      target_compile_definitions(ReaderResidentPreparation PRIVATE XP_FFI_HOST_FAULT_INJECTION)
+      add_test(NAME ReaderFullImage COMMAND ReaderResidentPreparation --full-image)
+      add_test(NAME ReaderSequencedStatusImage COMMAND ReaderResidentPreparation --sequenced-image)
+      add_test(NAME ReaderResidentImage COMMAND ReaderResidentPreparation --image)
+      add_test(NAME ReaderDenseFooter COMMAND ReaderDenseReplay --footer-overlap)
+      add_test(NAME ReaderStyledText COMMAND ReaderDenseReplay --styles-admitted)
+    endif()
     add_executable(ReaderResourceComposition_${mode} ${COMPOSITION_SOURCES} ${PHYSICAL_DIR}/ResourceFrame.cpp
       ${REPO_ROOT}/test/cmake/xp_ffi_host.cpp)
     add_dependencies(ReaderResourceComposition_${mode} ResourceArchive_${mode} ReaderPageTransfer)
     target_include_directories(ReaderResourceComposition_${mode} PRIVATE
-      ${REPO_ROOT}/test/reader_lifecycle/native_render ${PHYSICAL_DIR}/physical ${RESOURCE_INCLUDES} ${REPO_ROOT} ${REPO_ROOT}/lib
+      ${REPO_ROOT}/test/reader_lifecycle/native_render ${PHYSICAL_DIR}/physical ${RESOURCE_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR} ${REPO_ROOT} ${REPO_ROOT}/lib
       ${REPO_ROOT}/rust/crates/xp-ffi/include)
     target_compile_definitions(ReaderResourceComposition_${mode} PRIVATE ${definitions})
     target_compile_options(ReaderResourceComposition_${mode} PRIVATE -UNDEBUG -include ${REPO_ROOT}/test/reader_lifecycle/legacy_render_wire.h)

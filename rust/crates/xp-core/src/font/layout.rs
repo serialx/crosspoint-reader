@@ -40,6 +40,7 @@ const _: () = {
     assert!(offset_of!(FontData, ascender) == 20);
     assert!(offset_of!(FontData, descender) == 24);
     assert!(offset_of!(FontData, is2_bit) == 28);
+    assert!(offset_of!(FontData, compact) == 29);
     assert!(offset_of!(FontData, groups) == 32);
     assert!(offset_of!(FontData, group_count) == 36);
     assert!(offset_of!(FontData, glyph_to_group) == 40);
@@ -106,6 +107,7 @@ const _: () = {
     assert!(offset_of!(FontData, ascender) == 32);
     assert!(offset_of!(FontData, descender) == 36);
     assert!(offset_of!(FontData, is2_bit) == 40);
+    assert!(offset_of!(FontData, compact) == 41);
     assert!(offset_of!(FontData, groups) == 48);
     assert!(offset_of!(FontData, group_count) == 56);
     assert!(offset_of!(FontData, glyph_to_group) == 64);

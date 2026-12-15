@@ -43,7 +43,8 @@ struct {
   unsigned getMaxAllocHeap() { return 100; }
 } ESP;
 struct HttpDownloader {
-  enum DownloadError { OK, HTTP_ERROR };
+  enum DownloadError { OK, HTTP_ERROR, UNAUTHORIZED };
+  static int lastStatus() { return 200; }
   struct Header {};
   static constexpr unsigned MIN_TLS_FREE_HEAP = 20, MIN_TLS_MAX_ALLOC = 10;
   template<class... Args> static DownloadError postToFile(Args&&...) { assert(!rendering); return OK; }
@@ -55,12 +56,13 @@ void xp_ui_catalog_mode(int*, int) {}
 struct CatalogActivity {
   Renderer renderer;
   int ui = 0;
+  int lastDownloadStatus = 0;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
   void onDownloadProgress(size_t, size_t) {}
   HttpDownloader::DownloadError downloadFile(const std::string&, const std::string&, const std::string&,
                                             const std::string&, const std::vector<HttpDownloader::Header>&,
-                                            const std::string*, const char*);
+                                            const std::string*, const char*, std::string* = nullptr);
 };
 """ + source + r"""
 int main() {
@@ -188,8 +190,13 @@ int main(){
 #include <vector>
 #define LOG_ERR(...) ((void)0)
 struct XpUiScene {};
+struct XpUiRect {short x,y,w,h;};
+constexpr int XP_UI_CATALOG_DOWNLOADING=1;
 struct RenderLock {};
 struct HalDisplay {enum {FAST_REFRESH};};
+struct Margin {short top=0,bottom=0;};
+Margin catalogContentMargin(){return {};}
+struct {unsigned visit() const {return 1;}} activityManager;
 struct CatalogUiActivity;
 struct ResourceLock {std::unique_lock<std::recursive_mutex> lock;ResourceLock(CatalogUiActivity&);};
 struct ModelLock {explicit ModelLock(CatalogUiActivity&) {}};
@@ -200,9 +207,15 @@ struct Renderer {
  bool drawUiScene(XpUiScene&,const int*) {
   painting.set_value(); painted.wait(); assert(std::string(text)==std::string(4096,'a')); return true;
  }
+ int getScreenWidth()const{return 600;}
+ int getScreenHeight()const{return 800;}
+ void displayWindow(int,int,int,int){displayBuffer(0);}
  void displayBuffer(int) {panel.set_value();refreshed.wait();}
 };
 struct CatalogUiActivity {
+ struct {int mode=0;} paintState;
+ unsigned downloadVisit=0;
+ bool drawProgressWindow(XpUiScene& scene,const int& paint,XpUiRect){return renderer.drawUiScene(scene,&paint);}
  std::recursive_mutex resources;
  Renderer renderer;
  std::vector<std::string> rows{std::string(4096,'a')};
@@ -242,7 +255,7 @@ int main(){
     def test_auth_poll_does_not_wait_for_panel(self):
         source = method((ROOT/'src/activities/plugins/PluginCatalogActivity.cpp').read_text(), '::pollAuth(')
         # ESP32 long is 32-bit; the host's long is 64-bit.
-        source = source[:source.index('  JsonDocument doc;')].replace('static_cast<long>', 'static_cast<int32_t>') + '}\n'
+        source = source[:source.index('  pluginhttp::Value doc;')].replace('static_cast<long>', 'static_cast<int32_t>') + '}\n'
         fixture = r"""
 #include <cassert>
 #include <chrono>
@@ -300,7 +313,7 @@ extern "C" XpUiEffect xp_ui_catalog_update(XpUiCatalogState* state,const XpUiInp
 struct CatalogUiActivity {
  bool sceneFailed=false,touchActivated=false,rejectedTouch=false;uint16_t rejectedButtons=0;
  struct {bool ready=true;} publication;
- XpUiCatalogState ui{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};int32_t consumedScroll=0;
+ XpUiCatalogState ui{},paintState{};XpUiCatalogHits publishedHits{},nextHits{};XpUiListState next{};
  void rustPublished();
  int listCount(){return 8;}bool hasSearch(){return true;}uint8_t pageLinks(){return 0;}
  XpUiEffect updateRust(const XpUiInput&);

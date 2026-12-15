@@ -45,25 +45,38 @@ impl EpubSession {
             let Some(popup) = self.overlay_popup(&access) else {
                 return;
             };
-            let mut source = LabelSource {
-                owner: self,
-                labels,
+            let show = || {
+                let mut source = LabelSource {
+                    owner: self,
+                    labels,
+                };
+                self.model(|state| state.popup = intent);
+                unsafe {
+                    (self.leaves.popup_show)(
+                        popup.as_ptr(),
+                        self.resources.translate(title),
+                        app_abi::Text::from_bytes(&b"\0"[..0]),
+                        count as u32,
+                        selected,
+                        label_at,
+                        (&mut source as *mut LabelSource<'_>).cast(),
+                        menu_choice,
+                        (self as *const Self).cast_mut().cast(),
+                    );
+                    self.set_font_sizes(&access, Default::default());
+                }
             };
-            self.model(|state| state.popup = intent);
-            unsafe {
-                (self.leaves.popup_show)(
-                    popup.as_ptr(),
-                    self.resources.translate(title),
-                    app_abi::Text::from_bytes(&b"\0"[..0]),
-                    count as u32,
-                    selected,
-                    label_at,
-                    (&mut source as *mut LabelSource<'_>).cast(),
-                    menu_choice,
-                    (self as *const Self).cast_mut().cast(),
-                );
-                self.set_font_sizes(&access, Default::default());
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            if self.page_resources(&access).overlay_backing() {
+                unsafe { self.replace_toolbar(&access, false, show) };
+                return;
             }
+            show();
         }
         self.paint_overlay_popup();
     }
@@ -139,7 +152,24 @@ impl EpubSession {
                 self.request_update();
                 return;
             }
-            self.settle_overlay_refresh(&access);
+            let replace = false;
+            #[cfg(all(
+                feature = "display-uc8253",
+                not(feature = "reader-strips"),
+                target_os = "none",
+                not(feature = "app-test")
+            ))]
+            let replace = replace
+                || (self.page_resources(&access).overlay_backing()
+                    && [
+                        Action::Orientation as u8,
+                        Action::Auto as u8,
+                        Action::Bluetooth as u8,
+                    ]
+                    .contains(&action));
+            if !replace {
+                self.settle_overlay_refresh(&access);
+            }
         }
         match action {
             x if x == Action::Orientation as u8 => {
@@ -171,6 +201,15 @@ impl EpubSession {
             x if x == Action::Bluetooth as u8 => {
                 self.toggle_menu_bluetooth();
                 let access = self.lock_resources();
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    target_os = "none",
+                    not(feature = "app-test")
+                ))]
+                if unsafe { self.replace_toolbar(&access, false, || {}) } {
+                    return;
+                }
                 self.render_overlay(&access);
                 self.push_overlay_refresh(&access);
                 return;
@@ -195,6 +234,13 @@ impl EpubSession {
             }
             _ => {}
         }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        let mut redraw_page = false;
         {
             let access = self.lock_resources();
             if self.model(|state| state.scene_gate.failed) {
@@ -202,14 +248,51 @@ impl EpubSession {
                 self.request_update();
                 return;
             }
-            self.model(|state| state.overlay = Overlay::Page);
             if action == Action::Percent as u8 && self.model(|state| state.page_stored) {
                 self.settle_overlay_refresh(&access);
-                unsafe { (self.leaves.render_restore_bw)(0) };
+                #[cfg(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    target_os = "none",
+                    not(feature = "app-test")
+                ))]
+                match unsafe { self.restore_toolbar_page(&access) } {
+                    Ok(ready) => redraw_page = !ready,
+                    Err(super::page_owner::LoadError::Memory) => {
+                        self.model(|state| {
+                            state.toolbar_retry = super::toolbar_bands::Pending::Percent
+                        });
+                        return;
+                    }
+                    Err(super::page_owner::LoadError::Source) => {
+                        self.page_resources(&access).set_overlay_backing(false);
+                        redraw_page = true;
+                    }
+                }
+                #[cfg(not(all(
+                    feature = "display-uc8253",
+                    not(feature = "reader-strips"),
+                    target_os = "none",
+                    not(feature = "app-test")
+                )))]
+                unsafe {
+                    (self.leaves.render_restore_bw)(0)
+                };
                 self.model(|state| state.page_stored = false);
             } else {
                 self.discard_overlay_page(&access);
             }
+            self.model(|state| state.overlay = Overlay::Page);
+        }
+        #[cfg(all(
+            feature = "display-uc8253",
+            not(feature = "reader-strips"),
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if redraw_page {
+            // The percent picker opens over the page. Complete its recovery after unlocking.
+            unsafe { (self.leaves.child_selection_physical.wait_paint)() };
         }
         if action == Action::ToggleBookmark as u8 {
             self.add_bookmark();

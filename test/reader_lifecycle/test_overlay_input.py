@@ -3,6 +3,7 @@
 Only approved resource scope changes are projected into the expected trace. Candidate
 output, including lazy probes and native destructors, is compared without filtering.
 """
+from test_part import positive_only
 import argparse
 import collections
 import gzip
@@ -209,6 +210,7 @@ def physical_fixture(fixture):
                   'bool MappedInputManager::wasReleased(const Button button) const',
                   'bool MappedInputManager::wasReleased(const Button button,',
                   'bool MappedInputManager::isNavDirectionSwapped(',
+                  'bool MappedInputManager::areSidePageButtonsSwapped(',
                   'MappedInputManager::Button MappedInputManager::mapScreenDirection(',
                   'bool MappedInputManager::decodeSwipe(', 'MappedInputManager::SwipeDir MappedInputManager::wasSwipe(')
     methods = '\n'.join(definition(mapped, signature) for signature in signatures)
@@ -334,6 +336,8 @@ def main():
                        'policy': 'ordinary owner input/result methods; historical named stubs; no output filtering'}
             (evidence / 'baseline.json').write_text(json.dumps(summary, indent=2) + '\n')
             print(json.dumps(summary), flush=True)
+            if positive_only():
+                return
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
             shutil.copytree(ROOT / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))

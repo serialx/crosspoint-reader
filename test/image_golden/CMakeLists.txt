@@ -45,7 +45,8 @@ add_test(NAME ImagePipelineCaseKeys COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURREN
 add_executable(png_bmp_oracle PngBmpOracle.cpp
   ${REPO_ROOT}/lib/PngToBmpConverter/PngToBmpConverter.cpp
   ${REPO_ROOT}/lib/PngDiagnostics ${REPO_ROOT}/lib/Memory/BuildScratch.cpp)
-target_include_directories(png_bmp_oracle PRIVATE stubs
+target_compile_definitions(png_bmp_oracle PRIVATE FREEINK_DEVICE_X3=1)
+target_include_directories(png_bmp_oracle PRIVATE stubs ${REPO_ROOT}/test/build_scratch/stubs
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
   ${REPO_ROOT}/lib/PngToBmpConverter ${REPO_ROOT}/lib/GfxRenderer
   ${REPO_ROOT}/lib/miniz/src ${REPO_ROOT}/lib/PngDiagnostics ${REPO_ROOT}/lib/Memory)

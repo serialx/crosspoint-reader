@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+publisher-fonts = []
 chapter-trace = []
 chapter-test = ["xp-core/chapter-test"]
 sd-font-catalog = ["xp-core/sd-font-catalog"]

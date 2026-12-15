@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "xp_settings.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -102,6 +104,8 @@ typedef struct XpCssStyleView {
   uint8_t text_align, font_style, font_weight, text_decoration, direction;
   uint8_t display, vertical_align, list_style_type, small_caps, page_break_before, page_break_after;
   uint8_t borders[8], border_components, shaded, float_left, initial_letter, preserve_whitespace;
+  uint8_t text_transform;
+  uint32_t font_family;
 } XpCssStyleView;
 // Return 1 for a valid view; rejection leaves out unchanged.
 uint8_t xp_css_resolve(const XpCss* handle, XpCssSlice tag, XpCssSlice classes, XpCssSlice id,
@@ -192,7 +196,8 @@ uint8_t xp_tokens_record_absorbed(XpTokens* state, uint32_t offset);
 // Updates the NFC cursor; requires exclusive access despite being a logical lookup.
 uint32_t xp_tokens_source_after(XpTokens* state, uint32_t start, uint32_t rendered);
 
-// Paragraph owner in 64 pointer-sized, pointer-aligned words. Initialize/destroy once.
+// Paragraph owner in 64 pointer-aligned words plus four uint32_t family hashes
+// on vector-font boards. Initialize and destroy once.
 // Callback spans are borrowed for one call. Metrics cannot reenter the paragraph; the
 // line sink may query scalars, but cannot mutate/destroy it or retain its spans.
 typedef struct XpParagraph XpParagraph;
@@ -223,6 +228,7 @@ typedef struct {
   uint8_t break_before;
   uint8_t break_after;
   uint8_t keep_with_next;
+  uint8_t first_line_caps;
 } XpParaBlock;
 typedef struct XpNativeProvider XpNativeProvider;
 // Callback backend: native is null; advance/space/kerning/space_advance/ascender,
@@ -268,6 +274,7 @@ typedef struct {
   uint32_t visible_offset;
   const uint8_t* font_slots;
   const int32_t* fonts;
+  const void* display;
 } XpParaLine;
 typedef struct {
   int32_t font;
@@ -583,7 +590,7 @@ uint16_t xp_pkg_cache_count(const XpPkgCache*, uint8_t toc);
 // NULL is permitted only for zero-length buffers. Status: 0 OK, 1 NEED_INPUT,
 // 2 NEED_OUTPUT, 3 INVALID. Failed encode leaves output untouched.
 enum { XP_SEC_OK = 0, XP_SEC_NEED_INPUT = 1, XP_SEC_NEED_OUTPUT = 2, XP_SEC_INVALID = 3 };
-enum { XP_SEC_VERSION = 73, XP_SEC_PARTIAL_VERSION = 209, XP_SEC_HEADER_SIZE = 44 };
+enum { XP_SEC_VERSION = 80, XP_SEC_PARTIAL_VERSION = 202, XP_SEC_HEADER_SIZE = 45 };
 typedef enum {
   XP_SEC_U8,
   XP_SEC_U16,
@@ -604,7 +611,7 @@ typedef enum {
 } XpSecKind;
 typedef struct {
   uint32_t kind;
-  uint32_t values[20];
+  uint32_t values[21];
 } XpSecRecord;
 size_t xp_sec_arena_size(uint16_t words, uint8_t focus, uint16_t text_bytes);
 
@@ -655,6 +662,7 @@ typedef struct {
   uint8_t break_before;
   uint8_t break_after;
   uint8_t keep_with_next;
+  uint8_t first_line_caps;
 } XpChapterBlock;
 typedef struct {
   uint8_t text[13], length, codepoints, lines, bold, first_pending;
@@ -855,6 +863,12 @@ typedef struct {
   int32_t stride, origin, rows, width, height;
   uint8_t mode, orientation, absolute;
 } XpImageTarget;
+void xp_viewer_packed_rows(const XpImageTarget* target, int32_t x, int32_t y, int32_t width, int32_t height,
+                           const uint8_t* pixels, uint8_t packing);
+
+void xp_sleep_overlay_rows(const XpImageTarget* target, int32_t y, int32_t width, int32_t rows, const uint8_t* pixels,
+                           const uint8_t* coverage);
+
 // Shared image events also travel through XpPngServices::diagnostic. All calls
 // are synchronous; nullable callbacks are silent and must not reenter Rust.
 // Unlisted arguments are zero. Dimension pairs put width in low 16 bits.
@@ -972,6 +986,7 @@ typedef struct {
 typedef struct {
   int32_t width, height;
   uint8_t one_bit, crop, original_thresholds;
+  uint8_t levels[4];
 } XpGifBmpConfig;
 typedef struct {
   void* context;
@@ -1114,6 +1129,7 @@ struct XpNativeProvider {
   void (*bidiRelease)();
   void (*prewarm)(void*, int32_t, const uint8_t*, size_t, uint8_t);
   XpNativeDiagnosticFn diagnostic;
+  int32_t (*companion)(void*, int32_t, uint8_t load);
 };
 // Borrow the existing initialized bidi workspace exclusively for these calls.
 // Visitor pointers are valid only during the callback; callbacks cannot reenter bidi.
@@ -1137,7 +1153,7 @@ void xp_textm_dimensions_utf8(const XpTextmFace*, const uint8_t*, size_t, int32_
 // owner and is reread after every callback. Each placement is consumed before the next query.
 typedef struct {
   uint32_t codepoint;
-  const void* glyph;  // Optional borrowed EpdGlyph; valid only during emission.
+  const void* glyph;  // Optional borrowed record in the selected font layout; valid only during emission.
   int32_t x, y;
   uint8_t scaleNum, scaleDen;
 } XpGlyphPlacement;
@@ -1145,6 +1161,7 @@ void xp_native_draw(const XpNativeProvider*, int32_t, const uint8_t*, size_t, ui
                     const void* const* (*)(void*, const uint8_t*, size_t), void (*)(void*, const XpGlyphPlacement*));
 int32_t xp_native_advance(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int8_t, int32_t, uint8_t);
 int32_t xp_native_width(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int32_t);
+int32_t xp_native_title_width(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t, int32_t, size_t*);
 int32_t xp_native_resolve(const XpNativeProvider*, int32_t, const uint8_t*, size_t, uint8_t);
 int32_t xp_native_space(const XpNativeProvider*, int32_t, uint8_t);
 int32_t xp_native_gap(const XpNativeProvider*, int32_t, uint32_t, uint32_t, uint8_t);
@@ -1382,7 +1399,8 @@ typedef struct {
   XpSecRecord block;
   int32_t fonts[3];
   uint16_t count, paragraph_start;
-  uint8_t has_fonts, has_ruby, has_focus;
+  uint8_t has_fonts, has_ruby, has_focus, has_display;
+  uint16_t text_bytes;
   XpPageSpan packed, font_data;  // Multi-byte packed values may be unaligned.
   // Little-endian u32 arena offsets to [u32 length, bytes, NUL] ruby records.
   // Empty when has_ruby is false; otherwise one offset per word.
@@ -1568,9 +1586,13 @@ typedef struct {
 typedef struct {
   int32_t width, height;
   bool oneBit, crop, originalThresholds;
+  uint8_t levels[4];
 } XpPngBmpConfig;
 bool xp_png_dimensions(void*, XpPngRead, uint32_t size, uint32_t* width, uint32_t* height);
 bool xp_png_render(const XpPngServices*, const XpImageConfig*, bool cache);
+// The callback lends one packed 2-bit logical row for the duration of a decoder scanline.
+bool xp_png_overlay(const XpPngServices*, const XpImageConfig*, void* owner, uint8_t* (*row)(void*, int32_t),
+                    uint8_t* (*coverage)(void*, int32_t));
 // Optional exclusive framebuffer scratch loan, aligned to sizeof(uintptr_t).
 size_t xp_png_scratch_size(void);
 bool xp_png_bmp(const XpPngServices*, const XpPngBmpConfig*, uint8_t* scratch, size_t scratch_len);
@@ -1633,7 +1655,7 @@ typedef struct {
   uint16_t books, folders, duplicates, unreadable;
   uint32_t walk_ms;
   uint16_t unchanged, added, renamed, removed, enriched, parsed, reused;
-  uint8_t replaced, ranks_degraded, dedup_degraded;
+  uint8_t replaced, ranks_degraded, dedup_degraded, out_of_memory;
 } XpLibraryStats;
 typedef struct {
   void* context;
@@ -1710,7 +1732,8 @@ typedef enum {
   XP_SYNC_STORE_HEADER1_NAME = 10,
   XP_SYNC_STORE_HEADER1_VALUE = 11,
   XP_SYNC_STORE_EXTRACTED_PASSWORD = 12,
-  XP_SYNC_STORE_BASE_URL = 13
+  XP_SYNC_STORE_BASE_URL = 13,
+  XP_SYNC_STORE_SYNC_ON_SLEEP = 14
 } XpSyncStoreField;
 typedef enum {
   XP_SYNC_HTTP_STATUS = 0,
@@ -1724,11 +1747,8 @@ typedef enum {
   XP_SYNC_HTTP_POST = 8,
   XP_SYNC_HTTP_PUT = 9,
   XP_SYNC_HTTP_END = 10,
-  XP_SYNC_HTTP_JSON_RESET = 11,
-  XP_SYNC_HTTP_PARSE_RESPONSE = 12,
-  XP_SYNC_HTTP_PARSE_EXTRA = 13,
-  XP_SYNC_HTTP_SERIALIZE = 14,
-  XP_SYNC_HTTP_RELEASE_EXTRA = 15
+  XP_SYNC_HTTP_APPEND_BODY = 11,
+  XP_SYNC_HTTP_RESPONSE = 12
 } XpSyncTransportOp;
 typedef enum {
   XP_SYNC_METHOD_AUTH = 0,
@@ -1900,14 +1920,14 @@ typedef struct {
 XpSyncSpan xp_sync_base_url(XpSyncSpan, uint8_t*);
 uint8_t xp_sync_server_type(uint8_t);
 uint8_t xp_sync_behavior(uint8_t);
-void xp_sync_store_save(const XpSyncJson*, const XpSyncModel*);
-uint8_t xp_sync_store_load(const XpSyncJson*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
+void xp_sync_store_save(const XpStoreJsonOps*, const XpSyncModel*, XpSyncSpan (*encode)(void*, XpSyncSpan));
+uint8_t xp_sync_store_load(const XpStoreJsonOps*, const XpSyncModel*, uint8_t, void (*)(void*, uint32_t, uint32_t));
 typedef struct {
   void* ctx;
   XpSyncValue (*call)(void*, uint32_t, XpSyncSpan, XpSyncValue);
   void (*diagnostic)(void*, uint32_t, int32_t);
 } XpSyncTransport;
-uint32_t xp_sync_request(uint32_t, const XpSyncJson*, const XpSyncModel*, const XpSyncTransport*);
+uint32_t xp_sync_request(uint32_t, const XpSyncModel*, const XpSyncTransport*);
 const char* xp_sync_error_string(uint32_t);
 
 // Assets: synchronous borrowed buffers; callbacks must not reenter asset APIs.
@@ -1933,18 +1953,19 @@ void xp_assets_platform_free(void* data);
 typedef struct {
   int32_t width, height;
   bool one_bit, crop, original_thresholds;
+  uint8_t levels[4];
 } XpAssetJpegConfig;
 typedef bool (*XpAssetJpegBlock)(void*, int32_t, int32_t, int32_t, int32_t, int32_t, const uint8_t*);
 typedef struct {
   void* context;
-  void (*write)(void*, const uint8_t*, size_t);
+  bool (*write)(void*, const uint8_t*, size_t);
   void (*progress)(void*);
   void (*diagnostic)(void*, uint32_t, int32_t, int32_t, int32_t, int32_t);
   bool (*decode)(void*, void*, XpAssetJpegBlock);
 } XpAssetJpegServices;
 bool xp_assets_jpeg_bmp(int32_t, int32_t, bool, const XpAssetJpegConfig*, const XpAssetJpegServices*);
-// Screenshot result: 0 success, 1 write/geometry failure, 2 legacy row capacity exceeded.
-uint32_t xp_assets_screenshot(const uint8_t*, size_t, uint32_t, uint32_t, void*,
+// Screenshot result: 0 success, 1 write/geometry failure. Orientation matches XpImageTarget.
+uint32_t xp_assets_screenshot(const uint8_t*, size_t, uint32_t, uint32_t, uint8_t, void*,
                               bool (*)(void*, const uint8_t*, size_t));
 // QR bitmap uses contiguous row-major bits, MSB first, with no row padding.
 // plan returns required capacity; bitmap allocates nothing and sets size=0 on failure
@@ -1954,6 +1975,7 @@ bool xp_assets_qr_bitmap(const uint8_t*, size_t, uint8_t*, size_t, uint8_t*, voi
                          bool (*)(void*, const uint8_t*, size_t, uint8_t, uint8_t*));
 void xp_assets_qr_draw(const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*,
                        void (*)(void*, int32_t, int32_t, int32_t));
+void xp_assets_qr_band(const XpGlyphTarget*, const uint8_t*, size_t, uint8_t, int32_t, int32_t, int32_t, int32_t);
 // Image calls share the existing page-render owner and must be serialized with reset.
 void xp_assets_image_reset(bool release);
 bool xp_assets_image_failed(const uint8_t*, size_t);
@@ -1977,7 +1999,8 @@ enum class XpSdfontLoadEvent : uint32_t {
 };
 #endif
 // Font tables are borrowed for this call. Miss callbacks can replace resident
-// tables; returned glyph pointers expire at the owner's next cache mutation.
+// tables. The returned record uses the face's layout and expires at the next
+// cache mutation. A synthetic solid always uses the full caller-supplied glyph.
 const void* xp_font_lookup(const void*, uint32_t);
 bool xp_font_coverage(const void*, uint32_t);
 int8_t xp_font_dynamic_kern(const void*, uint32_t, uint32_t);
@@ -2049,7 +2072,8 @@ enum XpDavOp {
   XP_DAV_REMOVE,
   XP_DAV_RMDIR,
   XP_DAV_MKDIR,
-  XP_DAV_RENAME,
+  XP_DAV_REPLACE,
+  XP_DAV_CHANGED,
   XP_DAV_OPEN_WRITE,
   XP_DAV_REMOVE_BOOK,
   XP_DAV_CLEAR_CACHE,
@@ -2330,6 +2354,7 @@ enum {
   XP_DICTIONARY_PREPARE_CLEAR = 1,
   XP_DICTIONARY_PREPARE_OPEN = 2,
   XP_DICTIONARY_PREPARE_STEM = 3,
+  XP_DICTIONARY_PREPARE_LOWER = 4,
   XP_DICTIONARY_VIEW_CLEANED = 0,
   XP_DICTIONARY_VIEW_VARIANT = 1,
   XP_DICTIONARY_VIEW_HEADWORD = 2,
@@ -2453,8 +2478,8 @@ typedef struct {
   void (*seekError)(void*, bool, uint32_t);
 } XpDictionarySearch;
 bool xp_dictionary_search(const XpDictionarySearch*, const uint8_t*, size_t, bool);
-void xp_dictionary_clean_bounds(const uint8_t*, size_t, size_t*, size_t*);
-void xp_dictionary_lower(uint8_t*, size_t);
+void xp_dictionary_clean_bounds(uint8_t*, size_t, size_t*, size_t*);
+size_t xp_dictionary_lower(uint8_t*, size_t);
 void xp_dictionary_stems(const uint8_t*, size_t, void*, void (*)(void*, size_t, uint8_t));
 // Returns the XP_DICTIONARY_IFO_* bit flags.
 uint8_t xp_dictionary_ifo(const XpDictionaryFile*);

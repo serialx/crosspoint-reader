@@ -89,6 +89,9 @@ bool ClippingStoreFacade::finishDeletions() { return xp_clippings_p18_finish_del
 bool ClippingStoreFacade::moveBook(const std::string& from, const std::string& to) {
   return xp_clippings_p17_p18_move_book(clippingSpan(from), clippingSpan(to));
 }
+bool ClippingStoreFacade::moveNetworkBook(const std::string& from, const std::string& to) {
+  return xp_clippings_p17_p18_move_network_book(clippingSpan(from), clippingSpan(to));
+}
 bool ClippingStoreFacade::deleteForFilePath(const std::string& path, const std::string& kind) {
   return xp_clippings_p17_p18_delete_for_path(clippingSpan(path), clippingSpan(kind));
 }
@@ -138,4 +141,9 @@ const XpClippingPhysical CLIPPING_PHYSICAL{
     },
     .epoch_seconds = []() -> int64_t { return time(nullptr); },
     .random = [](uint8_t* out, uint32_t size) { esp_fill_random(out, size); },
+    .identity = [](void* raw, uint32_t* time) -> uint64_t {
+      auto& file = *static_cast<HalFile*>(raw);
+      *time = file.modificationTime();
+      return file.fileSize64();
+    },
 };

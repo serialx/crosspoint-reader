@@ -39,6 +39,9 @@ impl<T: Copy, M: Memory> Buffer<T, M> {
     pub fn values_mut(&mut self) -> &mut [T] {
         unsafe { slice::from_raw_parts_mut(self.pointer.as_ptr(), self.length) }
     }
+    pub fn truncate(&mut self, length: usize) {
+        self.length = self.length.min(length);
+    }
     pub fn clear(&mut self) {
         self.length = 0;
     }

@@ -52,7 +52,7 @@ for (const [success, count] of [[true, 1], [true, 0], [false, 0]]) {
   await vm.runInNewContext(plugins, {
     loadPlugins: async mount => { assert.equal(mount, 'settings'); return success; },
     document: {
-      getElementById: id => id === 'empty-state' ? empty : {children: Array(count)},
+      getElementById: id => id === 'empty-state' ? empty : {children: Array(count), addEventListener() {}},
       querySelector: () => message,
     },
   });
@@ -77,7 +77,7 @@ for (const fetch of [
 ]) {
   const empty = {hidden: true}, message = {};
   const page = vm.createContext({window: {}, fetch, document: {
-    getElementById: id => id === 'empty-state' ? empty : {children: []},
+    getElementById: id => id === 'empty-state' ? empty : {children: [], addEventListener() {}},
     querySelector: () => message,
   }});
   vm.runInContext(hostCode, page);
@@ -113,7 +113,7 @@ for (const hostAvailable of [false, true]) {
     },
   });
   page.window = page;
-  for (const name of ['fetchVersion', 'closeUploadModal', 'closeFolderModal', 'closeDeleteModal',
+  for (const name of ['ensureDeviceStatus', 'fetchVersion', 'closeUploadModal', 'closeFolderModal', 'closeDeleteModal',
                       'closeRenameModal', 'closeMoveModal', 'closeImagePreview']) page[name] = () => {};
   vm.runInContext(files.slice(start, end), page);
   if (hostAvailable) vm.runInContext(hostCode, page);

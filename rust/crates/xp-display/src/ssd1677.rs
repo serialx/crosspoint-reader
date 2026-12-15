@@ -1,5 +1,5 @@
-//! SSD1677 controller policy, ported from FreeInk SDK 08effe64 Ssd1677Driver.
-//! Framebuffers are borrowed for each call; controller RED RAM owns the baseline.
+//! SSD1677 controller policy, ported from FreeInk SDK ebbd3f59a Ssd1677Driver.
+//! C3 uses controller RED RAM. Picco and buffered X4 Pro/Classic keep PSRAM history.
 use crate::{constants::*, frame::Frame, ssd1677_luts::*, Bus};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -150,7 +150,7 @@ const X4: Config = Config {
     full_lut: Lut::none(),
     half_lut: Lut::none(),
 };
-static STICKY: Config = Config {
+const STICKY: Config = Config {
     border_init: 1,
     gray: Lut::new(&LUT_GRAYSCALE_STICKY),
     fast_seq: 0xff,
@@ -160,6 +160,21 @@ static STICKY: Config = Config {
     border_half: 0,
     border_gray: 0x80,
     gray_power_first: 1,
+    ..X4
+};
+static WS397: Config = Config {
+    half_seq: 0xd7,
+    half_temp: 0x6a,
+    ..STICKY
+};
+static ONEPAGE: Config = Config {
+    border_init: 1,
+    full_seq: 0,
+    half_seq: 0,
+    border_full: 0,
+    border_fast: 0,
+    border_half: 0,
+    border_gray: 0,
     ..X4
 };
 static METALIO: Config = Config {
@@ -190,7 +205,7 @@ const PICCO: Config = Config {
 };
 static YRD: Config = PICCO;
 static DEPG: Config = Config {
-    fast_lut: Lut::new(&LUT_PICCO_DEPG_FAST),
+    fast_lut: Lut::new(&LUT_PICCO_DEPG_CUSTOM_FAST),
     full_lut: Lut::new(&LUT_PICCO_DEPG_FULL),
     half_lut: Lut::new(&LUT_PICCO_DEPG_FULL),
     ..PICCO
@@ -200,7 +215,11 @@ static OPM: Config = Config {
     ..PICCO
 };
 
-// Only scalar state is retained. The static config and LUTs live in flash.
+const STATE_READER: u16 = 1 << 12;
+const STATE_AFTER_READER: u16 = 1 << 13;
+const STATE_DARK: u16 = 1 << 14;
+#[cfg(not(feature = "ssd1677-resident"))]
+const STATE_GRAY_PENDING: u16 = 1 << 15;
 const STATE_MIRROR_X: u16 = 1 << 0;
 const STATE_MIRROR_Y: u16 = 1 << 1;
 const STATE_FAST_DU: u16 = 1 << 2;
@@ -214,11 +233,29 @@ const STATE_PENDING_OFF: u16 = 1 << 9;
 const STATE_INITIAL_FULL: u16 = 1 << 10;
 const STATE_DIAGNOSTICS: u16 = 1 << 11;
 
+#[cfg(not(feature = "ssd1677-resident"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    Empty,
+    PiccoImage,
+    TurnUnknown,
+    TurnFrame,
+    TurnMasks,
+    TurnMasksWithoutFrame,
+}
+
 pub struct Ssd1677 {
     cfg: &'static Config,
     pub width: u16,
     pub height: u16,
     state_flags: u16,
+    variant: u8,
+    #[cfg(not(feature = "ssd1677-resident"))]
+    history: History,
+    #[cfg(not(feature = "ssd1677-resident"))]
+    old: crate::retained::Plane,
+    #[cfg(not(feature = "ssd1677-resident"))]
+    mask: crate::retained::Plane,
 }
 impl Ssd1677 {
     fn has(&self, flag: u16) -> bool {
@@ -243,6 +280,8 @@ impl Ssd1677 {
         }
         let cfg = match variant {
             SSD1677_X4 => &X4,
+            SSD1677_WS397 => &WS397,
+            SSD1677_ONEPAGE => &ONEPAGE,
             SSD1677_STICKY => &STICKY,
             SSD1677_METALIO => &METALIO,
             SSD1677_PICCO_YRD => &YRD,
@@ -251,6 +290,13 @@ impl Ssd1677 {
             _ => return None,
         };
         Some(Self {
+            variant: variant as u8,
+            #[cfg(not(feature = "ssd1677-resident"))]
+            history: History::Empty,
+            #[cfg(not(feature = "ssd1677-resident"))]
+            old: crate::retained::Plane::new(usize::from(width / 8) * usize::from(height)),
+            #[cfg(not(feature = "ssd1677-resident"))]
+            mask: crate::retained::Plane::new(usize::from(width / 8) * usize::from(height)),
             state_flags: if flags & SSD1677_MIRROR_X != 0 {
                 STATE_MIRROR_X
             } else {
@@ -280,6 +326,7 @@ impl Ssd1677 {
             return None;
         }
         self.cfg = cfg;
+        self.variant = SSD1677_X4 as u8;
         self.set(STATE_FAST_DU, false);
         Some(self)
     }
@@ -297,11 +344,97 @@ impl Ssd1677 {
                 _ => 0,
             }
     }
+    fn profile(&self) -> u32 {
+        if cfg!(feature = "ssd1677-resident") {
+            SSD1677_X4
+        } else {
+            u32::from(self.variant)
+        }
+    }
+    fn picco(&self) -> bool {
+        matches!(
+            self.profile(),
+            SSD1677_PICCO_YRD | SSD1677_PICCO_DEPG | SSD1677_PICCO_OPM
+        )
+    }
+    pub fn reader(&mut self, reading: bool) {
+        self.set(STATE_READER, reading);
+    }
+    pub fn background(&mut self, dark: bool) {
+        self.set(STATE_DARK, dark);
+    }
+    #[cfg(not(feature = "ssd1677-resident"))]
+    pub fn init_history(&mut self, memory: &mut impl crate::retained::Psram, turns: bool) {
+        self.history = if turns && self.profile() == SSD1677_X4 {
+            History::TurnUnknown
+        } else {
+            History::Empty
+        };
+        self.set(STATE_GRAY_PENDING, false);
+        if self.picco() {
+            if self.old.ensure(memory) {
+                self.old.bytes_mut().fill(255);
+            }
+            if self.mask.ensure(memory) {
+                self.mask.bytes_mut().fill(0);
+            }
+        }
+    }
+    /// # Safety
+    /// Use the allocator that supplied both planes.
+    #[cfg(not(feature = "ssd1677-resident"))]
+    pub unsafe fn release(&mut self, memory: &mut impl crate::retained::Psram) {
+        self.old.release(memory);
+        self.mask.release(memory);
+    }
+    fn picco_init(&mut self, bus: &mut impl Bus) {
+        const INIT: &[(u8, &[u8])] = &[
+            (1, &[1, 0x8f, 2]),
+            (0x11, &[1]),
+            (0x44, &[0, 0, 3, 0x1f]),
+            (0x45, &[1, 0x8f, 0, 0]),
+            (0x4e, &[0, 0]),
+            (0x4f, &[1, 0x8f]),
+            (0x3c, &[1]),
+            (0x21, &[0, 0]),
+            (0x0c, &[0xae, 0xc7, 0xc3, 0xc0, 0x80]),
+            (0x18, &[0x80]),
+        ];
+        const OPM_INIT: &[(u8, &[u8])] = &[
+            (1, &[0xdf, 1, 2]),
+            (0x11, &[0]),
+            (0x44, &[0x1f, 3, 0, 0]),
+            (0x45, &[0xdf, 1, 0, 0]),
+            (0x18, &[0x80]),
+            (0x0c, &[0xae, 0xc7, 0xc3, 0xc0, 0x80]),
+            (0x22, &[0xf7]),
+            (0x3c, &[3]),
+            (0x46, &[0xe7]),
+        ];
+        let opm = self.profile() == SSD1677_PICCO_OPM;
+        for &(cmd, bytes) in if opm { OPM_INIT } else { INIT } {
+            Self::write(bus, cmd, bytes);
+        }
+        self.set(STATE_SCREEN_ON, false);
+        self.set(STATE_INITIAL_FULL, !opm);
+        if opm {
+            bus.busy_wait(0, TAG_SSD_OPM_FILL);
+            self.restore_full_window(bus);
+            self.fill(bus, 0x24, 255);
+            bus.cmd(0x20);
+            bus.refresh_wait(TAG_SSD_OPM_WHITE);
+            Self::reg(bus, 0x3c, 0x80);
+        }
+    }
     pub fn begin(&mut self, bus: &mut impl Bus) {
         bus.reset(0);
         bus.cmd(0x12);
         bus.delay_ms(10);
         bus.busy_wait(0, TAG_SSD_SOFT_RESET);
+        if self.picco() {
+            self.picco_init(bus);
+            return;
+        }
         Self::reg(bus, 0x18, 0x80);
         bus.cmd(0x0c);
         for b in self.cfg.booster {
@@ -317,7 +450,10 @@ impl Ssd1677 {
         Self::reg(bus, 0x47, 0xf7);
         bus.busy_wait(0, TAG_SSD_AUTO_RED);
         self.set(STATE_SCREEN_ON, false);
-        self.set(STATE_INITIAL_FULL, self.cfg.full_seq != 0);
+        self.set(
+            STATE_INITIAL_FULL,
+            self.cfg.full_seq != 0 || self.profile() == SSD1677_ONEPAGE,
+        );
     }
     fn reg(bus: &mut impl Bus, command: u8, value: u8) {
         bus.cmd(command);
@@ -352,14 +488,43 @@ impl Ssd1677 {
         bus.cmd(command);
         bus.data_span(data);
     }
+    fn write_ram(&self, bus: &mut impl Bus, command: u8, data: &[u8]) {
+        if self.has(STATE_DIAGNOSTICS) && !data.is_empty() {
+            let info = u32::from(command)
+                | (u32::from(data[0]) << 8)
+                | (u32::from(data[data.len() / 2]) << 16);
+            #[cfg(not(feature = "ssd1677-resident"))]
+            let info = info | (u32::from(data.as_ptr() == self.old.bytes().as_ptr()) << 24);
+            let zeros = data.iter().filter(|&&v| v == 0).count();
+            let ones = data.iter().filter(|&&v| v == 255).count();
+            bus.diagnostic(
+                DIAG_SSD_RAM,
+                info,
+                data.len() as u32,
+                zeros as u32,
+                ones as u32,
+            );
+        }
+        Self::write(bus, command, data);
+    }
     fn write_frame(
         &self,
         bus: &mut impl Bus,
         command: u8,
         frame: &mut Frame<'_>,
     ) -> Result<(), u32> {
+        #[cfg(feature = "ssd1677-resident")]
+        if frame.resident {
+            let rect = Window {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            };
+            return self.write_resident(bus, command, frame, rect, false);
+        }
         let Some(source) = frame.source() else {
-            Self::write(bus, command, frame.bytes());
+            self.write_ram(bus, command, frame.bytes());
             return Ok(());
         };
         let stride = usize::from(self.width / 8);
@@ -383,6 +548,71 @@ impl Ssd1677 {
         self.area(bus, 0, 0, self.width, self.height);
         Ok(())
     }
+    #[cfg(feature = "ssd1677-resident")]
+    fn write_resident(
+        &self,
+        bus: &mut impl Bus,
+        command: u8,
+        frame: &mut Frame<'_>,
+        rect: Window,
+        invert: bool,
+    ) -> Result<(), u32> {
+        let source = frame.source().ok_or(INVALID)?;
+        let stride = usize::from(self.width / 8);
+        let left = usize::from(rect.x / 8);
+        let width = usize::from(rect.width / 8);
+        let mut y = 0;
+        let mut selected = false;
+        if rect.width == 0 || rect.height == 0 {
+            Self::write(bus, command, &[]);
+            return Ok(());
+        }
+        let end = rect.y + rect.height;
+        while y < end {
+            let count = source.rows().min(self.height - y);
+            let pixels = match source.paint(y, count) {
+                Ok(data) if count > 0 && data.len() == usize::from(count) * stride => data,
+                _ => {
+                    if selected {
+                        bus.txn_end();
+                    }
+                    return Err(INVALID);
+                }
+            };
+            // Producers replay native bands, including the prevalidated first band.
+            let first = rect.y.saturating_sub(y).min(count);
+            let last = (end - y).min(count);
+            if first == last {
+                y += count;
+                continue;
+            }
+            let pixels = &pixels[usize::from(first) * stride..usize::from(last) * stride];
+            if !selected {
+                bus.cmd(command);
+                bus.txn_begin();
+                selected = true;
+            }
+            if invert {
+                let mut chunk = [0u8; 128];
+                for input in pixels.chunks(chunk.len()) {
+                    for (out, value) in chunk.iter_mut().zip(input) {
+                        *out = !value;
+                    }
+                    bus.txn_write(&chunk[..input.len()]);
+                }
+            } else if width == stride {
+                bus.txn_write(pixels);
+            } else {
+                for row in pixels.chunks_exact(stride) {
+                    bus.txn_write(&row[left..left + width]);
+                }
+            }
+            y += count;
+        }
+        bus.txn_end();
+        Ok(())
+    }
+
     fn fill(&self, bus: &mut impl Bus, command: u8, byte: u8) {
         let chunk = [byte; 128];
         bus.cmd(command);
@@ -405,6 +635,15 @@ impl Ssd1677 {
         if data.len() < 110 {
             return;
         }
+        if self.has(STATE_DIAGNOSTICS) {
+            bus.diagnostic(
+                DIAG_SSD_LUT,
+                data[0].into(),
+                data[50].into(),
+                data[109].into(),
+                0,
+            );
+        }
         bus.cmd(0x32);
         for b in &data[..105] {
             bus.data8(*b);
@@ -415,9 +654,7 @@ impl Ssd1677 {
             bus.data8(*b);
         }
         Self::reg(bus, 0x2c, data[109]);
-        if self.cfg.border_gray != 0 {
-            Self::reg(bus, 0x3c, self.cfg.border_gray);
-        }
+
         self.set(STATE_CUSTOM_LUT, true);
     }
     fn refresh(&mut self, bus: &mut impl Bus, mode: Refresh, turn_off: bool, deferred: bool) {
@@ -434,7 +671,12 @@ impl Ssd1677 {
         if (self.cfg.restore_temp != 0) && mode != Refresh::Half {
             Self::reg(bus, 0x18, 0x80);
         }
+        let reading = self.has(STATE_READER) || self.has(STATE_AFTER_READER);
+        self.set(STATE_AFTER_READER, self.has(STATE_READER));
         let lut = match mode {
+            Refresh::Fast if reading && self.picco() && self.profile() != SSD1677_PICCO_DEPG => {
+                None
+            }
             Refresh::Fast => self.cfg.fast_lut.bytes(),
             Refresh::Half => self.cfg.half_lut.bytes(),
             Refresh::Full => self.cfg.full_lut.bytes(),
@@ -447,11 +689,37 @@ impl Ssd1677 {
             }
         }
         let seq = match mode {
+            Refresh::Fast if reading && self.picco() => 0xdf,
             Refresh::Fast if self.has(STATE_FAST_DU) => 0,
             Refresh::Fast => self.cfg.fast_seq,
             Refresh::Half if self.cfg.half_seq != 0 => self.cfg.half_seq,
             _ => self.cfg.full_seq,
         };
+        if self.picco() && (board_lut || !self.has(STATE_CUSTOM_LUT)) {
+            let mut control = seq;
+            if board_lut {
+                control &= !0x10;
+            }
+            if mode == Refresh::Half {
+                Self::reg(bus, 0x1a, self.cfg.half_temp);
+            }
+            if !turn_off {
+                control &= 0xfc;
+            }
+            if self.has(STATE_SCREEN_ON) {
+                control &= 0x3f;
+            }
+            Self::reg(bus, 0x22, control);
+            bus.cmd(0x20);
+            if !deferred {
+                bus.refresh_wait(TAG_SSD_REFRESH);
+            }
+            self.set(STATE_SCREEN_ON, control & 3 == 0);
+            if board_lut {
+                self.set_lut(bus, None);
+            }
+            return;
+        }
         if seq != 0 && !self.has(STATE_CUSTOM_LUT) {
             let border = match mode {
                 Refresh::Fast => self.cfg.border_fast,
@@ -562,7 +830,13 @@ impl Ssd1677 {
     }
     pub fn sleep(&mut self, bus: &mut impl Bus) {
         self.power_off(bus, 200);
-        Self::reg(bus, 0x10, 3);
+        Self::reg(bus, 0x10, if self.picco() { 1 } else { 3 });
+        #[cfg(not(feature = "ssd1677-resident"))]
+        {
+            if self.history == History::PiccoImage {
+                self.history = History::Empty;
+            }
+        }
     }
     fn clean_mode(&self) -> Refresh {
         if self.cfg.half_seq != 0 {
@@ -598,7 +872,23 @@ impl Ssd1677 {
         turn_off: bool,
         deferred: bool,
     ) -> Result<(), u32> {
+        // A streamed picture has no complete host span for Picco history.
+        // The strip adapter retries synchronously with its buffered source.
+        if self.picco() && frame.is_streamed() {
+            return Err(UNSUPPORTED);
+        }
         let cold = self.has(STATE_INITIAL_FULL);
+        #[cfg(not(feature = "ssd1677-resident"))]
+        {
+            if self.history == History::PiccoImage {
+                self.history = History::Empty;
+            }
+            if self.has(STATE_GRAY_PENDING) && self.old.allocated() && self.mask.allocated() {
+                crate::ssd::correct_old(self.old.bytes_mut(), self.mask.bytes(), frame.bytes());
+                self.set(STATE_IN_GRAY, false);
+            }
+            self.set(STATE_GRAY_PENDING, false);
+        }
         self.set(STATE_PENDING_SYNC, (self.cfg.black_pulse != 0) && deferred);
         if self.has(STATE_NEEDS_GRAY_CLEAR) {
             if mode == Refresh::Fast {
@@ -607,8 +897,14 @@ impl Ssd1677 {
             self.set(STATE_NEEDS_GRAY_CLEAR, false);
         }
         if self.has(STATE_INITIAL_FULL) {
-            if mode == Refresh::Fast {
-                mode = self.clean_mode();
+            if self.picco() {
+                mode = Refresh::Full;
+            } else if mode == Refresh::Fast {
+                mode = if self.profile() == SSD1677_ONEPAGE {
+                    Refresh::Half
+                } else {
+                    self.clean_mode()
+                };
             }
             self.set(STATE_INITIAL_FULL, false);
         } else if !turn_off && !self.has(STATE_SCREEN_ON) && self.cfg.full_seq == 0 {
@@ -620,12 +916,37 @@ impl Ssd1677 {
                 mode = Refresh::Half;
             }
         }
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.turns() && !frame.is_streamed() && mode == Refresh::Fast {
+            if self.has(STATE_READER) && !self.has(STATE_CUSTOM_LUT) {
+                let old = previous.or_else(|| {
+                    matches!(self.history, History::TurnFrame | History::TurnMasks)
+                        .then(|| self.old.bytes())
+                });
+                if let Some(old) = old {
+                    self.turn(bus, frame.bytes(), old);
+                    self.set(STATE_PENDING_SYNC, false);
+                    self.set(STATE_AFTER_READER | STATE_SCREEN_ON, true);
+                    self.remember(frame.bytes(), true);
+                    self.set(STATE_PENDING_OFF, turn_off);
+                    if !deferred {
+                        bus.refresh_wait(TAG_SSD_REFRESH);
+                        self.finish_power_off(bus);
+                    }
+                    return Ok(());
+                }
+            }
+            if self.history == History::TurnMasksWithoutFrame {
+                mode = Refresh::Half;
+            }
+            self.sync_turn(bus);
+        }
         self.area(bus, 0, 0, self.width, self.height);
         if (self.cfg.black_pulse != 0) && mode == Refresh::Half {
             if cold {
                 self.fill(bus, 0x26, 0xff);
             } else if let Some(previous) = previous {
-                Self::write(bus, 0x26, previous);
+                self.write_ram(bus, 0x26, previous);
             }
             self.fill(bus, 0x24, 0);
             self.refresh(bus, Refresh::Fast, false, false);
@@ -636,17 +957,47 @@ impl Ssd1677 {
             self.refresh(bus, Refresh::Fast, turn_off, deferred);
         } else {
             self.write_frame(bus, 0x24, frame)?;
+            #[cfg(not(feature = "ssd1677-resident"))]
+            let previous = if self.picco() && self.old.allocated() {
+                Some(self.old.bytes())
+            } else {
+                previous
+            };
             if mode != Refresh::Fast {
+                if self.picco() {
+                    self.restore_full_window(bus);
+                }
                 self.write_frame(bus, 0x26, frame)?;
+            } else if self.has(STATE_DARK) && self.profile() == SSD1677_PICCO_DEPG {
+                self.restore_full_window(bus);
+                bus.cmd(0x26);
+                let mut chunk = [0; 128];
+                for bytes in frame.bytes().chunks(128) {
+                    for (out, byte) in chunk.iter_mut().zip(bytes) {
+                        *out = !*byte;
+                    }
+                    bus.data_span(&chunk[..bytes.len()]);
+                }
             } else if let Some(previous) = previous {
-                Self::write(bus, 0x26, previous);
+                if self.picco() {
+                    self.restore_full_window(bus);
+                }
+                self.write_ram(bus, 0x26, previous);
             }
             self.refresh(bus, mode, turn_off, deferred);
         }
-        if (previous.is_none() || (self.cfg.black_pulse != 0)) && !deferred {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.turns() && !frame.is_streamed() {
+            self.remember(frame.bytes(), false);
+        }
+        if (previous.is_none() || (self.cfg.black_pulse != 0)) && !deferred && !self.picco() {
             self.sync_frame(bus, frame)?;
         }
         if !deferred {
+            #[cfg(not(feature = "ssd1677-resident"))]
+            if self.picco() && self.old.allocated() {
+                self.old.bytes_mut().copy_from_slice(frame.bytes());
+            }
             self.finish_power_off(bus);
         }
         Ok(())
@@ -667,6 +1018,10 @@ impl Ssd1677 {
     }
     pub fn finish(&mut self, bus: &mut impl Bus, frame: Option<&[u8]>) {
         bus.refresh_wait(63);
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if let Some(frame) = frame.filter(|_| self.picco() && self.old.allocated()) {
+            self.old.bytes_mut().copy_from_slice(frame);
+        }
         if self.has(STATE_PENDING_SYNC) {
             if let Some(frame) = frame {
                 self.sync(bus, frame);
@@ -712,10 +1067,19 @@ impl Ssd1677 {
         {
             return Ok(());
         }
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if self.picco() {
+            self.display(bus, frame, previous, Refresh::Fast, turn_off, false);
+            return Ok(());
+        }
         if self.has(STATE_IN_GRAY) || self.has(STATE_NEEDS_GRAY_CLEAR) {
             self.display(bus, frame, None, self.clean_mode(), turn_off, false);
             return Ok(());
         }
+        #[cfg(not(feature = "ssd1677-resident"))]
+        self.sync_turn(bus);
         let size = usize::from(width / 8) * usize::from(height);
         // The C++ window path retains the current packed window through refresh,
         // but releases the previous packed window immediately after its upload.
@@ -724,23 +1088,59 @@ impl Ssd1677 {
             .ok_or(WindowAllocationFailed { bytes: size })?;
         self.pack_window(frame, current.as_mut(), rect);
         self.area(bus, x, y, width, height);
-        Self::write(bus, 0x24, current.as_ref());
+        self.write_ram(bus, 0x24, current.as_ref());
         if let Some(previous) = previous {
             let mut old = allocator
                 .allocate(size)
                 .ok_or(WindowAllocationFailed { bytes: size })?;
             self.pack_window(previous, old.as_mut(), rect);
-            Self::write(bus, 0x26, old.as_ref());
+            self.write_ram(bus, 0x26, old.as_ref());
         }
         self.refresh(bus, Refresh::Fast, turn_off, false);
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.history == History::TurnFrame {
+            for row in y..y + height {
+                let start = usize::from(row) * usize::from(self.width / 8) + usize::from(x / 8);
+                let range = start..start + usize::from(width / 8);
+                self.old.bytes_mut()[range.clone()].copy_from_slice(&frame[range]);
+            }
+        }
         if previous.is_none() {
             self.area(bus, x, y, width, height);
-            Self::write(bus, 0x24, current.as_ref());
-            Self::write(bus, 0x26, current.as_ref());
+            self.write_ram(bus, 0x24, current.as_ref());
+            self.write_ram(bus, 0x26, current.as_ref());
         }
         self.finish_power_off(bus);
         Ok(())
     }
+    #[cfg(feature = "ssd1677-resident")]
+    pub fn resident_window(
+        &mut self,
+        bus: &mut impl Bus,
+        frame: &mut Frame<'_>,
+        rect: Window,
+        turn_off: bool,
+    ) -> Result<(), u32> {
+        if !rect.x.is_multiple_of(8)
+            || !rect.width.is_multiple_of(8)
+            || u32::from(rect.x) + u32::from(rect.width) > u32::from(self.width)
+            || u32::from(rect.y) + u32::from(rect.height) > u32::from(self.height)
+        {
+            return Ok(());
+        }
+        if self.has(STATE_IN_GRAY) || self.has(STATE_NEEDS_GRAY_CLEAR) {
+            return self.display_frame(bus, frame, None, self.clean_mode(), turn_off, false);
+        }
+        self.area(bus, rect.x, rect.y, rect.width, rect.height);
+        self.write_resident(bus, 0x24, frame, rect, false)?;
+        self.refresh(bus, Refresh::Fast, turn_off, false);
+        self.area(bus, rect.x, rect.y, rect.width, rect.height);
+        self.write_resident(bus, 0x24, frame, rect, false)?;
+        self.write_resident(bus, 0x26, frame, rect, false)?;
+        self.finish_power_off(bus);
+        Ok(())
+    }
+
     fn pack_window(&self, frame: &[u8], output: &mut [u8], rect: Window) {
         let row_bytes = usize::from(rect.width / 8);
         let stride = usize::from(self.width / 8);
@@ -750,9 +1150,13 @@ impl Ssd1677 {
                 .copy_from_slice(&frame[source..source + row_bytes]);
         }
     }
-    pub fn seed(&self, bus: &mut impl Bus, frame: &[u8]) {
+    pub fn seed(&mut self, bus: &mut impl Bus, frame: &[u8]) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.turns() {
+            self.remember(frame, false);
+        }
         self.area(bus, 0, 0, self.width, self.height);
-        Self::write(bus, 0x26, frame);
+        self.write_ram(bus, 0x26, frame);
     }
     pub fn begin_gray(
         &mut self,
@@ -762,6 +1166,12 @@ impl Ssd1677 {
         fallback: Refresh,
         turn_off: bool,
     ) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        {
+            if self.history == History::PiccoImage {
+                self.history = History::Empty;
+            }
+        }
         self.set(STATE_ABSOLUTE_INPUT, mode == 1);
         if !self.has(STATE_ABSOLUTE_INPUT) {
             self.display(bus, frame, None, fallback, turn_off, false);
@@ -777,14 +1187,50 @@ impl Ssd1677 {
         self.set(STATE_ABSOLUTE_INPUT, false);
         self.display_frame(bus, frame, None, fallback, turn_off, false)
     }
-    pub fn gray_strip(&self, bus: &mut impl Bus, msb: bool, rows: &[u8], y: u16, height: u16) {
+    #[cfg(feature = "ssd1677-resident")]
+    pub fn resident_gray_plane(
+        &self,
+        bus: &mut impl Bus,
+        frame: &mut Frame<'_>,
+        msb: bool,
+    ) -> Result<(), u32> {
+        self.area(bus, 0, 0, self.width, self.height);
+        self.write_resident(
+            bus,
+            if msb { 0x26 } else { 0x24 },
+            frame,
+            Window {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            },
+            self.has(STATE_ABSOLUTE_INPUT),
+        )
+    }
+
+    pub fn gray_strip(&mut self, bus: &mut impl Bus, msb: bool, rows: &[u8], y: u16, height: u16) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        self.sync_turn(bus);
         if height == 0 {
             return;
+        }
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.picco() {
+            let start = usize::from(y) * usize::from(self.width / 8);
+            let plane = match (self.has(STATE_ABSOLUTE_INPUT), msb) {
+                (true, true) => Some(&mut self.old),
+                (true, false) | (false, true) => Some(&mut self.mask),
+                _ => None,
+            };
+            if let Some(p) = plane.filter(|p| p.allocated()) {
+                p.bytes_mut()[start..start + rows.len()].copy_from_slice(rows);
+            }
         }
         self.area(bus, 0, y, self.width, height);
         let cmd = if msb { 0x26 } else { 0x24 };
         if !self.has(STATE_ABSOLUTE_INPUT) {
-            Self::write(bus, cmd, rows);
+            self.write_ram(bus, cmd, rows);
             return;
         }
         let mut chunk = [0u8; 128];
@@ -808,17 +1254,61 @@ impl Ssd1677 {
         lut: Option<&[u8]>,
         factory: bool,
     ) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        self.before_gray(bus);
+        let turn_off = turn_off || self.profile() == SSD1677_WS397;
         self.set(STATE_IN_GRAY, !factory);
-        self.set_lut(
-            bus,
-            lut.or_else(|| {
-                if factory {
-                    Some(self.cfg.factory.bytes().unwrap_or(&LUT_FACTORY_QUALITY))
-                } else {
-                    self.cfg.gray.bytes()
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.picco() {
+            let history = self.old.allocated() && self.mask.allocated();
+            self.history = if factory && self.has(STATE_ABSOLUTE_INPUT) && lut.is_none() && history
+            {
+                History::PiccoImage
+            } else {
+                History::Empty
+            };
+            self.set(STATE_GRAY_PENDING, !factory && lut.is_none() && history);
+            self.set(STATE_NEEDS_GRAY_CLEAR, lut.is_some() || !history);
+            if !factory && lut.is_none() && self.profile() != SSD1677_PICCO_DEPG {
+                Self::reg(bus, 0x21, 0);
+                Self::write(bus, 0x32, &LUT_PICCO_YRD_OPM_GRAY);
+                Self::reg(bus, 0x1a, self.cfg.half_temp);
+                let mut control = 0xc7;
+                if self.has(STATE_SCREEN_ON) {
+                    control &= 0x3f;
                 }
-            }),
-        );
+                if !turn_off {
+                    control &= 0xfc;
+                }
+                Self::reg(bus, 0x22, control);
+                bus.cmd(0x20);
+                bus.refresh_wait(TAG_SSD_PICCO_GRAY);
+                self.set(STATE_SCREEN_ON, !turn_off);
+                self.set(STATE_ABSOLUTE_INPUT, false);
+                return;
+            }
+        }
+        if !factory && lut.is_none() && self.profile() == SSD1677_PICCO_DEPG {
+            let mut adjusted = LUT_GRAYSCALE_STICKY;
+            for i in [12, 22, 32] {
+                adjusted[i] |= 1;
+            }
+            self.set_lut(bus, Some(&adjusted));
+        } else {
+            self.set_lut(
+                bus,
+                lut.or_else(|| {
+                    if factory {
+                        Some(self.cfg.factory.bytes().unwrap_or(&LUT_FACTORY_QUALITY))
+                    } else {
+                        self.cfg.gray.bytes()
+                    }
+                }),
+            );
+        }
+        if self.cfg.border_gray != 0 {
+            Self::reg(bus, 0x3c, self.cfg.border_gray);
+        }
         if factory {
             Self::reg(bus, 0x21, 0);
             Self::reg(bus, 0x22, 0xcc);
@@ -833,16 +1323,41 @@ impl Ssd1677 {
             if self.cfg.gray_power_first != 0 {
                 self.power_on(bus);
             }
-            self.refresh(bus, Refresh::Fast, turn_off, false);
+            self.refresh(
+                bus,
+                Refresh::Fast,
+                turn_off || (self.picco() && lut.is_some()),
+                false,
+            );
         }
         self.set_lut(bus, None);
         self.set(STATE_ABSOLUTE_INPUT, false);
     }
     pub fn cleanup_gray(&mut self, bus: &mut impl Bus, frame: &[u8]) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        {
+            if self.history == History::PiccoImage {
+                self.history = History::Empty;
+            }
+            if self.old.allocated() {
+                self.old.bytes_mut().copy_from_slice(frame);
+            }
+        }
         self.seed(bus, frame);
         self.set(STATE_IN_GRAY, false);
     }
+    pub fn cleanup_empty(&mut self) {
+        if self.picco() {
+            self.set(STATE_NEEDS_GRAY_CLEAR, true);
+        }
+    }
     pub fn resync(&mut self) {
+        #[cfg(not(feature = "ssd1677-resident"))]
+        if self.has(STATE_ABSOLUTE_INPUT) {
+            if self.history == History::PiccoImage {
+                self.history = History::Empty;
+            }
+        }
         self.set(STATE_NEEDS_GRAY_CLEAR, true);
         self.set(STATE_ABSOLUTE_INPUT, false);
     }
@@ -858,12 +1373,12 @@ mod tests {
             (799, 480, 0, 0),
             (800, 0, 0, 0),
             (800, 656, 0, 0),
-            (800, 480, 6, 0),
+            (800, 480, 8, 0),
             (800, 480, 0, 16),
         ] {
             assert!(Ssd1677::new(w, h, v, f).is_none());
         }
-        for variant in 0..6 {
+        for variant in 0..8 {
             for flags in 0..8 {
                 let panel = Ssd1677::new(800, 480, variant, flags).unwrap();
                 assert_eq!(panel.frame_size(), 48_000);
@@ -878,5 +1393,216 @@ mod tests {
                 assert_eq!(panel.capabilities(2), CAP_ASYNC_DISPLAY);
             }
         }
+    }
+}
+
+#[cfg(not(feature = "ssd1677-resident"))]
+impl Ssd1677 {
+    pub fn overlay(&mut self, bus: &mut impl Bus, rect: crate::ssd::Overlay) -> bool {
+        if self.history != History::PiccoImage || !rect.valid(self.width, self.height) {
+            return false;
+        }
+        self.set(STATE_ABSOLUTE_INPUT, true);
+        for (cmd, plane) in [(0x24, self.mask.bytes()), (0x26, self.old.bytes())] {
+            self.restore_full_window(bus);
+            bus.cmd(cmd);
+            bus.txn_begin();
+            let mut chunk = [0; 128];
+            for (n, bytes) in plane.chunks(128).enumerate() {
+                for (i, b) in bytes.iter().enumerate() {
+                    chunk[i] = !rect.apply(n * 128 + i, usize::from(self.width / 8), *b);
+                }
+                bus.txn_write(&chunk[..bytes.len()]);
+            }
+            bus.txn_end();
+        }
+        self.gray_display(bus, true, None, true);
+        true
+    }
+    pub fn begin_text(
+        &mut self,
+        bus: &mut impl Bus,
+        frame: &[u8],
+        fallback: Refresh,
+        shown: bool,
+    ) -> bool {
+        if shown && !self.has(STATE_INITIAL_FULL) {
+            self.set(STATE_ABSOLUTE_INPUT, false);
+            return false;
+        }
+        let clean = fallback != Refresh::Fast || self.has(STATE_INITIAL_FULL);
+        if clean {
+            self.display(bus, frame, None, fallback, false, false);
+        }
+        self.set(STATE_ABSOLUTE_INPUT, false);
+        clean
+    }
+    pub fn cleanup_text(&mut self) {
+        self.set(STATE_IN_GRAY, false);
+    }
+    pub fn text_failed(&mut self) {
+        self.set(STATE_INITIAL_FULL, true);
+    }
+    pub fn restore_ink(&self, bus: &mut impl Bus, ink: &[u8], force: bool) {
+        if !force && self.picco() && self.old.allocated() {
+            return;
+        }
+        self.restore_full_window(bus);
+        bus.cmd(0x26);
+        bus.txn_begin();
+        let mut chunk = [0; 128];
+        for bytes in ink.chunks(128) {
+            for (out, b) in chunk.iter_mut().zip(bytes) {
+                *out = !*b;
+            }
+            bus.txn_write(&chunk[..bytes.len()]);
+        }
+        bus.txn_end();
+    }
+    pub fn text(
+        &mut self,
+        bus: &mut impl Bus,
+        text: &mut impl crate::ssd::Text,
+        silent: bool,
+        off: bool,
+        stock: Option<&[u8]>,
+    ) -> bool {
+        self.before_gray(bus);
+        let mut lut = match self.profile() {
+            SSD1677_PICCO_DEPG => LUT_PICCO_DEPG_TEXT,
+            SSD1677_STICKY => LUT_STICKY_TEXT,
+            SSD1677_METALIO => LUT_METALIO_TEXT,
+            _ => LUT_X4_TEXT,
+        };
+        if let Some(stock) = stock {
+            lut.copy_from_slice(stock);
+        } else if silent {
+            lut[10..20].fill(0);
+        }
+        self.power_on(bus);
+        self.restore_full_window(bus);
+        self.write_ram(bus, 0x24, text.high());
+        self.restore_full_window(bus);
+        self.write_ram(bus, 0x26, text.low());
+        self.set_lut(bus, Some(&lut));
+        Self::reg(bus, 0x3c, 0xc0);
+        Self::reg(bus, 0x21, 0);
+        Self::reg(bus, 0x22, 0xcc);
+        bus.cmd(0x20);
+        text.finish([0, 2, 1, 3].map(|row| {
+            let mut dose = 0;
+            for g in 0..10 {
+                let levels = lut[row * 10 + g];
+                let repeats = i32::from(lut[54 + g * 5]) + 1;
+                for phase in 0..4 {
+                    let frames = i32::from(lut[50 + g * 5 + phase]) * repeats;
+                    match (levels >> (6 - 2 * phase)) & 3 {
+                        1 => dose += frames,
+                        2 => dose -= frames,
+                        _ => {}
+                    }
+                }
+            }
+            dose
+        }));
+        bus.refresh_wait(TAG_SSD_TEXT);
+        if bus.busy_level() != 0 {
+            self.text_failed();
+            return false;
+        }
+        self.set(STATE_SCREEN_ON | STATE_IN_GRAY, true);
+        self.set(
+            STATE_INITIAL_FULL | STATE_NEEDS_GRAY_CLEAR | STATE_CUSTOM_LUT,
+            false,
+        );
+        if self.old.allocated() && self.mask.allocated() {
+            self.old.bytes_mut().copy_from_slice(text.base());
+            text.mask(self.mask.bytes_mut());
+            self.set(STATE_GRAY_PENDING, true);
+        }
+        if off {
+            self.power_off(bus, if self.picco() { 1 } else { 200 });
+        }
+        true
+    }
+}
+
+#[cfg(not(feature = "ssd1677-resident"))]
+impl Ssd1677 {
+    fn turns(&self) -> bool {
+        !matches!(self.history, History::Empty | History::PiccoImage)
+    }
+    pub fn reserve_turn(&mut self, memory: &mut impl crate::retained::Psram) {
+        // Picco and X4 are exclusive. Reuse the Picco plane slot on Pro and Classic.
+        if self.turns() && !self.old.allocated() && self.old.ensure(memory) {
+            self.old.bytes_mut().fill(0xff);
+        }
+    }
+    fn remember(&mut self, frame: &[u8], masks: bool) {
+        self.history = if self.old.allocated() {
+            self.old.bytes_mut().copy_from_slice(frame);
+            if masks {
+                History::TurnMasks
+            } else {
+                History::TurnFrame
+            }
+        } else if masks {
+            History::TurnMasksWithoutFrame
+        } else {
+            History::TurnUnknown
+        };
+    }
+    fn sync_turn(&mut self, bus: &mut impl Bus) {
+        match self.history {
+            History::TurnMasks => {
+                self.sync(bus, self.old.bytes());
+                self.history = History::TurnFrame;
+            }
+            History::TurnMasksWithoutFrame => self.history = History::TurnUnknown,
+            _ => {}
+        }
+    }
+    fn before_gray(&mut self, bus: &mut impl Bus) {
+        if self.turns() {
+            self.sync_turn(bus);
+            self.history = History::TurnUnknown;
+        }
+    }
+    fn turn(&self, bus: &mut impl Bus, frame: &[u8], old: &[u8]) {
+        Self::reg(
+            bus,
+            0x22,
+            if self.has(STATE_SCREEN_ON) {
+                0xb8
+            } else {
+                0xf8
+            },
+        );
+        bus.cmd(0x20);
+        bus.busy_wait(0, TAG_SSD_TURN);
+        bus.cmd(0x32);
+        bus.data_span(&[0; 10]);
+        if self.cfg.border_fast != 0 {
+            Self::reg(bus, 0x3c, self.cfg.border_fast);
+        }
+        for cmd in [0x24, 0x26] {
+            self.restore_full_window(bus);
+            bus.cmd(cmd);
+            bus.txn_begin();
+            let mut chunk = [0; 128];
+            for (new, prev) in frame.chunks(128).zip(old.chunks(128)) {
+                for (byte, (&now, &was)) in chunk.iter_mut().zip(new.iter().zip(prev)) {
+                    *byte = if cmd == 0x24 { now & !was } else { was & !now };
+                }
+                bus.txn_write(&chunk[..new.len()]);
+            }
+            bus.txn_end();
+        }
+        Self::reg(bus, 0x21, 0);
+        if self.cfg.second_control != 0 {
+            bus.data8(0);
+        }
+        Self::reg(bus, 0x22, 0xcc);
+        bus.cmd(0x20);
     }
 }

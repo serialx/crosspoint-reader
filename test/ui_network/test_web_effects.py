@@ -27,11 +27,21 @@ a=code.index('struct CrossPointWebServerActivity::CallContext');b=code.index('\n
 methods=re.search(r'constexpr uint8_t CALIBRE_RESULT = 5;',code).group()+'\n'+code[a:b]+'\n'+'\n'.join(prepare.extract(code,'CrossPointWebServerActivity',m) for m in ['onEnter','onExit','loop','onNetworkModeSelected','onWifiSelectionComplete','run','service'])
 s=s.replace('static void start(',methods+'\nstatic void start(')
 s=s.replace('static void record(const std::string& s) {','static int modelDepth=0;\nstatic void record(const std::string& s) {assert(modelDepth==0);')
+s=s.replace('int main() {', '''int main() {
+  for (int radio : {0, WIFI_STA}) {
+    start("opds");
+    CrossPointWebServerActivity activity;
+    WiFi.modeValue = radio;
+    activity.onNetworkModeSelected(NetworkMode::OPDS_BROWSER);
+    assert(transcript.back() == "opds-activity");
+    assert(std::count(transcript.begin(), transcript.end(), "wifi-disconnect:0:0") == (radio != 0));
+  }
+''')
 s='#include "xp_ui_network.h"\n'+s
 with tempfile.TemporaryDirectory() as directory:
  out=Path(directory);(out/'effects.cpp').write_text(s)
  subprocess.run(['c++','-std=c++20', '-DXP_SD_FONT_CATALOG','-pthread','-Werror=switch','-I'+str(out),'-I'+str(repo/'rust/crates/xp-ffi/include'),str(out/'effects.cpp'),str(repo/'test/cmake/xp_ffi_host.cpp'),sys.argv[1],'-o',str(out/'effects')],check=True)
- actual=subprocess.check_output([str(out/'effects')]);expected=(repo/'test/ui_network/effects.golden').read_bytes()
+ actual=subprocess.check_output([str(out/'effects')]);expected=prepare.storage_effects('WEBACT')
  if actual!=expected:
   import difflib
   sys.stderr.writelines(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True)))

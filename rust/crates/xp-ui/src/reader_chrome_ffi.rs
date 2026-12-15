@@ -337,8 +337,8 @@ pub unsafe extern "C" fn xp_ui_reader_footnote_view(
     link: Rect,
     margin_left: i16,
     margin_top: i16,
-    font: i32,
-    number_handle: u32,
+    _font: i32,
+    _number_handle: u32,
     buffer: *const Buffer,
     snapshot: *mut Rect,
     output: *mut SceneView,
@@ -368,15 +368,8 @@ pub unsafe extern "C" fn xp_ui_reader_footnote_view(
     let Ok(mut arena) = Arena::new(commands, &mut [], hits) else {
         return 0;
     };
-    let Ok(rect) = reader_chrome::footnote_view(
-        &mut arena,
-        screen,
-        link,
-        margin_left,
-        margin_top,
-        font,
-        number_handle,
-    ) else {
+    let Ok(rect) = reader_chrome::footnote_view(&mut arena, screen, link, margin_left, margin_top)
+    else {
         return 0;
     };
     let Ok(scene) = arena.finish(Refresh::None, 1) else {

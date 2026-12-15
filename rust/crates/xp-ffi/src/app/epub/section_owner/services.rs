@@ -62,6 +62,8 @@ pub(super) struct Paths {
 }
 
 pub(super) struct Init {
+    #[cfg(feature = "vector-fonts")]
+    pub policy: u8,
     pub book: NonNull<c_void>,
     pub resources: &'static abi::Resources,
     pub leaves: &'static XpEpubLeaves,
@@ -78,6 +80,10 @@ pub(super) struct Init {
 }
 
 pub(super) struct BuildServices {
+    #[cfg(feature = "vector-fonts")]
+    pub policy: u8,
+    #[cfg(feature = "vector-fonts")]
+    pub body: Cell<u32>,
     pub input: Input,
     pub paths: Paths,
     pub resources: &'static abi::Resources,
@@ -97,16 +103,37 @@ pub(super) struct BuildServices {
     pub built: Cell<u16>,
     pub pages: Cell<u16>,
     pub stopped: Cell<bool>,
+    pub memory_failure: Cell<bool>,
     pub started: Cell<u32>,
 }
 
 impl BuildServices {
+    fn record(&self, mut write: impl FnMut() -> Result<(), ()>) -> assembly::Result {
+        if write().is_ok() {
+            return Ok(());
+        }
+        #[cfg(all(feature = "display-uc8253", not(feature = "app-test")))]
+        {
+            use super::super::render_resources::physical::{Physical, Query};
+            if self.leaves.query(Query::UsesBandPath) != 0 {
+                unsafe { self.leaves.font_release(self.resources.font_owner) };
+                return write().map_err(|_| assembly::Error::Allocation);
+            }
+        }
+        Err(assembly::Error::Allocation)
+    }
+
     // Every member is initialized directly in its final allocation; no callback runs here.
     pub(super) fn allocate(init: &mut Option<Init>) -> Option<NonNull<Self>> {
         let raw = NonNull::new(unsafe { alloc(Layout::new::<Self>()) }.cast::<Self>())?;
         let init = init.take().expect("pending build resources");
         let out = raw.as_ptr();
         unsafe {
+            #[cfg(feature = "vector-fonts")]
+            {
+                ptr::addr_of_mut!((*out).policy).write(init.policy);
+                ptr::addr_of_mut!((*out).body).write(Cell::new(0));
+            }
             ptr::addr_of_mut!((*out).input).write(Input::new(init.resources));
             ptr::addr_of_mut!((*out).paths).write(init.paths);
             ptr::addr_of_mut!((*out).resources).write(init.resources);
@@ -127,6 +154,7 @@ impl BuildServices {
             ptr::addr_of_mut!((*out).built).write(Cell::new(0));
             ptr::addr_of_mut!((*out).pages).write(Cell::new(init.pages));
             ptr::addr_of_mut!((*out).stopped).write(Cell::new(false));
+            ptr::addr_of_mut!((*out).memory_failure).write(Cell::new(false));
             ptr::addr_of_mut!((*out).started).write(Cell::new(0));
         }
         Some(raw)
@@ -220,6 +248,21 @@ unsafe impl ReaderServices for BuildServices {
     fn entity_buffer(&self, minimum: u32) -> Option<NonNull<[u8]>> {
         self.input.replace_buffer(minimum)
     }
+    #[cfg(feature = "vector-fonts")]
+    fn publisher_font(&self, family: u32, scale: f32) -> i32 {
+        if self.policy == 0 || (self.policy == 1 && family == self.body.get()) {
+            return 0;
+        }
+        let owner = self.resources.font_owner;
+        unsafe {
+            crate::font_vector::publisher::resolve(
+                owner.get().cast(),
+                family,
+                self.leaves.settings(owner, false).font_size,
+                scale,
+            )
+        }
+    }
     fn font_variant(&self, font: i32, scale: f32) -> i32 {
         #[cfg(feature = "sd-font-catalog")]
         unsafe {
@@ -270,8 +313,7 @@ unsafe impl ReaderServices for BuildServices {
     }
     fn complete(&self, bytes: &[u8], position: Position) -> assembly::Result {
         // Reserve before writing/publishing. A failed write still records its zero offset.
-        unsafe { (&mut *self.records.get()).pages.reserve_one() }
-            .map_err(|_| assembly::Error::Allocation)?;
+        self.record(|| unsafe { (&mut *self.records.get()).pages.reserve_one() })?;
         let (mut built, mut pages, mut offset) = (self.built.get(), self.pages.get(), 0);
         self.writer(|io| offset = section_cache::append(io, bytes, &mut built, &mut pages));
         self.built.set(built);
@@ -335,8 +377,9 @@ unsafe impl ReaderServices for BuildServices {
         unsafe { &*self.records.get() }.anchors.len() as u32
     }
     fn record_anchor(&self, page: u16) -> assembly::Result {
-        unsafe { (&mut *self.records.get()).push_anchor(&mut *self.pending.get(), page) }
-            .map_err(|_| assembly::Error::Allocation)
+        self.record(|| unsafe {
+            (&mut *self.records.get()).push_anchor(&mut *self.pending.get(), page)
+        })
     }
     unsafe fn table_file(&self, state: *mut State, visitor: UseReader) {
         unsafe { input::table(self.leaves, &self.paths.parse, state, visitor) };

@@ -1,8 +1,9 @@
 """Compare the complete lifecycle oracle through ordinary Rust EPUB owners.
 
-Shared reader/storage helpers and original case order remain unchanged. No
-candidate filtering or expected-output projections are applied.
+Shared reader/storage helpers and original case order remain unchanged. Expected input, clock and
+background-build events include the reader changes. No candidate events are filtered.
 """
+from test_part import positive_only
 import argparse
 import collections
 import gzip
@@ -91,8 +92,8 @@ def rust_mutants(sources, definition):
            mutate_method(sources[path], 'pub(super) fn manual_turn_input(', '< 200;', '< 201;', definition))
     path = EPUB / 'projection.rs'
     yield ('turn-clock-not-recorded', path,
-           mutate_method(sources[path], 'pub(super) fn page_turn(',
-                         'self.apply_page_move(movement, true)', 'self.apply_page_move(movement, false)', definition))
+           mutate_method(sources[path], 'pub(super) fn turn_with_access(',
+                         'self.move_with_access(movement, true,', 'self.move_with_access(movement, false,', definition))
     path = EPUB / 'build.rs'
     yield ('lower-build-free-threshold', path,
            replace_once(sources[path], 'const MIN_FREE: u32 = 32 * 1024;', 'const MIN_FREE: u32 = 31 * 1024;'))
@@ -104,6 +105,28 @@ def rust_mutants(sources, definition):
     yield ('restore-consumes-all-history', path,
            mutate_method(sources[path], 'pub(super) fn restore_position(',
                          'state.history.depth -= 1;', 'state.history.depth = 0;', definition))
+
+
+def turn_expectation(raw, here):
+    # c584cb67 accumulates signed turns and keeps the clock read under the same lock.
+    start = raw.index(b'input 0 0 0 0 1050')
+    end = raw.index(b'ERR ERS Progress values out of range: spine=-1')
+    turns = (here / 'turn-input.golden.txt').read_bytes()
+    assert digest(turns) == '1a8d199eee339e5a7dc474a44a057ddbd567fba440894f14a679b43c91e7c034'
+    assert turns.count(b'input-state ') == 96
+    raw = raw[:start] + turns + raw[end:]
+    raw = raw.replace(b'clear-reposition\nclock-lock 0\n', b'clear-reposition\nclock-lock 1\n')
+    # a71161f3 logs the transition to a paused background build.
+    output = []
+    for line in raw.splitlines(keepends=True):
+        output.append(line)
+        if line.startswith(b'build-input '):
+            flags = int(line.split()[1])
+            if flags % 64 == 0 and flags & 192:
+                free = 32768 - bool(flags & 64)
+                largest = 16384 - bool(flags & 128)
+                output.append(f'DBG ERS Background build paused: heap free={free} largestBlock={largest}\n'.encode())
+    return b''.join(output)
 
 
 def main():
@@ -131,6 +154,7 @@ def main():
     assert digest(compressed) == GZIP_SHA and digest(raw) == RAW_SHA
     assert len(raw) == 156224 and len(raw.splitlines()) == 6824
     counts = case_counts(raw)
+    expected = turn_expectation(raw, here)
     template = (here / 'oracle.cpp').read_text()
     fixture = transformed_fixture(template, adapter, root, definition)
     sources = {EPUB / name: (root / 'rust' / EPUB / name).read_text()
@@ -187,22 +211,24 @@ def main():
 
             candidate = capture('candidate', compile_fixture('candidate', fixture))
             assert candidate.returncode == 0, candidate.stderr.decode(errors='replace')
-            assert candidate.stdout == raw, difference(candidate.stdout, raw)
+            assert candidate.stdout == expected, difference(candidate.stdout, expected)
             assert case_counts(candidate.stdout) == counts
             summary = {
                 'test_name': 'reader_lifecycle_oracle',
                 'original_gzip_sha256': GZIP_SHA, 'original_trace_sha256': RAW_SHA,
-                'trace_lines': 6824, 'trace_bytes': 156224, 'case_counts': counts,
+                'trace_lines': len(expected.splitlines()), 'trace_bytes': len(expected), 'case_counts': counts,
                 'candidate_trace_sha256': digest(candidate.stdout),
                 'owners': 1566, 'input_owners': 12, 'input_frames': 96, 'room_calls': 20,
                 'section_publications': 1549, 'source_sha256': hashes,
-                'baseline': 'immutable lifecycle.golden.gz', 'projections': {},
+                'baseline': 'immutable lifecycle.golden.gz', 'projections': {'queued_inputs': 96, 'pause_log': True, 'locked_clock': True},
                 'policy': 'complete immutable golden; one retained owner per fixture; shared cases unchanged; no output filtering',
                 'physical_boundaries': 'original HalFile/Section/RenderLock; original clear stub with explicit pending-page setter',
                 'mutants': [],
             }
             (evidence / 'baseline.json').write_text(json.dumps(summary, indent=2) + '\n')
             print(json.dumps(summary), flush=True)
+            if positive_only():
+                return
             copied_repo = work / 'source'
             copied_rust = copied_repo / 'rust'
             shutil.copytree(root / 'rust', copied_rust, ignore=shutil.ignore_patterns('target', '__pycache__'))
@@ -226,10 +252,10 @@ def main():
                     assert result.returncode == 0, ('mutant did not complete', name, result.returncode,
                                                     result.stderr.decode(errors='replace'))
                 assert case_counts(result.stdout) == counts
-                killed = result.stdout != raw
+                killed = result.stdout != expected
                 record = {'name': name, 'rust_source': str(path), 'source_sha256': digest(changed.encode()),
                           'compiled': True, 'killed': killed, 'returncode': result.returncode,
-                          'trace_sha256': digest(result.stdout), 'difference': difference(result.stdout, raw)}
+                          'trace_sha256': digest(result.stdout), 'difference': difference(result.stdout, expected)}
                 summary['mutants'].append(record)
                 (evidence / (name + '.json')).write_text(json.dumps(record, indent=2) + '\n')
                 print(json.dumps(record), flush=True)

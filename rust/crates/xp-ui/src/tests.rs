@@ -176,8 +176,45 @@ fn target(bytes: &mut [u8], orientation: u8, y: i32, rows: i32) -> GlyphTarget {
     }
 }
 #[test]
+fn footnote_shade_keeps_existing_ink() {
+    for orientation in 0..4 {
+        let mut bytes = [255; 96];
+        let command = Command {
+            kind: Kind::InkShade as u8,
+            rect: Rect {
+                x: 1,
+                y: 3,
+                w: 8,
+                h: 4,
+            },
+            ..Command::default()
+        };
+        draw::geometry(
+            &mut Strip::new(target(&mut bytes, orientation, 0, 24), &mut bytes).unwrap(),
+            &command,
+        );
+        assert_eq!(bytes.iter().map(|b| b.count_zeros()).sum::<u32>(), 8);
+        bytes.fill(0);
+        draw::geometry(
+            &mut Strip::new(target(&mut bytes, orientation, 0, 24), &mut bytes).unwrap(),
+            &command,
+        );
+        assert_eq!(bytes, [0; 96]);
+    }
+}
+#[test]
 fn geometry_full_frame_matches_every_strip_orientation() {
     let commands = [
+        Command {
+            kind: Kind::InkShade as u8,
+            rect: Rect {
+                x: -2,
+                y: 5,
+                w: 20,
+                h: 25,
+            },
+            ..Command::default()
+        },
         Command {
             rect: Rect {
                 x: -2,
@@ -292,6 +329,50 @@ fn frozen_cpp_widget_pixels() {
                 );
                 offset += 96;
             }
+        }
+    }
+}
+
+#[test]
+fn preview_hit_stops_at_viewport_without_adding_a_navigation_row() {
+    for touch in [false, true] {
+        let mut commands = [Command::default(); 32];
+        let mut hits = [Interaction::default(); 3];
+        let mut arena = Arena::new(&mut commands, &mut [], &mut hits).unwrap();
+        let style = crate::list::Style {
+            area: Rect {
+                x: 0,
+                y: 10,
+                w: 120,
+                h: 84,
+            },
+            screen: Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 120,
+            },
+            row_height: 32,
+            ..Default::default()
+        };
+        let next = crate::list::view_rows(
+            &mut arena,
+            crate::model::ListState::new(0),
+            style,
+            4,
+            1,
+            touch,
+            &mut crate::list::Labels,
+        )
+        .unwrap();
+        assert_eq!((next.drawn, next.visible), (2, 2));
+        let scene = arena.finish(Refresh::Fast, 1).unwrap();
+        assert_eq!(scene.interactions.len(), if touch { 3 } else { 2 });
+        if touch {
+            let hit = scene.interactions[2];
+            assert_eq!((hit.value, hit.inputs), (2, 1));
+            assert!(hit.rect.contains(10, 93));
+            assert!(!hit.rect.contains(10, 94));
         }
     }
 }
@@ -973,6 +1054,55 @@ fn frozen_cpp_wide_line_pixels() {
                             "orientation={orientation} width={width} paint={paint} delta=({w},{h}) rows={rows}");
                     }
                     offset += 96;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recorded_geometry_matches_scalar_for_each_band() {
+    let mut seed = 19837u32;
+    let initial: [u8; 96] = core::array::from_fn(|_| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 24) as u8
+    });
+    for orientation in 0..4 {
+        for top in 0..24 {
+            for rows in 1..=24 - top {
+                let start = top as usize * 4;
+                let end = start + rows as usize * 4;
+                for (kind, x, y, w, h, width) in [
+                    (Kind::Line, 19, 15, -23, 0, 2),
+                    (Kind::Line, 9, 17, 0, -20, 3),
+                    (Kind::Stroke, -3, 7, 18, 13, 3),
+                    (Kind::Stroke, 4, 5, 8, 3, 4),
+                    (Kind::Fill, 3, -2, 21, 25, 1),
+                ] {
+                    for paint in 0..4 {
+                        let command = Command {
+                            kind: kind as u8,
+                            rect: Rect { x, y, w, h },
+                            paint,
+                            width,
+                            ..Command::default()
+                        };
+                        let mut expected = initial;
+                        let mut actual = initial;
+                        for (bytes, replay) in [(&mut expected, false), (&mut actual, true)] {
+                            let bytes = &mut bytes[start..end];
+                            let mut t = target(bytes, orientation, top, rows);
+                            t.clip.left = 5;
+                            t.clip.bottom -= 2;
+                            let mut strip = Strip::new(t, bytes).unwrap();
+                            if replay {
+                                draw::replay_geometry(&mut strip, &command);
+                            } else {
+                                draw::geometry(&mut strip, &command);
+                            }
+                        }
+                        assert_eq!(actual, expected);
+                    }
                 }
             }
         }

@@ -63,7 +63,7 @@ const _: () = {
     assert!(core::mem::offset_of!(state::Remap, mapping) == 4);
     assert!(core::mem::offset_of!(state::Remap, step) == 8);
     assert!(core::mem::offset_of!(state::Remap, error) == 9);
-    assert!(core::mem::offset_of!(state::Remap, reserved) == 10);
+    assert!(core::mem::offset_of!(state::Remap, exit_action) == 10);
     assert!(core::mem::size_of::<ble::State>() == 24);
     assert!(core::mem::align_of::<ble::State>() == 4);
     assert!(core::mem::offset_of!(ble::State, shown_signature) == 0);

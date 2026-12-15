@@ -57,6 +57,7 @@ pub unsafe extern "C" fn xp_epub_test_section_driver(
         embedded_style: 1,
         images: 1,
         focus_reading: 0,
+        publisher_fonts: 0,
     };
     let mut popups = 0u32;
     unsafe extern "C" fn popup(raw: *mut c_void) {

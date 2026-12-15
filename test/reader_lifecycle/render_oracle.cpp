@@ -197,6 +197,7 @@ static unsigned livePages;
 struct {
   HalDisplay::Controller controller;
   bool sourceOk = true;
+  bool usesBandPath() const { return getController() == HalDisplay::Controller::UC8253; }
   HalDisplay::Controller getController() const { return controller; }
   bool isInverted() const { return false; }
   bool setFrameSource(const XpDisplaySource* source) {

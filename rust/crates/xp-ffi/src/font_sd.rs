@@ -34,6 +34,8 @@ extern "C" {
     #[cfg(not(target_has_atomic = "8"))]
     fn __atomic_exchange_1(value: *mut u8, desired: u8, order: i32) -> u8;
     fn xp_native_chapter_font_owner(context: *mut c_void) -> *const Owner;
+    #[cfg(all(feature = "display-uc8253", not(feature = "reader-strips")))]
+    pub(crate) fn xp_native_sd_source_identity(path: *const c_char, identity: *mut u32) -> bool;
     pub(crate) fn xp_native_sd_handle_init(slot: *mut Slot);
     pub(crate) fn xp_native_sd_handle_destroy(slot: *mut Slot);
     pub(crate) fn xp_native_sd_file_open(
@@ -185,6 +187,66 @@ unsafe extern "C" fn read(
             .read(core::slice::from_raw_parts_mut(bytes, length))
             == length
 }
+type PoolRead = unsafe extern "C" fn(*mut c_void, u32, *mut u8, usize, bool) -> bool;
+
+unsafe extern "C" fn remember_record(
+    raw: *mut c_void,
+    offset: u32,
+    bytes: *mut u8,
+    length: usize,
+    seek: bool,
+) -> bool {
+    let ok = read(raw, offset, bytes, length, seek);
+    if ok && length == 16 {
+        let io = &mut *raw.cast::<PoolIo<'_>>();
+        FaceOwner::from_context(io.face)
+            .0
+            .records()
+            .unwrap()
+            .as_mut()
+            .remember(offset, bytes.cast::<[u8; 16]>().read());
+    }
+    ok
+}
+
+unsafe extern "C" fn reuse_record(
+    raw: *mut c_void,
+    offset: u32,
+    bytes: *mut u8,
+    length: usize,
+    seek: bool,
+) -> bool {
+    let io = &mut *raw.cast::<PoolIo<'_>>();
+    let mut table = FaceOwner::from_context(io.face).0.records().unwrap();
+    let table = table.as_mut();
+    if length == 16 {
+        if let Some(record) = table.get(offset) {
+            bytes.cast::<[u8; 16]>().write(record);
+            table.seek_after_hit = true;
+            return true;
+        }
+    }
+    // A hit advanced the logical cursor without moving the file handle.
+    let seek = seek || table.seek_after_hit;
+    table.seek_after_hit = false;
+    read(raw, offset, bytes, length, seek)
+}
+
+pub(crate) unsafe fn begin_first_page_records(owner: *const Owner, font: i32) {
+    if !owner.is_null() {
+        if let Some(face) = control(owner).face(font) {
+            face.begin_first_page_records();
+        }
+    }
+}
+
+#[inline(never)]
+pub(crate) unsafe fn end_first_page_records(owner: *const Owner) {
+    if !owner.is_null() {
+        control(owner).end_first_page_records();
+    }
+}
+
 unsafe extern "C" fn corrupt(raw: *mut c_void, glyph: *const Glyph, cp: u32) {
     let io = &*raw.cast::<PoolIo<'_>>();
     let (mut face, _) = FaceOwner::from_context(io.face);
@@ -230,6 +292,16 @@ unsafe fn with_pool<R>(
     invalidate: bool,
     operation: impl FnOnce(&mut pool::Cache) -> R,
 ) -> R {
+    with_pool_read(face, invalidate, read, operation)
+}
+
+#[optimize(speed)]
+unsafe fn with_pool_read<R>(
+    face: &mut FaceOwner<'_>,
+    invalidate: bool,
+    record_read: PoolRead,
+    operation: impl FnOnce(&mut pool::Cache) -> R,
+) -> R {
     if invalidate {
         face.invalidate();
     }
@@ -243,7 +315,11 @@ unsafe fn with_pool<R>(
         context: (&mut io as *mut PoolIo<'_>).cast(),
         open,
         close,
-        read,
+        read: if face.records().is_some() {
+            record_read
+        } else {
+            read
+        },
         #[cfg(any(test, feature = "sd-font-catalog"))]
         alloc: allocate,
         #[cfg(not(any(test, feature = "sd-font-catalog")))]
@@ -256,8 +332,112 @@ unsafe fn with_pool<R>(
     };
     face.with_cache(&services, operation)
 }
+#[cfg(feature = "display-uc8253")]
+pub(crate) mod metrics {
+    extern crate alloc;
+    use super::*;
+    use alloc::boxed::Box;
+    use xp_core::sdfont::owner::FirstPageRecords;
+    enum State {
+        Cold,
+        Open,
+        Closed,
+        Failed,
+    }
+    // The table is lent to prewarm as well. The handle never leaves preparation.
+    #[repr(C)]
+    struct Workspace {
+        records: FirstPageRecords,
+        files: io::Files<Physical>,
+        state: State,
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    const _: () = assert!(core::mem::size_of::<Workspace>() <= 3240);
+    unsafe fn begin(face: &mut FaceOwner<'_>) {
+        let Some(space) = crate::app::stable_owner::allocate(|p: *mut Workspace| {
+            FirstPageRecords::initialize(ptr::addr_of_mut!((*p).records), true);
+            ptr::addr_of_mut!((*p).files).write(io::Files::new(Physical));
+            ptr::addr_of_mut!((*p).state).write(State::Cold);
+        }) else {
+            return;
+        };
+        face.lend_file_records(core::ptr::NonNull::new_unchecked(
+            Box::into_raw(space).cast(),
+        ));
+    }
+    pub unsafe fn failed(face: &FaceOwner<'_>) -> bool {
+        face.file_records().is_some_and(|table| {
+            matches!((*table.cast::<Workspace>().as_ptr()).state, State::Failed)
+        })
+    }
+    pub unsafe fn close(face: &mut FaceOwner<'_>) {
+        if let Some(table) = face.file_records() {
+            let w = &mut *table.cast::<Workspace>().as_ptr();
+            if matches!(w.state, State::Open) {
+                Pin::new_unchecked(&mut w.files).close(true);
+            }
+            if !matches!(w.state, State::Failed) {
+                w.state = State::Closed;
+            }
+        }
+    }
+    pub unsafe fn end(face: &mut FaceOwner<'_>) {
+        if let Some(table) = face.take_file_records() {
+            drop(Box::from_raw(table.cast::<Workspace>().as_ptr()));
+        }
+    }
+    #[optimize(speed)]
+    pub unsafe fn glyph(face: &mut FaceOwner<'_>, style: usize, cp: u32) -> Option<*const Glyph> {
+        let offset = face.metric_offset(style, cp)?;
+        if face.take_metric_request() {
+            begin(face);
+        }
+        let w = &mut *face.file_records()?.cast::<Workspace>().as_ptr();
+        if let Some(g) = w.records.metric(offset) {
+            return Some(g);
+        }
+        let mut file = Pin::new_unchecked(&mut w.files);
+        match w.state {
+            State::Failed | State::Closed => return None,
+            State::Cold => {
+                w.state = State::Failed;
+                file.as_mut().open(face.path())?;
+                w.state = State::Open;
+            }
+            State::Open => {}
+        }
+        let mut bytes = [0; 16];
+        if !file.as_mut().seek(offset)
+            || file.as_mut().read(&mut bytes) != bytes.len()
+            || !face.valid_metric(style, &bytes)
+        {
+            w.state = State::Failed;
+            file.close(true);
+            return None;
+        }
+        let glyph = w.records.insert_metric(offset, bytes);
+        if cp == 32 {
+            face.admit_space(style, glyph.read());
+        }
+        Some(glyph)
+    }
+}
+#[optimize(speed)]
 unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
     let (mut face, style) = FaceOwner::from_context(context);
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if face.screen_replay() {
+        if let Some(glyph) = face.resident_overflow(style, cp) {
+            return glyph;
+        }
+        #[cfg(feature = "display-uc8253")]
+        if let Some(g) = metrics::glyph(&mut face, style, cp) {
+            return g;
+        }
+        face.note_screen_miss(style, cp);
+        return ptr::null();
+    }
     with_pool(&mut face, true, |cache| cache.miss(style, cp))
 }
 pub(crate) unsafe fn control<'a>(owner: *const Owner) -> &'a mut Control<'static> {
@@ -299,7 +479,11 @@ pub(crate) unsafe fn resolve(owner: *const Owner, id: i32, style: u8) -> Option<
 }
 pub(crate) unsafe fn prewarm(owner: *const Owner, id: i32, request: Prewarm<'_>) -> Option<i32> {
     control(owner).face(id).map(|face| {
-        with_pool(face, true, |cache| {
+        #[cfg(feature = "display-uc8253")]
+        if metrics::failed(face) {
+            return -1;
+        }
+        let missed = with_pool_read(face, true, reuse_record, |cache| {
             cache.prewarm_span(
                 request.text.to_bytes(),
                 request.styles,
@@ -307,7 +491,9 @@ pub(crate) unsafe fn prewarm(owner: *const Owner, id: i32, request: Prewarm<'_>)
                 request.load_kern_lig,
                 request.accumulate,
             )
-        })
+        });
+        face.end_first_page_records();
+        missed
     })
 }
 pub(crate) unsafe fn resident(
@@ -318,6 +504,15 @@ pub(crate) unsafe fn resident(
     len: usize,
     metadata: bool,
 ) {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    if crate::font_runtime::screen::observe(
+        owner,
+        id,
+        style,
+        core::slice::from_raw_parts(text, len),
+    ) {
+        return;
+    }
     #[cfg(feature = "app-test")]
     if control(owner).face(id).is_none() {
         crate::font_registry::xp_native_sd_font_resident_slice(
@@ -331,7 +526,7 @@ pub(crate) unsafe fn resident(
         return;
     }
     if let Some(face) = control(owner).face(id) {
-        with_pool(face, true, |cache| {
+        with_pool_read(face, true, reuse_record, |cache| {
             cache.prewarm_span(
                 core::slice::from_raw_parts(text, len),
                 1 << (style & 3),
@@ -462,10 +657,30 @@ pub unsafe extern "C" fn xp_sd_font_prewarm(
     kern: u8,
     accumulate: u8,
 ) -> i32 {
+    #[cfg(any(feature = "display-uc8253", feature = "app-test"))]
+    {
+        let cache = &*(*owner).cache.get();
+        if cache.collecting_screen() || cache.checking_pixels() {
+            for index in 0..count {
+                let text = getter(context, index);
+                if !text.is_null() {
+                    let bytes = core::ffi::CStr::from_ptr(text.cast()).to_bytes();
+                    for style in 0..4 {
+                        if styles & (1 << style) != 0 {
+                            crate::font_runtime::screen::observe(owner, id, style, bytes);
+                        }
+                    }
+                }
+            }
+        }
+        if cache.screen_resident() {
+            return 0;
+        }
+    }
     let Some(face) = control(owner).face(id) else {
         return 0;
     };
-    with_pool(face, true, |cache| {
+    let missed = with_pool_read(face, true, reuse_record, |cache| {
         cache.prewarm(
             getter,
             context,
@@ -475,7 +690,9 @@ pub unsafe extern "C" fn xp_sd_font_prewarm(
             kern != 0,
             accumulate != 0,
         )
-    })
+    });
+    face.end_first_page_records();
+    missed
 }
 /// # Safety
 /// Process notice is shared only by the serialized font owner and reader.
@@ -498,10 +715,34 @@ pub(crate) unsafe fn bitmap(font: *const FontData, glyph: *const Glyph) -> *cons
         .bitmap(font, glyph)
 }
 
+// Both FFI entry points borrow their descriptors and bytes until prepare returns.
+#[derive(Clone)]
+enum Segments<'a> {
+    Spans(core::slice::Iter<'a, xp_layout::para::paragraph::Span>),
+    Texts(&'a pool::Texts, core::ops::Range<usize>),
+}
+
+impl<'a> Iterator for Segments<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        // Each index comes from the length supplied with the borrowed arrays.
+        unsafe {
+            match self {
+                Self::Spans(spans) => spans.next().map(|span| bytes(span.data, span.len as usize)),
+                Self::Texts(texts, indices) => indices
+                    .next()
+                    .map(|i| bytes(*texts.segments.add(i), *texts.lengths.add(i))),
+            }
+        }
+    }
+}
+
+#[optimize(speed)]
 unsafe fn prepare<'a>(
     owner: *const Owner,
     id: i32,
-    segments: impl Clone + Iterator<Item = &'a [u8]>,
+    segments: Segments<'a>,
     space: bool,
     hyphen: bool,
     styles: u8,
@@ -550,7 +791,7 @@ unsafe fn prepare<'a>(
     if small {
         limit = limit.saturating_mul(2);
     }
-    with_pool(face, true, |cache| {
+    with_pool_read(face, true, remember_record, |cache| {
         cache.build_advances_from(limit, styles, |emit| {
             visit(&mut |bytes| {
                 let mut at = 0;
@@ -590,6 +831,7 @@ unsafe fn bytes<'a>(data: *const u8, length: usize) -> &'a [u8] {
 /// # Safety
 /// Spans and their NUL-separated word bytes are borrowed for this serialized call.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_sd_font_prepare_spans(
     context: *mut c_void,
     id: i32,
@@ -600,16 +842,15 @@ pub unsafe extern "C" fn xp_sd_font_prepare_spans(
     styles: u8,
     small: u8,
 ) {
+    let spans = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(spans, count as usize)
+    };
     prepare(
         context.cast(),
         id,
-        (if count == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(spans, count as usize)
-        })
-        .iter()
-        .map(|s| bytes(s.data, s.len as usize)),
+        Segments::Spans(spans.iter()),
         space != 0,
         hyphen != 0,
         styles,
@@ -644,6 +885,7 @@ pub unsafe extern "C" fn xp_sd_font_prepare_chapter(
 /// # Safety
 /// Descriptor arrays and their bytes are borrowed until return; extra is null.
 #[no_mangle]
+#[optimize(speed)]
 pub unsafe extern "C" fn xp_sd_font_prepare(
     owner: *const Owner,
     id: i32,
@@ -654,7 +896,7 @@ pub unsafe extern "C" fn xp_sd_font_prepare(
     prepare(
         owner,
         id,
-        (0..texts.count).map(|i| bytes(*texts.segments.add(i), *texts.lengths.add(i))),
+        Segments::Texts(texts, 0..texts.count),
         texts.space,
         texts.hyphen,
         styles,
@@ -670,4 +912,17 @@ pub(crate) unsafe fn is_native_test_face(_: *const Owner, font: *const FontData)
             miss as unsafe extern "C" fn(*mut c_void, u32) -> *const Glyph,
         )
     })
+}
+
+#[cfg(feature = "vector-fonts")]
+#[no_mangle]
+unsafe fn xp_sd_batch_buffer(bytes: usize) -> *mut u8 {
+    xp_native_sd_allocate(bytes, 3)
+}
+#[cfg(feature = "vector-fonts")]
+#[no_mangle]
+unsafe fn xp_sd_batch_free(data: *mut u8) {
+    if !data.is_null() {
+        xp_native_sd_free(data, true);
+    }
 }

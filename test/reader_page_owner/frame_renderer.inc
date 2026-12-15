@@ -1,7 +1,7 @@
   FontCacheManager frameCache;
   int frameStride = 60;
   RenderMode frameMode = BW;
-  uint8_t framePixels[100 * 800]{};
+  mutable uint8_t framePixels[100 * 800]{};
   uint8_t* stripPixels = nullptr;
   int stripRows = 0;
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
@@ -9,7 +9,7 @@
 #endif
   unsigned displays = 0, stripBegins = 0;
   void (*onDisplay)() = nullptr;
-  uint8_t* getFrameBuffer() { return framePixels; }
+  uint8_t* getFrameBuffer() const { return framePixels; }
 #if defined(XP_STRIP_RENDER) && XP_STRIP_RENDER
   void usePagePlan(XpPagePlan* plan, XpPageRowBounds*, size_t, bool recording = false) {
     framePlan = plan;

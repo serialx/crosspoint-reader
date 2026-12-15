@@ -49,6 +49,14 @@ jobs:
             rc_env: picco-gh_release_rc
             device: picco
             mcu: esp32s3
+          - release_env: onepage-gh_release
+            rc_env: onepage-gh_release_rc
+            device: onepage
+            mcu: esp32c61
+          - release_env: ws397-gh_release
+            rc_env: ws397-gh_release_rc
+            device: ws397
+            mcu: esp32s3
     steps:
       - uses: actions/checkout@v6
         with:
@@ -88,6 +96,11 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust-esp
+        with:
+          mcu: ${{ matrix.mcu }}
+
       - name: Pin pioarduino core inside the platform penv
         env:
           PIO_ENV: ${{ github.event.release.prerelease && matrix.rc_env || matrix.release_env }}
@@ -99,11 +112,6 @@ jobs:
           pio pkg install -e "$PIO_ENV"
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           ~/.platformio/penv/bin/pio --version
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust-esp
-        with:
-          mcu: ${{ matrix.mcu }}
 
       - name: Build CrossPoint
         env:
@@ -130,6 +138,21 @@ jobs:
           cp ".pio/build/${PIO_ENV}/firmware.bin" "$asset"
           echo "name=$asset" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare license asset
+        if: matrix.device == 'x3-x4'
+        env:
+          PIO_ENV: ${{ github.event.release.prerelease && matrix.rc_env || matrix.release_env }}
+        run: python3 scripts/build_release_license.py --env "$PIO_ENV" --output dist/LICENSE
+
+      - name: Stage license asset
+        if: matrix.device == 'x3-x4'
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-license
+          path: dist/LICENSE
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Stage firmware asset
         uses: actions/upload-artifact@v6
         with:
@@ -152,15 +175,22 @@ jobs:
           pattern: crosspoint-*.bin
           merge-multiple: true
 
+      - name: Download license asset
+        uses: actions/download-artifact@v4
+        with:
+          name: release-license
+          path: dist
+
       - name: Attach firmware assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           version="${RELEASE_TAG#v}"
-          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage ws397; do
             test -f "dist/crosspoint-${version}-${device}.bin"
           done
-          test "$(find dist -maxdepth 1 -type f -name 'crosspoint-*.bin' | wc -l)" -eq 8
-          gh release upload "$RELEASE_TAG" dist/crosspoint-*.bin \
+          test "$(find dist -maxdepth 1 -type f -name 'crosspoint-*.bin' | wc -l)" -eq 10
+          test -s dist/LICENSE
+          gh release upload "$RELEASE_TAG" dist/crosspoint-*.bin dist/LICENSE \
             --repo "$GITHUB_REPOSITORY" --clobber

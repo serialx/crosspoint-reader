@@ -166,6 +166,7 @@ impl Tokens {
         byte.write((old & !(3 << shift)) | ((flags & 3) << shift));
     }
     #[inline(always)]
+    #[optimize(speed)]
     pub fn get(&self, index: usize) -> Option<Token> {
         if index >= self.len {
             return None;
@@ -211,6 +212,7 @@ impl Tokens {
         }
         base
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn offset(&self, index: usize) -> u32 {
         if index >= self.len {
             return 0;
@@ -402,6 +404,7 @@ impl Tokens {
         }
         true
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn source_after(&mut self, start: u32, rendered: u32) -> u32 {
         let mut end = start.wrapping_add(rendered);
         unsafe {

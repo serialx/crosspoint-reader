@@ -87,6 +87,10 @@ class LibraryIndexFile {
   // valid value, so success is independent of `out.empty()`.
   bool readSourceAuthor(const ClixRecord& record, std::string& out);
 
+  // CLX1 stores these lengths in one byte. Replay can reuse fixed field storage.
+  enum class DisplayField { Name, Author, Title };
+  bool readDisplayField(const ClixRecord& record, DisplayField field, char (&out)[256]);
+
   // Absolute path of the book, rebuilt from its folder record.
   bool readPath(const ClixRecord& record, std::string& out);
 

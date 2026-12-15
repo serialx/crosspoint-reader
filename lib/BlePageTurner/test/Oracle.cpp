@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <string>
 
-#include "BlePageTurnerJson.h"
+#include "BleStoreWire.h"
 #include "Fakes.h"
 #include "Runtime.h"
 

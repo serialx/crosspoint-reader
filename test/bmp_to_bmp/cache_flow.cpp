@@ -11,6 +11,7 @@ struct HalDisplay {
   enum class Controller { SSD1677, Other } controller{};
   Controller getController() const { return controller; }
 } display;
+const char* panelGrayLevelsTag() { return "_lv002277ff"; }
 struct GfxRenderer {
   bool absolute = true;
   struct Caps {
@@ -64,13 +65,20 @@ struct SleepActivity {
   GfxRenderer renderer;
   bool direct = false;
   bool original = false;
-  enum class BmpProbe { Invalid, Rendered, NeedsConversion };
-  BmpProbe renderScreenReadyBmp(HalFile&) { return BmpProbe::NeedsConversion; }
+  bool refuse = false;
+  enum class BmpProbe { Invalid, Rendered, Refused, NeedsConversion };
+  BmpProbe renderScreenReadyBmp(HalFile&, const char* path, bool& nativePalette) {
+    nativePalette = display.controller == HalDisplay::Controller::SSD1677;
+    assert(std::string(path) == "/sleep.bmp");
+    return BmpProbe::NeedsConversion;
+  }
   enum class BmpSource { Cache, Original };
-  bool renderBmpFile(HalFile&, BmpSource source, bool thresholds = false) {
+  BmpProbe renderBmpFile(HalFile&, const char* path, BmpSource source, bool thresholds = false) {
     direct = source == BmpSource::Original;
+    assert(std::string(path) == (direct ? "/sleep.bmp" : Storage.cache));
     original = thresholds;
-    return direct || Storage.valid;
+    if (refuse) return BmpProbe::Refused;
+    return direct || Storage.valid ? BmpProbe::Rendered : BmpProbe::Invalid;
   }
   bool renderCustomSleepBmp(const std::string&);
 };
@@ -86,13 +94,18 @@ int main() {
         SETTINGS.sleepScreenCoverFilter = filtered ? CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::BW
                                                    : CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
         Storage = {};
-        const bool expected = ssd && absolute && !filtered;
-        const std::string key = expected ? "/sleep.bmp|200|123|40x64|f|t" : "/sleep.bmp|200|123|40x64|f";
+        const bool expected = absolute && !filtered;
+        std::string key = "/sleep.bmp|200|123|40x64|f";
+        if (expected) key += "|t_lv002277ff";
+        if (ssd) key += "|n";
         const auto path = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
         const int before = BmpToBmpConverter::calls;
         assert(sleep.renderCustomSleepBmp("/sleep.bmp"));
         assert(!sleep.direct && Storage.cache == path && BmpToBmpConverter::original == expected);
         assert(sleep.renderCustomSleepBmp("/sleep.bmp") && BmpToBmpConverter::calls == before + 1);
+        sleep.refuse = true;
+        assert(!sleep.renderCustomSleepBmp("/sleep.bmp") && !sleep.direct && Storage.cache == path);
+        sleep.refuse = false;
         Storage.valid = false;
         assert(sleep.renderCustomSleepBmp("/sleep.bmp") && Storage.cache.empty() && sleep.direct &&
                sleep.original == expected);

@@ -16,5 +16,6 @@ with tempfile.TemporaryDirectory(prefix="reader-status-") as directory:
         font = Path(directory) / source.stem
         font.write_bytes(gzip.decompress(source.read_bytes()))
         subprocess.run([str(a.binary), str(font), "primary"], check=True)
+        subprocess.run([str(a.binary), str(font), "fallback"], check=True)
 if a.korean_font:
     subprocess.run([str(a.binary), str(a.korean_font)], check=True)

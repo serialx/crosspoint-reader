@@ -186,7 +186,7 @@ pub unsafe fn glyph(io: &Services, cp: u32) -> *const Glyph {
         }
     }
     let advance = if raster.have_metrics {
-        (raster.metrics + 2) >> 2
+        raster.metrics >> 2
     } else {
         raster.advance << 4
     };

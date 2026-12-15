@@ -20,7 +20,7 @@ unsafe impl Gate for ModelCell<Phase> {
     }
 }
 
-fn with<R>(action: impl FnOnce(&mut NativeStore) -> R) -> Option<R> {
+pub(super) fn with<R>(action: impl FnOnce(&mut NativeStore) -> R) -> Option<R> {
     let app = app()?;
     let mut operation = app.clippings.operation()?;
     // True means this task owns the mutex, not merely that it is busy. The caller
@@ -147,7 +147,11 @@ unsafe extern "C" fn xp_clippings_p17_p18_move_book(from: abi::Text, to: abi::Te
     let (Some(from), Some(to)) = (unsafe { from.bytes() }, unsafe { to.bytes() }) else {
         return 0;
     };
-    storage(|store| store.move_book(from, to)).unwrap_or(false) as u8
+    storage(|store| store.move_book_with_state(from, to)).unwrap_or(false) as u8
+}
+#[no_mangle]
+unsafe extern "C" fn xp_clippings_p17_p18_move_network_book(from: abi::Text, to: abi::Text) -> u8 {
+    unsafe { xp_clippings_p17_p18_move_book(from, to) }
 }
 #[no_mangle]
 unsafe extern "C" fn xp_clippings_p17_p18_delete_for_path(path: abi::Text, kind: abi::Text) -> u8 {

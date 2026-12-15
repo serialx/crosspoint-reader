@@ -8,10 +8,9 @@ use super::{
 use core::ptr::NonNull;
 use xp_ui::reader::{input::Query, menu_parent::Action};
 
-#[derive(Clone, Copy)]
 pub(super) enum MenuOrigin {
     Direct,
-    ChildResult,
+    ChildResult(super::state::MenuBackground),
 }
 
 impl EpubSession {
@@ -88,7 +87,10 @@ impl EpubSession {
             };
             #[cfg(feature = "app-test")]
             if let Some(legacy) = self.legacy_children.get() {
-                self.launch_menu_child(unsafe { (legacy.child_menu)(&args) }, ChildIntent::Menu);
+                self.launch_menu_child(
+                    unsafe { (legacy.child_menu)(&args) },
+                    ChildIntent::Menu(Default::default()),
+                );
                 return;
             }
             self.launch_owned_menu(&args, known_percent);
@@ -141,7 +143,7 @@ impl EpubSession {
         );
     }
 
-    fn open_percent(&self) {
+    fn open_percent(&self, origin: MenuOrigin) {
         let percent = self.book_percent_for(self.chapter_position());
         if percent < 0 {
             return;
@@ -150,11 +152,17 @@ impl EpubSession {
         if let Some(legacy) = self.legacy_children.get() {
             self.launch_menu_child(
                 unsafe { (legacy.child_percent)(percent) },
-                ChildIntent::Percent,
+                ChildIntent::Percent(Default::default()),
             );
             return;
         }
-        self.launch_owned_percent(percent);
+        self.launch_owned_percent(
+            percent,
+            match origin {
+                MenuOrigin::Direct => Default::default(),
+                MenuOrigin::ChildResult(background) => background,
+            },
+        );
     }
 
     fn open_qr(&self) {
@@ -220,7 +228,7 @@ impl EpubSession {
         if self.loop_book().is_some() {
             #[cfg(feature = "app-test")]
             if let Some(hooks) = self.menu_hooks {
-                self.model(|state| state.child = ChildIntent::Bookmarks);
+                self.set_child_intent(ChildIntent::Bookmarks);
                 unsafe { (hooks.bookmarks)(hooks.context) };
                 return;
             }
@@ -242,7 +250,7 @@ impl EpubSession {
             x if x == Action::Chapter as i32 => self.open_chapters(),
             x if x == Action::Footnotes as i32 => self.open_footnotes(true),
             x if x == Action::Text as i32 => self.open_text_settings(false),
-            x if x == Action::Percent as i32 => self.open_percent(),
+            x if x == Action::Percent as i32 => self.open_percent(origin),
             x if x == Action::Dictionary as i32 => self.open_dictionary_word_select(),
             x if x == Action::Qr as i32 => self.open_qr(),
             x if x == Action::Home as i32 => self.go_home(),

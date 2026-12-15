@@ -89,6 +89,8 @@ pub struct Paragraph {
     pub block: Block,
     pub links: Vec<Bytes>,
     pub ruby: Ruby,
+    #[cfg(feature = "publisher-fonts")]
+    pub families: [u32; 4],
     pub scales: [f32; 4],
     pub fonts: [i32; 4],
     pub slots: u8,
@@ -127,6 +129,8 @@ impl Paragraph {
         field!(block, block);
         field!(links, Vec::new());
         field!(ruby, Ruby::new(allocator));
+        #[cfg(feature = "publisher-fonts")]
+        field!(families, [0; 4]);
         field!(scales, [1.0, 0.0, 0.0, 0.0]);
         field!(fonts, [0; 4]);
         field!(slots, 1);
@@ -142,6 +146,7 @@ impl Paragraph {
         field!(lines_after, -1);
         field!(allocator, allocator);
     }
+    #[optimize(speed)]
     pub fn word(&self, index: usize) -> &[u8] {
         self.tokens
             .get(index)
@@ -154,10 +159,19 @@ impl Paragraph {
             .and_then(|t| self.store.terminated_view(t.word))
             .unwrap_or(b"\0")
     }
+    pub(super) fn first_line_caps(&self) -> bool {
+        !self.paragraph_emitted && self.block.first_line_caps != 0
+    }
+    #[optimize(speed)]
     pub fn style(&self, index: usize) -> u8 {
-        self.tokens
-            .get(index)
-            .map_or(0, |t| (t.style & !128) | (t.slot & 128))
+        self.tokens.get(index).map_or(0, |t| {
+            (t.style & !128)
+                | if self.first_line_caps() {
+                    128
+                } else {
+                    t.slot & 128
+                }
+        })
     }
     pub fn font(&self, index: usize, base: i32) -> i32 {
         let slot = usize::from(self.tokens.get(index).unwrap_or_default().slot & 127);
@@ -168,8 +182,15 @@ impl Paragraph {
             .unwrap_or(base)
     }
     pub fn size_slot(&mut self, scale: f32) -> u8 {
+        self.family_slot(scale, 0)
+    }
+    pub fn family_slot(&mut self, scale: f32, _family: u32) -> u8 {
         let mut nearest = 1;
         for slot in 1..self.slots as usize {
+            #[cfg(feature = "publisher-fonts")]
+            if self.families[slot] != _family {
+                continue;
+            }
             if (self.scales[slot] - scale).abs() < 0.01 {
                 return slot as u8;
             }
@@ -179,6 +200,10 @@ impl Paragraph {
         }
         if self.slots < 4 {
             let slot = self.slots;
+            #[cfg(feature = "publisher-fonts")]
+            {
+                self.families[slot as usize] = _family;
+            }
             self.scales[slot as usize] = scale;
             self.slots += 1;
             slot
@@ -288,6 +313,7 @@ impl Paragraph {
         }
     }
     #[allow(clippy::too_many_arguments)] // Preserves the existing token/metric operation.
+    #[optimize(speed)]
     pub fn add_word(
         &mut self,
         word: &[u8],
@@ -330,7 +356,7 @@ impl Paragraph {
         let mut flags = u8::from(attach) | (u8::from(no_space) << 1);
         if attach && !self.tokens.is_empty() {
             let previous = last(self.word(self.tokens.len() - 1));
-            if text::break_after_hyphen(previous) {
+            if text::break_after_hyphen(previous) && !text::no_break_before(first(word)) {
                 flags = 3;
             } else if text::opportunity(previous, first(word)) {
                 flags = 2;
@@ -347,9 +373,12 @@ impl Paragraph {
                 let flags = if first_token {
                     flags
                 } else {
-                    2 | u8::from(text::break_after_hyphen(last(
-                        self.word(self.tokens.len().saturating_sub(1)),
-                    )))
+                    2 | u8::from(
+                        !text::no_break_before(first(part))
+                            && text::break_after_hyphen(last(
+                                self.word(self.tokens.len().saturating_sub(1)),
+                            )),
+                    )
                 };
                 self.push(part, style, flags, 0, source, link, slot, true);
                 source = self.tokens.source_after(source, codepoints(part));
@@ -360,15 +389,18 @@ impl Paragraph {
                 let flags = if first_token {
                     flags
                 } else {
-                    2 | u8::from(text::break_after_hyphen(last(
-                        self.word(self.tokens.len().saturating_sub(1)),
-                    )))
+                    2 | u8::from(
+                        !text::no_break_before(first(&word[begin..]))
+                            && text::break_after_hyphen(last(
+                                self.word(self.tokens.len().saturating_sub(1)),
+                            )),
+                    )
                 };
                 self.push(&word[begin..], style, flags, 0, source, link, slot, true);
             }
         } else if contains_cjk(word) {
             self.push(word, style, flags, 0, offset, link, slot, true);
-        } else if !self.focus || style & 1 != 0 {
+        } else if !self.focus || style & 1 != 0 || text::contains_indic(word) {
             let mut count = 0;
             explicit_offsets(word, flags & 1 != 0, &mut |_| count += 1);
             if count == 0 {
@@ -451,9 +483,12 @@ impl Paragraph {
         let flags = if begin == 0 {
             flags
         } else {
-            1 | (u8::from(text::break_after_hyphen(last(
-                self.word(self.tokens.len().saturating_sub(1)),
-            ))) << 1)
+            1 | (u8::from(
+                !text::no_break_before(first(part))
+                    && text::break_after_hyphen(last(
+                        self.word(self.tokens.len().saturating_sub(1)),
+                    )),
+            ) << 1)
         };
         let mut boundary = 0;
         if kind {
@@ -526,7 +561,7 @@ fn explicit_offsets(bytes: &[u8], attach: bool, emit: &mut impl FnMut(usize)) {
                     break;
                 }
             }
-            if leading && pos < bytes.len() {
+            if leading && pos < bytes.len() && !text::no_break_before(first(&bytes[pos..])) {
                 emit(pos);
             }
         }

@@ -308,7 +308,7 @@ void bind() {
     return {reinterpret_cast<const uint8_t*>(""), 0};
   };
   leaves.fonts_ensure_loaded = [] {
-    assert(!f().renderDepth);
+    assert(f().renderDepth == 1);
     f().physical("fonts-load", f().entersGeneration);
   };
   leaves.settings_snapshot = [](uint8_t resolve, XpEpubSettings* out) {

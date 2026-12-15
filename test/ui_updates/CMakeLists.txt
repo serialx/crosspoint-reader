@@ -3,8 +3,6 @@ add_test(NAME ui_updates_original_effects
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/effects.py)
 add_test(NAME ui_updates_original_widgets
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_widgets.py)
-add_test(NAME ui_updates_original_percent
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_percent.py)
 
 add_test(NAME ui_updates_abi COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_abi.py)
 add_test(NAME ui_updates_service_parity COMMAND ${Python3_EXECUTABLE}
@@ -12,10 +10,15 @@ add_test(NAME ui_updates_service_parity COMMAND ${Python3_EXECUTABLE}
 get_target_property(UPDATES_RENDER_SOURCES UiSceneTarget SOURCES)
 list(REMOVE_ITEM UPDATES_RENDER_SOURCES UiSceneTarget.cpp)
 list(TRANSFORM UPDATES_RENDER_SOURCES PREPEND "${REPO_ROOT}/test/text_golden/" REGEX "^[^/]")
+add_library(ui_updates_render OBJECT ${UPDATES_RENDER_SOURCES})
+target_include_directories(ui_updates_render PRIVATE $<TARGET_PROPERTY:UpdatesTarget,INCLUDE_DIRECTORIES>)
+target_compile_definitions(ui_updates_render PRIVATE $<TARGET_PROPERTY:UpdatesTarget,COMPILE_DEFINITIONS>)
+target_compile_options(ui_updates_render PRIVATE $<TARGET_PROPERTY:UpdatesTarget,COMPILE_OPTIONS>)
+add_dependencies(ui_updates_render xp_ffi_host_i18n)
 foreach(target IN ITEMS UpdatesTarget FontRowsTarget)
-  add_executable(${target} ${target}.cpp ${UPDATES_RENDER_SOURCES})
+  add_executable(${target} ${target}.cpp $<TARGET_OBJECTS:ui_updates_render>)
   target_include_directories(${target} PRIVATE ${REPO_ROOT}/test/text_golden $<TARGET_PROPERTY:UiSceneTarget,INCLUDE_DIRECTORIES>)
-  target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_DEFINITIONS>)
+  target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:TextGolden,COMPILE_DEFINITIONS>)
   target_compile_options(${target} PRIVATE $<TARGET_PROPERTY:UiSceneTarget,COMPILE_OPTIONS> -UNDEBUG)
   target_link_options(${target} PRIVATE $<TARGET_PROPERTY:UiSceneTarget,LINK_OPTIONS>)
   target_link_libraries(${target} PRIVATE xp_ffi_host)

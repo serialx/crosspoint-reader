@@ -159,7 +159,7 @@ uint8_t xp_ui_settings_quick_resume(XpUiSettingsQuickResume*, uint8_t timeout, u
                                     uint8_t screen_changed, uint8_t timeout_changed);
 typedef struct {
   uint32_t error_until;
-  uint8_t mapping[4], step, error, reserved[2];
+  uint8_t mapping[4], step, error, exit_action, reserved;
 } XpUiSettingsRemap;
 void xp_ui_settings_remap_init(XpUiSettingsRemap*);
 XpUiEffect xp_ui_settings_remap_update(XpUiSettingsRemap*, const XpUiInput*, int32_t raw_front);

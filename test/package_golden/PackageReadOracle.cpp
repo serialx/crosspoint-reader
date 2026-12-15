@@ -25,7 +25,7 @@ void hex(const std::string& value) {
 }
 std::string fixture() {
   std::string bytes;
-  pod(bytes, 10, 1);
+  pod(bytes, 11, 1);
   pod(bytes, 0, 4);
   pod(bytes, 1, 2);
   pod(bytes, 1, 2);
@@ -81,17 +81,21 @@ int main(int argc, char** argv) {
     std::ofstream(root + "/book.bin", std::ios::binary).write(bytes.data(), length);
     BookMetadataCache cache(root);
     cache.coreMetadata = {"old title", "old author", "old language", "old cover", "old text"};
-    std::cout << length << ' ' << cache.load() << ' ';
+    const bool loaded = cache.load();
+    if (length != bytes.size()) {
+      assert(!loaded && !cache.isLoaded());
+      continue;
+    }
+    std::cout << length << ' ' << loaded << ' ';
     snapshot(cache);
   }
-  // A short POD read keeps the unread bytes of an existing destination.
+  // A failed reload must invalidate a previously loaded cache.
   std::ofstream(root + "/book.bin", std::ios::binary).write(bytes.data(), bytes.size());
   BookMetadataCache reused(root);
   assert(reused.load());
   for (const size_t length : {size_t{1}, size_t{2}, size_t{5}, size_t{6}, size_t{8}}) {
     std::ofstream(root + "/book.bin", std::ios::binary).write(bytes.data(), length);
-    std::cout << "reuse " << length << ' ' << reused.load() << ' ';
-    snapshot(reused);
+    assert(!reused.load() && !reused.isLoaded());
   }
   std::filesystem::remove_all(root);
 }

@@ -14,6 +14,18 @@ pub struct Glyph {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+pub struct BuiltinGlyph {
+    pub width: u8,
+    pub height: u8,
+    pub advance_x: u16,
+    pub left: i8,
+    pub top: i8,
+    pub data_offset: u16,
+}
+const _: () = assert!(core::mem::size_of::<BuiltinGlyph>() == 8);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct Group {
     pub compressed_offset: u32,
     pub compressed_size: u32,
@@ -55,6 +67,7 @@ pub struct FontData {
     pub ascender: i32,
     pub descender: i32,
     pub is2_bit: bool,
+    pub compact: bool,
     pub groups: *const Group,
     pub group_count: u16,
     pub glyph_to_group: *const u16,
@@ -96,4 +109,51 @@ pub struct BmpInterval {
     pub first: u16,
     pub last: u16,
     pub offset: u16,
+}
+
+impl FontData {
+    /// The address identifies the original record even when its metrics are decoded.
+    /// # Safety
+    /// The index belongs to this live font table.
+    #[inline]
+    #[optimize(speed)]
+    pub unsafe fn record(&self, index: usize) -> *const core::ffi::c_void {
+        if !self.compact {
+            unsafe { self.glyph.add(index).cast() }
+        } else {
+            unsafe { self.glyph.cast::<BuiltinGlyph>().add(index).cast() }
+        }
+    }
+
+    /// # Safety
+    /// This is a live record of this face, or a full glyph from its callback.
+    #[inline]
+    #[optimize(speed)]
+    pub unsafe fn decode(&self, record: *const core::ffi::c_void) -> Glyph {
+        if !self.compact {
+            return unsafe { record.cast::<Glyph>().read() };
+        }
+        let g = unsafe { &*record.cast::<BuiltinGlyph>() };
+        let pixels = u16::from(g.width) * u16::from(g.height);
+        Glyph {
+            width: g.width,
+            height: g.height,
+            advance_x: g.advance_x,
+            left: g.left.into(),
+            top: g.top.into(),
+            data_length: if self.is2_bit {
+                pixels.div_ceil(4)
+            } else {
+                pixels.div_ceil(8)
+            },
+            data_offset: g.data_offset.into(),
+        }
+    }
+
+    /// # Safety
+    /// The index belongs to this live font table.
+    #[inline]
+    pub unsafe fn glyph_at(&self, index: usize) -> Glyph {
+        unsafe { self.decode(self.record(index)) }
+    }
 }

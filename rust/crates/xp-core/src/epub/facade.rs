@@ -159,6 +159,10 @@ pub struct Opf {
     pub css: Vec<Scratch>,
 }
 impl Opf {
+    pub fn metadata_complete(&self) -> bool {
+        self.complete && !self.failed
+    }
+
     /// # Safety
     /// `out` must be aligned, writable, uninitialized storage with no aliases.
     #[inline(never)]

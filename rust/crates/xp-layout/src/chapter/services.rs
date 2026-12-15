@@ -113,6 +113,7 @@ impl State {
                 .is_some_and(|p| p.link_matches(id, span_bytes(href))) as u8
         }
     }
+    #[cfg(not(feature = "publisher-fonts"))]
     pub(super) fn call_size_slot(&mut self, scale: f32) -> u8 {
         unsafe { self.paragraph.as_mut().map_or(0, |p| p.size_slot(scale)) }
     }

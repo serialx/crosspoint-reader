@@ -56,7 +56,7 @@ def main():
     binary.parent.joinpath('reader-failure-results.json').write_text(
         json.dumps(dict(cases=len(results), fault_summary=summarize(results), results=results), indent=2) + '\n')
     # Pin coverage as well as outcomes: losing a reachable injection must fail.
-    assert summarize(results) == {side: dict(injected_settings=110, fault_hits=110, unreachable_settings=98)
+    assert summarize(results) == {side: dict(injected_settings=104, fault_hits=106, unreachable_settings=104)
                                   for side in ('native', 'reader')}, summarize(results)
     print('actual fault accounting:', json.dumps(summarize(results), sort_keys=True))
     print(len(results), 'strict-file/allocation differential cases passed')

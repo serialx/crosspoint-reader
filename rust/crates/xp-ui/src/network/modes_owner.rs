@@ -27,7 +27,8 @@ pub unsafe trait Host {
     fn count(&self) -> u16;
     fn layout(&self) -> Layout;
     fn with_resources<R>(&self, consume: impl FnOnce(&mut dyn Resources) -> R) -> R;
-    fn paint(&self, scene: &Scene<'_>) -> bool;
+    type Painted<'a>;
+    fn paint<'a>(&self, scene: &'a Scene<'_>, spare: &mut [Command]) -> Option<Self::Painted<'a>>;
     fn refresh(&self, refresh: Refresh);
     fn request_update(&self);
     fn haptic(&self);
@@ -81,6 +82,17 @@ impl<H: Host> Modes<H> {
     }
     pub fn host(&self) -> &H {
         &self.host
+    }
+    /// The render lock protects this address range through rendering and exit.
+    pub fn command_range(&self) -> (*const Command, usize) {
+        (
+            unsafe { ptr::addr_of!((*self.frame.get()).commands).cast() },
+            24,
+        )
+    }
+    /// Exit holds the render lock, so the last built viewport cannot change.
+    pub fn rendered_state(&self) -> ListState {
+        unsafe { (*self.frame.get()).next }
     }
     fn model<R>(&self, f: impl FnOnce(&mut Model) -> R) -> R {
         self.host.lock();
@@ -180,15 +192,16 @@ impl<H: Host> Modes<H> {
             _ => {}
         }
     }
+    // Release the layout before a refused band presentation draws the full native header.
     #[inline(never)]
-    pub fn render(&self) -> bool {
-        let state = self.model(|m| m.state);
-        // App's render lock guarantees one writer; input touches only model.
-        let frame = unsafe { &mut *self.frame.get() };
-        frame.scroll = state.pending_scroll;
+    fn build(
+        &self,
+        frame: &mut Frame,
+        state: ListState,
+    ) -> Result<(ListState, usize), crate::scene::Error> {
         let layout = self.host.layout();
         let count = self.host.count();
-        let built = self.host.with_resources(|resources| {
+        self.host.with_resources(|resources| {
             super::modes::build(
                 &mut frame.commands,
                 &mut frame.hits,
@@ -197,25 +210,35 @@ impl<H: Host> Modes<H> {
                 resources,
                 count,
             )
-        });
+        })
+    }
+
+    #[inline(never)]
+    pub fn render(&self) -> bool {
+        let state = self.model(|m| m.state);
+        // App's render lock guarantees one writer; input touches only model.
+        let frame = unsafe { &mut *self.frame.get() };
+        frame.scroll = state.pending_scroll;
+        let built = self.build(frame, state);
         let Ok((next, command_count)) = built else {
             self.reject();
             self.host.scene_diagnostic(false);
             return false;
         };
         frame.next = next;
+        let (commands, spare) = frame.commands.split_at_mut(command_count);
         let scene = Scene {
-            commands: &frame.commands[..command_count],
+            commands,
             text: &[],
             interactions: &[],
             refresh: Refresh::Fast,
             generation: 1,
         };
-        if !self.host.paint(&scene) {
+        let Some(_painted) = self.host.paint(&scene, spare) else {
             self.host.scene_diagnostic(true);
             self.reject();
             return false;
-        }
+        };
         let current = self.model(|m| {
             let current = m.state.navigation_revision == frame.next.navigation_revision;
             m.ready = m.gate.publish(current) == Publication::Current;

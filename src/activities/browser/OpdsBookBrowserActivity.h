@@ -11,6 +11,7 @@
 #include "OpdsServerStore.h"
 #include "activities/CatalogActivity.h"
 #include "network/OpdsHttpTransport.h"
+#include "util/OpdsTruncationNotice.h"
 
 struct DetailsSpec;
 
@@ -94,7 +95,9 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
     total = pageTotal;
   }
   mutable char pageText[32]{};
-  void drawFooter() override;
+  OpdsTruncationNotice truncationNotice;
+  mutable char noticeText[80]{};
+  MappedInputManager::Labels footerLabels() override;
   void startBrowse() override;
   void downloadFinished(bool cancelled) override;
   void performSearch(const std::string& query) override;

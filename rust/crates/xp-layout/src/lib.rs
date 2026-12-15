@@ -1,3 +1,4 @@
+#![feature(optimize_attribute)]
 #![no_std]
 
 use xp_core::{bidi, css, section, text, textm, utf8, xml};

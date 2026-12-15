@@ -1,6 +1,7 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <BoardConfig.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
@@ -18,6 +19,27 @@
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
+#include "util/PowerButtonInput.h"
+
+bool CrossPointSettings::fadingFixSupported() {
+  const auto board = BoardConfig::ACTIVE.board;
+  return board == BoardConfig::Board::XteinkX4 || board == BoardConfig::Board::XteinkX3 ||
+         board == BoardConfig::Board::XteinkX3Uc8279;
+}
+
+bool CrossPointSettings::hasPowerDoubleClick() {
+  return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
+}
+
+uint8_t CrossPointSettings::defaultDoublePwrBtn() {
+  return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
+}
+
+uint16_t CrossPointSettings::getPowerButtonDuration() const {
+  if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;
+  // EEGO A4: the hold must last 400 ms longer.
+  return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
+}
 
 namespace {
 XpStoreSettings view(CrossPointSettings& s) {
@@ -50,7 +72,13 @@ XpStoreSettings view(CrossPointSettings& s) {
           },
           BoardConfig::hasHomeKey(),
           CrossPointSettings::LONG_PRESS_MENU_FUNCTION_COUNT,
-          CrossPointSettings::SHORT_PWRBTN_COUNT};
+          CrossPointSettings::SHORT_PWRBTN_COUNT,
+          &s.doublePwrBtn,
+          CrossPointSettings::defaultDoublePwrBtn(),
+          &s.sideButtonFollowOrientation,
+          BoardConfig::hasHorizontalKeys(),
+          reinterpret_cast<uint8_t*>(s.uiFontFamilyName),
+          sizeof(s.uiFontFamilyName)};
 }
 
 struct FieldCodec {
@@ -69,7 +97,7 @@ struct FieldCodec {
             [](void* ctx, const uint8_t* value) -> XpStoreBytes {
               auto& self = *static_cast<FieldCodec*>(ctx);
               self.encoded = obfuscation::obfuscateToBase64(reinterpret_cast<const char*>(value));
-              return {reinterpret_cast<const uint8_t*>(self.encoded.c_str()), self.encoded.length()};
+              return store_bridge::encodedBytes(*value != 0, self.encoded);
             },
             [](void*, uint32_t event, const char* key) {
               if (event == 1) LOG_ERR("CPS", "Misconfigured SettingInfo: stringMaxLen is 0 for key '%s'", key);
@@ -95,27 +123,36 @@ bool transferSetting(CrossPointSettings& settings, const SettingInfo& info, cons
 }
 }  // namespace
 
-void CrossPointSettings::toJson(JsonDocument& doc) const {
+void CrossPointSettings::toJson(const XpStoreJsonOps& doc) const {
   auto& self = const_cast<CrossPointSettings&>(*this);
-  store_bridge::Json json(doc);
-  const auto ops = json.ops();
-  auto visit = [&](const SettingInfo& info) { transferSetting(self, info, ops, true); };
+  const auto& ops = doc;
+  bool familyWritten = false;
+  auto visit = [&](const SettingInfo& info) {
+    if (info.valuePtr == &CrossPointSettings::fontFamily) {
+      familyWritten = true;
+      const auto key = store_bridge::rootKey("fontFamily");
+      ops.put(ops.ctx, &key, XP_JSONWRITE_NUMBER, 1, {});
+    } else {
+      transferSetting(self, info, ops, true);
+    }
+  };
   forEachBaseSetting(visit);
   const auto settings = view(self);
-  xp_settings_tail(&settings, &ops, true);
+  xp_settings_tail(&settings, &ops, true, familyWritten);
   bleturner::writeJson(ble, doc);
 }
-bool CrossPointSettings::fromJson(JsonVariantConst doc) {
-  store_bridge::JsonInput json(doc);
-  const auto ops = json.ops();
+bool CrossPointSettings::fromJson(const XpStoreJsonOps& doc) {
+  const auto& ops = doc;
   bool needsResave = false;
   auto visit = [&](const SettingInfo& info) { needsResave |= transferSetting(*this, info, ops, false); };
   forEachBaseSetting(visit);
   const auto settings = view(*this);
-  needsResave |= xp_settings_tail(&settings, &ops, false);
+  needsResave |= xp_settings_tail(&settings, &ops, false, false);
   // "lineSpacing" saves predate the 1.0 option: Tight/Normal/Wide/Extra Wide (0..3) become 1.1..1.45.
-  if (doc["lineHeight"].isNull() && doc["lineSpacing"].is<uint8_t>()) {
-    const int legacyValue = doc["lineSpacing"].as<uint8_t>();
+  const auto height = store_bridge::rootKey("lineHeight");
+  const auto spacing = store_bridge::rootKey("lineSpacing");
+  if (doc.number(doc.ctx, &height, XP_JSONQUERY_NULL, 0) && doc.number(doc.ctx, &spacing, XP_JSONQUERY_ISU8, 0)) {
+    const auto legacyValue = doc.number(doc.ctx, &spacing, XP_JSONQUERY_U8, 0);
     lineSpacing = legacyValue + 1 < LINE_COMPRESSION_COUNT ? static_cast<uint8_t>(legacyValue + 1) : LINE_SPACING_120;
     needsResave = true;
   }
@@ -160,6 +197,11 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.embeddedStyle = embeddedStyle != 0;
   spec.imageRendering = imageRendering == IMAGES_DISPLAY_BW ? static_cast<uint8_t>(IMAGES_DISPLAY) : imageRendering;
   spec.focusReadingEnabled = focusReadingEnabled != 0;
+#if CROSSPOINT_VECTOR_FONTS
+  if (spec.embeddedStyle && publisherFonts <= static_cast<uint8_t>(PublisherFonts::All)) {
+    spec.publisherFonts = static_cast<PublisherFonts>(publisherFonts);
+  }
+#endif
   return spec;
 }
 
@@ -176,10 +218,12 @@ void CrossPointSettings::clearSdFontFamily() {
   saveToFile();
 }
 
-int CrossPointSettings::getReaderFontId() const {
+int CrossPointSettings::getReaderFontId() const { return getReaderFontId(fontPointSize); }
+
+int CrossPointSettings::getReaderFontId(uint8_t pointSize) const {
   // Check SD card font first
   if (sdFontFamilyName[0] != '\0' && sdFontIdResolver) {
-    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, fontPointSize);
+    int id = sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, pointSize);
     if (id != 0) return id;
     // Fall through to built-in if SD font not found
   }
@@ -189,7 +233,7 @@ int CrossPointSettings::getReaderFontId() const {
   // normally persists the snap; snap again here (without allocating — this runs
   // in the page render loop) so rendering is correct even before it has run.
   const uint8_t pt =
-      snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), fontPointSize);
+      snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES), pointSize);
   switch (pt) {
     case 12:
       return NOTOSANS_12_FONT_ID;

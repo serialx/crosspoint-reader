@@ -4,22 +4,6 @@ use super::super::{abi, app_abi, read_folder, EpubSession, Text};
 use alloc::boxed::Box;
 use core::ffi::c_void;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(in crate::app::epub) struct LegacyReadFolder {
-    pub move_book: unsafe extern "C" fn(app_abi::Text, app_abi::Text) -> u8,
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn xp_epub_test_legacy_read_folder(
-    owner: *mut c_void,
-    legacy: *const LegacyReadFolder,
-) {
-    unsafe { &*owner.cast::<EpubSession>() }
-        .legacy_read_folder
-        .set(unsafe { legacy.as_ref() }.copied());
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn xp_epub_test_read_folder_create(
     leaves: *const abi::XpEpubLeaves,
@@ -75,4 +59,34 @@ pub unsafe extern "C" fn xp_epub_test_read_folder_move(
     };
     (&*owner.cast::<EpubSession>()).move_to_read_folder(&source, &destination, &old_cache);
     1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn xp_epub_test_cache_path(
+    owner: *mut c_void,
+    source: app_abi::Text,
+    sink: app_abi::TextSink,
+    context: *mut c_void,
+) -> u8 {
+    let owner = &*owner.cast::<EpubSession>();
+    let Some(source) = source.bytes().and_then(|bytes| Text::copy(bytes).ok()) else {
+        return 0;
+    };
+    let Some(cache) =
+        super::super::session_book::find_cache_path(&source, owner.leaves, owner.resources)
+    else {
+        return 0;
+    };
+    sink(context, cache.wire())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn xp_epub_test_bookmark_offset(bytes: app_abi::Text) -> u32 {
+    let Some(data) = bytes.bytes() else {
+        return u32::MAX;
+    };
+    crate::app::bookmarks::decode::<Text>(data)
+        .ok()
+        .and_then(|rows| rows.first()?.visible_offset)
+        .unwrap_or(u32::MAX)
 }

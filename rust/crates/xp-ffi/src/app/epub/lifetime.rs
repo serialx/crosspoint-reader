@@ -7,6 +7,16 @@ use super::{
 };
 use core::{ffi::c_void, ptr::NonNull};
 
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "app-test")
+))]
+extern "C" {
+    fn xp_native_book_index_complete();
+    pub(super) fn xp_native_restore_navigation() -> bool;
+}
+
 struct LoadedBook {
     handle: Option<NonNull<c_void>>,
 }
@@ -26,23 +36,42 @@ impl EpubSession {
             self.model(|state| state.ready = true);
             return loaded;
         }
-        let loaded = {
-            let access = self.entry_resources();
-            self.load_book(&access)
+        let access = self.entry_resources();
+        let loaded = self.load_book(&access, true, self.waiting_for_index_memory());
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        let loaded = if !loaded && self.waiting_for_index_memory() {
+            unsafe { self.leaves.font_release(self.resources.font_owner) };
+            let loaded = self.load_book(&access, false, true);
+            if !loaded && self.waiting_for_index_memory() {
+                unsafe { xp_native_restore_navigation() };
+            }
+            loaded
+        } else {
+            loaded
         };
-        self.model(|state| state.ready = true);
+        let ready = !self.waiting_for_index_memory();
+        self.model(|state| state.ready = ready);
         loaded
     }
 
-    pub(super) fn load_progress<'a>(&self, access: &'a ResourceAccess<'a>) -> Option<File<'a>> {
+    pub(super) fn load_progress<'a>(
+        &self,
+        access: &'a ResourceAccess<'a>,
+    ) -> Option<(File<'a>, bool)> {
         let path = self.cache_path(access, b"/progress.bin")?;
         let file = self.open_file(access, &path, FileMode::Read)?;
         let mut bytes = [0; 10];
         let size = file.read(&mut bytes);
+        let mut loaded = false;
         if matches!(size, 4 | 6 | 10) {
             if let Some((progress, sentinel)) =
                 xp_ui::reader::progress_decode(&bytes[..size as usize])
             {
+                loaded = true;
                 self.model(|state| {
                     state.current.spine = i32::from(progress.spine);
                     state.next_page = i32::from(progress.page);
@@ -68,20 +97,67 @@ impl EpubSession {
                 });
             }
         }
-        Some(file)
+        Some((file, loaded))
     }
 
-    pub(super) fn load_book(&self, access: &ResourceAccess<'_>) -> bool {
-        let Some(mut pending) = self.book_factory().open(self.path(), self.leaves) else {
+    pub(in crate::app) fn waiting_for_index_memory(&self) -> bool {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        return self.model(|state| matches!(state.failure, LoadFailure::IndexMemory));
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        )))]
+        false
+    }
+
+    fn index_shortage(&self, indexing: bool) {
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if indexing {
+            use super::render_resources::physical::{Physical, Query};
+            if self.leaves.query(Query::UsesBandPath) != 0 {
+                self.model(|state| state.failure = LoadFailure::IndexMemory);
+            }
+        }
+        #[cfg(not(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        )))]
+        let _ = indexing;
+    }
+
+    pub(in crate::app) fn retry_index_input(&self, input: &xp_ui::model::Input) {
+        if input.released != 0 || input.touch_flags & xp_ui::model::TOUCH_RELEASED != 0 {
+            self.finish_entry_load();
+        }
+    }
+
+    fn load_book(&self, access: &ResourceAccess<'_>, show_index: bool, indexing: bool) -> bool {
+        self.model(|state| state.failure = LoadFailure::None);
+        let Some(mut pending) = self
+            .book_factory()
+            .open(self.path(), self.leaves, self.resources)
+        else {
+            self.index_shortage(indexing);
             self.loop_log_parts(1, &[b"Failed to allocate EPUB object"]);
             return false;
         };
         let Some(cache) = pending.cache_file() else {
+            self.index_shortage(indexing);
             return false;
         };
         let uncached = unsafe { (self.resources.path_exists)(cache.wire()) } == 0;
         drop(cache);
-        if uncached {
+        if uncached && show_index {
             self.disable_fast_initial_refresh();
             unsafe {
                 let label = self.resources.translate(xp_core::i18n::ids::STR_INDEXING);
@@ -123,6 +199,12 @@ impl EpubSession {
                     _ => LoadFailure::Protected,
                 };
                 self.model(|state| state.failure = failure);
+                if matches!(
+                    error,
+                    LoadError::OutOfMemory | LoadError::Protection(OpenError::OutOfMemory)
+                ) {
+                    self.index_shortage(indexing || uncached);
+                }
                 self.loop_log_parts(
                     1,
                     &[
@@ -134,9 +216,18 @@ impl EpubSession {
                 return false;
             }
         };
+        #[cfg(all(
+            feature = "display-uc8253",
+            target_os = "none",
+            not(feature = "app-test")
+        ))]
+        if uncached || indexing {
+            unsafe { xp_native_book_index_complete() };
+        }
         let mut loaded = LoadedBook { handle: Some(book) };
         if !unsafe { super::session_book::bind_images(book, self.leaves) } {
             unsafe { *self.path.get() = super::session_book::take_path(book) };
+            self.index_shortage(indexing || uncached);
             self.loop_log_parts(1, &[b"Failed to allocate EPUB object"]);
             return false;
         }
@@ -145,8 +236,9 @@ impl EpubSession {
         self.model(|state| state.facts.book = true);
         unsafe { super::session_book::setup_cache(book.as_ptr()) };
         // Keep this file alive through all three restoration calls.
-        let _progress_file = self.load_progress(access);
-        if self.model(|state| state.current.spine == 0) {
+        let progress_file = self.load_progress(access);
+        if !matches!(progress_file, Some((_, true))) && self.model(|state| state.current.spine == 0)
+        {
             match unsafe { (super::session_book::text_reference)(book.as_ptr()) } {
                 Some(reference) if reference != 0 => {
                     self.model(|state| {

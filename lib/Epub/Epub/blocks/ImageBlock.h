@@ -19,7 +19,9 @@ class ImageBlock final : public Block {
       : ImageBlock(View{}, source.imagePath, source.srcPath, source.width, source.height) {}
   ~ImageBlock() override = default;
 
+#ifndef ARDUINO
   std::string_view getImagePath() const { return imagePath; }
+#endif
   int16_t getWidth() const { return width; }
   int16_t getHeight() const { return height; }
 

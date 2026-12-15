@@ -10,9 +10,9 @@ fn view_preserves_every_scalar_and_length_without_native_bitfields() {
         style.0[9 + 5 * i] = (i % 5) as u8;
     }
     style.0[65..84].copy_from_slice(&[1, 2, 1, 1, 1, 1, 255, 4, 8, 3, 7, 2, 6, 1, 255, 1, 1, 6, 1]);
-    style.0[84..].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
+    style.0[85..89].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
     let view = style.view().unwrap();
-    assert_eq!(core::mem::size_of::<StyleView>(), 88);
+    assert_eq!(core::mem::size_of::<StyleView>(), 96);
     assert_eq!(view.defined_bits, 0x7fff_ffff);
     for i in 0..12 {
         assert_eq!(view.lengths[i], -(i as f32) - 0.25);
@@ -95,6 +95,6 @@ fn view_rejects_all_invalid_fields_and_nonfinite_lengths() {
         }
     }
     let mut style = Style::default();
-    style.0[87] = 128;
+    style.0[84] = 5;
     assert!(style.view().is_none());
 }

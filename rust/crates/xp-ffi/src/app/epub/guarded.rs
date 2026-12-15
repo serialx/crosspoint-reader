@@ -29,6 +29,8 @@ pub(super) struct Guarded {
     // Loop-only retained popup payload; render never reads these choices.
     pub(super) font_sizes: Vec<u8>,
     pub(super) selection_metadata: SelectionMetadata,
+    #[cfg(target_os = "none")]
+    pub(super) vocabulary: Option<alloc::boxed::Box<super::vocabulary::Series>>,
 }
 
 #[repr(transparent)]
@@ -55,6 +57,8 @@ impl GuardedCell {
         core::ptr::addr_of_mut!((*data).more_actions).write(Default::default());
         core::ptr::addr_of_mut!((*data).more_count).write(Default::default());
         core::ptr::addr_of_mut!((*data).font_sizes).write(Default::default());
+        #[cfg(target_os = "none")]
+        core::ptr::addr_of_mut!((*data).vocabulary).write(None);
         core::ptr::addr_of_mut!((*data).selection_metadata).write(Default::default());
     }
 
@@ -123,6 +127,10 @@ impl EpubSession {
     }
 
     pub(super) fn take_book(&self, access: &ResourceAccess<'_>) -> Option<NonNull<c_void>> {
+        #[cfg(target_os = "none")]
+        unsafe {
+            (*self.guarded_ptr(access)).vocabulary = None
+        };
         let book = unsafe { (*self.guarded_ptr(access)).book.take() };
         #[cfg(feature = "app-test")]
         let book = self.fixture_book_pointer(book);
@@ -371,6 +379,15 @@ impl EpubSession {
         sizes.get(index).copied()
     }
 
+    #[cfg(target_os = "none")]
+    pub(super) fn with_vocabulary<R>(
+        &self,
+        edit: impl FnOnce(&mut Option<alloc::boxed::Box<super::vocabulary::Series>>) -> R,
+    ) -> R {
+        // Only the loop accesses the book's vocabulary cache.
+        unsafe { edit(&mut (*self.guarded.0.get()).vocabulary) }
+    }
+
     pub(super) fn set_selection_metadata(&self, metadata: SelectionMetadata) {
         unsafe { (*self.guarded.0.get()).selection_metadata = metadata };
     }
@@ -388,6 +405,23 @@ impl EpubSession {
             return;
         }
         unsafe { (*self.guarded_ptr(access)).page_metadata.clear() };
+    }
+
+    #[cfg(all(
+        feature = "display-uc8253",
+        not(feature = "reader-strips"),
+        not(feature = "app-test")
+    ))]
+    pub(super) fn try_assign_page_metadata(
+        &self,
+        access: &ResourceAccess<'_>,
+        page: &super::page::Page,
+    ) -> Result<(), super::page_owner::LoadError> {
+        unsafe {
+            (*self.guarded_ptr(access))
+                .page_metadata
+                .try_assign(self.resources, self.leaves, page)
+        }
     }
 
     pub(super) fn assign_page_metadata(

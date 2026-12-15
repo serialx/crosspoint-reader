@@ -3,7 +3,9 @@
 #include <HalStorage.h>
 #include <I18n.h>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UiAppHelpers.h"
 
@@ -23,11 +25,19 @@ static_assert(static_cast<uint8_t>(UsbDriveState::IoError) == XP_UI_USB_IO_ERROR
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+  }
   run(XP_UI_NETWORK_ENTER);
 }
 void UsbDriveActivity::onExit() {
   run(XP_UI_NETWORK_EXIT);
   Activity::onExit();
+  if (model.preparing || model.start_failed) {
+    sdFontSystem.refreshIfDirty();
+    sdFontSystem.applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  }
 }
 void UsbDriveActivity::loop() {
   consumeRejectedInput();
@@ -119,6 +129,7 @@ uint32_t UsbDriveActivity::service(void* context, const uint32_t operation, cons
     case XP_UI_USB_DISCONNECT:
       return Storage.disconnectUsbDriveHost();
     case XP_UI_USB_RESTART:
+      if (self.mappedInput.wasPressed(MappedInputManager::Button::Power)) self.mappedInput.setPowerSuppressed(true);
       restartToHomeAfterStorageHandoff();
       break;
   }

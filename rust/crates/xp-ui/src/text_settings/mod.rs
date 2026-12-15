@@ -9,6 +9,7 @@ mod tests;
 pub mod view;
 use crate::model::{self, Effect, EffectKind, Input, Interest, ListState};
 
+pub const PUBLISHER: u8 = 8;
 pub const FAMILY: u8 = 4;
 pub const SIZE: u8 = 5;
 pub const SAVE: u8 = 6;
@@ -54,7 +55,7 @@ pub struct State {
     pub tab: u8,
     pub started_on_tabs: u8,
     pub language: u8,
-    pub reserved: u8,
+    pub publisher_enabled: u8,
 }
 impl State {
     pub fn valid(&self) -> bool {
@@ -84,7 +85,7 @@ impl State {
             0 => i32::from(self.font_count),
             1 => i32::from(self.size_count),
             2 => 7,
-            3 => 4,
+            3 => 4 + i32::from(self.publisher_enabled != 0),
             _ => 0,
         }
     }
@@ -225,6 +226,12 @@ impl State {
                     value: row,
                     ..Edit::default()
                 }
+            };
+        }
+        if self.tab == 3 && row == 4 {
+            return Edit {
+                kind: PUBLISHER,
+                ..Edit::default()
             };
         }
         let field = if self.tab == 2 {

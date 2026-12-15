@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "BitmapHelpers.h"
+#include "RowWindow.h"
 
 #pragma pack(push, 1)
 struct BmpHeader {
@@ -69,8 +70,10 @@ class Bitmap {
       : file(file), dithering(dithering), originalThresholds(originalThresholds) {}
   ~Bitmap();
   BmpReaderError parseHeaders();
+  BmpReaderError setDithering(bool enabled);
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
   BmpReaderError rewindToData() const;
+  bool seekUnditheredRow(int fileRow) const;
   // Unprocessed luminance of display-order row y (0 = top); leaves readNextRow()'s dither state alone.
   BmpReaderError readRowGray(int y, uint8_t* gray, uint8_t* rowBuffer) const;
   bool hasCompletePixelData() const;
@@ -80,6 +83,7 @@ class Bitmap {
   bool hasGreyscale() const { return bpp > 1; }
   int getRowBytes() const { return rowBytes; }
   uint16_t getBpp() const { return bpp; }
+  bool hasNativePalette() const { return nativePalette; }
   bool is1Bit() const { return bpp == 1; }
 
  private:
@@ -102,6 +106,8 @@ class Bitmap {
   // Dithering state (mutable for const methods)
   mutable int16_t* errorCurRow = nullptr;
   mutable int16_t* errorNextRow = nullptr;
+  mutable RowWindow rowWindow_;
+  mutable bool rowWindowFailed = false;
   mutable int prevRowY = -1;  // Track row progression for error propagation
 
   mutable AtkinsonDitherer* atkinsonDitherer = nullptr;

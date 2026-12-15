@@ -1,6 +1,32 @@
 use super::{state::*, Feedback};
 use crate::model::{Input, BACK, CONFIRM};
 #[test]
+fn skipped_update_preserves_last_presentation() {
+    let mut state = State::new(OTA, 0);
+    state.phase = ota::PROGRESS;
+    state.last_percent = 48;
+    state.total = 100;
+    for (processed, keep) in [(48, true), (49, true), (50, false)] {
+        state.processed = processed;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+
+    state.kind = SD;
+    state.phase = sd::PROGRESS;
+    for (processed, keep) in [(48, true), (49, false)] {
+        state.processed = processed;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+
+    state.kind = CACHE;
+    state.phase = cache::WARNING;
+    for (active, keep) in [(0, true), (1, false)] {
+        state.popup_active = active;
+        assert_eq!(super::view::keeps_frame(&state), keep);
+    }
+}
+
+#[test]
 fn progress_covers_partition_and_fonts() {
     for total in [6_553_600, u32::MAX] {
         let mut s = State::new(0, 0);
@@ -146,20 +172,20 @@ fn interest_wrap() {
     }));
 }
 #[test]
-fn original_progress_rounding() {
+fn firmware_uses_wide_integer_percent_and_fonts_keep_float_rounding() {
     let source = include_str!("../../../../../test/ui_updates/percent.golden");
     for line in source.lines() {
         let mut fields = line.split_whitespace().map(|v| v.parse::<u32>().unwrap());
         let processed = fields.next().unwrap();
         let total = fields.next().unwrap();
         let float = fields.next().unwrap();
-        let integer = fields.next().unwrap();
+        let integer = (u64::from(processed) * 100 / u64::from(total)) as u32;
         for kind in [0, 1, 2] {
             let mut state = State::new(kind, 0);
             state.service(Event::Progress, processed, total);
             assert_eq!(
                 state.percent(),
-                if kind == 1 { integer } else { float },
+                if kind == FONTS { float } else { integer },
                 "{line} kind={kind}"
             );
         }

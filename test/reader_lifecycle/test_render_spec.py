@@ -2,10 +2,9 @@
 from pathlib import Path
 import hashlib
 import json
-import os
 import subprocess
 import sys
-import tempfile
+from evidence_directory import evidence_directory
 from test_popup_resource import definition
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).parent
@@ -13,14 +12,12 @@ sys.path.insert(0, str(ROOT / 'test'))
 from rust_host import rust_link_flags
 
 
-def main():
+def main(output):
     frozen = (HERE / 'render_spec_parent.inc').read_text()
     pins = json.loads((HERE / 'render_spec_parent.json').read_text())
     for signature, key in [('ReaderRenderSpec renderSpec(', 'renderSpec_sha256'),
                            ('std::array<uint32_t, 20> headerFields(', 'headerFields_sha256')]:
         assert hashlib.sha256(definition(frozen, signature).encode()).hexdigest() == pins[key]
-    output = Path(os.environ.get('XP_SECTION_SPEC_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='section-render-spec-'))
-    output.mkdir(parents=True, exist_ok=True)
     binary = output / 'oracle'
     command = ['c++', '-std=c++20', '-O0', '-g', '-UNDEBUG', '-I', str(ROOT / 'lib/Epub'),
                '-I', str(ROOT / 'test/book_io/epub-stubs'), '-I', str(ROOT / 'test/chapter_html_slim_parser/stubs'),
@@ -37,4 +34,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with evidence_directory('XP_SECTION_SPEC_EVIDENCE_DIR', 'section-render-spec-') as output:
+        main(output)

@@ -50,10 +50,11 @@ const _: () = {
     assert!(offset_of!(file::Update, consumed) == 8);
     assert!(offset_of!(file::Update, haptic) == 9);
     assert!(offset_of!(file::Update, reserved) == 10);
-    assert!(size_of::<file_view::Layout>() == 76 && align_of::<file_view::Layout>() == 4);
+    assert!(size_of::<file_view::Layout>() == 80 && align_of::<file_view::Layout>() == 4);
     assert!(offset_of!(file_view::Layout, theme) == 0);
     assert!(offset_of!(file_view::Layout, hints_height) == 72);
     assert!(offset_of!(file_view::Layout, side_padding) == 74);
+    assert!(offset_of!(file_view::Layout, replay_rows) == 76);
     assert!(size_of::<file_view::Feedback>() == 48 && align_of::<file_view::Feedback>() == 4);
     assert!(offset_of!(file_view::Feedback, list) == 0);
     assert!(offset_of!(file_view::Feedback, path_start) == 40);
@@ -75,7 +76,8 @@ const _: () = {
     assert!(offset_of!(library::State, suppress_confirm) == 174);
     assert!(offset_of!(library::State, suppress_back) == 175);
     assert!(offset_of!(library::State, started_on_tabs) == 176);
-    assert!(offset_of!(library::State, reserved) == 177);
+    assert!(offset_of!(library::State, opened_only) == 177);
+    assert!(offset_of!(library::State, reserved) == 178);
     assert!(size_of::<library::Facts>() == 8 && align_of::<library::Facts>() == 2);
     assert!(offset_of!(library::Facts, count) == 0);
     assert!(offset_of!(library::Facts, books) == 2);

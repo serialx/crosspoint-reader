@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 pub mod input;
+pub mod power;
 // Result payloads stay with their producers and consumers through Services.
 
 /// A small, stable dispatch target. Copying a target does not transfer ownership.
@@ -55,14 +56,16 @@ pub trait Services<A: Activity> {
     fn clear_header(&self);
     fn enter(&self, target: A::Target);
     fn exit(&self, target: A::Target);
+    fn suspend(&self, _target: A::Target) {}
     fn with_result(&self, target: A::Target, consume: impl FnOnce(Self::Result));
     fn deliver_result(&self, parent: A::Target, result: Self::Result);
     fn failed_push_dropped(&self) {}
-    fn home(&self) -> Option<A>;
+    fn home(&self, after_reader: bool) -> Option<A>;
     fn request_update(&self);
     fn missing_pop(&self);
     fn stack_allocation_failed(&self);
     fn prepare_sleep(&self, target: A::Target);
+    fn freeze_sleep_background(&self, _incoming: A::Target) {}
 }
 
 struct Navigation<A> {
@@ -155,6 +158,7 @@ impl<A: Activity> Application<A> {
         visit
     }
 
+    #[inline(never)]
     fn exit_current(&self, services: &impl Services<A>) {
         if let Some(target) = self.current() {
             services.exit(target);
@@ -164,6 +168,7 @@ impl<A: Activity> Application<A> {
         services.clear_header();
     }
 
+    #[inline(never)]
     fn exit_parents(&self, services: &impl Services<A>) {
         loop {
             let target = self.navigation.borrow().parents.last().map(A::target);
@@ -174,6 +179,7 @@ impl<A: Activity> Application<A> {
         }
     }
 
+    #[inline(never)]
     fn pop(&self, services: &impl Services<A>) {
         let guard = services.render_lock();
         let Some(target) = self.current() else {
@@ -182,6 +188,12 @@ impl<A: Activity> Application<A> {
         };
         let visit = self.next_visit();
         services.with_result(target, |result| {
+            let after_reader = self
+                .navigation
+                .borrow()
+                .current
+                .as_ref()
+                .is_some_and(A::is_reader);
             self.exit_current(services);
             let parent = {
                 let mut navigation = self.navigation.borrow_mut();
@@ -195,16 +207,16 @@ impl<A: Activity> Application<A> {
                 if self.pending_kind() == TransitionKind::None {
                     services.request_update();
                 }
-            } else if let Some(home) = services.home() {
+            } else if let Some(home) = services.home(after_reader) {
                 // With no current screen, native goHome enters immediately at this visit.
                 self.replace(home, services);
             }
         });
     }
 
-    fn install(&self, activity: A, push: bool, services: &impl Services<A>) {
+    fn install(&self, activity: A, kind: TransitionKind, services: &impl Services<A>) {
         let guard = services.render_lock();
-        if push {
+        if kind == TransitionKind::Push {
             let reserved = self.navigation.borrow_mut().parents.try_reserve(1).is_ok();
             if !reserved {
                 services.stack_allocation_failed();
@@ -212,6 +224,9 @@ impl<A: Activity> Application<A> {
                 drop(activity);
                 services.failed_push_dropped();
                 return;
+            }
+            if let Some(parent) = self.current() {
+                services.suspend(parent);
             }
             {
                 let mut navigation = self.navigation.borrow_mut();
@@ -221,6 +236,9 @@ impl<A: Activity> Application<A> {
             }
             services.clear_header();
         } else {
+            if kind == TransitionKind::Sleep {
+                services.freeze_sleep_background(activity.target());
+            }
             self.exit_current(services);
             self.exit_parents(services);
         }
@@ -232,6 +250,7 @@ impl<A: Activity> Application<A> {
     }
 
     /// Drain callbacks' queued transitions; radio teardown may defer the next step.
+    #[optimize(speed)]
     pub fn drain(&self, services: &impl Services<A>) -> bool {
         loop {
             let (kind, reader) = {
@@ -251,13 +270,13 @@ impl<A: Activity> Application<A> {
                 return false;
             }
             let transition = self.pending.replace(Transition::None);
+            let kind = transition.kind();
             match transition {
                 Transition::None => {}
                 Transition::Pop => self.pop(services),
-                Transition::Push(activity) => self.install(activity, true, services),
-                Transition::Replace(activity) | Transition::Sleep(activity) => {
-                    self.install(activity, false, services)
-                }
+                Transition::Push(activity)
+                | Transition::Replace(activity)
+                | Transition::Sleep(activity) => self.install(activity, kind, services),
             }
         }
     }

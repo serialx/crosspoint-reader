@@ -6,6 +6,8 @@ use core::mem::{align_of, size_of};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommandKind {
     Text,
+    #[cfg(feature = "complex-shaping")]
+    Visual,
     Rect,
     Scaled,
     Image,
@@ -75,7 +77,7 @@ impl Command {
         }
         let v = self.values;
         match self.kind {
-            CommandKind::Text => renderer.text(Text {
+            CommandKind::Text => renderer.text(&Text {
                 font: v[0],
                 bytes: slice::from_raw_parts(self.bytes, self.len),
                 x: v[1],
@@ -84,6 +86,20 @@ impl Command {
                 direction: v[4],
                 style: self.style,
             }),
+            #[cfg(feature = "complex-shaping")]
+            CommandKind::Visual => renderer.paint_visual(
+                &Text {
+                    font: v[0],
+                    bytes: &[],
+                    x: v[1],
+                    y: v[2],
+                    tracking: v[3] as i8,
+                    direction: 0,
+                    style: self.style,
+                },
+                v[4],
+                slice::from_raw_parts(self.bytes, self.len),
+            ),
             CommandKind::Rect => renderer.rect(v[0], v[1], v[2], v[3], v[4] != 0),
             CommandKind::Scaled => renderer.scaled(
                 v[0],
@@ -100,6 +116,27 @@ impl Command {
 pub(crate) use super::Plan;
 
 impl Plan {
+    // Store runs at the opposite end of the command loan. A collision rejects
+    // preparation via the existing overflow path before panel traffic begins.
+    #[cfg(feature = "complex-shaping")]
+    pub(super) fn keep_visual(&mut self, font: i32, bytes: &[u8]) {
+        let end = self.capacity_bytes.saturating_sub(bytes.len());
+        if self.count == 0 || self.count > end / size_of::<Command>() {
+            self.count = usize::MAX;
+            return;
+        }
+        unsafe {
+            let dest = self.storage.cast::<u8>().add(end);
+            ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+            let command = &mut *self.storage.cast::<Command>().add(self.count - 1);
+            command.kind = CommandKind::Visual;
+            command.values[4] = font;
+            command.bytes = dest;
+            command.len = bytes.len();
+        }
+        self.capacity_bytes = end;
+    }
+
     pub(super) fn add(&mut self, target: &xp_core::glyph::GlyphTarget, rect: xp_core::glyph::Clip) {
         if self.count == 0 || self.count > self.capacity_bytes / size_of::<Command>() {
             return;
@@ -144,6 +181,8 @@ impl<R: Resources> Renderer<'_, R> {
                     let b = strip.bounds[strip.current];
                     (b.start, b.end)
                 }
+                #[cfg(feature = "complex-shaping")]
+                CommandKind::Visual => (target.height, 0),
                 CommandKind::Text => (target.height, 0),
             };
             command.start = start.clamp(0, target.height) as i16;
@@ -226,8 +265,9 @@ pub(super) unsafe fn render_plan<R: Resources>(
         prepare: prepare != 0,
         current: 0,
     };
+    let engine = Engine::new(*provider);
     let mut renderer = Renderer {
-        engine: Engine::new(*provider),
+        engine: &engine,
         provider: &*provider,
         services: &*services,
         paint,
@@ -239,6 +279,10 @@ pub(super) unsafe fn render_plan<R: Resources>(
         scan_font: 0,
         scan_style: 0,
         observer: direct::observer(),
+        #[cfg(feature = "display-uc8253")]
+        recording: None,
+        #[cfg(feature = "display-uc8253")]
+        page,
         strip: Some(state),
         plan: None,
     };

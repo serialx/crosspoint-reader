@@ -32,6 +32,9 @@ class CatalogUiActivity : public RustActivityAdapter {
     ResourceLock& operator=(const ResourceLock&) = delete;
   };
   XpUiCatalogState ui{}, paintState{};
+#if !FREEINK_BAND_ONLY
+  uint32_t downloadVisit = 0;
+#endif
   virtual int listCount() const = 0;
   virtual bool rowAt(int, XpUiCatalogRow&) const = 0;
   virtual void prepareRows() {}
@@ -39,7 +42,8 @@ class CatalogUiActivity : public RustActivityAdapter {
   virtual void onBackButton() { finish(); }
   virtual bool handleCustomInput() { return false; }
   virtual const char* headerTitle() const = 0;
-  virtual void drawFooter();
+  virtual MappedInputManager::Labels footerLabels();
+  void drawFooter();
   virtual const char* catalogText(uint32_t) const;
   virtual bool hasSearch() const { return false; }
   virtual uint8_t pageLinks() const { return 0; }
@@ -57,13 +61,48 @@ class CatalogUiActivity : public RustActivityAdapter {
   SemaphoreHandle_t resourceMutex = xSemaphoreCreateRecursiveMutexStatic(&resourceMutexStorage);
   Publication publication;
   XpUiListState next{};
-  XpUiCatalogHits publishedHits{}, nextHits{};
+  XpUiCatalogHits publishedHits{};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  struct Presented {
+    ListBandPresentation::Receipt receipt;
+    MappedInputManager::Labels footer;
+    const char* title;
+    const char* qr;
+    uint16_t baseCommands;
+    uint8_t popup;
+    bool search, saveError;
+    char strings[200];
+  };
+  static_assert(sizeof(Presented) <= sizeof(XpUiCatalogHits));
+  union {
+    XpUiCatalogHits nextHits{};
+    Presented presented;
+  };
+  struct PopupScene;
+  bool buildPopupScene(PopupScene&, const XpUiCatalogState&);
+  bool renderCatalogPopup();
+  void stageCatalogHits(const XpUiCatalogHits&);
+  bool captureCatalogLabels(const XpUiScene&, const char** labels);
+  static bool describe(void*, const XpUiCommand&, SleepListLeaf&);
+  static bool replay(void*, PresentationSource::Use, void*, DetachedRows*, bool);
+#else
+  XpUiCatalogHits nextHits{};
+#endif
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  union {
+    XpUiCatalogLayout layout{};
+    char presentedLayout[sizeof(XpUiCatalogLayout)];
+  };
+#else
   XpUiCatalogLayout layout{};
+#endif
   std::unique_ptr<XpUiCommand[]> commands;
   uint16_t capacity = 0;
   bool touchActivated = false;
   bool buildCatalogScene(XpUiScene&);
-  int32_t consumedScroll = 0;
+  void fillCatalogLayout(XpUiCatalogLayout&);
+  XpUiCatalogResources catalogResources();
+  std::unique_ptr<char[]> overflowLabels;
   freeink::ui::GfxRendererTarget target;
   bool reserveCommands(uint16_t);
   const char* text(uint32_t) const;

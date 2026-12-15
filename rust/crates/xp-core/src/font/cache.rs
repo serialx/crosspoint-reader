@@ -97,11 +97,12 @@ unsafe fn aligned_offset(font: &FontData, group: u16, index: u32) -> u32 {
     };
     for i in start..index {
         if font.glyph_to_group.is_null() || *font.glyph_to_group.add(i as usize) == group {
-            offset += aligned_size(&*font.glyph.add(i as usize));
+            offset += aligned_size(&font.glyph_at(i as usize));
         }
     }
     offset
 }
+#[optimize(speed)]
 unsafe fn compact(src: *const u8, dst: *mut u8, width: u8, height: u8) {
     if width == 0 || height == 0 {
         return;
@@ -164,6 +165,25 @@ unsafe fn decompress(
     }
     result != 0
 }
+// The offset scratch is dead before decompression, including its error logger.
+#[inline(never)]
+unsafe fn map_group_offsets(font: &FontData, slot: &mut Slot, groups: &[u16]) {
+    let mut trackers = [0u32; 128];
+    let last = &*font.intervals.add(font.interval_count as usize - 1);
+    let total = last.offset + last.last - last.first + 1;
+    for i in 0..total {
+        let group = *font.glyph_to_group.add(i as usize);
+        let Some(gp) = groups.iter().position(|&g| g == group) else {
+            continue;
+        };
+        let offset = trackers.get_unchecked_mut(gp);
+        if let Some(e) = find_entry(slot, i) {
+            (*slot.entries.add(e)).aligned = *offset;
+        }
+        *offset += aligned_size(&font.glyph_at(i as usize));
+    }
+}
+#[optimize(speed)]
 unsafe fn find_entry(slot: &Slot, index: u32) -> Option<usize> {
     let (mut left, mut right) = (0i32, i32::from(slot.count) - 1);
     while left <= right {
@@ -287,6 +307,7 @@ impl Cache {
     /// # Safety
     /// Same table and service contract as bitmap. At most eight prewarmed slots;
     /// each allocation is released through the same services on clear.
+    #[optimize(speed)]
     pub unsafe fn prewarm(&mut self, font: &FontData, text: &[u8], io: &Services) -> i32 {
         if font.groups.is_null() {
             return 0;
@@ -343,7 +364,7 @@ impl Cache {
         let mut groups = [0u16; 128];
         let (mut group_count, mut bytes, mut group_warned) = (0usize, 0u32, false);
         for &index in needed.get_unchecked(..count) {
-            bytes += u32::from((*font.glyph.add(index as usize)).data_length);
+            bytes += u32::from(font.glyph_at(index as usize).data_length);
             let group = group_index(font, index);
             if !groups.get_unchecked(..group_count).contains(&group) {
                 if group_count < 128 {
@@ -388,25 +409,8 @@ impl Cache {
             }
             slot.entries.add(j).write(key);
         }
-        let mut trackers = [0u32; 128];
         if !font.glyph_to_group.is_null() {
-            let last = &*font.intervals.add(font.interval_count as usize - 1);
-            let total = last.offset + last.last - last.first + 1;
-            for i in 0..total {
-                let group = *font.glyph_to_group.add(i as usize);
-                let Some(gp) = groups
-                    .get_unchecked(..group_count)
-                    .iter()
-                    .position(|&g| g == group)
-                else {
-                    continue;
-                };
-                let offset = trackers.get_unchecked_mut(gp);
-                if let Some(e) = find_entry(slot, i) {
-                    (*slot.entries.add(e)).aligned = *offset;
-                }
-                *offset += aligned_size(&*font.glyph.add(i as usize));
-            }
+            map_group_offsets(font, slot, groups.get_unchecked(..group_count));
         } else {
             for &group in groups.get_unchecked(..group_count) {
                 let g = &*font.groups.add(group as usize);
@@ -416,7 +420,7 @@ impl Cache {
                     if let Some(e) = find_entry(slot, i) {
                         (*slot.entries.add(e)).aligned = offset;
                     }
-                    offset += aligned_size(&*font.glyph.add(i as usize));
+                    offset += aligned_size(&font.glyph_at(i as usize));
                 }
             }
         }
@@ -440,7 +444,7 @@ impl Cache {
                 if e.offset != u32::MAX || group_index(font, e.index) != group {
                     continue;
                 }
-                let glyph = &*font.glyph.add(e.index as usize);
+                let glyph = &font.glyph_at(e.index as usize);
                 compact(
                     temp.add(e.aligned as usize),
                     slot.buffer.add(written as usize),

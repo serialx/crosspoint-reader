@@ -10,6 +10,41 @@
 extern "C" {
 #endif
 
+// The Home owner retains the scene, labels and each resident resource until release.
+enum {
+  XP_APP_HOME_BAND_REFUSED,
+  XP_APP_HOME_BAND_TEXT,
+  XP_APP_HOME_BAND_HEADER,
+  XP_APP_HOME_BAND_RESIDENT,
+  XP_APP_HOME_BAND_FOOTER
+};
+typedef struct {
+  const char* text;
+  const char* labels[4];
+} XpAppHomeBandLeaf;
+// Home's static service table and logical artwork operands survive activity exit.
+typedef struct {
+  const void* services;
+  int32_t value;
+  uint8_t kind;
+} XpHomeSleepArt;
+uint8_t xp_app_home_sleep_operand(void*, const XpUiCommand*, XpAppHomeBandLeaf*, XpHomeSleepArt*);
+void* xp_native_home_band_prepare(const XpUiScene*, const XpUiPaint*, void* home, XpUiCommand* unused, void* history,
+                                  XpUiCommand* cut);
+uint8_t xp_app_home_band_replay(void* home, uint16_t commands, void* replay, bool detached);
+uint8_t xp_native_home_band_replay(void* replay, const XpUiScene*, const XpUiPaint*);
+void xp_native_home_band_handoff(const void* home, const void* widths);
+void* xp_app_home_navigation_take(const void* home, const void* widths);
+void xp_app_home_navigation_drop(void* navigation);
+uint8_t xp_app_home_navigation_replay(const void* navigation, void* replay);
+void xp_native_home_band_forget(const void* home);
+void xp_native_home_band_release(void*);
+void xp_native_book_index_complete(void);
+void xp_native_finish_navigation_loading(void);
+bool xp_native_restore_navigation(void);
+// message is a terminated translation, or null to update the supplied progress bounds.
+bool xp_native_popup_band(const uint8_t* message, XpUiRect* bounds, int32_t percent, bool white);
+
 // Theme/state snapshot only; no font queries or painting.
 typedef struct {
   // Shared popup geometry only; no dictionary ownership or callbacks.
@@ -81,7 +116,6 @@ typedef struct {
     const XpAppKeyboardLaunch* keyboard;
     uint32_t opds_server;
     uint8_t settings_section;
-    uint8_t plugins_show_opds;
     uint8_t transfer_join_network;
     uint8_t sleep_from_timeout;
   } value;
@@ -94,7 +128,7 @@ typedef struct {
 } XpAppRemoteTurn;
 typedef struct {
   uint32_t allow_sleep_at;
-  uint8_t wake_release_pending;
+  uint8_t suppress_power, power_held;
 } XpAppBootInput;
 typedef uint8_t XpAppEventKind;
 enum {
@@ -169,6 +203,7 @@ typedef struct {
   uint32_t start_offset;
   uint32_t end_offset;
   uint8_t action;
+  uint8_t cursor_at_start;
 } XpAppClipResult;
 
 typedef struct {
@@ -263,22 +298,22 @@ typedef struct {
 typedef struct {
   XpUiInput input;
   uint32_t power_held_ms;
-  uint8_t power_pressed, power_released, power_held, physical_down;
+  uint8_t power_physical, power_released, power_held, physical_down;
   uint8_t any_pressed, any_released, touch_activity;
   uint8_t home_key_pressed, home_key_tapped, home_key_long_pressed, has_home_key;
   uint8_t has_switch, switch_on, usb_changed;
   uint8_t home_gesture, light_panel_gesture, status_bar_tap;
-  uint8_t suppressed_release, cpu_hold;
+  uint8_t suppressed_release, cpu_hold, shared_confirm_release;
 } XpAppMappedSnapshot;
 typedef struct {
   uint32_t power_duration, sleep_minutes, idle_power_saving;
-  uint8_t home_tap, home_double, home_long, short_power, double_power_light;
+  uint8_t home_tap, home_double, home_long, short_power, double_power;
   uint8_t slide_action, tilt, reader_orientation, fading_fix;
-  uint8_t screen_inverted, touch_reader, frontlight_on, is_x4pro, is_papermono;
+  uint8_t screen_inverted, touch_reader, frontlight_on, can_double_power, is_papermono;
 } XpAppSettings;
 typedef struct {
   int32_t width, height, orientation;
-  uint8_t frame_available;
+  uint8_t frame_available, uc8253;
 } XpAppDisplayGeometry;
 typedef struct {
   uint32_t visit;
@@ -294,7 +329,7 @@ typedef struct {
   int16_t side_padding, spacing, menu_top, menu_height, menu_gap, hints_height;
   int16_t scroll_width, scroll_offset, header_side, battery_height, corner;
   int16_t tab_height, tab_height_pct, tab_width_pct, tab_offset;
-  uint8_t theme, continue_in_menu, columns, touch, body_bold;
+  uint8_t theme, continue_in_menu, columns, touch, body_bold, inverted;
 } XpAppTheme;
 typedef struct {
   int32_t width, height;
@@ -308,6 +343,7 @@ typedef uint8_t XpAppMemoryDomain;
 enum { XP_APP_MEMORY_DEFAULT, XP_APP_MEMORY_PSRAM_ONLY };
 typedef uint8_t XpAppBookKind;
 enum { XP_APP_BOOK_REFLOWABLE, XP_APP_BOOK_XTC };
+enum { XP_APP_THUMB_FAILED, XP_APP_THUMB_SAVED, XP_APP_THUMB_NO_MEMORY };
 
 #ifdef XP_APP_TEST
 typedef XpAppText (*XpAppTranslate)(uint16_t string_id);
@@ -388,13 +424,14 @@ typedef struct {
 #ifdef XP_APP_TEST
   void (*input_mapped_snapshot)(uint8_t poll, uint8_t full, uint8_t consume_release, XpAppMappedSnapshot* frame);
   void (*input_shared_power_mode)(uint8_t enabled);
+  void (*input_power_confirm)(uint8_t enabled);
 #else
   // Queries the current frame only; Home action belongs to the calling Rust owner.
   void (*input_mapped_query)(uint8_t physical, uint8_t full, uint8_t consume_release, uint8_t home,
                              XpAppMappedSnapshot* frame);
   XpHalInputPoll (*input_poll)(uint8_t phase, uint8_t shared_power);
+  void (*input_power_suppressed)(uint8_t suppressed);
 #endif
-  void (*input_power_confirm)(uint8_t enabled);
   uint8_t (*input_remote_click)(uint8_t button);
   void (*loop_settings)(XpAppSettings* settings);
   XpAppDisplayGeometry (*display_geometry)(void);
@@ -421,9 +458,13 @@ typedef struct {
   void (*tilt_context)(XpHalTiltContext* out);
 #endif
   uint8_t (*battery_capacity_step)(void);
+#ifdef XP_APP_TEST
   void (*fading_fix)(uint8_t enabled);
+#else
+  void (*display_poll)(uint8_t fading_fix, uint8_t idle_due);
+#endif
   void (*memory_diagnostic)(void);
-  void (*console_service)(void);
+  uint8_t (*console_service)(uint8_t pending_screenshot);
   void (*screenshot)(void);
   void (*touch_feedback)(uint8_t long_press);
   uint8_t (*frontlight_present)(void);

@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", translations.display());
     println!("cargo:rerun-if-env-changed=XP_I18N_BUILTIN_LANGS");
     println!("cargo:rerun-if-env-changed=XP_I18N_STRIP_UNUSED");
+    println!("cargo:rerun-if-env-changed=XP_I18N_EEGO_A4");
     println!("cargo:rerun-if-env-changed=PYTHON");
     let mut command = Command::new(env::var("PYTHON").unwrap_or_else(|_| "python3".into()));
     command
@@ -23,6 +24,9 @@ fn main() {
         .arg(root.join("rust/crates"));
     if env::var("XP_I18N_STRIP_UNUSED").as_deref() == Ok("1") {
         command.arg("--strip-unused");
+        if env::var("XP_I18N_EEGO_A4").as_deref() == Ok("0") {
+            command.arg("--exclude-eego-a4");
+        }
         println!("cargo:rerun-if-changed={}", root.join("src").display());
         println!("cargo:rerun-if-changed={}", root.join("lib").display());
         println!(

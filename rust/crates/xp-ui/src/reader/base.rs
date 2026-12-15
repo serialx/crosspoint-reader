@@ -262,12 +262,15 @@ impl Engine {
                 }
             }
             self.op(Command::ClearScreen);
+            let mut presented = false;
             if self.q(Query::HasEnd) != 0 {
                 self.op(Command::EndLoad);
                 self.set(Field::EndReady, 1);
-                self.op(Command::EndRender);
+                presented = self.op(Command::EndRender) != 0;
             }
-            self.op(Command::Display);
+            if !presented {
+                self.op(Command::Display);
+            }
             self.op(Command::EndRendered);
             self.op(Command::MarkRendered);
             self.op(Command::SessionRender);
@@ -287,7 +290,9 @@ impl Engine {
             self.op(Command::ClearPath);
             self.op(Command::SaveState);
         }
+        self.op(Command::Lock);
         ensure_fonts();
+        self.op(Command::Unlock);
         self.op(Command::OrientationInitial);
         if self.op(Command::LoadBook) == 0 {
             if self.op(Command::LoadFailure) == 0 {
@@ -313,6 +318,7 @@ impl Engine {
     }
     fn exit(&self) {
         self.op(Command::BaseExit);
+        self.remember();
         self.op(Command::ReleaseFonts);
         self.op(Command::LogExit);
         self.flush();
@@ -627,8 +633,8 @@ mod tests {
         }
         for (exists, load, expected) in [
             (false, false, &[2, 4, 1][..]),
-            (true, false, &[2, 4, 6, 7, 8, 9, 10, 11, 1][..]),
-            (true, true, &[2, 4, 6, 7, 8, 9, 10, 0][..]),
+            (true, false, &[2, 4, 6, 7, 43, 8, 44, 9, 10, 11, 1][..]),
+            (true, true, &[2, 4, 6, 7, 43, 8, 44, 9, 10, 0][..]),
         ] {
             let mut context = Context {
                 events: RefCell::default(),

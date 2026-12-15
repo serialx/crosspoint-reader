@@ -58,7 +58,7 @@ class Epub {
   struct ItemContext;
   static XpBookIoServices itemServices(ItemContext&);
   uint8_t* readItemContentsToBytes(const std::string&, size_t*, bool) const;
-  bool readItemContentsToStream(const std::string&, Print&, size_t, bool) const;
+  bool readItemContentsToStream(const std::string&, Print&, size_t, bool = false, bool* = nullptr) const;
   bool getItemSize(const std::string&, size_t*) const;
 };
 // ACTUAL_ITEM_METHODS

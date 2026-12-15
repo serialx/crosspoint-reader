@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
   XpUiReaderTheme theme;
   int16_t hints_height, side_padding;
+  uint8_t replay_rows;
 } XpUiFileLayout;
 typedef struct {
   XpUiListState list;
@@ -90,7 +91,7 @@ typedef struct {
   int32_t revealed;
   uint32_t last_repeat;
   uint8_t active_tab, descending_tabs, sort, degraded, collapsed, queried;
-  uint8_t suppress_confirm, suppress_back, started_on_tabs, reserved[3];
+  uint8_t suppress_confirm, suppress_back, started_on_tabs, opened_only, reserved[2];
 } XpUiLibraryState;
 typedef struct {
   uint16_t count, books;
@@ -221,10 +222,11 @@ XP_HOME_OFFSET(XpUiFileUpdate, effect, 0);
 XP_HOME_OFFSET(XpUiFileUpdate, consumed, 8);
 XP_HOME_OFFSET(XpUiFileUpdate, haptic, 9);
 XP_HOME_OFFSET(XpUiFileUpdate, reserved, 10);
-XP_HOME_SIZE(XpUiFileLayout, 76, 4);
+XP_HOME_SIZE(XpUiFileLayout, 80, 4);
 XP_HOME_OFFSET(XpUiFileLayout, theme, 0);
 XP_HOME_OFFSET(XpUiFileLayout, hints_height, 72);
 XP_HOME_OFFSET(XpUiFileLayout, side_padding, 74);
+XP_HOME_OFFSET(XpUiFileLayout, replay_rows, 76);
 XP_HOME_SIZE(XpUiFileFeedback, 48, 4);
 XP_HOME_OFFSET(XpUiFileFeedback, list, 0);
 XP_HOME_OFFSET(XpUiFileFeedback, path_start, 40);
@@ -246,7 +248,8 @@ XP_HOME_OFFSET(XpUiLibraryState, queried, 173);
 XP_HOME_OFFSET(XpUiLibraryState, suppress_confirm, 174);
 XP_HOME_OFFSET(XpUiLibraryState, suppress_back, 175);
 XP_HOME_OFFSET(XpUiLibraryState, started_on_tabs, 176);
-XP_HOME_OFFSET(XpUiLibraryState, reserved, 177);
+XP_HOME_OFFSET(XpUiLibraryState, opened_only, 177);
+XP_HOME_OFFSET(XpUiLibraryState, reserved, 178);
 XP_HOME_SIZE(XpUiLibraryFacts, 8, 2);
 XP_HOME_OFFSET(XpUiLibraryFacts, count, 0);
 XP_HOME_OFFSET(XpUiLibraryFacts, books, 2);

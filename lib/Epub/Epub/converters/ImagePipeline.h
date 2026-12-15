@@ -67,14 +67,31 @@ class ImagePipeline {
  private:
   static void diagnostic(void* raw, uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     auto& self = *static_cast<ImagePipeline*>(raw);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (event == XP_IMAGE_DIAG_CacheAllocation || event == XP_IMAGE_DIAG_RowAllocation) {
+      if (self.config.resident) self.config.resident->shortage = true;
+      if (self.config.cacheOnlyShortage) *self.config.cacheOnlyShortage = true;
+    }
+#endif
     logImageDiagnostic(event, a, b, c, d, self.config.cachePath.c_str(), self.path);
   }
   static void target(void* context, XpImageTarget* out) {
-    *out = imageWriteTarget(static_cast<ImagePipeline*>(context)->renderer);
+    auto& self = *static_cast<ImagePipeline*>(context);
+    *out = imageWriteTarget(self.renderer);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (self.config.resident || self.config.cacheOnlyShortage) {
+      out->data = nullptr;
+      out->rows = 0;
+      out->len = 0;
+    }
+#endif
   }
   enum class Operation : uint32_t { Open, Write, Close, Abort };
   static bool io(void* context, uint32_t operation, const uint8_t* bytes, size_t len) {
     auto& self = *static_cast<ImagePipeline*>(context);
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (self.config.resident) return self.config.resident->io(self.config.resident->context, operation, bytes, len);
+#endif
     switch (static_cast<Operation>(operation)) {
       case Operation::Open:
         return Storage.openFileForWrite("IMG", self.config.cachePath, self.file);

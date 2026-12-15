@@ -54,6 +54,7 @@ impl Rubies for &[&[u8]] {
 pub struct PackedLine<'a> {
     pub text: &'a [u8],
     pub offsets: &'a [u16],
+    pub display: Option<&'a dyn Rubies>,
     pub positions: &'a [i16],
     pub styles: &'a [u8],
     pub boundaries: &'a [u8],
@@ -96,6 +97,7 @@ pub(crate) struct Writer<'a> {
     pub pos: usize,
 }
 impl Writer<'_> {
+    #[optimize(speed)]
     pub fn bytes(&mut self, data: &[u8]) -> Result<()> {
         let end = self.pos.checked_add(data.len()).ok_or(Error::Invalid)?;
         if let Some(ref mut out) = self.data {
@@ -106,6 +108,8 @@ impl Writer<'_> {
         self.pos = end;
         Ok(())
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+    #[optimize(speed)]
     pub fn record(&mut self, kind: Kind, values: &[u32]) -> Result<()> {
         let mut record = Record {
             kind: kind as u32,
@@ -114,16 +118,20 @@ impl Writer<'_> {
         record.values[..values.len()].copy_from_slice(values);
         let mut data = [0; section::HEADER_SIZE];
         let len = section::encode(&record, &mut data).map_err(|_| Error::Invalid)?;
-        section::decode(kind, &data[..len]).map_err(|_| Error::Invalid)?;
+        section::validate_encoded(&record).map_err(|_| Error::Invalid)?;
         self.bytes(&data[..len])
     }
+    #[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
     pub fn string(&mut self, s: &[u8]) -> Result<()> {
+        // A U32 record is its four little-endian bytes and always validates.
         let len = u32::try_from(s.len()).map_err(|_| Error::Invalid)?;
-        self.record(Kind::U32, &[len])?;
+        self.bytes(&len.to_le_bytes())?;
         self.bytes(s)
     }
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     let n = l.offsets.len();
     let focus = !l.boundaries.is_empty();
@@ -157,15 +165,33 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     if total > u16::MAX as usize {
         return Err(Error::Invalid);
     }
+    let mut display_bytes = 0;
+    if let Some(words) = l.display {
+        if words.len() != n {
+            return Err(Error::Invalid);
+        }
+        for i in 0..n {
+            let bytes = words.get(i);
+            if !bytes.is_empty() {
+                if bytes.contains(&0) || bytes.len() >= 65534 - display_bytes {
+                    return Err(Error::Invalid);
+                }
+                display_bytes += bytes.len() + 1;
+            }
+        }
+    }
     w.record(
         Kind::TextHeader,
         &[
             n as u32,
-            focus as u32,
+            focus as u32 | (u32::from(display_bytes != 0) << 1),
             total as u32,
             u32::from(l.paragraph_start),
         ],
     )?;
+    if display_bytes != 0 {
+        w.bytes(&(display_bytes as u16).to_le_bytes())?;
+    }
     for source in l.sources {
         w.bytes(&source.to_le_bytes())?;
     }
@@ -182,12 +208,33 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
             w.bytes(&x.to_le_bytes())?;
         }
     }
+    if let Some(words) = l.display.filter(|_| display_bytes != 0) {
+        let mut offset = 0u16;
+        for i in 0..n {
+            let bytes = words.get(i);
+            if bytes.is_empty() {
+                w.bytes(&u16::MAX.to_le_bytes())?;
+            } else {
+                w.bytes(&offset.to_le_bytes())?;
+                offset += bytes.len() as u16 + 1;
+            }
+        }
+    }
     w.bytes(l.styles)?;
     if focus {
         w.bytes(l.boundaries)?;
     }
     for i in 0..n {
         w.bytes(word(i)?)?;
+    }
+    if let Some(words) = l.display.filter(|_| display_bytes != 0) {
+        for i in 0..n {
+            let bytes = words.get(i);
+            if !bytes.is_empty() {
+                w.bytes(bytes)?;
+                w.bytes(&[0])?;
+            }
+        }
     }
     for i in 0..n {
         w.string(if l.ruby.is_empty() {
@@ -217,6 +264,8 @@ fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
     }
     Ok(())
 }
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
+#[optimize(speed)]
 pub(crate) fn element(w: &mut Writer<'_>, x: i16, y: i16, content: &Content<'_>) -> Result<()> {
     let x = x as u32;
     let y = y as u32;

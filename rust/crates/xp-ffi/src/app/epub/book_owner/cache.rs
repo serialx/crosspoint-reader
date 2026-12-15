@@ -18,7 +18,7 @@ pub(super) struct Spine {
     pub toc_index: i16,
 }
 
-pub(super) struct Toc {
+pub(in crate::app::epub) struct Toc {
     pub title: Text,
     pub href: Vec<u8>,
     pub anchor: Vec<u8>,
@@ -204,12 +204,12 @@ impl BookCache {
         let mut cursor = Cursor::new(&self.file);
         let mut version = [0];
         cursor.read(&mut version);
-        if version != [10] {
+        if version != [11] {
             log::message(
                 self.file.leaves,
                 0,
                 b"BMC",
-                format_args!("Cache version mismatch: expected 10, got {}", version[0]),
+                format_args!("Cache version mismatch: expected 11, got {}", version[0]),
             );
             self.file.close();
             return Err(Error::Invalid);

@@ -22,6 +22,11 @@ LOGGER = r'''
 #include <string>
 #include <vector>
 #include <cstdio>
+namespace BoardConfig {
+constexpr int PIN_UNASSIGNED = -1;
+struct Board { struct { int back, power; } input; };
+constexpr Board ACTIVE{{1, 2}};
+}
 static std::vector<std::string> probes;
 static int bridgePrintf(const char* format, ...) {
   char text[128]; va_list args; va_start(args, format);
@@ -154,6 +159,8 @@ def main():
     template = template.replace('#include "reader_value_owner.h"', '#include <xp_ui_reader.h>')
     template = template.replace('std::printf(', 'bridgePrintf(').replace('std::puts(', 'bridgePuts(')
     assert template.count('#include "input_methods.inc"') == 1
+    template = template.replace('unsigned long getHeldTime() const',
+                                'unsigned long getHeldTime(HomeButtonAction = HomeButtonAction::Ignore) const')
     variants = [('baseline', method, None)]
     for mask, button in [('CONFIRM', 'Confirm'), ('UP', 'Up'), ('DOWN', 'Down')]:
         block = (f'          case XP_UI_{mask}:\n'

@@ -6,7 +6,7 @@ import io
 import json
 from pathlib import Path
 import zipfile
-from run import run
+from run import run, trace_digest
 from residual_oracle import package
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--oracle', required=True, type=Path)
@@ -31,6 +31,12 @@ if a.record:
 else:
     with gzip.open(golden, 'rt') as f:
         expected = json.load(f)
+    with gzip.open(Path(__file__).with_name('getters-v11.json.gz'), 'rt') as f:
+        changes = json.load(f)
+    assert changes.keys() <= actual.keys() == expected.keys()
     for name in actual:
-        assert actual[name] == expected[name], name
-print(f'PASS {len(rows)} original C++ getter traces')
+        if name in changes:
+            assert trace_digest(actual[name]) == changes[name], name
+        else:
+            assert actual[name] == expected[name], name
+print(f'PASS {len(rows)} getter traces')

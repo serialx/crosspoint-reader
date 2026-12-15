@@ -13,9 +13,11 @@
 #include <OpdsFeedParser.h>
 #include <OpdsPublicationDoc.h>
 #include <OpdsSearchTemplate.h>
+#include <ResumableFetch.h>
 #include <StreamingJsonParser.h>
 #include <Util.h>
 #include <WolfsslCrypto.h>
+#include <xp_json.h>
 
 #include <iterator>
 
@@ -38,6 +40,9 @@
 namespace fui = freeink::ui;
 
 namespace {
+constexpr unsigned long GO_HOME_MS = 1000;
+constexpr char OPDS_STAGING_DIR[] = "/.crosspoint/tmp";
+constexpr char OPDS_STAGING_FILE[] = "/.crosspoint/tmp/opds-download.epub";
 // ACTION_PAGE values: which pagination link a tab follows.
 constexpr int16_t PAGE_FIRST = 0;
 constexpr int16_t PAGE_PREV = 1;
@@ -90,7 +95,8 @@ void OpdsBookBrowserActivity::onEnter() {
   // Configure the OPDS client for this server, restore any persisted token, and
   // reset the per-session auth latches. Accept-Language localizes the catalog
   // (both request header and language-map title resolution).
-  opdsClient.setServer(server.url, server.username, server.password, server.activeCustomHeaders());
+  const auto normalizedUrl = server.url.empty() ? std::string() : UrlUtils::buildUrl(server.url, {});
+  opdsClient.setServer(normalizedUrl, server.username, server.password, server.activeCustomHeaders());
   {
     const OpdsTokens t = OPDS_TOKENS.get(tokenKey());
     opdsClient.setTokens(t.accessToken, t.refreshToken, t.refreshUrl);
@@ -107,6 +113,7 @@ void OpdsBookBrowserActivity::onEnter() {
 void OpdsBookBrowserActivity::onExit() {
   // ActivityManager already holds the render lock during exit.
   closeRouting();
+  truncationNotice.clear();
   std::vector<OpdsEntry>().swap(entries);
   navigationHistory.clear();
   if (!detailCoverPath.empty()) {
@@ -154,6 +161,9 @@ const char* OpdsBookBrowserActivity::catalogText(uint32_t handle) const {
     snprintf(pageText, sizeof(pageText), "%d/%d", pageCurrent, pageTotal);
     return pageText;
   }
+  if (handle == XP_UI_CATALOG_TRUNCATION)
+    return truncationNotice.text(noticeText, sizeof(noticeText), tr(STR_OPDS_FEED_ENTRY_LIMIT_FORMAT),
+                                 tr(STR_OPDS_FEED_ITEMS_TRUNCATED));
   return CatalogActivity::catalogText(handle);
 }
 
@@ -182,7 +192,7 @@ const char* OpdsBookBrowserActivity::browserTitle() const {
                                     : server.name.c_str();
 }
 
-void OpdsBookBrowserActivity::drawFooter() {
+MappedInputManager::Labels OpdsBookBrowserActivity::footerLabels() {
   MappedInputManager::Labels labels;
   switch (getState()) {
     case State::BROWSING: {
@@ -205,7 +215,7 @@ void OpdsBookBrowserActivity::drawFooter() {
       labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  return labels;
 }
 
 void OpdsBookBrowserActivity::startBrowse() {
@@ -238,7 +248,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
         fail(StrId::STR_SET_CREDENTIALS_FIRST);
         break;
       case freeink::opds::OpdsClient::FetchStatus::AuthFailed:
-        fail(StrId::STR_OPDS_AUTH_FAILED);
+        fail(HttpDownloader::lastAnswerRedirected() ? StrId::STR_FEED_REDIRECTED : StrId::STR_OPDS_AUTH_FAILED);
         break;
       case freeink::opds::OpdsClient::FetchStatus::ParseFailed:
         fail(StrId::STR_PARSE_FEED_FAILED);
@@ -269,12 +279,12 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
                      : "";
   pageCurrent = parser.currentPage();
   pageTotal = parser.pageCount();
-  const bool feedTruncated = parser.truncated();
   // Reset the selection before the swap: the render task reads the selected
   // entry under only an empty() guard, and the new feed can be shorter than
   // the old selection.
   resetSelection();
   entries = parser.takeEntries();
+  truncationNotice = {parser.truncated(), entries.size(), parser.truncatedEntryTotal()};
 
   // Pagination occupies the bottom bar, not list rows.
   auto facetRows = parser.takeFacetEntries();
@@ -312,7 +322,7 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
       entries.push_back(std::move(entry));
     }
   }
-  if (feedTruncated) {
+  if (truncationNotice.truncated) {
     LOG_INF("OPDS", "Feed truncated to fit memory");
   }
 
@@ -337,6 +347,7 @@ void OpdsBookBrowserActivity::releaseEntries() {
   // The app's interaction table holds row indices (and hit rects) for the old
   // entries; stop routing touches against it until the next render.
   closeRouting();
+  truncationNotice.clear();
   std::vector<OpdsEntry>().swap(entries);
 }
 
@@ -354,7 +365,7 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry) {
 }
 
 void OpdsBookBrowserActivity::navigateBack() {
-  if (navigationHistory.empty()) {
+  if (navigationHistory.empty() || mappedInput.getHeldTime() >= GO_HOME_MS) {
     onGoHome();
     return;
   }
@@ -439,21 +450,63 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     }
     downloadUrl = resolved;
   }
-  const std::string filename = downloadDestination(book);
-  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), filename.c_str());
+  std::string filename = downloadDestination(book);
+  // The server's file name is known only once the response arrives, so stage
+  // the book in a hidden folder and move it into place afterwards.
+  const bool serverFilename =
+      static_cast<OpdsFilenameFormat>(SETTINGS.opdsFilenameFormat) == OpdsFilenameFormat::ServerFilename &&
+      Storage.ensureDirectoryExists(OPDS_STAGING_DIR);
+  const std::string downloadPath = serverFilename ? std::string(OPDS_STAGING_FILE) : filename;
+  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), downloadPath.c_str());
 
   // The selected book data is now copied into the download URL, filename, and
   // status line. Reclaim the catalog while TLS owns its record buffers; reload
   // the current feed when the transfer finishes.
   releaseEntries();
 
-  const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth();
-  std::vector<HttpDownloader::Header> headers = dlAuth.headers;
-  if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
-  // downloadFile() (CatalogActivity) releases font caches, checks the TLS heap
-  // floor, and pumps cancel input during the transfer.
-  const auto result = downloadFile(downloadUrl, filename, dlAuth.username, dlAuth.password, headers);
+  std::string disposition;
+  HttpDownloader::DownloadError result;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    {
+      const freeink::opds::HttpAuth dlAuth = opdsClient.downloadAuth(downloadUrl);
+      std::vector<HttpDownloader::Header> headers = dlAuth.headers;
+      if (!dlAuth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + dlAuth.bearer});
+      result = downloadFile(downloadUrl, downloadPath, dlAuth.username, dlAuth.password, headers, nullptr, nullptr,
+                            serverFilename ? &disposition : nullptr);
+    }
+    if (attempt != 0 || result != HttpDownloader::UNAUTHORIZED || HttpDownloader::lastStatus() != 401 ||
+        HttpDownloader::lastAnswerRedirected() ||
+        freeink::fetchOrigin(downloadUrl) !=
+            freeink::fetchOrigin(server.url.empty() ? std::string() : UrlUtils::buildUrl(server.url, {})) ||
+        cancelDownload)
+      break;
+    std::string title;
+    {
+      ResourceLock lock(*this);
+      title = std::move(statusMessage);
+    }
+    const bool authenticated = opdsClient.authenticateDownload(downloadUrl);
+    {
+      ResourceLock lock(*this);
+      statusMessage = std::move(title);
+    }
+    if (opdsClient.tokensDirty()) persistTokens();
+    if (cancelDownload) {
+      result = HttpDownloader::ABORTED;
+      break;
+    }
+    if (!authenticated) break;
+  }
 
+  if (result == HttpDownloader::OK && serverFilename) {
+    const std::string name = opdsServerFilename(disposition, downloadUrl);
+    if (!name.empty()) filename.replace(filename.rfind('/') + 1, std::string::npos, name);
+    if (!Storage.replaceFile(downloadPath.c_str(), filename.c_str())) {
+      LOG_ERR("OPDS", "Failed to move download to %s", filename.c_str());
+      Storage.remove(downloadPath.c_str());
+      result = HttpDownloader::FILE_ERROR;
+    }
+  }
   if (result == HttpDownloader::OK && !verifyAndRegisterEpub(filename)) return;
   finishDownload(result);
 }
@@ -476,7 +529,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
   {
     int status = 0;
     HttpDownloader::FetchOptions options;
-    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+    const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(licenseUrl);
     options.username = auth.username;
     options.password = auth.password;
     options.bearer = auth.bearer;
@@ -543,16 +596,29 @@ OpdsBookBrowserActivity::LcpUnlock OpdsBookBrowserActivity::requestLcpUnlock(con
     return LcpUnlock::Failed;
   }
 
+  // Fulfillment forwards the original license. Here it becomes a field in a new JSON request.
+  if (!xp_json_license_document(reinterpret_cast<const uint8_t*>(pendingLcpLicenseText.data()),
+                                pendingLcpLicenseText.size(), StreamingJsonParser::MAX_NESTING)) {
+    fail(StrId::STR_DOWNLOAD_FAILED);
+    return LcpUnlock::Failed;
+  }
+
   // Up to two attempts: a 401 means the registry no longer knows this device
   // (revoked or reset), so re-enroll fresh once and retry.
   for (int attempt = 0; attempt < 2; ++attempt) {
     std::string request;
     request.reserve(pendingLcpLicenseText.size() + 160);
-    request += "{\"device_id\":\"";
-    request += deviceId;
-    request += "\",\"user_key\":\"";
-    request += userKeyHex;
-    request += "\",\"license\":";
+    const auto quoted = [&request](const std::string& value) {
+      xp_json_write_string(reinterpret_cast<const uint8_t*>(value.data()), value.size(), &request,
+                           [](void* out, const uint8_t* bytes, size_t len) {
+                             static_cast<std::string*>(out)->append(reinterpret_cast<const char*>(bytes), len);
+                           });
+    };
+    request += "{\"device_id\":";
+    quoted(deviceId);
+    request += ",\"user_key\":";
+    quoted(userKeyHex);
+    request += ",\"license\":";
     request += pendingLcpLicenseText;  // verbatim: it parsed as JSON at download time
     request += '}';
 
@@ -776,6 +842,9 @@ void OpdsBookBrowserActivity::openPublicationDetail(const OpdsEntry& entry) {
     startBrowse();
     return;
   }
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (!detailCoverPath.empty()) details->useTemporaryCover(detailCoverPath);
+#endif
   startActivityForResult(std::move(details), [this](const ActivityResult& result) {
     if (!detailCoverPath.empty()) {
       if (Storage.exists(detailCoverPath.c_str())) Storage.remove(detailCoverPath.c_str());
@@ -814,7 +883,7 @@ void OpdsBookBrowserActivity::loadDetailCover(const std::string& docUrl, const s
     LOG_INF("OPDS", "Skipping cover: low heap");
     return;
   }
-  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth();
+  const freeink::opds::HttpAuth auth = opdsClient.downloadAuth(url);
   std::vector<HttpDownloader::Header> headers = auth.headers;
   if (!auth.bearer.empty()) headers.push_back({"Authorization", "Bearer " + auth.bearer});
   const auto result = HttpDownloader::downloadToFile(url, tmp, nullptr, nullptr, auth.username, auth.password, headers);

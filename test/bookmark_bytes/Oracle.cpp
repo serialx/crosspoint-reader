@@ -51,6 +51,7 @@ int main() {
     failAt = input["fail_at"] | 1u;
     writeLimit = input["write_limit"] | SIZE_MAX;
     readLimit = input["read_limit"] | SIZE_MAX;
+    failTemporaryName = input["fail_temporary_name"] | false;
     const std::string bookPath = unhex(input["path"] | "");
 #ifdef BOOKMARK_RUST_ORACLE
     const std::string path = RustRecords::path(bookPath);

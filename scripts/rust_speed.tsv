@@ -1,0 +1,236 @@
+path	control_pct	size_pct	targeted_pct	delta_pct	decoder	declaration
+xp-core/src/bidi/mod.rs	0.2255492	0.1452689	0.514689	0		pub fn detect_paragraph_level(text: &[u8], fallback: i32, depth: i32) -> i32 {
+xp-core/src/bidi/mod.rs	0.5049508	0.4410338	0.3282219	0		fn range_type(cp: u32, table: &[(u32, u32, u8)], fallback: u8) -> u8 {
+xp-core/src/bidi/mod.rs	0.5644363	0.02613534	0.3418012	0		pub fn class(cp: u32) -> u8 {
+xp-core/src/font/cache.rs	0.1457789	0.1103712	0.1302041	0		unsafe fn find_entry(slot: &Slot, index: u32) -> Option<usize> {
+xp-core/src/font/cache.rs	0.239584	0.1344073	2.98691	0		pub unsafe fn prewarm(&mut self, font: &FontData, text: &[u8], io: &Services) -> i32 {
+xp-core/src/font/cache.rs	2.140752	2.047852	2.21734	0		unsafe fn compact(src: *const u8, dst: *mut u8, width: u8, height: u8) {
+xp-core/src/font/loaded.rs	0.03673467	0.1735086	0.06584203	0		pub fn find(&self, id: i32) -> Option<Entry> {
+xp-core/src/font/loaded.rs	0.1464133	0.3840403	0.1364662	0		pub fn slot(&self, id: i32, style: u8) -> *const *const FontData {
+xp-core/src/font/loaded.rs	0.2833782	0.2094772	0.06146263	0		pub fn slot(&self, style: u8) -> *const *const FontData {
+xp-core/src/font/loaded.rs	0.8614957	0.9353103	0.1789011	0		fn entry(&self, id: i32) -> Option<&Entry> {
+xp-core/src/font/mod.rs	0.2845917	0.2943538	0.1128573	0.133345		unsafe fn table<'a, T>(ptr: *const T, count: usize) -> &'a [T] {
+xp-core/src/font/mod.rs	0.4044058	2.14561	0.9197707	0		pub fn glyph_index(&self, cp: u32) -> Option<usize> {
+xp-core/src/font/mod.rs	0.512376	2.315105	0.5332298	0		pub fn glyph(&self, cp: u32) -> GlyphResult {
+xp-core/src/font/mod.rs	0.558391	0.1513097	0	0		pub unsafe fn from_sd(view: &'a SdView) -> Self {
+xp-core/src/font/mod.rs	0.6182171	2.3413	0.9167071	0		pub fn glyph_with_pointer(&self, cp: u32) -> (GlyphResult, *const core::ffi::c_void) {
+xp-core/src/font/mod.rs	1.647328	0.3400801	0	0		pub fn advance(&self, cp: u32) -> Option<u16> {
+xp-core/src/font/mod.rs	2.347328	2.38247	0.7133693	0		fn interval_index(intervals: &[Interval], cp: u32) -> Option<usize> {
+xp-core/src/font/mod.rs	2.416932	2.1172	0.9949744	0		pub fn ligature(&self, left: u32, right: u32) -> u32 {
+xp-core/src/font/mod.rs	3.075034	6.638923	2.266462	0		pub fn kerning(&self, left: u32, right: u32) -> Option<i8> {
+xp-core/src/font/mod.rs	4.279415	3.904702	1.584826	0		unsafe fn kern_class(
+xp-core/src/font/mod.rs	6.091457	6.153574	2.457483	0		fn lower_bound<T>(values: &[T], before: impl Fn(&T) -> bool) -> usize {
+xp-core/src/font/raw.rs	0.1246894	0.1040454	0.0726576	0		pub unsafe fn record(&self, index: usize) -> *const core::ffi::c_void {
+xp-core/src/font/raw.rs	0.1368979	0.2664379	0.07986126	0		pub unsafe fn decode(&self, record: *const core::ffi::c_void) -> Glyph {
+xp-core/src/font/runtime.rs	0.2699721	0.1479264	3.020486	0		unsafe fn prewarm_builtin(
+xp-core/src/font/runtime.rs	1.645556	1.570874	1.106217	0		unsafe fn record(&mut self, font: i32, text: &[u8], style: u8, io: &Physical, ui: bool) {
+xp-core/src/glyph/mod.rs	0.1371211	0.1346825	0.0804939	0		fn ink(&self, two_bit: bool, state: bool) -> (u8, bool) {
+xp-core/src/glyph/mod.rs	0.1601449	0.1572412	0.06297277	0		pub unsafe fn from_validated(target: &'a GlyphTarget, buffer: &'a mut [u8]) -> Self {
+xp-core/src/glyph/mod.rs	0.2904776	0.2829265	0.3062797	0		fn raw(bitmap: &[u8], pos: i32, two: bool) -> u8 {
+xp-core/src/glyph/mod.rs	0.3561951	0.3179195	0.344161	0		fn paint(&mut self, destination: i32, ink: u8, levels: u8, clear: bool) {
+xp-core/src/glyph/mod.rs	0.3941188	0.3925253	0.2738384	0		pub fn valid(&self) -> bool {
+xp-core/src/glyph/mod.rs	0.3958083	0.388769	0.2346202	0		fn clip_axis(base: i32, step: i32, lower: i32, upper: i32, start: &mut i32, end: &mut i32) {
+xp-core/src/glyph/mod.rs	0.4167186	0.4093074	0.2461494	0		fn physical_frame(&self, frame: Frame) -> Frame {
+xp-core/src/glyph/mod.rs	0.4824542	0.4514129	0.2726617	0		fn clip_rect(frame: Frame, bounds: Clip, clip: &mut Clip) {
+xp-core/src/glyph/mod.rs	0.5561337	0.5551293	0.2855168	0		fn rotate(&self, x: i32, y: i32) -> (i32, i32) {
+xp-core/src/glyph/mod.rs	1.717422	1.636754	1.504358	0		fn apply(byte: &mut u8, mask: u8, clear: bool) {
+xp-core/src/glyph/mod.rs	12.17986	11.95571	11.15164	0		fn coverage<const MASK: bool>(
+xp-core/src/glyph/mod.rs	12.36493	12.76236	3.284903	0		pub fn placed_ink(
+xp-core/src/glyph/mod.rs	17.63054	17.39764	16.27528	0		fn gather<const TWO: bool>(
+xp-core/src/glyph/mod.rs	2.276648	2.204357	1.403271	0		fn patterned_fill<const CHECKER: bool, const PRESERVE: bool>(
+xp-core/src/glyph/mod.rs	2.94215	2.889825	2.601944	0		fn exchange(tile: u64, shift: u32, mask: u64) -> u64 {
+xp-core/src/glyph/mod.rs	3.078248	3.029893	1.928799	0		pub fn shade(&mut self, x: i32, y: i32, width: i32, height: i32) {
+xp-core/src/glyph/mod.rs	31.80028	31.38183	27.78099	0		fn bitmap<const PACKED: bool, const PLACED: bool>(
+xp-core/src/glyph/mod.rs	9.678709	9.270755	5.562645	0		pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, state: bool) {
+xp-core/src/glyph/source.rs	0.9943455	0.5895852	1.042233	0		pub unsafe fn resolve_record(&self, glyph: *const core::ffi::c_void) -> Option<Bitmap> {
+xp-core/src/image/cache.rs	0.5364603	0.5139337	0.5363495	0		pub fn pack_row(out: &mut [u8], x0: i32, x1: i32, mut level: impl FnMut(usize) -> u8) {
+xp-core/src/image/mod.rs	0.1218459	0.1201891	0.1212946	0		fn quantize(gray: u8, delta: i32, dither: bool) -> u8 {
+xp-core/src/image/mod.rs	0.6202293	0.5836267	0.6294262	0		fn cache_line(&mut self, y: i32, out_y: i32, width: i32) {
+xp-core/src/image/span.rs	0	0	0.06514259	0		pub fn paint<B: AsRef<[u8]>>(
+xp-core/src/image/span.rs	0.2311499	0.2292371	0.07912576	0		fn apply(self, byte: &mut u8, bits: u8, mask: u8) {
+xp-core/src/image/span.rs	2.278509	2.361534	0.7520633	0		fn portrait<const REVERSE: bool>(
+xp-core/src/inflate/miniz/src/inflate/core.rs	0	0	0	0	yes	fn decompress_fast<T: HuffmanStorage, O: Output>(
+xp-core/src/inflate/miniz/src/inflate/core.rs	0	0	0	0	yes	pub fn decompress_with_limit<T: HuffmanStorage>(
+xp-core/src/lib.rs	2.515292	2.404206	2.602653	0		pub fn crc32_extend(previous: u32, bytes: &[u8]) -> u32 {
+xp-core/src/lib.rs	2.672554	2.554523	2.765377	0		pub fn crc32(bytes: &[u8]) -> u32 {
+xp-core/src/page/mod.rs	0.0922884	0.09569641	0.05067402	0		pub fn position(&self, index: u16) -> Result<(i16, i16, u16)> {
+xp-core/src/page/mod.rs	0.1642639	0.1577921	0.1576525	0		pub fn element(&self, index: u16) -> Result<Element<'a>> {
+xp-core/src/page/mod.rs	0.1649289	0.1738748	0.1177426	0		fn range(bytes: &[u8], start: usize, len: usize) -> Result<&[u8]> {
+xp-core/src/page/mod.rs	0.1798084	0.1179357	0.06241102	0		fn string(&mut self) -> Result<&'a [u8]> {
+xp-core/src/page/mod.rs	0.1840335	0.310031	0.1720184	0		fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
+xp-core/src/page/mod.rs	0.3422414	0.3774971	0	0		pub fn c_len(bytes: &[u8]) -> usize {
+xp-core/src/page/mod.rs	0.4102942	0.3484437	0.3436642	0		fn scan(bytes: &[u8], mut index: Option<&mut [u8]>, detail: &mut Diagnostic) -> Result<Info> {
+xp-core/src/page/mod.rs	0.8165704	0.4251279	0.1122156	0		fn record(&mut self, kind: Kind) -> Result<section::Record> {
+xp-core/src/page/render.rs	0.04013071	0.03854962	0.06334252	0		fn new(line: Line<'a>, section: i32) -> Result<Self> {
+xp-core/src/page/render.rs	0.08697501	0.0548842	0.05688407	0		fn read16(data: &[u8], i: usize) -> u16 {
+xp-core/src/page/render.rs	0.2715152	0.2615711	0.1732604	0		fn word(&self, i: u16) -> Result<RenderWord<'a>> {
+xp-core/src/page/render.rs	0.4552669	0.4294907	0.3499364	0		pub fn line(line: Line<'_>, c: &mut impl Canvas, section: i32, x: i32, y: i32) -> Result<()> {
+xp-core/src/page/render.rs	0.6492546	0.5963523	0.5243974	0		pub fn page(
+xp-core/src/sdfont/owner.rs	0.220642	0.3281168	0	0		pub fn resident_overflow(&self, style: usize, cp: u32) -> Option<&crate::font::raw::Glyph> {
+xp-core/src/sdfont/owner.rs	0.5268732	0.511261	0	0		fn find(&self, offset: u32) -> Option<&Record> {
+xp-core/src/sdfont/owner.rs	0.5868859	0.3540157	0	0		pub unsafe fn with_cache<R>(
+xp-core/src/sdfont/owner.rs	0.6863256	0.71357	0	0		pub unsafe fn metric_view(&mut self, family: &mut crate::textm::native::Family) {
+xp-core/src/sdfont/pool.rs	0.542575	0.3800016	0	0		fn sift<T>(values: &mut [T], mut root: usize, key: &impl Fn(&T) -> u32) {
+xp-core/src/sdfont/pool.rs	0.6195365	0.3714065	0	0		pub unsafe fn build_advances_from(
+xp-core/src/sdfont/pool.rs	0.7514059	0.772659	0	0		unsafe fn prewarm_style(
+xp-core/src/sdfont/pool.rs	0.8371702	0.803998	0	0		pub unsafe fn advance(&self, style: usize, cp: u32) -> Option<u16> {
+xp-core/src/sdfont/pool.rs	2.327422	2.320947	0	0		pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
+xp-core/src/section/mod.rs	0.1247168	0.1156489	0.09197086	0		pub fn validate_line(
+xp-core/src/section/mod.rs	0.3052694	0.4476578	0.2150541	0		fn widths(self) -> &'static [u8] {
+xp-core/src/section/mod.rs	0.3140685	0.2926706	0.0004080004	0		pub fn validate_encoded(record: &Record) -> Result<(), Error> {
+xp-core/src/section/mod.rs	0.3175509	0.449799	0.2207673	0		fn validate(record: &Record, detail: &mut Diagnostic) -> Result<(), Error> {
+xp-core/src/section/mod.rs	0.5466261	0.4436434	0.002793487	0		pub fn encode(record: &Record, output: &mut [u8]) -> Result<usize, Error> {
+xp-core/src/section/mod.rs	0.6903561	0.6827576	0.5080236	0		pub fn size(self) -> usize {
+xp-core/src/section/mod.rs	2.587209	2.46553	1.6964	0		pub fn decode_detailed(
+xp-core/src/strip.rs	0.1301245	0.1257763	0.08197268	0		pub fn row_bounds(t: &GlyphTarget, r: Clip) -> (i32, i32) {
+xp-core/src/strip.rs	0.31984	0.3140408	0.1241334	0		pub fn surface(&mut self) -> Surface<'_> {
+xp-core/src/strip.rs	0.4142575	0.3232181	0.1303753	0		pub fn visible(&self) -> Rectangle {
+xp-core/src/text.rs	0.02374999	0.4882886	0.0004968041	0		pub fn cjk(cp: u32) -> bool {
+xp-core/src/text.rs	0.1545376	0.2485833	0	0.1159032		pub fn explicit(cp: u32) -> bool {
+xp-core/src/text.rs	0.4006482	0.3709823	0.04369334	0		pub fn compose_pair(base: u32, mark: u32) -> Option<u32> {
+xp-core/src/text.rs	0.4370708	0.4308181	0.05074065	0		pub fn combining(cp: u32) -> bool {
+xp-core/src/textm/draw.rs	1.332867	2.002859	0.5868397	0		pub fn walk(
+xp-core/src/textm/draw.rs	1.575336	1.705237	1.552741	0		pub fn walk_pair<F: FontFace>(
+xp-core/src/textm/draw.rs	2.571717	3.222201	0.9374435	0		pub fn walk_glyphs(
+xp-core/src/textm/mod.rs	0.01255951	2.078332	0	0		pub fn advance_stream(
+xp-core/src/textm/mod.rs	0.1962088	0.06463828	0.1499934	0		pub fn resolve_stream(
+xp-core/src/textm/mod.rs	0.2519464	0.2925914	0.1205371	0.06309077		pub fn tracking_between(left: u32, right: u32, tracking: i8) -> i32 {
+xp-core/src/textm/mod.rs	0.4062674	1.284054	0.7058551	0		fn apply_ligatures(
+xp-core/src/textm/mod.rs	0.4391968	0.4027442	0.08708464	0		fn pair_kern(face: &mut impl FontFace, left: u32, right: u32, style: u8) -> i32 {
+xp-core/src/textm/mod.rs	0.6683165	0.3749123	0.1345533	0		pub fn glyph_metrics(face: &mut impl FontFace, cp: u32, style: u8) -> Option<Glyph> {
+xp-core/src/textm/mod.rs	1.018192	1.903422	0	0		fn advance_pair<F: FontFace>(
+xp-core/src/textm/mod.rs	1.949646	1.681471	0.3616278	0		fn dimensions_until<I: Iterator<Item = u32> + Clone>(
+xp-core/src/textm/mod.rs	2.365203	2.200864	0.527441	0		pub fn dimensions_stream(
+xp-core/src/textm/native.rs	0.04989314	0.6830844	0.6309619	0		fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
+xp-core/src/textm/native.rs	0.0499727	0.8577735	0	0		fn ligature(&self, left: u32, right: u32, _: u8) -> u32 {
+xp-core/src/textm/native.rs	0.08011873	0.07688144	0.05127432	0		fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
+xp-core/src/textm/native.rs	0.08441597	0.08159514	0.05433795	0		fn glyph_pointer(&self, cp: u32) -> *const core::ffi::c_void {
+xp-core/src/textm/native.rs	0.1364741	2.16364	0	0		fn visual_advance(
+xp-core/src/textm/native.rs	0.1891433	0.222872	0.129521	0		pub fn needs_bidi_workspace(text: &[u8], direction: i32) -> bool {
+xp-core/src/textm/native.rs	0.2130598	0.1007144	0.08681652	0		fn ascender(&self, style: u8) -> i32 {
+xp-core/src/textm/native.rs	0.2209725	0.1220199	0.2520867	0		pub fn with_visual<T>(
+xp-core/src/textm/native.rs	0.2237475	0.177754	0.08456775	0		fn refill(&self, id: i32) -> usize {
+xp-core/src/textm/native.rs	0.235394	0.1062262	0.1849353	0		pub fn with_shaping<T>(
+xp-core/src/textm/native.rs	0.2426174	0.3004932	0.1290449	0		pub fn needs_shaping(bytes: &[u8]) -> bool {
+xp-core/src/textm/native.rs	0.3007108	0.2437386	0.2994694	0		pub fn with_font_visual<T>(
+xp-core/src/textm/native.rs	0.3326504	0.3297938	0.1206199	0		fn next(&mut self) -> Option<u32> {
+xp-core/src/textm/native.rs	0.4398797	0.190921	0.170545	0		pub fn width(&self, id: i32, text: &[u8], style: u8, direction: i32) -> i32 {
+xp-core/src/textm/native.rs	0.5061257	0.8722291	1.513555	0		fn loan<T>(&self, query: impl FnOnce(&Font<'_>) -> T) -> T {
+xp-core/src/textm/native.rs	0.6083205	0.6461403	0	0		fn advance(&self, cp: u32, style: u8) -> u16 {
+xp-core/src/textm/native.rs	0.6122158	2.133569	0	0		fn with_flash<T>(
+xp-core/src/textm/native.rs	0.6892318	0.6783187	0.1572054	0		fn index(&self, id: i32) -> usize {
+xp-core/src/textm/native.rs	0.8943812	0.8470573	0	0		pub fn gap(&self, id: i32, left: u32, right: u32, style: u8) -> i32 {
+xp-core/src/textm/native.rs	0.935254	2.445429	0.4738311	0		fn ligature(&self, left: u32, right: u32, style: u8) -> u32 {
+xp-core/src/textm/native.rs	0.9478087	0.4698138	1.098041	0		fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
+xp-core/src/textm/native.rs	1.073708	0.9225461	0.1644037	0		fn kerning(&mut self, left: u32, right: u32, style: u8) -> i8 {
+xp-core/src/textm/native.rs	1.257015	1.983936	0	0		fn glyph(&mut self, cp: u32, _: u8) -> Option<Glyph> {
+xp-core/src/textm/native.rs	2.361385	3.7927	0.862138	0		fn glyph(&mut self, cp: u32, style: u8) -> Option<Glyph> {
+xp-core/src/textm/native.rs	2.637686	5.83252	1.222205	0		fn loan<T>(&self, id: i32, style: u8, f: impl FnOnce(Option<&Font<'_>>) -> T) -> T {
+xp-core/src/textm/native.rs	2.74467	5.920446	1.281403	0		fn family_value<T>(&self, id: i32, f: impl FnOnce(&Family) -> T) -> T {
+xp-core/src/textm/shaping.rs	0.1287993	0.1495364	0.05278544	0		pub fn consume(&mut self, cp: u32) -> bool {
+xp-core/src/utf8.rs	0.4507309	0.9807893	0.1193158	0		pub fn next(bytes: &[u8], position: &mut usize) -> Option<u32> {
+xp-core/src/utf8.rs	0.4684685	0.3198219	0.07047312	0		pub fn compose_in_place(bytes: &mut [u8]) -> usize {
+xp-core/src/xml.rs	0.2672154	0.2635157	0.09238084	0		fn scan_token(&mut self) -> Result<bool, (u32, usize)> {
+xp-core/src/xml.rs	0.4230608	0.4098127	0.1292128	0		pub fn next(&mut self) -> Event<'_> {
+xp-ffi/src/app/column_damage.rs	0.7370465	0.4312846	0.3835751	0		unsafe extern "C" fn xp_app_column_damage(
+xp-ffi/src/app/driver.rs	0.1672459	0.1427985	0.1595126	0		fn iteration(app: &App, state: &mut State) {
+xp-ffi/src/app/driver.rs	0.2156959	0.1633734	0.215119	0		pub(super) fn run(app: &App) {
+xp-ffi/src/app/epub/children/definition_bands.rs	2.939828	2.831765	0	0		unsafe fn freeze_title(
+xp-ffi/src/app/epub/fonts.rs	0.04630592	0.123585	0.09566234	0.0791251		pub(super) unsafe fn settings(&self, _owner: FontOwner, resolve: bool) -> XpEpubSettings {
+xp-ffi/src/app/epub/idle.rs	0.109328	0.09093305	0.08329449	0		pub(super) fn try_idle_loop(&self) -> bool {
+xp-ffi/src/app/epub/input_ports.rs	0.05281135	0.1831756	0.06744639	0.1330964		fn input_sources(&self) -> &'static Services {
+xp-ffi/src/app/epub/input_ports.rs	0.1806839	0.1714349	0.2359956	0		unsafe extern "C" fn read(context: *mut core::ffi::c_void, kind: u8) -> u32 {
+xp-ffi/src/app/epub/input_ports.rs	0.182171	0.1692371	0.1940409	0		unsafe extern "C" fn button(
+xp-ffi/src/app/epub/input_ports.rs	0.3331128	0.246163	0.1625748	0		unsafe fn query(context: *mut core::ffi::c_void) -> (&'static Services, QueryContext) {
+xp-ffi/src/app/epub/loop_input.rs	0.0520678	0.04249242	0.05171335	0		pub(super) fn book_touch_turn(&self) -> input::Turn {
+xp-ffi/src/app/epub/loop_owner.rs	0.3256961	0.3304152	0.3334097	0		pub(in crate::app) fn loop_reader(&self) {
+xp-ffi/src/app/epub/mod.rs	0.1695928	0.1721702	0.1715978	0		fn model<R>(&self, update: impl FnOnce(&mut State) -> R) -> R {
+xp-ffi/src/app/epub/render_resources/bands.rs	0.6833024	0.6596074	0.7068901	0		fn overlay(&self, band: &mut [u8], y: usize, rows: usize) {
+xp-ffi/src/app/epub/render_resources/bands.rs	1.135783	1.106943	1.198312	0		unsafe fn pack(&self, dst: *mut u8, black: bool) {
+xp-ffi/src/app/epub/status_paint/prepared.rs	0.1251934	0.1187083	0.1296659	0		unsafe fn paint(&self, target: &GlyphTarget) {
+xp-ffi/src/app/epub/status_paint/prepared.rs	0.4952122	0.7412767	0.5158069	0		unsafe fn take(target: &GlyphTarget) -> Option<Self> {
+xp-ffi/src/app/input_ports.rs	0.08507354	0.08014684	0.07970318	0		pub(super) fn input_polled(&self, defer: bool) {
+xp-ffi/src/app/mod.rs	0.08439488	0.06419686	0.06414722	0		fn activity_loop(&self) {
+xp-ffi/src/app/mod.rs	0.1284323	0.1162028	0.142935	0		unsafe extern "C" fn facts() -> abi::Facts {
+xp-ffi/src/app/mod.rs	0.1330964	0.1978096	0.1341055	0.120456		unsafe extern "C" fn home_action() -> u8 {
+xp-ffi/src/app/mod.rs	0.2417717	0.1824643	0.245904	0		pub extern "C" fn xp_app_loop() {
+xp-ffi/src/app/status_glyphs.rs	0.1390171	0.1208499	0.5178148	0		pub(crate) unsafe fn from_fonts(fonts: *const Owner, id: i32) -> Option<Box<Self>> {
+xp-ffi/src/ble_runtime.rs	0.08950091	0.06987939	0.06920087	0		pub unsafe extern "C" fn xp_ble_tick(scene: *const Scene) -> bool {
+xp-ffi/src/font.rs	0.2936853	0.4795136	0.02577303	0		pub unsafe extern "C" fn xp_font_lookup(data: *const FontData, cp: u32) -> *const c_void {
+xp-ffi/src/font.rs	0.4741281	0.5696736	0.01932977	0		unsafe fn resident(data: *const FontData, cp: u32) -> *const c_void {
+xp-ffi/src/font_registry.rs	0.1379026	0.1354022	0.06397953	0		pub unsafe extern "C" fn xp_font_registry_provider(owner: *const c_void) -> Provider {
+xp-ffi/src/font_registry.rs	0.1464133	0.2893104	0.1364662	0		pub(crate) unsafe fn slot(owner: *const Self, id: i32, style: u8) -> *const *const FontData {
+xp-ffi/src/font_registry.rs	0.1916476	0.1630796	0.2052278	0		pub unsafe extern "C" fn xp_font_registry_query(
+xp-ffi/src/font_registry.rs	0.9535106	0.5792402	0	0		pub(crate) unsafe fn glyph_slot(
+xp-ffi/src/font_registry.rs	1.180233	1.268233	0.1752767	0		unsafe extern "C" fn family(context: *mut c_void, id: i32, out: *mut Family) {
+xp-ffi/src/font_runtime.rs	0.3155295	0.2503594	0.005436498	0		pub(crate) unsafe fn scanning(owner: *const Owner) -> u8 {
+xp-ffi/src/font_sd.rs	0.3089566	0.1006421	0	0		pub unsafe extern "C" fn xp_sd_font_prepare_spans(
+xp-ffi/src/font_sd.rs	0.3282943	0.1590634	0	0		unsafe extern "C" fn miss(context: *mut c_void, cp: u32) -> *const Glyph {
+xp-ffi/src/font_sd.rs	0.3979384	0.1434232	0	0		unsafe fn with_pool_read<R>(
+xp-ffi/src/font_sd.rs	0.5065644	0.4677082	0	0		unsafe fn prepare<'a>(
+xp-ffi/src/font_sd.rs	0.5255244	0.2510953	0	0		pub unsafe extern "C" fn xp_sd_font_prepare(
+xp-ffi/src/font_sd.rs	0.7982097	0.4264954	0	0		pub unsafe fn glyph(face: &mut FaceOwner<'_>, style: usize, cp: u32) -> Option<*const Glyph> {
+xp-ffi/src/page_render.rs	0.4246228	0.2338024	0.3649854	0		fn text(&mut self, t: &Text<'_>) {
+xp-ffi/src/page_render.rs	0.5317965	0.4165475	0.3201902	0		fn record(&mut self, font: i32, style: u8, visual: &[u8]) {
+xp-ffi/src/page_render.rs	0.661068	0.6112557	0.5350787	0		unsafe fn render<R: Resources>(
+xp-ffi/src/page_render.rs	4.790611	4.805246	3.552708	0		fn paint_visual(&mut self, t: &Text<'_>, font: i32, visual: &[u8]) {
+xp-ffi/src/page_render/gray.rs	0.4298579	0.4178918	0.2612959	0		pub(crate) unsafe fn replay_to(&mut self, target: &direct::Target) -> bool {
+xp-ffi/src/page_render/gray.rs	1.026477	1.030163	0	0		unsafe fn replay_packed(
+xp-ffi/src/page_render/gray.rs	1.127834	1.097755	0	0		unsafe fn add_packed(&mut self, left: i16, top: i16, bitmap: Bitmap) {
+xp-ffi/src/page_render/gray.rs	1.891368	1.872488	1.229756	0		pub(super) unsafe fn add(
+xp-ffi/src/placement.rs	0.6626519	0.409796	0	0		pub(crate) unsafe fn draw(&self, surface: &mut Surface<'_>, p: &Position, scale: i32) {
+xp-ffi/src/textm.rs	0.1311799	0.1331147	0.06569102	0		unsafe fn native_draw<const BUFFERED: bool>(
+xp-ffi/src/textm.rs	0.1369201	0.1086275	0.05355957	0		pub unsafe extern "C" fn xp_native_width(
+xp-ffi/src/textm.rs	0.3350918	0.3851568	0.10259	0		pub(crate) unsafe fn paint_glyph(
+xp-ffi/src/textm.rs	0.4998865	0.5308971	0.072285	0		pub(crate) unsafe fn draw_pixels(
+xp-ffi/src/textm.rs	0.7895405	0.7620452	0.2271248	0		pub(crate) unsafe fn resolve_glyph(
+xp-ffi/src/textm.rs	1.098824	1.258758	0.3585068	0		pub unsafe extern "C" fn xp_ui_plan_text(
+xp-ffi/src/ui_plan.rs	0.1594355	0.2274091	0.0597008	0		unsafe fn change<T: Copy>(&mut self, offset: u16, value: T) {
+xp-ffi/src/ui_plan.rs	0.1879388	0.1771466	0.07132887	0		fn as_clip(r: Rect) -> Clip {
+xp-ffi/src/ui_plan.rs	0.2239979	0.2679334	0.1071191	0		fn append(&mut self, header: Header) -> Option<()> {
+xp-ffi/src/ui_plan.rs	0.2804596	0.2588187	0.1714007	0		pub unsafe extern "C" fn xp_ui_plan_scene(
+xp-ffi/src/ui_plan.rs	0.430605	0.2465645	0.1134114	0		fn clipped(r: Clip, viewport: Rect) -> Option<Rect> {
+xp-ffi/src/ui_plan.rs	0.4464964	0.3272178	0.1428087	0		fn shape(&mut self, cmd: &Command, clip: Clip, orientation: u8) -> Option<()> {
+xp-ffi/src/ui_plan.rs	0.5857168	0.4653572	0.2541059	0		fn put<T: Copy>(&mut self, tail: &mut Tail, value: T, budget: usize) -> Option<u16> {
+xp-ffi/src/ui_plan.rs	0.84604	0.7177891	0.2288363	0		fn clip_index(&mut self, rect: Rect) -> Option<u16> {
+xp-ffi/src/ui_plan.rs	0.9526652	14.9199	0.5027754	0		pub unsafe extern "C" fn xp_ui_plan_replay(plan: &Plan, band: &GlyphTarget) -> bool {
+xp-ffi/src/ui_plan.rs	1.491533	1.436186	0	0		unsafe fn pending_descriptor(
+xp-ffi/src/ui_plan.rs	1.753273	1.708672	0.3995826	0		unsafe fn descriptor(&mut self, bitmap: Bitmap, borrow: bool) -> Option<u16> {
+xp-ffi/src/ui_plan.rs	13.40879	13.81581	3.533975	0		unsafe fn draw_run(&self, h: Header, t: &GlyphTarget, bytes: &mut [u8]) {
+xp-ffi/src/ui_plan.rs	2.153307	2.063915	0.6359696	0		pub(crate) unsafe fn place(
+xp-ffi/src/ui_plan.rs	2.854142	2.921621	0.9890399	0		unsafe fn get<T: Copy>(&self, offset: u16) -> T {
+xp-ffi/src/ui_plan.rs	5.757409	5.655045	2.313683	0		pub(crate) unsafe fn draw_image(image: Image, t: &GlyphTarget, bytes: &mut [u8]) {
+xp-ffi/src/ui_plan/files.rs	0.3204279	0.2727362	0	0		pub(crate) unsafe fn bind(
+xp-ffi/src/ui_plan/signature.rs	0.1581956	0.137537	0.06710048	0		pub unsafe extern "C" fn xp_ui_plan_signature(plan: &Plan, seed: u32) -> u32 {
+xp-ffi/src/ui_plan/signature.rs	0.6518758	0.6590243	0.3512582	0		pub(crate) unsafe fn plan_columns(plan: &Plan, seed: u32, columns: &mut [u32; 99]) -> bool {
+xp-ffi/src/ui_plan/signature.rs	0.6631719	0.6270019	0.2710698	0		pub(crate) fn rect(&mut self, r: Rect) {
+xp-ffi/src/ui_plan/signature.rs	0.6791664	0.6427064	0.3173807	0		fn coordinate(&mut self, value: i16) {
+xp-ffi/src/ui_plan/signature.rs	0.816994	0.4921886	0.6135189	0		unsafe fn record(plan: &Plan, h: Header, hash: &mut Signature) {
+xp-ffi/src/ui_plan/signature.rs	0.9036856	0.9293792	0.42898	0		pub(crate) fn bytes(&mut self, bytes: &[u8]) {
+xp-ffi/src/ui_plan/signature.rs	1.120679	1.093348	0.5410322	0		fn byte(&mut self, byte: u8) {
+xp-ffi/src/ui_plan/signature.rs	1.554465	1.552001	0.510024	0		pub(crate) unsafe fn coverage(&mut self, bits: *const u8, count: usize) {
+xp-ffi/src/ui_plan/signature.rs	1.746621	1.833536	1.039479	0		unsafe fn glyph(
+xp-ffi/src/xtc_owner/resident.rs	0	1.185176	0	0		pub unsafe extern "C" fn xp_xtc_resident_load(
+xp-ffi/src/xtc_owner/resident.rs	0	32.73738	0	0		pub unsafe extern "C" fn xp_xtc_resident_paint(page: &Resident, t: &GlyphTarget, pass: u8) -> bool {
+xp-layout/src/chapter/text.rs	0.3392897	0.1849264	0	0		pub fn flush_word(&mut self) {
+xp-layout/src/chapter/text.rs	0.3466301	0.3752216	0	0		pub fn characters(&mut self, text: &[u8]) {
+xp-layout/src/page/builder.rs	0.2437711	0.5190307	0.0002253873	0		pub fn bytes(&mut self, data: &[u8]) -> Result<()> {
+xp-layout/src/page/builder.rs	0.5625415	0.4649066	0.0007403234	0		pub fn record(&mut self, kind: Kind, values: &[u32]) -> Result<()> {
+xp-layout/src/page/builder.rs	0.6379867	0.4864134	0.0003010648	0		pub(crate) fn element(w: &mut Writer<'_>, x: i16, y: i16, content: &Content<'_>) -> Result<()> {
+xp-layout/src/page/builder.rs	0.8380034	0.5717634	0	0		fn line(w: &mut Writer<'_>, l: &PackedLine<'_>) -> Result<()> {
+xp-layout/src/para/layout.rs	0.5177551	0.5088824	0	0		pub unsafe fn optimal(c: &Callbacks, allocator: *const Allocator, page: i32, indent: i32) -> bool {
+xp-layout/src/para/layout_extract.rs	0.1922606	0.1504681	0	0.07523063		pub unsafe fn sources(
+xp-layout/src/para/mod.rs	0.3254579	0.151989	0	0		pub fn view(&self, word: Word) -> Option<&[u8]> {
+xp-layout/src/para/mod.rs	0.3429524	0.3498116	0	0		pub(super) fn terminated_view(&self, word: Word) -> Option<&[u8]> {
+xp-layout/src/para/paragraph.rs	0.2204823	0.2585088	0	0.06506572		pub fn style(&self, index: usize) -> u8 {
+xp-layout/src/para/paragraph.rs	0.6417376	0.5227211	0	0		pub fn word(&self, index: usize) -> &[u8] {
+xp-layout/src/para/paragraph.rs	0.7318601	0.3491165	0	0		pub fn add_word(
+xp-layout/src/para/paragraph_extract.rs	0.1423259	0.232574	0	0.1423259		fn flags(&self, i: usize) -> u8 {
+xp-layout/src/para/paragraph_extract.rs	0.5103264	0.5449527	0	0		fn word(&self, i: usize) -> &[u8] {
+xp-layout/src/para/paragraph_extract.rs	0.6447153	0.6553767	0	0		unsafe fn extract(
+xp-layout/src/para/paragraph_extract.rs	0.8070584	0.7232627	6.087103e-05	0		unsafe fn layout_pass(p: *mut Paragraph, m: &Metrics, o: &Options) {
+xp-layout/src/para/paragraph_layout.rs	0.5757153	0.580017	0	0		pub unsafe fn breaks(
+xp-layout/src/para/paragraph_layout.rs	0.9186763	0.3631038	0	0		unsafe extern "C" fn gap(raw: *mut c_void, i: usize) -> i32 {
+xp-layout/src/para/paragraph_layout.rs	0.9207231	0.5572745	0	0		pub fn gap(
+xp-layout/src/para/tokens.rs	0.6875077	0.7614303	0	0		pub fn get(&self, index: usize) -> Option<Token> {
+xp-ui/src/boot/mod.rs	0	25.9567	0	0		fn xtc_bytes(

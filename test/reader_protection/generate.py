@@ -32,12 +32,12 @@ def generate(out):
                     data = data.replace(b'OPS/chapter.xhtml', b'OPS/aux.bin')
                     book.writestr('OPS/aux.bin', encrypted)
                 book.writestr('META-INF/encryption.xml', data, compress_type=zipfile.ZIP_DEFLATED)
-    # A real v10 metadata cache with one usable spine row; verified by ReaderBook::load.
+    # A real v11 metadata cache with one usable spine row; verified by ReaderBook::load.
     text = lambda value: struct.pack('<I', len(value)) + value
     metadata = b''.join(text(value) for value in (b'Cached protected book', b'Test', b'en', b'', b''))
     lut = 9 + len(metadata)
     row = text(b'OPS/chapter.xhtml') + struct.pack('<Ih', len(CHAPTER), -1)
-    cache = b'\x0a' + struct.pack('<IHH', lut, 1, 0) + metadata + struct.pack('<I', lut + 4) + row
+    cache = b'\x0b' + struct.pack('<IHH', lut, 1, 0) + metadata + struct.pack('<I', lut + 4) + row
     for kind in ('protected', 'plain-spine', 'plain'):
         directory = out / (kind + '.epub.cache')
         directory.mkdir(exist_ok=True)

@@ -35,23 +35,20 @@ void RecentBooksStore::readerRows(void* storage, XpStoreRows* out) {
   auto* context = std::construct_at(static_cast<ReaderRows*>(storage), recentBooks);
   *out = context->rows.ops(nullptr);
   out->decode = [](void*, uint32_t, XpStoreBytes, size_t) -> uint32_t { return 0; };
-  out->emit = [](void* ctx, size_t row, uint32_t field, const XpStoreJsonOps* json, const XpStoreJsonPath* path, bool) {
-    json->put(json->ctx, path, XP_JSONWRITE_STRING, 0,
-              store_bridge::bytes(static_cast<store_bridge::RowStrings*>(ctx)->at(row, field)));
-  };
+  out->encoded = [](void*, size_t, uint32_t) -> XpStoreBytes { return {}; };
 }
 void RecentBooksStore::releaseReaderRows(void* storage) { std::destroy_at(static_cast<ReaderRows*>(storage)); }
 void RecentBooksStore::moveReaderRow(size_t destination, size_t source) {
   recentBooks[destination] = std::move(recentBooks[source]);
 }
 
-void RecentBooksStore::toJson(JsonDocument& doc) const {
+void RecentBooksStore::toJson(const XpStoreJsonOps& doc) const {
   store_bridge::Rows<RecentBook, XP_STOREKIND_RECENT> rows{const_cast<std::vector<RecentBook>&>(recentBooks), nullptr,
                                                            rowField<RecentBook>, nullptr};
   store_bridge::save(XP_STOREKIND_RECENT, doc, rows);
 }
 
-bool RecentBooksStore::fromJson(JsonVariantConst doc) {
+bool RecentBooksStore::fromJson(const XpStoreJsonOps& doc) {
   RecentBook scratch;
   store_bridge::Rows<RecentBook, XP_STOREKIND_RECENT> rows{recentBooks, &scratch, rowField<RecentBook>, nullptr};
   const auto diagnostic = +[](void* ctx, uint32_t event, size_t a, size_t b, size_t) {

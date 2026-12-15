@@ -7,7 +7,7 @@
 #undef free
 extern "C" uint8_t xp_epub_test_section_storage(const XpAppResources*, const XpEpubLeaves*, const XpAppRuntime*,
                                                 const XpEpubRenderSpec*, XpAppText, XpAppText,
-                                                void (*)(void*, uint8_t, uint32_t (*)[20], uint32_t (*)[4]));
+                                                void (*)(void*, uint8_t, uint32_t (*)[21], uint32_t (*)[4]));
 extern "C" size_t xp_test_live_allocations();
 static std::vector<char> original;
 static std::vector<char> bytes(const std::string& path) {
@@ -15,7 +15,7 @@ static std::vector<char> bytes(const std::string& path) {
   assert(input);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
-static void native(void* raw, uint8_t phase, uint32_t (*expected)[20], uint32_t (*values)[4]) {
+static void native(void* raw, uint8_t phase, uint32_t (*expected)[21], uint32_t (*values)[4]) {
   auto& handle = book(raw);
   const auto path = handle.value().getCachePath() + "/sections/0.bin";
   Section section(handle.book, 0, driverRenderer);
@@ -32,16 +32,16 @@ static void native(void* raw, uint8_t phase, uint32_t (*expected)[20], uint32_t 
     original = bytes(path);
     const auto header = decode(XP_SEC_HEADER, 0);
     std::copy(std::begin(header.values), std::end(header.values), *expected);
-    assert(header.values[14] == pages);
+    assert(header.values[15] == pages);
     (*values)[0] = pages;
-    (*values)[1] = decode(XP_SEC_U16, header.values[17] + 2 + (pages - 1) * 2).values[0];
-    (*values)[2] = decode(XP_SEC_U32, header.values[19] + (pages - 1) * 4).values[0];
+    (*values)[1] = decode(XP_SEC_U16, header.values[18] + 2 + (pages - 1) * 2).values[0];
+    (*values)[2] = decode(XP_SEC_U32, header.values[20] + (pages - 1) * 4).values[0];
     (*values)[3] = section.getPageForAnchor("anchor").value();
   } else {
     assert(bytes(path) == original);
     const auto header = decode(XP_SEC_HEADER, 0);
-    const auto first = decode(XP_SEC_U32, header.values[15]).values[0];
-    const auto next = decode(XP_SEC_U32, header.values[15] + 4).values[0];
+    const auto first = decode(XP_SEC_U32, header.values[16]).values[0];
+    const auto next = decode(XP_SEC_U32, header.values[16] + 4).values[0];
     assert(next > first && next <= original.size());
     auto page = Page::fromBytes(reinterpret_cast<const uint8_t*>(original.data()) + first, next - first);
     assert(page && page->elementCount() > 0);

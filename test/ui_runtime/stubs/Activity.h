@@ -1,6 +1,7 @@
 #pragma once
 #include <xp_ui.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -70,6 +71,19 @@ class GfxRenderer {
  public:
   XpNativeProvider textProvider() const { return {}; }
   int getLineHeight(int32_t) const { return 20; }
+  int clip[4]{};
+  std::array<int, 4> getClipRect() const { return {clip[0], clip[1], clip[2], clip[3]}; }
+  void setClipRect(int x, int y, int w, int h) {
+    clip[0] = x;
+    clip[1] = y;
+    clip[2] = w;
+    clip[3] = h;
+  }
+  void fillRect(int, int, int, int, bool) {}
+  int getScreenWidth() const { return 600; }
+  int getScreenHeight() const { return 800; }
+  int getTextHeight(int font) const { return getLineHeight(font); }
+  void displayWindow(int, int, int, int) { displayBuffer(HalDisplay::FAST_REFRESH); }
   bool paintOk = true;
   bool drawUiScene(const XpUiScene&, const XpUiPaint*) const { return paintOk; }
   std::atomic<bool> refreshing{false}, finishRefresh{false};

@@ -225,7 +225,19 @@ mod tests {
             2 => c"image.gif",
             _ => c"image.jpg",
         };
-        unsafe { images::paint(&target, path.to_bytes(), b"source\0", 0, 0, 4, 4, false, false) };
+        unsafe {
+            images::paint(
+                &target,
+                path.to_bytes(),
+                b"source\0",
+                0,
+                0,
+                4,
+                4,
+                false,
+                false,
+            )
+        };
         assert!(FILES.with(|files| files.borrow().is_empty()));
         assert_eq!(
             DROPS.with(Cell::get),
@@ -357,11 +369,13 @@ mod tests {
             source: &[u8],
             sink: xp_core::book::io::Sink,
             file: *mut c_void,
-        ) -> bool {
+            recovery: bool,
+        ) -> Result<bool, ()> {
+            assert!(!recovery);
             assert!(owner.is_null());
             assert_eq!(source, b"source");
             let payload = b"extracted image bytes";
-            sink(file, payload.as_ptr(), payload.len()) != 0
+            Ok(sink(file, payload.as_ptr(), payload.len()) != 0)
         }
         for fault in [0, 10, 1000] {
             FAULT.with(|value| value.set(fault));

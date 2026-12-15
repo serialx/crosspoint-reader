@@ -19,7 +19,7 @@ pub(crate) struct Physical {
     pub(crate) definition: super::definition_physical::DefinitionPhysical,
     pub(super) directional_hints: unsafe extern "C" fn(*const abi::Text),
     pub(super) dictionary_popup_layout: unsafe extern "C" fn(*mut xp_ui::dictionary::popup::Layout),
-    pub(super) wait_paint: unsafe extern "C" fn(),
+    pub(in crate::app::epub) wait_paint: unsafe extern "C" fn(),
 }
 const _: () = {
     assert!(core::mem::size_of::<Physical>() == 24 * core::mem::size_of::<usize>());

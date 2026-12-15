@@ -2,8 +2,7 @@
 
 The firmware links a small Rust static library. `rust/crates/xp-core` contains
 portable `no_std` code and host tests. `rust/crates/xp-layout` contains EPUB
-paragraph/chapter layout and page construction, compiled at release opt-level 2;
-the page renderer and shared font code remain in `xp-core` at opt-level "s".
+paragraph/chapter layout and page construction.
 `rust/crates/xp-ffi` owns the C ABI,
 ESP-IDF allocator, and panic handler. Its public header is
 `rust/crates/xp-ffi/include/xp_ffi.h`.
@@ -28,17 +27,41 @@ the physical render task and lock. See the
 [Rust UI ownership guide](rust-ui.md) and the
 [chapter pipeline](chapter-pipeline.md) for page ownership and lifetime.
 
-Install rustup, then install the pinned C3 toolchain:
+## Toolchain and offline setup
+
+Install rustup and put its Cargo on PATH. From the repository root, install
+the pinned compiler **with rust-src**, then fetch dependencies while online.
+Use the first target for C3 and the second for C61 (OnePage). You can skip
+the target and fetch commands for an MCU you do not build.
 
 ```sh
-rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
+rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy,rust-src
 rustup target add --toolchain 1.99.0 riscv32imc-unknown-none-elf
+python3 scripts/rust_sysroot.py riscv32imc-unknown-none-elf
+rustup target add --toolchain 1.99.0 riscv32imac-unknown-none-elf
+python3 scripts/rust_sysroot.py riscv32imac-unknown-none-elf
 ```
 
-Put Cargo on `PATH` (normally `~/.cargo/bin`). `pio run -e default` runs
+Repeat after a compiler or lockfile update, or when using a new Cargo home.
+The helper fetches both `rust/Cargo.lock` and the compiler's own locked
+dependencies in `lib/rustlib/src/rust/library/Cargo.lock`. PlatformIO may
+download board packages. Its RISC-V Cargo build runs offline, rebuilds
+`core` and `alloc` with `-Zbuild-std=core,alloc` and enables linker relaxation
+with `-Ctarget-feature=+relax`. The pinned compiler warns about this unstable
+target feature. Cargo also warns that the `core` and `alloc` package
+profiles do not match workspace packages. They apply when Cargo builds the
+sysroot. Check the target rustc invocations for `-C opt-level=3` after
+toolchain changes. The build sets `RUSTC_BOOTSTRAP=1` in its Rust subprocess
+for unstable Cargo options and the Rust `optimize_attribute` feature.
+
+For host Cargo, CMake and CTest commands (including `pio run -t unit-tests`),
+run `export RUSTC_BOOTSTRAP=1` in that shell first. Host tests compile the
+same marked functions. Keep bootstrap local to this project.
+
+`pio run -e default` runs
 `scripts/build_rust.py`, which builds `xp-ffi` in release mode and links it into
 the firmware. Cargo outputs live under `.pio/build/<environment>/rust`.
-The C3 build uses offline mode. The script never installs toolchains. Cargo
+The script never installs toolchains. Cargo
 fingerprints and the archive dependency trigger incremental rebuilds and relinking.
 The linker places Rust after the firmware libraries so Rust's bundled weak
 math helpers do not replace the existing libm and libgcc implementations.
@@ -63,6 +86,7 @@ PlatformIO supplies the GCC linker. The script does not use espup's GCC on `PATH
 Run portable checks from the workspace:
 
 ```sh
+export RUSTC_BOOTSTRAP=1
 cd rust
 cargo fmt --check
 cargo clippy -p xp-core -p xp-layout -p xp-gif --all-targets -- -D warnings
@@ -74,10 +98,19 @@ speed, with fat LTO, eight codegen units, and abort-on-panic behavior.
 The decoder packages `miniz_oxide` and `xp-gif` use `opt-level = 3` in
 [`rust/Cargo.toml`](../../rust/Cargo.toml) to keep inflate and GIF decoding within
 their timing budgets. UI construction and input routing in `xp-ui` use `"z"`.
-Layout code in `xp-layout` uses `2` for speed, and the page renderer in `xp-core`
-plus the remaining packages keep `"s"`. `xp-gif` is the local, dependency-free
+The same size level applies to `xp-layout`, `xp-core` and `xp-ffi`. Rebuilt
+`core` and `alloc` use level 3. Other packages including `xp-display` keep
+`"s"`. S3 shares these levels and speed attributes to keep a single profile.
+Its Espressif compiler uses the existing Xtensa path without RISC-V flags. `xp-gif` is the local, dependency-free
 package under [`rust/crates/xp-core/src/gif/decoder`](../../rust/crates/xp-core/src/gif/decoder),
 reexported by `xp-core::gif`.
+Functions that run once per laid-out line carry
+`#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]`. The C3 has a
+16 KB flash cache, and the per-line code of the chapter build is larger than one
+cache way. When the linker scatters these functions, some cache sets hold more
+lines than they have ways, and they miss on every line. One input section keeps
+the functions next to each other in `.flash.text`. Tag a function only when it
+runs for every line; this does not change host builds.
 Overflow checks retain the release default (off); hash arithmetic wraps
 explicitly. Debug symbols remain in the ELF, not the firmware binary.
 
@@ -90,16 +123,72 @@ timing metric's median increased by more than 3 ms plus its baseline range
 with one unit and 2,771 ms with eight; baseline samples ranged from 2,768 to
 2,778 ms, and eight-unit samples from 2,771 to 2,775 ms.
 
-Fat LTO still emits one xp-ffi machine-code object. FFI-only `"z"` saved about
-6 KB but increased open/page-render times by up to 26 ms in the original default
-C3 eink-qemu comparison of those five workloads; keep `"s"`. These runtime
-results do not establish device timing or S3 runtime behavior.
+### Refreshing speed attributes
+
+Fat LTO emits one xp-ffi machine-code object. Size optimization can make
+frequently executed loops slower. We trade about 90–150 ms on the first
+large image view on X3 for a smaller image. The generated attributes protect
+reader and UI paths. Leave the LLVM outliner at its default.
+
+Run `python3 scripts/rust_speed.py` from the root to regenerate, then
+`python3 scripts/rust_speed.py --check` to verify. The default host suite
+also checks for missing and extra attributes. The input in
+`scripts/rust_speed.tsv` uses the first line of each declaration, stripped
+of indentation. For identical declarations include one row per occurrence.
+Update the row when renaming or moving a function.
+
+The generator also keeps a short list of functions selected by the X3 stack
+audit and fixes inlining for specific call boundaries. A large helper inlined
+into a caller can reserve space even on paths that never call it. Recheck
+both linked X3 builds with [the stack audit](../../test/stack_routes/README.md)
+after updating these entries. Keep the reference limits unchanged.
+
+After a compiler update or major call graph change, refresh the snapshot
+before regenerating. Profile the same actions on the baseline and size build
+in the C3 emulator. Count guest instructions per action (lane) and attribute
+them through the ELF's DWARF inline frames. Use the largest percentage
+for each function across lanes, including inlined work. The original 92 lanes
+covered boot, Files, book opens, chapter changes, turns, menus, dictionary,
+viewers, screenshots and settings with built-in and SD fonts, AA on and off.
+Include the following additional cases on every refresh.
+
+* First and repeat JPEG and PNG views, in-book PNG, GIF and SD bookmarks.
+* TXT open and turn. Generate mono and gray XTC with
+  `test/xtc_diff/generate.py` and measure both open and turn at 480×800
+  (region loop) and 528×792 (full X3 panel).
+* Local 16 KiB HTTP upload and download, OPDS open and acquisition over
+  HTTP and HTTPS, including TLS setup. Compare three-run medians and inspect
+  the contributions of Rust, wolfSSL and the scheduler separately.
+
+Apply these rules to the measured candidates.
+
+* Record the control and size trial peaks as percentages. A function is hot
+  at 0.3% in either run. The original size trial protected 50 functions.
+* For the decoder trial with a separate fast loop, consider lanes
+  that regress over 0.6% where the function takes at least 0.1%. Record
+  the maximum extra exclusive instructions as a percentage of that lane's
+  baseline total in `delta_pct` (zero if none). Select at 0.05%.
+* Record the peak from the 0.1% trial for built-in turns with AA on and
+  off, and Files, cold and warm opens with AA on. Add targeted repeat
+  image paint to `targeted_pct`. Select at 0.05%. Keep the portrait span
+  loop inlined in the paint function and recheck the repeat-view lanes.
+* Keep `decoder` on both Huffman entry points. The explicit `inline(never)`
+  on `decompress_fast` keeps its own optimization context.
+* Check XTC load and paint in the size trial. Keep the full-panel
+  `xtc_bytes` loop separate so its optimization does not increase the cost
+  of the general region loop. Record the split loop's share in `size_pct`.
+
+Review the diff and compare three-run medians, heap, pixels, display traces,
+stack margins, native ports and release bytes. Include first and repeat
+image views and SD bookmarks when checking for regressions.
+
+### Offline crash decoding
 
 For C3 firmware, the build script enables LLVM's `--force-dwarf-frame-section`
 option so the Rust LTO object retains call-frame information in `.debug_frame`.
 That section stays in the ELF and is not flashed. The script then removes
 `.eh_frame` and `.eh_frame_hdr` only from that LTO object in a separate copy of
-the Rust archive, using PlatformIO's RISC-V `ar` and `objcopy`. Prebuilt
+the Rust archive, using PlatformIO's RISC-V `ar` and `objcopy`. Other
 `compiler_builtins` members retain their original unwind records. Cargo's original
 archive, host builds, and all C++/framework archives remain untouched.
 
@@ -108,13 +197,8 @@ its bytes change, so an unchanged Cargo build does not force a relink. The pinne
 release profile produces one xp-ffi LTO object. The build fails if that assumption
 changes, so a toolchain/profile update requires review of the filter.
 
-`panic = "abort"` does not remove metadata already present in the prebuilt C3
-`core` and `alloc` libraries. With the pinned 1.99.0 toolchain, LTO retains their
-`uwtable` attributes and an unwind-table module flag. Both
-`-C force-unwind-tables=no` and explicit `-C panic=abort` leave the archive's
-frame-table bytes unchanged; the former also leaves the linked map and firmware
-size unchanged. Filtering after LTO removes the retained flashed tables while
-`.debug_frame` preserves offline Rust stack decoding, including emulator traces.
+The filter also handles older prebuilt libraries that retained unwind
+tables under LTO. Rebuilt libraries can already omit those tables.
 
 The filter is enabled only when the installed framework's `esp32c3/sdkconfig`
 explicitly disables `CONFIG_ESP_SYSTEM_USE_EH_FRAME`. In the pinned default profile
@@ -129,7 +213,7 @@ EH-frame option keeps the original Rust archive.
 
 S3 remains on its existing build path: its `cargo +esp -Zbuild-std=core,alloc`
 archive contributes no linked `.eh_frame` entries with the pinned toolchain.
-The C3 scratch measurement removes 20,964 linked frame-table bytes and saves
+An earlier prebuilt C3 scratch measurement removes 20,964 linked frame-table bytes and saves
 20,976 firmware-image bytes after alignment, with `.flash.text` and
 `.flash.rodata` unchanged. All original CFI address ranges remain in the ELF.
 Whole-firmware table discard is a separate human configuration decision and is

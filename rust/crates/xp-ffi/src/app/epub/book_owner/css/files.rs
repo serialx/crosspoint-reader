@@ -13,6 +13,7 @@ use xp_core::{
 // Ok(false) is incomplete I/O; Err(()) is allocation failure. Neither permits parse/save.
 pub(in super::super) fn discover(
     items: &Items<'_>,
+    archive: Option<&mut Archive<'_>>,
     base: &[u8],
     paths: &mut Vec<Text>,
 ) -> Result<bool, ()> {
@@ -21,7 +22,7 @@ pub(in super::super) fn discover(
         residual::Span::new(paths[index].bytes())
     }
     let mut failed = false;
-    let ok = Archive::new(items.path, items.resources, items.leaves).enumerate_until(|name, _| {
+    let visit = |name: &[u8], _: &_| {
         if !unsafe {
             residual::discover_css(
                 base,
@@ -47,7 +48,11 @@ pub(in super::super) fn discover(
         }
         paths.push(value.unwrap());
         true
-    });
+    };
+    let ok = match archive {
+        Some(shared) => shared.enumerate_until(visit),
+        None => Archive::new(items.path, items.resources, items.leaves).enumerate_until(visit),
+    };
     if !ok {
         log::message(
             items.leaves,
@@ -212,7 +217,10 @@ impl Context<'_, '_> {
                 self.items.leaves,
                 Action::Stream,
                 false,
-                Some(&mut self.temp.as_mut().unwrap().file),
+                Some((
+                    &mut self.temp.as_mut().unwrap().file,
+                    self.paths[index].bytes(),
+                )),
             ) as usize,
             XP_BOOK_CSS_FILE_DROP_TEMP => {
                 self.temp = None;

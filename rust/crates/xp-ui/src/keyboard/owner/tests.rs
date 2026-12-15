@@ -186,7 +186,13 @@ unsafe impl Host for Platform {
             line_height: Some(line),
         })
     }
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        _title: &[u8],
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
         let before = self.0.physical.get();
         for (resource, generation) in [(0, 1), (1, 2), (0x105, 1), (u32::MAX, 1)] {
             assert!(!resources.valid(resource, generation));
@@ -215,7 +221,7 @@ unsafe impl Host for Platform {
             RESOURCE_VALID_CALLS.with(Cell::get),
         )));
         self.0.paints.set(self.0.paints.get() + 1);
-        !self.0.paint_fail.get()
+        (!self.0.paint_fail.get()).then_some(())
     }
     fn chrome(&self, _: &Command, clip: Rect, title: &[u8]) {
         assert_eq!(clip, scene_clip());

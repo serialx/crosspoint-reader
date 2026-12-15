@@ -36,7 +36,8 @@ enum Op {
     Remove,
     Rmdir,
     Mkdir,
-    Rename,
+    Replace,
+    Changed,
     OpenWrite,
     RemoveBook,
     ClearCache,
@@ -102,8 +103,18 @@ impl Services {
     }
 }
 fn hidden(path: &[u8]) -> bool {
-    path.split(|&b| b == b'/')
-        .any(|s| s.starts_with(b".") || crate::system_items::hidden_name(s))
+    // DAV already resolved parent segments and refuses every dot directory.
+    // Only short aliases can reach a store without a visible dot.
+    let mut depth = 0;
+    for segment in path.split(|&b| b == b'/') {
+        let (name, dot) = super::paths::fat_segment(segment);
+        if dot || crate::system_items::hidden_name(name) || (depth < 2 && super::paths::alias(name))
+        {
+            return true;
+        }
+        depth += usize::from(!name.is_empty());
+    }
+    false
 }
 fn mime(path: &[u8]) -> &'static [u8] {
     let ext = path
@@ -198,6 +209,10 @@ unsafe fn multiend(s: &Services) {
 }
 unsafe fn propfind(s: &Services) {
     s.event(1, s.depth as usize, 0);
+    if hidden(s.path()) {
+        s.text(403, b"Forbidden\0");
+        return;
+    }
     if s.path_op(Op::Exists, s.path) == 0 && s.path() != b"/" {
         s.text(404, b"Not Found\0");
         return;
@@ -417,6 +432,10 @@ unsafe fn transfer(s: &Services, copy: bool) {
         s.file(Op::Close, 0);
         s.file(Op::Close, 1);
         if ok {
+            if existed {
+                s.path_op(Op::ClearCache, s.destination);
+            }
+            s.op(Op::Changed, 1, 0, s.destination);
             s.status(if existed { 204 } else { 201 });
         } else {
             s.path_op(Op::Remove, s.destination);
@@ -431,9 +450,11 @@ unsafe fn transfer(s: &Services, copy: bool) {
             s.text(500, b"Failed to open source\0");
             return;
         }
-        s.path_op(Op::ClearCache, s.path);
         s.file(Op::Close, 0);
         if s.file(Op::MoveBook, 0) != 0 {
+            if !existed {
+                s.path_op(Op::Changed, s.destination);
+            }
             s.status(if existed { 204 } else { 201 });
         } else {
             s.text(500, b"Move failed\0");
@@ -447,7 +468,7 @@ unsafe fn copy_file(s: &Services) -> bool {
         s.file(Op::Watchdog, 0);
         let n = s.op(Op::Read, 0, 4096, buf.as_mut_ptr()) as isize;
         if n <= 0 {
-            break;
+            return n == 0;
         }
         if s.op(Op::Write, 1, n as usize, buf.as_ptr()) != n as usize {
             return false;
@@ -482,12 +503,13 @@ pub unsafe extern "C" fn xp_dav_handle(
             if hidden(s.path()) {
                 s.text(403, b"Forbidden\0");
             } else if !(*state).ok {
-                if !s.temp.is_null() {
+                if !s.temp.is_null() && (!(*state).existed || s.path_op(Op::Exists, s.path) != 0) {
                     s.path_op(Op::Remove, s.temp);
                 }
                 s.text(500, b"Write failed - incomplete upload or disk full\0");
             } else {
                 s.path_op(Op::ClearCache, s.path);
+                s.op(Op::Changed, 1, 0, s.path);
                 s.status(if (*state).existed { 204 } else { 201 });
                 s.event(6, 0, 0);
             }
@@ -554,21 +576,9 @@ pub unsafe extern "C" fn xp_dav_raw(
             }
         }
         2 => {
-            s.file(Op::Close, 2);
-            (*state).ok &= !s.temp.is_null();
+            (*state).ok &= s.file(Op::Close, 2) != 0 && !s.temp.is_null();
             if (*state).ok {
-                if (*state).existed {
-                    s.path_op(Op::Remove, s.path);
-                }
-                if s.path_op(Op::Open, s.temp) != 0 {
-                    (*state).ok = s.path_op(Op::Rename, s.path) != 0;
-                    s.file(Op::Close, 0);
-                } else {
-                    (*state).ok = false;
-                }
-                if !(*state).ok {
-                    s.path_op(Op::Remove, s.temp);
-                }
+                (*state).ok = s.path_op(Op::Replace, s.path) != 0;
             }
             s.event(15, total, usize::from((*state).ok));
         }

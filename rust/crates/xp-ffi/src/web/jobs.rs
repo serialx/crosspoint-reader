@@ -1,4 +1,4 @@
-//! Fixed browser-executed job queue. The server loans inline storage for its lifetime.
+//! Fixed browser-executed job queue. Storage is acquired on the first valid submission.
 use super::{c_bytes, component, Output, Request, Services, Span};
 use core::ffi::{c_char, c_ulong, c_void, CStr};
 
@@ -48,12 +48,6 @@ const _: () = assert!(core::mem::align_of::<Queue>() == 4);
 #[repr(C)]
 pub struct JobServices {
     files: *const Services,
-    parse: unsafe extern "C" fn(*mut c_void, Span) -> Span,
-    string: unsafe extern "C" fn(*mut c_void, *const c_char) -> Span,
-    integer: unsafe extern "C" fn(*mut c_void, *const c_char) -> u32,
-    boolean: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
-    // Null output measures; otherwise serializes to the supplied bounded buffer.
-    json: unsafe extern "C" fn(*mut c_void, *const c_char, *mut u8, usize) -> usize,
     time: unsafe extern "C" fn(*mut c_void) -> u32,
     send: unsafe extern "C" fn(*mut c_void, u16, *const c_char),
     diagnostic: Option<unsafe extern "C" fn(*mut c_void, u32, u32, Span, Span)>,
@@ -129,39 +123,70 @@ impl JobRequest<'_> {
     fn arg(&self, key: &CStr) -> Span {
         unsafe { (self.r.services.argument)(self.r.ctx, key.as_ptr()) }
     }
-    fn string(&self, key: &CStr) -> &[u8] {
-        unsafe { (self.s.string)(self.r.ctx, key.as_ptr()).bytes() }
-    }
-    fn integer(&self, key: &CStr) -> u32 {
-        unsafe { (self.s.integer)(self.r.ctx, key.as_ptr()) }
-    }
-    fn measure(&self, key: &CStr) -> usize {
-        unsafe { (self.s.json)(self.r.ctx, key.as_ptr(), core::ptr::null_mut(), 0) }
-    }
-    fn serialize(&self, key: &CStr, out: &mut [u8]) {
-        unsafe {
-            (self.s.json)(self.r.ctx, key.as_ptr(), out.as_mut_ptr(), out.len());
+    fn document(&self) -> Option<crate::json::Value<'_>> {
+        // The server argument remains borrowed until another argument is requested.
+        let body = self.arg(c"plain");
+        if body.data.is_null() {
+            self.send(400, c"{\"error\":\"missing body\"}");
+            return None;
         }
+        let root =
+            crate::json::Value::parse(unsafe { body.bytes() }, xp_core::json::reader::MAX_DEPTH)
+                .ok();
+        if root.is_none() {
+            self.send(400, c"{\"error\":\"bad json\"}");
+        }
+        root
     }
-    fn submit(&self, q: &mut Queue) {
-        if !self.r.json_body(self.s.parse, self.s.send) {
+
+    fn submit(&self, allocate: unsafe extern "C" fn(*mut c_void) -> *mut Queue) {
+        let Some(root) = self.document() else {
             return;
-        }
-        let plugin = self.string(c"plugin");
-        let action = self.string(c"action");
-        let args_len = self.measure(c"args");
-        if !component(plugin)
+        };
+        let (mut plugin, mut action) = ([0; 24], [0; 24]);
+        let decode = |key: &[u8], out: &mut [u8]| {
+            let value = root.member(key);
+            let mut at = 0;
+            let mut ended = false;
+            value
+                .text(|p| {
+                    if ended {
+                        return Ok(());
+                    }
+                    if p == [0] {
+                        ended = true;
+                        return Ok(());
+                    }
+                    if at + p.len() >= out.len() {
+                        return Err(xp_core::json::reader::Error::Sink);
+                    }
+                    out[at..at + p.len()].copy_from_slice(p);
+                    at += p.len();
+                    Ok(())
+                })
+                .is_ok()
+        };
+        let fields_fit = decode(b"plugin", &mut plugin) && decode(b"action", &mut action);
+        let (plugin, action) = (c_bytes(&plugin), c_bytes(&action));
+        let mut args = [0; 192];
+        let args_len = root.member(b"args").bounded_json(&mut args[..191]);
+        if !fields_fit
+            || !component(plugin)
             || action.is_empty()
             || !action
                 .iter()
                 .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
             || plugin.len() >= 24
             || action.len() >= 24
-            || args_len >= 192
+            || args_len.is_none()
         {
             self.send(400, c"{\"error\":\"bad plugin/action/args\"}");
             return;
         }
+        let Some(q) = (unsafe { allocate(self.r.ctx).as_mut() }) else {
+            self.send(503, c"{\"error\":\"out of memory\"}");
+            return;
+        };
         let mut best: Option<(usize, u32)> = None;
         for (i, job) in q.jobs.iter().enumerate() {
             if job.state == State::Empty {
@@ -184,9 +209,7 @@ impl JobRequest<'_> {
         job.updated_at = self.time();
         copy_text(&mut job.plugin, plugin);
         copy_text(&mut job.action, action);
-        if args_len != 0 {
-            self.serialize(c"args", &mut job.args);
-        }
+        job.args = args;
         self.event(Event::Queued, job);
         let mut bytes = [0; 48];
         let mut out = Output::new(&mut bytes);
@@ -195,10 +218,14 @@ impl JobRequest<'_> {
         out.add(b"}\0");
         unsafe { (self.s.send)(self.r.ctx, 200, bytes.as_ptr().cast()) }
     }
-    fn claim(&self, q: &mut Queue) {
+    fn claim(&self, q: Option<&mut Queue>) {
         let plugin = self.arg(c"plugin");
         let plugin = c_bytes(unsafe { plugin.bytes() });
         let now = self.time();
+        let Some(q) = q else {
+            self.send(200, c"{\"id\":0}");
+            return;
+        };
         for job in &mut q.jobs {
             if job.state == State::Running && now.wrapping_sub(job.updated_at) > 600_000 {
                 job.state = State::Pending;
@@ -217,13 +244,19 @@ impl JobRequest<'_> {
         }
         self.send(200, c"{\"id\":0}");
     }
-    fn complete(&self, q: &mut Queue) {
-        if !self.r.json_body(self.s.parse, self.s.send) {
+    fn complete(&self, q: Option<&mut Queue>) {
+        let Some(root) = self.document() else {
             return;
-        }
-        let id = self.integer(c"id");
-        let claim = self.integer(c"claim");
-        for job in &mut q.jobs {
+        };
+        let int = |key: &[u8]| {
+            root.member(key)
+                .integer()
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0) as u32
+        };
+        let id = int(b"id");
+        let claim = int(b"claim");
+        for job in q.into_iter().flat_map(|queue| &mut queue.jobs) {
             if job.id != id {
                 continue;
             }
@@ -239,18 +272,19 @@ impl JobRequest<'_> {
                 self.send(409, c"{\"error\":\"stale claim\"}");
                 return;
             }
-            job.state = if unsafe { (self.s.boolean)(self.r.ctx, c"ok".as_ptr()) } {
+            job.state = if root.member(b"ok").kind == xp_core::json::reader::Kind::Bool(true) {
                 State::Done
             } else {
                 State::Error
             };
             job.updated_at = self.time();
-            job.result[0] = 0;
-            let length = self.measure(c"result");
-            if length >= job.result.len() {
+            job.result.fill(0);
+            if root
+                .member(b"result")
+                .bounded_json(&mut job.result[..191])
+                .is_none()
+            {
                 copy_text(&mut job.result, b"{\"error\":\"result too large\"}\0");
-            } else if length != 0 {
-                self.serialize(c"result", &mut job.result);
             }
             self.event(
                 if job.state == State::Done {
@@ -265,9 +299,9 @@ impl JobRequest<'_> {
         }
         self.send(404, c"{\"error\":\"no such running job\"}");
     }
-    fn status(&self, q: &Queue) {
+    fn status(&self, q: Option<&Queue>) {
         let id = status_id(unsafe { self.arg(c"id").bytes() });
-        for job in &q.jobs {
+        for job in q.into_iter().flat_map(|queue| &queue.jobs) {
             if job.id == id && job.state != State::Empty {
                 self.describe(job, false);
                 return;
@@ -329,9 +363,10 @@ pub unsafe extern "C" fn xp_web_job_route(
     ctx: *mut c_void,
     services: *const JobServices,
     queue: *mut Queue,
+    allocate: unsafe extern "C" fn(*mut c_void) -> *mut Queue,
     route: u32,
 ) {
-    let (Some(s), Some(q)) = (unsafe { services.as_ref() }, unsafe { queue.as_mut() }) else {
+    let Some(s) = (unsafe { services.as_ref() }) else {
         return;
     };
     let Some(files) = (unsafe { s.files.as_ref() }) else {
@@ -349,10 +384,10 @@ pub unsafe extern "C" fn xp_web_job_route(
         return;
     }
     match route {
-        0 => r.submit(q),
-        1 => r.claim(q),
-        2 => r.complete(q),
-        3 => r.status(q),
+        0 => r.submit(allocate),
+        1 => r.claim(unsafe { queue.as_mut() }),
+        2 => r.complete(unsafe { queue.as_mut() }),
+        3 => r.status(unsafe { queue.as_ref() }),
         _ => {}
     }
 }

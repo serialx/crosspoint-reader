@@ -29,3 +29,5 @@ constexpr XpHttpLeaves physical{nullptr, nullptr, &radio, nullptr, &diagnostics}
 }  // namespace
 const XpHttpLeaves& leaves() { return physical; }
 }  // namespace httptransfer
+
+void sleepImageChanged(const char*) {}

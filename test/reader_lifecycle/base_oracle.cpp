@@ -189,7 +189,20 @@ static std::string calculate(const std::string& p) {
   std::puts(p.c_str());
   return value;
 }
+static std::string calculateFromFilename(const std::string&) { return value; }
 }  // namespace KOReaderDocumentId
+enum class DocumentMatchMethod { FILENAME, BINARY };
+struct {
+  DocumentMatchMethod getMatchMethod() const { return DocumentMatchMethod::FILENAME; }
+} KOREADER_STORE;
+namespace readingSessionLog {
+void append(const std::string& document, const std::string&, const std::string& title, int64_t start, bool chip,
+            unsigned seconds, unsigned from, unsigned to) {
+  assert(document == KOReaderDocumentId::value && title == "Title");
+  assert(start == 1234 && !chip && seconds == 22 && from == 111 && to == 222);
+  event("history");
+}
+}  // namespace readingSessionLog
 struct ReaderSession {
   bool worthy = true;
   void reset() {
@@ -200,6 +213,11 @@ struct ReaderSession {
     event("session-worthy", worthy);
     return worthy;
   }
+  int64_t startTime() const { return 1234; }
+  bool startFromChip() const { return false; }
+  unsigned durationSeconds() const { return 22; }
+  unsigned startProgressBp() const { return 111; }
+  unsigned endProgressBp() const { return 222; }
   int64_t startTime() {
     event("start-time");
     return 1234;
@@ -246,7 +264,10 @@ struct EndOfBookOptions {
     event("end-load");
     std::puts(p.c_str());
   }
-  void render(GfxRenderer&, MappedInputManager&) { event("end-render"); }
+  bool render(GfxRenderer&, MappedInputManager&) {
+    event("end-render");
+    return false;
+  }
   Action handleMenuInput(MappedInputManager&, std::string* p) {
     event("end-input", int(action));
 #ifdef XP_BASE_OWNER

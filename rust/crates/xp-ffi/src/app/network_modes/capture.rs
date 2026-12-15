@@ -42,7 +42,12 @@ unsafe impl Host for Capture<'_> {
         let mut resources = self.resources;
         consume(&mut resources)
     }
-    fn paint(&self, scene: &Scene<'_>) -> bool {
+    type Painted<'a> = ();
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        _: &mut [xp_ui::scene::Command],
+    ) -> Option<Self::Painted<'a>> {
         assert!(!self.locked.get());
         assert!(scene.text.is_empty() && scene.interactions.is_empty());
         assert!(scene.commands.len() <= usize::from(self.buffer.command_capacity));
@@ -64,7 +69,7 @@ unsafe impl Host for Capture<'_> {
                 reserved: 0,
             });
         }
-        true
+        Some(())
     }
     fn refresh(&self, _: Refresh) {}
     fn request_update(&self) {}

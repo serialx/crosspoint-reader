@@ -97,7 +97,8 @@ inline XpAppResultView activityResultView(const ActivityResult& result) {
                              value.wordCount,
                              value.startOffset,
                              value.endOffset,
-                             static_cast<uint8_t>(value.action)};
+                             static_cast<uint8_t>(value.action),
+                             static_cast<uint8_t>(value.cursorAtStart)};
       break;
     }
     case ActivityResultKind::Progress: {

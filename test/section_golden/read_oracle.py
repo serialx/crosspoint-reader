@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+from v80 import upgrade
 import tarfile
 import tempfile
 import threading
@@ -120,7 +121,7 @@ def run(exe, name, data, pages, probe=False, offsets=False):
         source = Path(temp) / 'input.bin'
         source.write_bytes(data)
         try:
-            mode = '--offsets' if offsets else '--header' if probe and len(data) < 44 else '--probe' if probe else '--read'
+            mode = '--offsets' if offsets else '--header' if probe and len(data) < 45 else '--probe' if probe else '--read'
             if probe:
                 status, output = isolated_probe(exe, mode, source, temp, name.split('/')[-2], pages)
             else:
@@ -498,14 +499,31 @@ def main():
                 assert data[0] == 68
                 data = bytes([73]) + data[1:]
             pages = struct.unpack_from('<H', data, 22)[0]
+            if args.verify and (args.mutations or args.header_mutations):
+                # V80 rejects inconsistent table extents at open, before any page read.
+                expected = baseline_records[member.name]
+                for label in expected:
+                    if label.startswith('truncate:') or label == 'page-count':
+                        retained = label.startswith('truncate:') and int(label.split(':')[1]) < 44
+                    elif label.startswith('header:'):
+                        _, _, field, value = label.split(':')
+                        if field in HEADER_FIELDS:
+                            offset, fmt = HEADER_FIELDS[field]
+                            if struct.unpack_from('<' + fmt, data, offset)[0] == int(value):
+                                continue
+                        retained = True
+                    else:
+                        continue
+                    expected[label] = {'exit': 0, 'results': ['section\t0\t0'] + (['retained\t0'] if retained else [])}
             if args.mutations or args.partial or args.header_mutations:
                 def check(case):
                     label, mutated = case
-                    return label, run(exe, member.name, mutated, pages, True, args.header_mutations)
+                    source = upgrade(mutated, data) if args.verify else mutated
+                    return label, run(exe, member.name, source, pages, True, args.header_mutations)
                 sampler = header_mutations if args.header_mutations else partial_mutations if args.partial else mutations
                 records = dict(pool.map(check, sampler(data)))
             else:
-                records = run(exe, member.name, data, pages)
+                records = run(exe, member.name, upgrade(data) if args.verify else data, pages)
             if baseline_records is not None and baseline_records.get(member.name) != records:
                 expected = baseline_records.get(member.name)
                 if isinstance(records, dict) and isinstance(expected, dict):

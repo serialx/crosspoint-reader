@@ -14,6 +14,8 @@ pub(super) struct SelectionMetadata {
     bytes: Vec<u8>,
     chapter_end: usize,
     title_end: usize,
+    #[cfg(target_os = "none")]
+    pub(super) location: Option<(u16, u16, u32)>,
 }
 
 impl SelectionMetadata {
@@ -38,6 +40,8 @@ impl SelectionMetadata {
             bytes,
             chapter_end,
             title_end,
+            #[cfg(target_os = "none")]
+            location: None,
         })
     }
 

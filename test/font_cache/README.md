@@ -42,3 +42,7 @@ statistics and generation values before and after release/recovery. Selected
 allocation failures cover page buffers, group temporaries and hot-cache growth.
 Configure this directory with `-DFONT_CACHE_SOURCE_DIR=/export/lib/EpdFont` to
 build the exported C++ for an independent comparison; keep the frozen archive.
+
+SDK change `de19f15` reduces FreeType allocations by 56 bytes per face.
+The pinned SDK at `f680234` changes 24 allocation lines in VectorFontGolden.
+The other 325 lines, including glyph hashes and kerning, are unchanged.

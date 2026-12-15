@@ -86,14 +86,14 @@ for side in ("candidate",):
             "sum": sum(frames[n] for n in names),
         }
 
-    slot = find(
-        r"\(anonymous namespace\)::appRuntime\(\)::\{lambda\(unsigned char\)#6\}::_FUN\(unsigned char\)"
-    )
     sleep = find(r"enterDeepSleep\(bool\)")
     emit = find(r"pluginevents::emit\(pluginevents::Event, pluginevents::Var const\*, unsigned int\)")
     # offsetof(XpAppRuntime, sleep_enter) is 0x64 in the X3 compiler.
     runtime_address = slot_address("(anonymous namespace)::appRuntime()::runtime", 0x64)
-    assert addresses[runtime_address] == slot
+    slot = addresses[runtime_address]
+    assert re.fullmatch(
+        r"\(anonymous namespace\)::appRuntime\(\)::\{lambda\(unsigned char\)#\d+\}::_FUN\(unsigned char\)", slot
+    ), slot
     # Dynamic Runtime.sleep_enter is locked to its verified native lambda, which tail-jumps to enterDeepSleep.
     start = disassembly.index(f"<{slot}>:")
     assert re.search(
@@ -161,25 +161,42 @@ for side in ("candidate",):
         direct(hal_open, sdk_open)
         edges += [witness(reader, hal_open), witness(hal_open, sdk_open)]
         branches["SDK open adapter"] = route(*path, mask, reader, hal_open, sdk_open)
-        assert sum(call["name"] == "indirect" for call in calls[mask]) >= 3
-        for label, offset in [("text", 4), ("integer", 8), ("pair", 16)]:
-            addr = slot_address("PluginJson::api()::table", offset)
-            target = addresses[addr]
-            assert target.startswith("PluginJson::api()::{lambda"), target
-            branches[f"JSON adapter {label}"] = route(*path, mask, target)
-            instructions = register_call(mask, lambda reg, lines: loaded_from(reg, lines, offset, "s5"))
-            assert instructions, (mask, label)
-            edges.append(
-                {
-                    "caller": mask,
-                    "frame": frames[mask],
-                    "target": target,
-                    "target_frame": frames[target],
-                    "address": hex(addr),
-                    "table": f"PluginJson::api()::table + {offset}",
-                    "instructions": instructions,
-                }
-            )
+        if any(line.endswith(" PluginJson::api()::table") for line in symbols):
+            assert sum(call["name"] == "indirect" for call in calls[mask]) >= 3
+            for label, offset in [("text", 4), ("integer", 8), ("pair", 16)]:
+                addr = slot_address("PluginJson::api()::table", offset)
+                target = addresses[addr]
+                assert target.startswith("PluginJson::api()::{lambda"), target
+                branches[f"JSON adapter {label}"] = route(*path, mask, target)
+                instructions = register_call(mask, lambda reg, lines: loaded_from(reg, lines, offset, "s5"))
+                assert instructions, (mask, label)
+                edges.append(
+                    {
+                        "caller": mask,
+                        "frame": frames[mask],
+                        "target": target,
+                        "target_frame": frames[target],
+                        "address": hex(addr),
+                        "table": f"PluginJson::api()::table + {offset}",
+                        "instructions": instructions,
+                    }
+                )
+        else:
+            parse = find(r"xp_ffi::plugin::sidecar::parse")
+            # plugin.rs:1012 and json_value.rs:87. Inlined uniqueness checks
+            # must still enumerate members and compare their keys.
+            targets = {call["name"] for call in calls[mask]}
+            helpers = [n for n in targets if n.startswith("<xp_ffi::json::Value>::unique_members::<")]
+            if helpers:
+                members, = helpers
+            else:
+                members = "<xp_ffi::json::Value>::members"
+                edges.append(witness(mask, "<xp_ffi::json::Value>::same_key"))
+            for label, target in [("sidecar parser", parse), ("sidecar fields", members)]:
+                edges.append(witness(mask, target))
+                branches[label] = route(*path, mask, target)
+            assert all(call["name"] != "indirect" for call in calls[mask])
+
 
     result[side] = {"elf_sha256": hashlib.sha256(elf).hexdigest(), "branches": branches, "edges": edges}
     print(side, {k: v.get("sum", v) if isinstance(v, dict) else v for k, v in branches.items()})

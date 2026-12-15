@@ -22,6 +22,11 @@ def prepare(output):
         '#include "../BookmarkEntry.h"', '')
     implementation = sources['src/util/BookmarkFile.cpp'].replace(
         '#include "BookmarkFile.h"', '#include "BookmarkOracleFixture.h"')
+    store = sources['lib/Serialization/PersistableStore.cpp']
+    io = store[store.index('namespace {'):store.index('std::string PersistableStoreBase::extractPassword')]
+    io = io.replace('PersistableStoreBase::', '')
+    implementation = implementation.replace('PersistableStoreBase::', 'BookmarkOracleStore::').replace(
+        '#include <PersistableStore.h>', '#include <xp_settings.h>\nnamespace BookmarkOracleStore {\n' + io + '}')
     for name, text in [('BookmarkOracleFixture.h', declarations), ('BookmarkOracleFixture.cpp', implementation)]:
         target = output / name
         data = fixture(text)

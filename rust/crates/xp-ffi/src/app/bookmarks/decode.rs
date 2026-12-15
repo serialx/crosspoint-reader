@@ -1,8 +1,19 @@
 use super::alloc::vec::Vec;
-use super::{
-    json::{self, Kind, Parser, Value},
-    parse_number, Error, Record, Text,
+use super::{Error, Record, Text};
+use crate::{json::Value, saved_json};
+use xp_core::json::{
+    parse_number,
+    reader::{Error as JsonError, Kind},
 };
+
+fn error(e: JsonError) -> Error {
+    match e {
+        JsonError::Incomplete => Error::IncompleteInput,
+        JsonError::Syntax => Error::InvalidInput,
+        JsonError::Depth => Error::TooDeep,
+        JsonError::Limit | JsonError::Sink => Error::Allocation,
+    }
+}
 
 // The final name storage supplies its own allocator. R2's moved keyboard block
 // can implement this directly; no conversion to Vec or alternate name cache.
@@ -27,46 +38,49 @@ impl Name for Vec<u8> {
 }
 
 pub fn decode<N: Name>(bytes: &[u8]) -> Result<Vec<Record<N>>, Error> {
-    let mut parser = Parser::new(bytes);
-    parser.spaces();
-    if parser.current() == 0 {
+    if bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+    {
         return Err(Error::EmptyInput);
     }
-    let root = parser.value(0)?;
-    // ArduinoJson permits trailing data for collections/strings/keywords, but
-    // rejects a numeric root unless its scanner reached the end of input.
-    if root.kind == Kind::Number && parser.current() != 0 {
-        return Err(Error::InvalidInput);
-    }
-    let Some(array) = json::member(root, b"bookmarks")? else {
-        return Ok(Vec::new());
-    };
-    let mut count = 0usize;
-    json::elements(array, |_| {
-        count = count.checked_add(1).ok_or(Error::Size)?;
-        Ok(())
-    })?;
+    let root = saved_json::parse(bytes, saved_json::BOOKMARKS).map_err(error)?;
+    let array = root.member(b"bookmarks");
+    let count = array.elements().count();
     let mut records = Vec::new();
     records
         .try_reserve_exact(count)
         .map_err(|_| Error::Allocation)?;
-    json::elements(array, |object| {
-        let xpath = text(json::member(object, b"xpath")?, usize::MAX)?;
-        let summary = text(json::member(object, b"summary")?, usize::MAX)?;
-        let name = text(json::member(object, b"name")?, 128)?;
-        let percentage =
-            number(json::member(object, b"percentage")?)?.map_or(0.0, |n| n.percentage());
-        let spine = unsigned(json::member(object, b"si")?, u16::MAX.into())? as u16;
-        let page_count = unsigned(json::member(object, b"pc")?, u16::MAX.into())? as u16;
-        let page = unsigned(json::member(object, b"pp")?, u16::MAX.into())? as u16;
-        let offset = json::member(object, b"vo")?;
-        let visible_offset = match offset {
-            None
-            | Some(Value {
-                kind: Kind::Null, ..
-            }) => None,
-            _ => Some(unsigned(offset, u32::MAX)?),
+    for object in array.elements() {
+        let xpath = text(object.member(b"xpath"))?;
+        let raw: Text = text(object.member(b"summary"))?;
+        let bytes = raw.bytes();
+        let summary = if core::str::from_utf8(bytes).is_ok() {
+            raw
+        } else {
+            let cap = if bytes.len() == 72 {
+                72
+            } else {
+                xp_core::utf8::display_text_size(bytes)
+            };
+            // Only a released, exactly full 72-byte summary could have a clipped tail.
+            if cap == 72 && bytes.len() == 72 {
+                let mut fixed = [0; 72];
+                let size = xp_core::utf8::display_prefix(bytes, &mut fixed, true);
+                Text::copy(&fixed[..size]).map_err(|_| Error::Allocation)?
+            } else {
+                <Text as Name>::read(cap, |out| {
+                    xp_core::utf8::display_prefix(bytes, out, false);
+                })?
+            }
         };
+        let name = display_name(object.member(b"name"))?;
+        let percentage = number(object.member(b"percentage")).map_or(0.0, |n| n.percentage());
+        let spine = unsigned(object.member(b"si"), u16::MAX.into()) as u16;
+        let page_count = unsigned(object.member(b"pc"), u16::MAX.into()) as u16;
+        let page = unsigned(object.member(b"pp"), u16::MAX.into()) as u16;
+        let offset = object.member(b"vo");
+        let visible_offset = (offset.kind != Kind::Null).then(|| unsigned(offset, u32::MAX));
         records.push(Record {
             xpath,
             summary,
@@ -77,49 +91,58 @@ pub fn decode<N: Name>(bytes: &[u8]) -> Result<Vec<Record<N>>, Error> {
             page,
             visible_offset,
         });
-        Ok(())
-    })?;
+    }
     Ok(records)
 }
 
-fn text<N: Name>(value: Option<Value<'_>>, maximum: usize) -> Result<N, Error> {
-    let bytes = match value {
-        Some(Value {
-            kind: Kind::String,
-            bytes,
-        }) => bytes,
-        _ => return N::read(0, |_| {}),
-    };
-    let mut length = 0usize;
+fn display_name<N: Name>(value: Value<'_>) -> Result<N, Error> {
+    if value.kind != Kind::String {
+        return N::read(0, |_| {});
+    }
+    let mut raw = [0; 128];
+    let mut used = 0;
     let mut ended = false;
-    json::string(bytes, |byte| {
-        ended |= byte == 0;
-        if !ended && length < maximum {
-            length += 1;
-        }
-    })?;
-    N::read(length, |output| {
-        let mut index = 0;
-        // The validated prefix ends at the first NUL, then at the name byte cap.
-        json::string(bytes, |byte| {
-            if index < output.len() {
-                output[index] = byte;
-                index += 1;
+    value
+        .text(|part| {
+            for &byte in part {
+                ended |= byte == 0;
+                if !ended && used < raw.len() {
+                    raw[used] = byte;
+                    used += 1;
+                }
             }
+            Ok(())
         })
-        .expect("validated string span");
+        .map_err(error)?;
+    let mut display = [0; 128];
+    let size = xp_core::utf8::display_prefix(&raw[..used], &mut display, used == raw.len());
+    N::read(size, |out| out.copy_from_slice(&display[..size]))
+}
+
+fn text<N: Name>(value: Value<'_>) -> Result<N, Error> {
+    if value.kind != Kind::String {
+        return N::read(0, |_| {});
+    }
+    let mut length = 0;
+    value.cstring(|part| length += part.len()).map_err(error)?;
+    N::read(length, |output| {
+        let mut at = 0;
+        value
+            .cstring(|part| {
+                output[at..at + part.len()].copy_from_slice(part);
+                at += part.len();
+            })
+            .expect("validated bookmark string");
     })
 }
 
-fn number(value: Option<Value<'_>>) -> Result<Option<parse_number::Number>, Error> {
-    match value {
-        Some(Value {
-            kind: Kind::Number,
-            bytes,
-        }) => parse_number::parse(bytes).map(Some),
-        _ => Ok(None),
+fn number(value: Value<'_>) -> Option<parse_number::Number> {
+    if value.kind == Kind::Number {
+        value.coerced_number()
+    } else {
+        None
     }
 }
-fn unsigned(value: Option<Value<'_>>, maximum: u32) -> Result<u32, Error> {
-    Ok(number(value)?.map_or(0, |n| n.unsigned(maximum)))
+fn unsigned(value: Value<'_>, maximum: u32) -> u32 {
+    number(value).map_or(0, |n| n.unsigned(maximum))
 }

@@ -6,7 +6,7 @@ use core::{
 };
 use xp_core::{glyph::GlyphTarget, i18n::ids::*};
 use xp_ui::{
-    ffi::{Paint, SceneView},
+    ffi::Paint,
     model::Input,
     scene::{Command, Rect, Refresh, Scene},
     settings::{
@@ -93,8 +93,13 @@ unsafe impl Host for NativeHost {
     fn line(&self, font: i32) -> i32 {
         unsafe { self.app.resources.line_height(font) }
     }
+    type Painted<'a> = super::scene::Painted<'a>;
     #[inline(never)]
-    fn paint(&self, scene: &Scene<'_>, resources: &mut impl Resources) -> bool {
+    fn paint<'a>(
+        &self,
+        scene: &'a Scene<'_>,
+        resources: &mut impl Resources,
+    ) -> Option<Self::Painted<'a>> {
         unsafe extern "C" fn valid<R: Resources>(p: *mut c_void, h: u32, g: u32) -> u8 {
             unsafe { &*p.cast::<R>() }.valid(h, g).into()
         }
@@ -115,18 +120,16 @@ unsafe impl Host for NativeHost {
                 resource: Some(paint::<R>),
             }
         }
-        let wire = SceneView {
-            commands: scene.commands.as_ptr(),
-            text: scene.text.as_ptr(),
-            interactions: scene.interactions.as_ptr(),
-            generation: scene.generation,
-            command_count: scene.commands.len() as u16,
-            text_len: scene.text.len() as u16,
-            interaction_count: scene.interactions.len() as u16,
-            refresh: scene.refresh as u8,
-            reserved: 0,
-        };
-        unsafe { crate::app::scene::paint(self.app.resources, &wire, &bindings(resources)) != 0 }
+        unsafe {
+            super::scene::present(
+                self.app.resources,
+                super::scene::SimpleScreen::SettingsRoot,
+                core::ptr::null(),
+                scene,
+                &bindings(resources),
+                scene.refresh,
+            )
+        }
     }
     fn text(&self, command: &Command, clip: Rect, value: &CStr) {
         unsafe { (self.app.resources.text_draw)(command, clip, text(value)) };
@@ -134,6 +137,8 @@ unsafe impl Host for NativeHost {
     fn chrome(&self, command: &Command, clip: Rect, title: &CStr, icon: u8) {
         unsafe { xp_settings_shell_paint(command, clip, title.as_ptr(), icon) };
     }
+    // Keep the footer label array off the shared header resource callback stack.
+    #[cfg_attr(feature = "simple-band-compare", inline(never))]
     fn footer(&self) {
         let labels =
             [STR_BACK, STR_SELECT, STR_DIR_UP, STR_DIR_DOWN].map(|id| text(self.translate(id)));
@@ -232,7 +237,63 @@ pub(super) fn input(root: &Settings, input: Input) {
 }
 #[inline(never)]
 pub(super) fn render(root: &Settings) -> bool {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    {
+        let (commands, count) = unsafe { root.command_storage() };
+        super::scene::forget_command_source((commands, count));
+    }
     root.render()
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+#[repr(C)]
+pub(super) struct CommandTail {
+    spare: *mut Command,
+    count: usize,
+    labels: [*const core::ffi::c_char; 6],
+}
+
+#[cfg(all(
+    feature = "display-uc8253",
+    target_os = "none",
+    not(feature = "simple-band-compare")
+))]
+pub(super) unsafe fn command_tail(view: &xp_ui::ffi::SceneView) -> Option<CommandTail> {
+    let super::Target::Settings(root) = super::app()?.signals.with(|state| state.target)? else {
+        return None;
+    };
+    let root = unsafe { root.as_ref() };
+    let (commands, capacity) = unsafe { root.command_storage() };
+    let used = usize::from(view.command_count);
+    if commands.is_null() || commands.cast_const() != view.commands || used > capacity {
+        return None;
+    }
+    Some(CommandTail {
+        spare: unsafe { commands.add(used) },
+        count: capacity - used,
+        labels: root.label_pointers(),
+    })
+}
+
+pub(super) fn exit(root: &Settings) {
+    #[cfg(all(
+        feature = "display-uc8253",
+        target_os = "none",
+        not(feature = "simple-band-compare")
+    ))]
+    {
+        let (commands, count) = unsafe { root.command_storage() };
+        super::scene::forget_command_source((commands, count));
+    }
+    root.exit();
 }
 
 #[inline(never)]

@@ -939,6 +939,8 @@ fn apply_match<O: Output>(
 /// Currently we don't do this here, but this function does avoid having to jump through the
 /// big match loop on each state change(as rust does not have fallthrough or gotos at the moment),
 /// and already improves decompression speed a fair bit.
+#[inline(never)]
+#[optimize(speed)]
 fn decompress_fast<T: HuffmanStorage, O: Output>(
     r: &mut DecompressorOxide<T>,
     in_iter: &mut InputWrapper,
@@ -1140,6 +1142,7 @@ pub fn decompress<T: HuffmanStorage>(
 /// some data that has not yet been consumed in the buffer while decompressing new bytes.
 ///
 /// `out_max` is the maximum number of *bytes* that decompress will write
+#[optimize(speed)]
 pub fn decompress_with_limit<T: HuffmanStorage>(
     r: &mut DecompressorOxide<T>,
     in_buf: &[u8],

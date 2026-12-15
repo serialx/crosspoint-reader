@@ -23,6 +23,7 @@ pub struct Layout {
     pub theme: Theme,
     pub hints_height: i16,
     pub side_padding: i16,
+    pub replay_rows: u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -193,7 +194,11 @@ pub fn view(
         let mut rows = Content::new(
             resources,
             f.count,
-            24,
+            if l.replay_rows == 0 {
+                24
+            } else {
+                u16::from(l.replay_rows).min(24)
+            },
             true,
             t.small_font,
             t.small_font,
@@ -202,7 +207,7 @@ pub fn view(
         rows.revealed = state.revealed;
         rows.reveal_width = reveal_width;
         // The filename list has no per-file string cache: the binding resolves handles on demand.
-        out.list = list::view_rows(a, state.list, style, f.count, 1, &mut rows)?;
+        out.list = list::view_rows(a, state.list, style, f.count, 1, t.touch != 0, &mut rows)?;
     }
     page(a, Rect::default(), FOOTER)?;
     Ok(out)

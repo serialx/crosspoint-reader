@@ -92,7 +92,7 @@ pub unsafe extern "C" fn xp_epub_test_section_storage(
     spec: &super::super::abi::XpEpubRenderSpec,
     source: abi::Text,
     cache: abi::Text,
-    native: unsafe extern "C" fn(*mut core::ffi::c_void, u8, *mut [u32; 20], *mut [u32; 4]),
+    native: unsafe extern "C" fn(*mut core::ffi::c_void, u8, *mut [u32; 21], *mut [u32; 4]),
 ) -> u8 {
     use super::super::book_owner::{NativeReference, ReaderBook};
     use super::{file::CacheFile, owner::ReaderSection};
@@ -107,9 +107,9 @@ pub unsafe extern "C" fn xp_epub_test_section_storage(
         for index in 0..count {
             let mut range = [0; 3];
             section_cache::query(&mut io, Query::PageRange(index), &mut range).unwrap();
-            assert!(io.seek(header.values[17] + 2 + index * 2));
+            assert!(io.seek(header.values[18] + 2 + index * 2));
             let paragraph = io.value(Kind::U16).unwrap() as u16;
-            assert!(io.seek(header.values[18] + index * 2));
+            assert!(io.seek(header.values[19] + index * 2));
             let list = io.value(Kind::U16).unwrap() as u16;
             records
                 .push_page(PagePosition {
@@ -120,7 +120,7 @@ pub unsafe extern "C" fn xp_epub_test_section_storage(
                 })
                 .unwrap();
         }
-        assert!(io.seek(header.values[16]));
+        assert!(io.seek(header.values[17]));
         let anchors = io.value(Kind::U16).unwrap();
         for _ in 0..anchors {
             let length = io.value(Kind::U32).unwrap();
@@ -132,7 +132,7 @@ pub unsafe extern "C" fn xp_epub_test_section_storage(
             records.push_anchor(&mut text, page).unwrap();
         }
         assert!(io.seek(0));
-        let prefix = Text::read(header.values[15] as usize, |bytes| {
+        let prefix = Text::read(header.values[16] as usize, |bytes| {
             assert!(io.read(bytes));
         })
         .unwrap();
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn xp_epub_test_section_storage(
     let section = unsafe { ReaderSection::open(book, 0, resources, leaves) }.unwrap();
     assert!(unsafe { ReaderSection::create(section, spec, None, runtime) });
     assert!(unsafe { ReaderSection::complete(section) });
-    let mut expected = [0; 20];
+    let mut expected = [0; 21];
     let mut native_values = [0; 4];
     unsafe { native(facade, 0, &mut expected, &mut native_values) };
     assert!(unsafe { ReaderSection::load(section, &expected) });

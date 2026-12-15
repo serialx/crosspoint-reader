@@ -18,6 +18,9 @@
 #include <esp_heap_caps.h>
 #include <esp_sleep.h>
 #include <nvs.h>
+#ifndef XP_HAL_FROZEN_ORACLE
+#include <xp_ui_network.h>
+#endif
 
 #include <cstring>
 #include <initializer_list>
@@ -160,6 +163,63 @@ int main(int argc, char** argv) {
     HalSystem::checkPanic();
     printf("marker %u\n", panicCaptureMarker);
     HalSystem::clearPanic();
+#ifndef XP_HAL_FROZEN_ORACLE
+  } else if (!strcmp(argv[1], "cable")) {
+    deviceOverride = 1;
+    BoardConfig::ACTIVE.usbDetect = 11;
+    BoardConfig::ACTIVE.usbDetectActiveHigh = false;
+    gpio.begin();
+    digitalValue = LOW;
+    if (!gpio.isUsbConnected()) return 1;
+    digitalValue = HIGH;
+    if (gpio.isUsbConnected()) return 1;
+  } else if (!strcmp(argv[1], "readings")) {
+    uint64_t used = 1;
+    uint16_t percent = 0;
+    for (bool ok : {false, true}) {
+      fileOk = batteryOk = ok;
+      if (Storage.sdTotalBytes() != 8192 || Storage.sdUsedBytes(used) != ok || used != 0) return 1;
+      if (powerManager.readBatteryPercentage(percent) != ok || (ok && percent != batteryPercent)) return 1;
+    }
+  } else if (!strcmp(argv[1], "atomic")) {
+    recoverOk = variant != 1;
+    writeLength = variant == 2 ? 1 : -2;
+    syncOk = variant != 3;
+    closeOk = variant != 4;
+    const uint8_t bytes[] = {1, 2};
+    printf("saved %u\n", Storage.writeFileAtomic("/a", bytes, sizeof(bytes)));
+  } else if (!strcmp(argv[1], "handoff")) {
+    if (variant < 2) {
+      shutdownOk = variant == 0;
+      Storage.prepareForDeepSleep();
+      puts("sleep");
+    } else {
+      usbEnd = variant == 2;
+      XpUiUsbState state{};
+      state.phase = XP_UI_USB_CONNECTED;
+      const XpUiInput input{};
+      const XpUiUsbServices services{nullptr,
+                                     [](void*, uint32_t op, uint32_t value) -> uint32_t {
+                                       switch (op) {
+                                         case XP_UI_USB_STATE:
+                                           return XP_UI_USB_DISCONNECTED;
+                                         case XP_UI_USB_END:
+                                           Storage.endUsbDrive();
+                                           break;
+                                         case XP_UI_NETWORK_DELAY:
+                                           delay(value);
+                                           break;
+                                         case XP_UI_USB_RESTART:
+                                           puts("restart");
+                                           break;
+                                       }
+                                       return 0;
+                                     },
+                                     [](void*, const XpUiUsbState*) {}};
+      xp_ui_network_usb_run(&state, &services, XP_UI_NETWORK_TICK, &input, 0);
+      xp_ui_network_usb_run(&state, &services, XP_UI_NETWORK_EXIT, &input, 0);
+    }
+#endif
   } else if (!strcmp(argv[1], "storage")) {
     fileOk = variant != 1;
     directory = variant == 2;

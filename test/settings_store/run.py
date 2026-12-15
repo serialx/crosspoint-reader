@@ -55,11 +55,20 @@ def corpus():
         cases['tokens'].append(json.dumps({'tokens': [{'url': 'limit', 'access_obf': encoded, 'refresh_obf': encoded}]}))
     cases['obf'] = ['', '!', '====', 'AA', 'AAA', 'AAAA', 'AA==', 'AAA=', 'AA A', 'AAAA ', 'AAAA\t', 'AA=A']
     cases['obf'] += [base64.b64encode(bytes(range(i))).decode() for i in range(100)]
-    cases['alloc-recent'] = [str(i) for i in range(30)]
-    cases['alloc-opds'] = [str(i) for i in range(30)]
     cases['actions'] = ['0', '1']
     cases['buffer'] = [str(i) for i in range(100)]
     return cases
+
+def expected_log(entry):
+    # The stored fixtures predate redaction. Compare actual diagnostics verbatim.
+    if entry.startswith('DBG:WCS:'):
+        return entry.partition(' for: ')[0]
+    if entry.startswith('ERR:WCS:Discarding '):
+        prefix, marker, detail = entry.partition(' for ')
+        if marker:
+            return prefix + (' (' + detail.rsplit(' (', 1)[1] if ' (' in detail else '')
+    return entry
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -85,15 +94,20 @@ def main():
     counter.write_text('#pragma once\n#include <cstddef>\ninline std::size_t store_test_list_steps = 0;\n')
     # The store facades and the archive must share one StrId numbering.
     i18n = generated_i18n_directory(args.archive)
-    includes = [HERE/'stubs', args.source/'src', args.source/'lib/Serialization', ROOT/'src', ROOT/'lib/HttpHeader', ROOT/'lib/Epub', i18n, ROOT/'lib/BlePageTurner/include', ROOT/'freeink-sdk/libs/network/BleKeyboardHost/include', ROOT/'rust/crates/xp-ffi/include', json_source, args.mbedtls/'include', args.mbedtls/'library']
+    includes = [HERE/'stubs', args.source/'src', args.source/'lib/Serialization', args.source/'lib/KOReaderSync', ROOT/'src', ROOT/'lib/HttpHeader', ROOT/'lib/Epub', i18n, ROOT/'lib/BlePageTurner/include', ROOT/'freeink-sdk/libs/network/BleKeyboardHost/include', ROOT/'rust/crates/xp-ffi/include', json_source, args.mbedtls/'include', args.mbedtls/'library', ROOT/'test/sync_golden/stubs']
     flags = [f'-I{x}' for x in includes]
     subprocess.run(['cc', '-c', str(args.mbedtls/'library/base64.c'), *flags, '-DMBEDTLS_CONFIG_FILE="oracle_mbedtls.h"', '-o', str(args.build/'base64.o')], check=True)
-    sources = [HERE/'Oracle.cpp', *[args.source/'src'/f'{name}.cpp' for name in ['CrossPointState', 'RecentBooksStore', 'WifiCredentialStore', 'OpdsServerStore', 'OpdsTokenStore']], args.source/'lib/Serialization/PersistableStore.cpp', args.source/'lib/Serialization/ObfuscationUtils.cpp']
+    sources = [HERE/'Oracle.cpp', *[args.source/'src'/f'{name}.cpp' for name in ['CrossPointState', 'LcpPassphraseStore', 'RecentBooksStore', 'WifiCredentialStore', 'OpdsServerStore', 'OpdsTokenStore']], args.source/'lib/KOReaderSync/KOReaderCredentialStore.cpp', args.source/'lib/Serialization/PersistableStore.cpp', args.source/'lib/Serialization/ObfuscationUtils.cpp']
     settings = (args.source/'src/CrossPointSettings.cpp').read_text().replace('\"SettingsList.h\"', '\"StoreTestSettings.h\"').replace('\"ReaderFontSizes.h\"', '\"StoreTestFontSizes.h\"')
     settings_source = args.build/'CrossPointSettings.cpp'
     settings_source.write_text(settings)
     sources += [settings_source, ROOT/'test/cmake/xp_ffi_host.cpp', args.archive]
     subprocess.run(['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-O2', '-include', str(counter), '-DARDUINOJSON_ENABLE_ARDUINO_STRING=0', '-DARDUINOJSON_ENABLE_ARDUINO_STREAM=0', '-DARDUINOJSON_ENABLE_ARDUINO_PRINT=0', *flags, *map(str, sources), str(args.build/'base64.o'), '-o', str(args.build/'oracle')], check=True)
+    released = subprocess.check_output([str(args.build/'oracle'), 'released-settings'], input=b'1\n')
+    assert json.loads(released)['valid']
+    faults = subprocess.check_output([str(args.build/'oracle'), 'failed-save'], input=b'1\n')
+    assert json.loads(faults)['valid']
+    print('9 store facades retained file bytes on every injected output failure and rejected every truncated prefix', flush=True)
     actual = {}
     for kind, inputs in corpus().items():
         run = subprocess.run([str(args.build/'oracle'), kind], input='\n'.join(inputs)+'\n', text=True, capture_output=True, check=True)
@@ -105,9 +119,56 @@ def main():
         with gzip.open(args.golden, 'rt') as stream: expected = json.load(stream)
         for kind, results in actual.items():
             for i, result in enumerate(results):
-                if result != expected[kind][i]:
+                before = result.pop('before', None)
+                if before is not None and not result.get('ok', True):
+                    assert before == result['state'], f'{kind} case {i} partially applied'
+                reference = expected[kind][i].copy()
+                if 'logs' in reference:
+                    reference['logs'] = [expected_log(entry) for entry in reference['logs']]
+                # The old JSON allocator tracked the released DOM, which is gone.
+                reference.pop('jsonAllocations', None)
+                reference.pop('jsonPeak', None)
+                if kind in ('settings', 'settings-home'):
+                    # Upstream adds these defaults and resaves absent side orientation.
+                    state = reference['state'].replace('"pluginsEnabled":',
+                        '"sideButtonFollowOrientation":0,"showFileExtensions":1,"libraryRecentOpenedOnly":0,'
+                        '"vocabularyHistoryEnabled":0,"publisherFonts":1,"pluginsEnabled":').replace(
+                        '"language":', '"doublePwrBtn":0,"language":')
+                    reference['state'] = state
+                    if reference['ok']:
+                        reference['file'] = state
+                if before is not None and not result.get('ok', True) and not reference.get('ok', True):
+                    # Syntax errors can be detected earlier by the strict grammar.
+                    def normalize(row):
+                        return [entry.split('JSON parse error in ')[0] + 'JSON parse error' if
+                                'JSON parse error in ' in entry else entry for entry in row['logs']]
+                    result['logs'] = normalize(result)
+                    reference['logs'] = normalize(reference)
+                if result != reference:
+                    if kind in ('wifi', 'actions'):
+                        raise AssertionError(f'{kind} case {i} differs from the redacted fixture')
                     raise AssertionError(f'{kind} case {i}: {corpus()[kind][i]!r}\nexpected {expected[kind][i]}\nactual {result}')
     print(f'{sum(map(len, actual.values()))} cases passed', flush=True)
+    migrations = [
+        ({}, 0), ({'doubleClickPwrLight': 1}, 10), ({'doubleClickPwrLight': 0}, 0),
+        ({'doubleClickPwrLight': 1, 'doublePwrBtn': 5}, 5), ({'doublePwrBtn': 11}, 0),
+        ({'doublePwrBtn': 10, 'sideButtonFollowOrientation': 1, 'uiFontFamilyName': '가'*42,
+          'dictionaryName': '한'*42+'x', 'libraryRecentOpenedOnly': 1, 'showFileExtensions': 0,
+          'vocabularyHistoryEnabled': 1, 'publisherFonts': 2}, 10),
+    ]
+    rows = subprocess.check_output([str(args.build/'oracle'), 'settings'],
+        input=''.join(json.dumps(doc) + '\n' for doc, _ in migrations), text=True).splitlines()
+    assert len(rows) == len(migrations)
+    for row, (doc, expected) in zip(rows, migrations):
+        result = json.loads(row)
+        assert result['ok']
+        state = json.loads(result['state'])
+        assert state['doublePwrBtn'] == expected and 'doubleClickPwrLight' not in state
+        assert state['sideButtonFollowOrientation'] == doc.get('sideButtonFollowOrientation', 0)
+        for key, value in doc.items():
+            if key not in ('doubleClickPwrLight', 'doublePwrBtn'):
+                assert state[key] == value, key
+    print(f'{len(rows)} settings migration cases passed', flush=True)
     layout = [({}, 2), *[({'lineSpacing': n}, n + 1 if n < 6 else 2) for n in range(8)],
               ({'lineSpacing': 255}, 2), ({'lineSpacing': -1}, 2), ({'lineSpacing': '2'}, 2),
               ({'lineHeight': None, 'lineSpacing': 0}, 1),
@@ -127,6 +188,8 @@ def main():
     assert all(json.loads(line)['valid'] for line in borrowed.stdout.splitlines())
     assert len(borrowed.stdout.splitlines()) == 3
     print('3 borrowed Wi-Fi store cases passed', flush=True)
+    display = subprocess.check_output([str(args.build/'oracle'), 'recent-display'], input=b'1\n')
+    assert json.loads(display.decode('utf-8', 'surrogateescape'))['valid'], 'Recent-book identity or display text changed'
     scaling = {}
     for kind in ['tokens-null', 'tokens-empty', 'wifi-invalid']:
         sizes = [256, 512, 1024, 2048, 4096]
@@ -147,7 +210,12 @@ def main():
     else:
         with gzip.open(HERE/'scaling-golden.json.gz', 'rt') as stream:
             expected = json.load(stream)
-        assert scaling == expected, 'Scaling state, diagnostics or allocation trace changed'
+        for results in expected.values():
+            for row in results:
+                row.pop('jsonAllocations')
+                row.pop('jsonPeak')
+                row['logs'] = [expected_log(entry) for entry in row['logs']]
+        assert scaling == expected, 'Scaling state or diagnostics changed'
 
 
 if __name__ == '__main__': main()

@@ -5,6 +5,9 @@
 #include <Memory.h>
 #include <SDCardManager.h>
 #include <esp_heap_caps.h>
+#if CONFIG_IDF_TARGET_ESP32C3
+#include <esp_rom_crc.h>
+#endif
 #include <xp_hal.h>
 #if FREEINK_CAP_USB_MSC
 #include <UsbMassStorage.h>
@@ -33,11 +36,8 @@ HalStorage::HalStorage() {
   assert(storageMutex != nullptr);
 }
 
-// begin() and ready() are only called from setup, no need to acquire mutex for them
-
+// Setup calls begin() before any storage users start.
 bool HalStorage::begin() { return SDCard.begin(); }
-
-bool HalStorage::ready() const { return SDCard.ready(); }
 
 // For the rest of the methods, we acquire the mutex to ensure thread safety
 
@@ -49,7 +49,8 @@ class HalStorage::StorageLock {
 
 void HalStorage::prepareForDeepSleep() {
   StorageLock lock;
-  SDCard.shutdown();
+  // Sleep still proceeds if the card sync fails.
+  if (!SDCard.shutdown()) LOG_ERR("SD", "Shutdown failed, continuing to sleep");
 }
 
 bool HalStorage::beginUsbDrive() {
@@ -101,7 +102,8 @@ bool HalStorage::usbDriveHostSuspended() const {
 void HalStorage::endUsbDrive() {
 #if FREEINK_CAP_USB_MSC
   StorageLock lock;
-  usbMassStorage.end();
+  // The USB owner still restarts if the flush fails.
+  if (!usbMassStorage.end()) LOG_ERR("USB", "Drive flush failed, continuing teardown");
 #endif
 }
 
@@ -131,18 +133,13 @@ UsbDriveState HalStorage::usbDriveState() const {
   HalStorage::StorageLock lock;               \
   return SDCard.method(__VA_ARGS__);
 
-std::vector<String> HalStorage::listFiles(const char* path, int maxFiles) {
-  HAL_STORAGE_WRAPPED_CALL(listFiles, path, maxFiles);
-}
+uint64_t HalStorage::sdTotalBytes() { HAL_STORAGE_WRAPPED_CALL(sdTotalBytes); }
+bool HalStorage::sdUsedBytes(uint64_t& usedBytes) { HAL_STORAGE_WRAPPED_CALL(sdUsedBytes, usedBytes); }
 
 String HalStorage::readFile(const char* path) { HAL_STORAGE_WRAPPED_CALL(readFile, path); }
 
 bool HalStorage::readFileToStream(const char* path, Print& out, size_t chunkSize) {
   HAL_STORAGE_WRAPPED_CALL(readFileToStream, path, out, chunkSize);
-}
-
-size_t HalStorage::readFileToBuffer(const char* path, char* buffer, size_t bufferSize, size_t maxBytes) {
-  HAL_STORAGE_WRAPPED_CALL(readFileToBuffer, path, buffer, bufferSize, maxBytes);
 }
 
 // Composed of already-locked HalStorage/HalFile operations; needs no
@@ -186,20 +183,20 @@ bool HalStorage::writeFile(const char* path, const String& content) {
 
 bool HalStorage::writeFileAtomic(const char* path, const uint8_t* bytes, const size_t size) {
   StorageLock lock;
-  if (!SDCard.ready()) {
-    if (logSerial) logSerial.println("SDCardManager: not initialized; cannot write file");
-    return false;
-  }
-  // Keep the pinned SDK writeFile transaction, including close and replacement failures.
+  // Match writeFile without copying the encoded bookmarks into another String.
+  if (!SDCard.recoverWrittenFile(path)) return false;
   const String tmp = String(path) + ".tmp";
+  if (tmp.length() != strlen(path) + 4) return false;
   FsFile f;
   if (!SDCard.openFileForWrite("SD", tmp.c_str(), f)) {
     if (logSerial) logSerial.printf("Failed to open file for write: %s\n", tmp.c_str());
     return false;
   }
   const bool complete = f.write(bytes, size) == size;
-  if (!f.close() || !complete) {
-    if (logSerial) logSerial.printf("Short write, keeping previous %s\n", path);
+  const bool synced = complete && f.sync();
+  const bool closed = f.close();
+  if (!synced || !closed) {
+    if (logSerial) logSerial.printf("Could not finish write, keeping previous %s\n", path);
     SDCard.remove(tmp.c_str());
     return false;
   }
@@ -281,10 +278,6 @@ bool HalStorage::openFileForRead(const char* moduleName, const std::string& path
   return openFileForRead(moduleName, path.c_str(), file);
 }
 
-bool HalStorage::openFileForRead(const char* moduleName, const String& path, HalFile& file) {
-  return openFileForRead(moduleName, path.c_str(), file);
-}
-
 bool HalStorage::openFileForWrite(const char* moduleName, const char* path, HalFile& file) {
   StorageLock lock;  // ensure thread safety for the duration of this function
   // The SDK open can truncate the destination. Reserve the wrapper first.
@@ -322,6 +315,18 @@ size_t HalFile::getName(char* name, size_t len) { HAL_FILE_WRAPPED_CALL(getName,
 size_t HalFile::size() { HAL_FILE_FORWARD_CALL(size, ); }              // already thread-safe, no need to wrap
 size_t HalFile::fileSize() { HAL_FILE_FORWARD_CALL(fileSize, ); }      // already thread-safe, no need to wrap
 uint64_t HalFile::fileSize64() { HAL_FILE_FORWARD_CALL(fileSize, ); }  // already thread-safe, no need to wrap
+#if CONFIG_IDF_TARGET_ESP32C3
+uint32_t HalFile::sourceIdentity() {
+  HalStorage::StorageLock lock;
+  auto& file = impl->file;
+  uint16_t date = 0, time = 0;
+  file.getModifyDateTime(&date, &time);
+  const uint64_t size = file.fileSize();
+  const uint32_t identity[]{static_cast<uint32_t>(file.firstCluster()), static_cast<uint32_t>(size),
+                            static_cast<uint32_t>(size >> 32), (static_cast<uint32_t>(date) << 16) | time};
+  return esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(identity), sizeof(identity));
+}
+#endif
 uint32_t HalFile::modificationTime() {
   HalStorage::StorageLock lock;
   uint16_t date = 0;
@@ -336,6 +341,11 @@ bool HalFile::seekSet(size_t offset) { HAL_FILE_WRAPPED_CALL(seekSet, offset); }
 bool HalFile::truncate(const uint64_t length) { HAL_FILE_WRAPPED_CALL(truncate, length); }
 int HalFile::available() const { HAL_FILE_WRAPPED_CALL(available, ); }
 size_t HalFile::position() const { HAL_FILE_WRAPPED_CALL(position, ); }
+bool HalFile::hasReadError() const {
+  // FatFile and ExFatFile both use bit 1 for a latched read error.
+  HalStorage::StorageLock lock;
+  return impl && (impl->file.getError() & 0x02);
+}
 int HalFile::read(void* buf, size_t count) { HAL_FILE_WRAPPED_CALL(read, buf, count); }
 int HalFile::read() { HAL_FILE_WRAPPED_CALL(read, ); }
 size_t HalFile::write(const uint8_t* buf, size_t count) { HAL_FILE_WRAPPED_CALL(write, buf, count); }

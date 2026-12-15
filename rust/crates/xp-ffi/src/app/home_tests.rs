@@ -116,6 +116,7 @@ unsafe extern "C" fn geometry() -> abi::DisplayGeometry {
         height: 792,
         orientation: 0,
         frame_available: 0,
+        uc8253: 0,
     }
 }
 unsafe extern "C" fn settings() -> abi::HomeSettings {

@@ -8,6 +8,9 @@
 extern "C" {
 #endif
 
+#define XP_BOOK_CACHE_KEY_MAX 26
+size_t xp_book_epub_key(uint64_t hash, uint8_t output[XP_BOOK_CACHE_KEY_MAX]);
+
 // Synchronous EPUB orchestration. The context and callbacks live through the call;
 // callbacks may enter other Rust modules but must not reenter this book operation.
 // The C++ facade retains HAL handles, package/cache adapters and return strings.
@@ -316,7 +319,7 @@ uint8_t xp_book_section_anchor(const XpBookFileServices* services, const uint8_t
                                uint32_t* output);
 
 const char* xp_book_entity(const uint8_t* input, size_t length);
-uint32_t xp_book_layout_signature(const uint32_t fields[12], float compression);
+uint32_t xp_book_layout_signature(const uint32_t fields[13], float compression);
 uint8_t xp_book_link_contains(const int16_t bounds[4], int32_t x, int32_t y, int32_t slop, int32_t minimum);
 uint8_t xp_book_tag_hidden(const uint8_t* name, size_t length);
 // 0 accepted, 1 nonpositive, 2 dimension limit, 3 pixel limit.
@@ -326,6 +329,8 @@ uint8_t xp_book_image_yield(uint32_t* last, uint32_t now);
 typedef enum XpBookCacheOperation {
   XP_BOOK_CACHE_RESET_WRITER = 0,
   XP_BOOK_CACHE_OPEN = 1,
+  XP_BOOK_CACHE_SIZE = 2,
+  XP_BOOK_CACHE_POSITION = 4,
   XP_BOOK_CACHE_CLOSE = 3,
   XP_BOOK_CACHE_RESET_WINDOW = 8,
   XP_BOOK_CACHE_RESERVE_WINDOW = 9,
@@ -376,6 +381,7 @@ typedef struct XpBookCacheServices {
   uint8_t* (*field)(void*, uint32_t field, size_t size);
   void (*diagnostic)(void*, uint32_t event, uint32_t argument);
 } XpBookCacheServices;
+uint8_t xp_book_metadata_progress(const XpBookCacheServices* services, uint16_t spine, uint32_t output[4]);
 uint8_t xp_book_metadata_load(const XpBookCacheServices* services);
 uint32_t xp_book_metadata_cumulative(const XpBookCacheServices* services, int32_t index);
 int32_t xp_book_metadata_spine(const XpBookCacheServices* services, uint32_t size);
@@ -405,6 +411,10 @@ typedef enum XpBookCssOperation {
   XP_BOOK_CSS_IO_DROP_ORDER = 33,
   XP_BOOK_CSS_IO_SOURCE_VALID = 34,
   XP_BOOK_CSS_IO_RESTORE = 37,
+  XP_BOOK_CSS_IO_EXISTS_FACES = 38,
+  XP_BOOK_CSS_IO_REMOVE_FACES = 39,
+  XP_BOOK_CSS_IO_READ_FACES = 40,
+  XP_BOOK_CSS_IO_WRITE_FACES = 41,
 } XpBookCssOperation;
 typedef enum XpBookCssEvent {
   XP_BOOK_CSS_IO_EVENT_RESTORE_FAILED = 0,
@@ -436,6 +446,8 @@ typedef struct {
   uint16_t* order;
   uint8_t word[4];
   size_t capacity;
+  const uint8_t* path;
+  size_t pathLen;
 } XpBookCssIo;
 uint32_t xp_book_css(const XpBookServices*, XpBookCssIo*, const XpCssDiagnostics*, uint32_t action, uint8_t complete);
 

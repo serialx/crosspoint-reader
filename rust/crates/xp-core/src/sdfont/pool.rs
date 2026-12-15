@@ -142,6 +142,18 @@ pub struct Cache {
     pub services: *const Services,
 }
 
+fn sort_unique(values: &mut [u32]) -> usize {
+    sort_by_key(values, |cp| *cp);
+    let mut unique = 0;
+    for index in 0..values.len() {
+        if unique == 0 || values[index] != values[unique - 1] {
+            values[unique] = values[index];
+            unique += 1;
+        }
+    }
+    unique
+}
+
 // Bounded, allocation-free sorting avoids the general sort's firmware footprint.
 fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
     if values.len() <= 16 {
@@ -154,6 +166,7 @@ fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
         }
         return;
     }
+    #[optimize(speed)]
     fn sift<T>(values: &mut [T], mut root: usize, key: &impl Fn(&T) -> u32) {
         while root < values.len() / 2 {
             let mut child = root * 2 + 1;
@@ -173,6 +186,85 @@ fn sort_by_key<T>(values: &mut [T], key: impl Fn(&T) -> u32) {
     for end in (1..values.len()).rev() {
         values.swap(0, end);
         sift(&mut values[..end], 0, &key);
+    }
+}
+
+#[cfg(feature = "psram-prewarm")]
+struct BitmapBatch {
+    data: *mut u8,
+    start: u32,
+    end: u32,
+}
+
+#[cfg(feature = "psram-prewarm")]
+impl BitmapBatch {
+    const LIMIT: u32 = 16 * 1024;
+    fn new() -> Self {
+        extern "Rust" {
+            fn xp_sd_batch_buffer(size: usize) -> *mut u8;
+        }
+        Self {
+            data: unsafe { xp_sd_batch_buffer(Self::LIMIT as usize) },
+            start: 0,
+            end: 0,
+        }
+    }
+
+    // All records passed validation before sorting. Read only nearby glyphs
+    // and leave the stream cursor at the end of the batch for the next read.
+    unsafe fn read(
+        &mut self,
+        file: &File<'_>,
+        offset: u32,
+        len: u32,
+        dst: *mut u8,
+        following: impl Iterator<Item = (u32, u32)>,
+        last: &mut u32,
+        seeks: &mut u32,
+    ) -> bool {
+        if offset < self.start || offset + len > self.end {
+            self.start = offset;
+            self.end = offset + len;
+            for (next, length) in following {
+                if length == 0 {
+                    continue;
+                }
+                let end = next + length;
+                if next > self.end.saturating_add(1024) || end - offset > Self::LIMIT {
+                    break;
+                }
+                self.end = self.end.max(end);
+            }
+            if offset != *last {
+                *seeks += 1;
+            }
+            if !file.read_sequential(
+                offset,
+                self.data,
+                (self.end - offset) as usize,
+                offset != *last,
+            ) {
+                return false;
+            }
+            *last = self.end;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(
+                self.data.add((offset - self.start) as usize),
+                dst,
+                len as usize,
+            )
+        };
+        true
+    }
+}
+#[cfg(feature = "psram-prewarm")]
+impl Drop for BitmapBatch {
+    fn drop(&mut self) {
+        extern "Rust" {
+            fn xp_sd_batch_free(data: *mut u8);
+        }
+        unsafe { xp_sd_batch_free(self.data) };
     }
 }
 
@@ -279,7 +371,15 @@ unsafe fn relocate<T>(p: &mut *mut T, capacity: u32, count: u32, io: &Services) 
     *p = replacement;
 }
 impl Resident {
-    unsafe fn index(&self, cp: u32) -> Option<u32> {
+    pub(super) fn valid_glyph(&self, g: &Glyph, file_size: u32) -> bool {
+        let pixels = u32::from(g.width) * u32::from(g.height);
+        let packed = pixels.div_ceil(if self.header.is2_bit { 4 } else { 8 });
+        u32::from(g.data_length) == packed
+            && u64::from(self.offsets[6]) + u64::from(g.data_offset) + u64::from(g.data_length)
+                <= u64::from(file_size)
+    }
+    #[optimize(speed)]
+    pub(super) unsafe fn index(&self, cp: u32) -> Option<u32> {
         let mut lo = 0usize;
         let mut hi = self.header.interval_count as usize;
         while lo < hi {
@@ -453,6 +553,7 @@ impl Cache {
     /// # Safety
     /// The facade lends valid, exclusively owned cache slots and paired services.
     /// All referenced arrays must remain live for the complete operation.
+    #[optimize(speed)]
     pub unsafe fn advance(&self, style: usize, cp: u32) -> Option<u16> {
         let values = unsafe {
             table(
@@ -561,12 +662,7 @@ impl Cache {
         }
     }
     unsafe fn valid(&self, s: &Resident, g: &Glyph, cp: u32) -> bool {
-        let pixels = u32::from(g.width) * u32::from(g.height);
-        let packed = pixels.div_ceil(if s.header.is2_bit { 4 } else { 8 });
-        if u32::from(g.data_length) == packed
-            && u64::from(s.offsets[6]) + u64::from(g.data_offset) + u64::from(g.data_length)
-                <= u64::from(self.file_size)
-        {
+        if s.valid_glyph(g, self.file_size) {
             return true;
         }
         let io = unsafe { &*self.services };
@@ -655,6 +751,10 @@ impl Texts {
                 let Some(cp) = crate::utf8::next(text, &mut at) else {
                     break;
                 };
+                if crate::textm::shaping::position(cp) || crate::textm::shaping::glyph(cp).is_some()
+                {
+                    continue;
+                }
                 emit(cp, false);
                 if self.small_caps {
                     let upper = crate::text::small_caps_upper(cp);
@@ -781,6 +881,7 @@ impl Cache {
     /// # Safety
     /// Same exclusive cache loan as build_advances. collect only visits borrowed
     /// codepoints and cannot mutate or reenter this cache.
+    #[optimize(speed)]
     pub unsafe fn build_advances_from(
         &mut self,
         mut limit: usize,
@@ -1116,8 +1217,6 @@ impl Resident {
         // Fixed class maps match the old stack working set; no per-glyph allocation.
         let mut lmap = [0u8; 256];
         let mut rmap = [0u8; 256];
-        let mut lreverse = [0u8; 256];
-        let mut rreverse = [0u8; 256];
         let mut lentries = 0u16;
         let mut rentries = 0u16;
         for (&l, &r) in left.iter().zip(right.iter()) {
@@ -1136,12 +1235,10 @@ impl Resident {
             if lmap[i] != 0 {
                 lc += 1;
                 lmap[i] = lc as u8;
-                lreverse[lc] = i as u8;
             }
             if rmap[i] != 0 {
                 rc += 1;
                 rmap[i] = rc as u8;
-                rreverse[rc] = i as u8;
             }
         }
         if lc == 0 || rc == 0 {
@@ -1199,7 +1296,18 @@ impl Resident {
                 ri += 1;
             }
         }
-        for (l, &old_l) in lreverse.iter().enumerate().take(lc + 1).skip(1) {
+        // Compact IDs are ordered and never exceed the original ID. Reverse each map in place.
+        for old in 1..256 {
+            let l = usize::from(lmap[old]);
+            if l != 0 {
+                lmap[l] = old as u8;
+            }
+            let r = usize::from(rmap[old]);
+            if r != 0 {
+                rmap[r] = old as u8;
+            }
+        }
+        for (l, &old_l) in lmap.iter().enumerate().take(lc + 1).skip(1) {
             let offset = self.offsets[4].wrapping_add(
                 (u32::from(old_l) - 1) * u32::from(self.header.kern_right_class_count),
             );
@@ -1212,7 +1320,7 @@ impl Resident {
                 unsafe { self.free_kern(io) };
                 return false;
             }
-            for (r, &old_r) in rreverse.iter().enumerate().take(rc + 1).skip(1) {
+            for (r, &old_r) in rmap.iter().enumerate().take(rc + 1).skip(1) {
                 unsafe {
                     *self.kern_matrix.add((l - 1) * rc + r - 1) =
                         *block.add(usize::from(old_r) - 1) as i8
@@ -1341,22 +1449,34 @@ impl Cache {
         }
         let p = buffer.data;
         let mut count = 0;
+        let mut compacted = false;
         for i in 0..text_count {
-            if count >= budget {
-                break;
-            }
             let text = unsafe { input.text(i) };
             let mut at = 0;
             while count < budget {
                 let Some(cp) = crate::utf8::next(text, &mut at) else {
                     break;
                 };
-                if !unsafe { table(p, count) }.contains(&cp) {
+                if crate::textm::shaping::position(cp) {
+                    continue;
+                }
+                if !compacted || !unsafe { table(p, count) }.contains(&cp) {
                     unsafe { p.add(count).write(cp) };
                     count += 1;
                 }
+                if count == budget && !compacted {
+                    count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+                    compacted = true;
+                }
+            }
+            if count == budget {
+                break;
             }
         }
+        if !compacted {
+            count = sort_unique(unsafe { slice::from_raw_parts_mut(p, count) });
+        }
+        let sorted = count;
         if count < PAGE_LIMIT && !unsafe { table(p, count) }.contains(&0xfffd) {
             unsafe { p.add(count).write(0xfffd) };
             count += 1;
@@ -1387,7 +1507,9 @@ impl Cache {
             }
         }
         let cps = unsafe { slice::from_raw_parts_mut(p, count) };
-        sort_by_key(cps, |cp| *cp);
+        if compacted || count != sorted {
+            sort_by_key(cps, |cp| *cp);
+        }
         let mut missed = 0;
         for style in 0..4 {
             if mask & (1 << style) == 0 || !unsafe { self.has(style) } {
@@ -1426,6 +1548,7 @@ impl Cache {
         unsafe { (*self.stats).total_ms = (io.clock)().wrapping_sub(start) };
         missed
     }
+    #[optimize(speed)]
     unsafe fn prewarm_style(
         &mut self,
         style: usize,
@@ -1751,6 +1874,10 @@ impl Cache {
             );
             let mut cursor = 0;
             let mut last_end = u32::MAX;
+            #[cfg(feature = "psram-prewarm")]
+            let mut batch = (valid > 1)
+                .then(BitmapBatch::new)
+                .filter(|buf| !buf.data.is_null());
             for i in 0..valid {
                 let g = unsafe { &mut *s.mini_glyphs.add(*p.add(i) as usize) };
                 if g.data_length == 0 {
@@ -1758,6 +1885,34 @@ impl Cache {
                     continue;
                 }
                 let offset = s.offsets[6].wrapping_add(g.data_offset);
+                #[cfg(feature = "psram-prewarm")]
+                if let Some(cache) = batch
+                    .as_mut()
+                    .filter(|_| u32::from(g.data_length) <= BitmapBatch::LIMIT)
+                {
+                    let following = (i + 1..valid).map(|j| unsafe {
+                        let next = &*s.mini_glyphs.add(*p.add(j) as usize);
+                        (s.offsets[6] + next.data_offset, u32::from(next.data_length))
+                    });
+                    if !unsafe {
+                        cache.read(
+                            &file,
+                            offset,
+                            u32::from(g.data_length),
+                            s.mini_bitmap.add(cursor as usize),
+                            following,
+                            &mut last_end,
+                            &mut seeks,
+                        )
+                    } {
+                        io.log(Diagnostic::PrewarmBitmap, style as u32, 0, 0, 0);
+                        unsafe { s.free_mini(io) };
+                        return cps.len() as i32;
+                    }
+                    g.data_offset = cursor;
+                    cursor += u32::from(g.data_length);
+                    continue;
+                }
                 if offset != last_end {
                     seeks += 1;
                 }
@@ -1790,7 +1945,8 @@ impl Cache {
         s.kern_built = kern_ok;
         s.hysteresis_pending = !metadata;
         s.mini = unsafe { zero() };
-        s.mini.bitmap = s.mini_bitmap;
+        // Metadata offsets point into the file, not into a retained allocation.
+        s.mini.bitmap = if metadata { ptr::null() } else { s.mini_bitmap };
         s.mini.glyph = s.mini_glyphs;
         s.mini.intervals = s.mini_intervals;
         s.mini.interval_count = s.interval_count;
@@ -1800,6 +1956,10 @@ impl Cache {
         s.mini.is2_bit = s.header.is2_bit;
         if lig_ok {
             s.apply_kern();
+        } else if accumulate && !metadata && s.ligatures_loaded {
+            // Extending a resident overlay must preserve shaping for its detached redraw.
+            s.mini.ligature_pairs = s.stub.ligature_pairs;
+            s.mini.ligature_pair_count = s.stub.ligature_pair_count;
         }
         s.mini.glyph_miss_handler = s.stub.glyph_miss_handler;
         s.mini.glyph_miss_ctx = s.stub.glyph_miss_ctx;

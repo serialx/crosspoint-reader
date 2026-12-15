@@ -2,6 +2,8 @@
 
 pub mod constants;
 pub mod frame;
+#[cfg(any(feature = "ssd1677", feature = "ssd2677"))]
+pub mod ssd;
 #[cfg(feature = "ssd1677")]
 pub mod ssd1677;
 #[cfg(feature = "ssd1677")]
@@ -32,6 +34,20 @@ pub trait Bus {
     fn txn_data(&mut self, value: u8);
     fn txn_write(&mut self, data: &[u8]);
     fn txn_end(&mut self);
+    #[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
+    fn reverse_band(&mut self, data: &[u8]) -> Result<(), u32> {
+        for row in data.rchunks_exact(99) {
+            self.txn_write(row);
+        }
+        Ok(())
+    }
+    #[cfg(any(feature = "uc8253", feature = "uc8279-x3"))]
+    fn reverse_columns(&mut self, data: &[u8], first: u8, end: u8) -> Result<(), u32> {
+        for row in data.rchunks_exact(99) {
+            self.txn_write(&row[usize::from(first)..usize::from(end)]);
+        }
+        Ok(())
+    }
     /// One command and one transaction, retaining one write per row.
     fn plane(&mut self, command: u8, data: &[u8], stride: u16, order: RowOrder) -> Result<(), u32>;
     fn reset(&mut self, settle_ms: u16);
@@ -58,6 +74,27 @@ mod uc8253;
 #[cfg(feature = "uc8253")]
 pub use uc8253::{default_config, direct_luts, Uc8253, X3Config};
 
+#[derive(Clone, Copy)]
+pub struct HomeUpdate {
+    pub previous: u32,
+    pub current: u32,
+    pub first: u16,
+    pub end: u16,
+}
+
+impl HomeUpdate {
+    pub fn columns(self, synced: u32) -> Option<(u8, u8)> {
+        // Larger windows save less than one fifth of either plane.
+        (self.current != 0
+            && synced != 0
+            && self.previous == synced
+            && self.first < self.end
+            && self.end <= 99
+            && self.end - self.first <= 80)
+            .then_some((self.first as u8, self.end as u8))
+    }
+}
+
 #[derive(Default)]
 pub struct Request<'a> {
     pub operation: u32,
@@ -76,7 +113,11 @@ mod tests;
 
 #[cfg(feature = "paper-mono")]
 pub mod papermono;
-#[cfg(any(feature = "paper-mono", feature = "ssd2677"))]
+#[cfg(any(
+    feature = "paper-mono",
+    feature = "ssd2677",
+    all(feature = "ssd1677", not(feature = "ssd1677-resident"))
+))]
 pub mod retained;
 #[cfg(feature = "ssd2677")]
 pub mod ssd2677;

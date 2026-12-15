@@ -58,7 +58,8 @@ native = r'''
 std::vector<std::string> events;
 bool deepSleepInProgress=false;
 uint32_t silentRebootTarget=0,silentRebootPayload=0,silentRebootMagic=0;
-constexpr uint32_t SILENT_REBOOT_TARGET_READER=2,SILENT_REBOOT_LIGHT_ON=4,SILENT_REBOOT_MAGIC=8;
+constexpr uint32_t SILENT_REBOOT_TARGET_READER=2,SILENT_REBOOT_LIGHT_ON=4,SILENT_REBOOT_MAGIC=8,SILENT_REBOOT_SUPPRESS_POWER=2;
+struct {bool held=false;bool suppressPowerAfterRestart(){return held;}} mappedInputManager;
 struct {bool on=false;bool isOn(){events.push_back("light");return on;}} Frontlight;
 struct {void restart(){events.push_back("restart");}} ESP;
 void delay(int ms){assert(ms==50);events.push_back("delay");}
@@ -66,7 +67,8 @@ void delay(int ms){assert(ms==50);events.push_back("delay");}
 BODIES
 static auto leaf=LEAF;
 int main(){
- for(bool sleep:{false,true})for(bool light:{false,true}){
+ for(bool sleep:{false,true})for(bool light:{false,true})for(bool held:{false,true}){
+  mappedInputManager.held=held;
   deepSleepInProgress=sleep;Frontlight.on=light;silentRebootMagic=0;events.clear();
   assert(leaf(255)==0 && events.empty());
   bool prepared=leaf(XP_EPUB_RESTART_PREPARE);
@@ -74,7 +76,7 @@ int main(){
   if(sleep){assert(events.empty());assert(silentRebootMagic==0);continue;}
   assert((events==std::vector<std::string>{"light","log"}));
   assert(silentRebootMagic==SILENT_REBOOT_MAGIC && silentRebootTarget==SILENT_REBOOT_TARGET_READER);
-  assert(silentRebootPayload==(light?SILENT_REBOOT_LIGHT_ON:0));
+  assert(silentRebootPayload==((light?SILENT_REBOOT_LIGHT_ON:0)|(held?SILENT_REBOOT_SUPPRESS_POWER:0)));
   events.push_back("rust-popup");leaf(XP_EPUB_RESTART_FINISH);
   assert((events==std::vector<std::string>{"light","log","rust-popup","delay","restart"}));
  }

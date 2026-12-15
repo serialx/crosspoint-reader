@@ -26,6 +26,8 @@ struct FontDownloadActivity {
   std::promise<void> attempted;
   std::atomic<bool> loan = true;
   unsigned releases = 0;
+  bool fontsSuspended_ = true;
+  struct { const char* uiFontFamilyName = "Family"; } SETTINGS;
   struct RenderLock {
     std::unique_lock<std::mutex> held;
     explicit RenderLock(FontDownloadActivity& activity) {
@@ -40,8 +42,11 @@ struct FontDownloadActivity {
       ++activity.releases;
     }
     Cache* getFontCacheManager() { return this; }
+    void applyUiFont(Cache&, const char* name) {
+      assert(!activity.loan && activity.releases == 1 && name == activity.SETTINGS.uiFontFamilyName);
+    }
     void refreshRegistry() { releaseSdFontCaches(); }
-  } renderer{*this}, fontInstaller_{*this};
+  } renderer{*this}, sdFontSystem{*this};
   void refreshFontRegistry();
   void manifest() { MANIFEST }
   void family() { FAMILY }

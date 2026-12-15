@@ -72,7 +72,7 @@ struct Epub {
     assert(!inModelLock);
     destroyed = true;
   }
-  int getTocIndexForSpineIndex(int) {
+  int getTocIndexForSpineIndex(int) const {
     assert(!destroyed && !inModelLock);
     return 0;
   }
@@ -80,7 +80,7 @@ struct Epub {
     std::string title;
   };
   // Keep temporary allocations observable in optimized oracle builds.
-  [[gnu::noinline]] Item getTocItem(int) {
+  [[gnu::noinline]] Item getTocItem(int) const {
     assert(!destroyed && !inModelLock);
     return {longTitle ? std::string(4096, 'x') : std::string("Remote chapter")};
   }

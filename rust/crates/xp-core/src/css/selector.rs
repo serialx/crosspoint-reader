@@ -1,5 +1,6 @@
 use super::style::{eq, tokens, whitespace};
 use core::cmp::Ordering;
+pub const FIRST_LINE: &[u8] = b"::first-line";
 pub const FIRST_LETTER: &[u8] = b"::first-letter";
 pub const CONTEXT: &[u8] = b"\x1f";
 #[repr(C)]
@@ -230,11 +231,14 @@ pub fn canonical(selector: &[u8]) -> Option<Key<'_>> {
         return None;
     }
     let mut s = selector;
-    let mut first = false;
-    for suffix in [FIRST_LETTER, &FIRST_LETTER[1..]] {
-        if !first && s.len() > suffix.len() && eq(&s[s.len() - suffix.len()..], suffix) {
-            s = &s[..s.len() - suffix.len()];
-            first = true;
+    let mut first = None;
+    for canonical in [FIRST_LETTER, FIRST_LINE] {
+        for suffix in [canonical, &canonical[1..]] {
+            if first.is_none() && s.len() > suffix.len() && eq(&s[s.len() - suffix.len()..], suffix)
+            {
+                s = &s[..s.len() - suffix.len()];
+                first = Some(canonical);
+            }
         }
     }
     if s.iter().any(|c| b"+~[:".contains(c)) {
@@ -269,8 +273,8 @@ pub fn canonical(selector: &[u8]) -> Option<Key<'_>> {
         key.add(b".");
         key.add(c);
     }
-    if first {
-        key.add(FIRST_LETTER);
+    if let Some(suffix) = first {
+        key.add(suffix);
     }
     if has_ancestor {
         key.add(CONTEXT);

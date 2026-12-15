@@ -49,6 +49,11 @@ TEST(ProgressComparison, VisibleOffsetsOrderDifferentMappedPages) {
             ProgressComparison::LocalAhead);
 }
 
+TEST(ProgressComparison, LaterVisibleOffsetCanWinDespiteEarlierMappedPage) {
+  EXPECT_EQ(compareProgress(resolvedOffset(2, 5, 20), 0.4f, resolvedOffset(2, 3, 80), 0.6f),
+            ProgressComparison::RemoteAhead);
+}
+
 TEST(ProgressComparison, MappedPagesOrderPositionsWithoutOffsets) {
   EXPECT_EQ(compareProgress(mappedPage(2, 7), 0.6f, mappedPage(2, 8), 0.5f), ProgressComparison::RemoteAhead);
 }

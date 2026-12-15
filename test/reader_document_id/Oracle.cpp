@@ -22,9 +22,17 @@ bool subscribed = true;
 std::string emitted;
 int locks = 0;
 
+extern "C" void xp_reader_history(XpAppText path, XpAppText, int64_t start, bool chip, uint32_t seconds, uint16_t from,
+                                  uint16_t to) {
+  assert(locks == 0);
+  assert(std::string(reinterpret_cast<const char*>(path.data), path.len) == "/session.epub");
+  assert(start == 100 && !chip && seconds == 10 && from == 123 && to == 456);
+  document_test::event("history");
+}
+
 // Physical fakes observe the actual Rust formatter/emit/append owners.
 struct EventCodec {
-  std::vector<std::pair<std::string, std::string>> vars;
+  std::string line;
 };
 struct EventFile {
   EventCodec* codec;
@@ -53,27 +61,9 @@ XpPluginSequence* eventCodec(XpPluginEventStorage* storage, XpPluginEmitOps* ops
   *ops = {c,
           [](void*) -> uint32_t { return 1; },
           [](void*) -> int64_t { return 1000; },
-          [](void* raw, const char* key, const char* value, bool envelope) {
-            if (!envelope) static_cast<EventCodec*>(raw)->vars.emplace_back(key, value);
-          },
-          [](void*, const char* key, int64_t value) { assert(std::string(key) == "ts" && value == 1000); },
-          [](void*, const char* key) { assert(std::string(key) == "vars"); },
-          [](void* raw, const char**) -> size_t {
-            const auto& vars = static_cast<EventCodec*>(raw)->vars;
-            const char* keys[] = {"book",
-                                  "document",
-                                  "start_time",
-                                  "end_time",
-                                  "duration_seconds",
-                                  "start_progress_bp",
-                                  "end_progress_bp",
-                                  "progress_scale"};
-            const char* values[] = {"100", "110", "10", "123", "456", "10000"};
-            assert(vars.size() == 8 && locks == 0);
-            for (size_t i = 0; i < vars.size(); ++i) assert(vars[i].first == keys[i]);
-            assert(vars[0].second == "/session.epub" && vars[1].second.size() == 32);
-            for (size_t i = 2; i < vars.size(); ++i) assert(vars[i].second == values[i - 2]);
-            return 1;  // The separate plugin fixture checks actual JSON/outbox bytes.
+          [](void* raw, XpPluginSpan bytes) {
+            static_cast<EventCodec*>(raw)->line.append(reinterpret_cast<const char*>(bytes.data), bytes.len);
+            return true;
           },
           nullptr,
           [](void*, size_t) { std::abort(); }};
@@ -91,27 +81,37 @@ void eventAppend(XpPluginAppendStorage* storage, void* event, const XpPluginSubs
   assert(liveCodecs == 1 && liveEventFiles == 0);
   new (storage) EventFile{static_cast<EventCodec*>(event)};
   ++liveEventFiles;
-  *ops = {file, [](void* raw, uint32_t operation, uint64_t) -> uint64_t {
-            auto& f = *static_cast<EventFile*>(raw);
-            switch (operation) {
-              case XP_PLUGIN_FILE_OPEN:
-                f.open = true;
-                return 1;
-              case XP_PLUGIN_FILE_SIZE:
-                assert(f.open);
-                return 0;
-              case XP_PLUGIN_FILE_WRITE:
-                assert(f.open && locks == 0);
-                emitted = f.codec->vars[1].second;
-                document_test::event("emit " + emitted);
-                return 1;
-              case XP_PLUGIN_FILE_FLUSH:
-                assert(f.open);
-                return 0;
-              default:
-                std::abort();
-            }
-          }};
+  *ops = {
+      file, [](void* raw, uint32_t operation, uint64_t) -> uint64_t {
+        auto& f = *static_cast<EventFile*>(raw);
+        switch (operation) {
+          case XP_PLUGIN_FILE_OPEN:
+            f.open = true;
+            return 1;
+          case XP_PLUGIN_FILE_SIZE:
+            assert(f.open);
+            return 0;
+          case XP_PLUGIN_FILE_WRITE: {
+            assert(f.open && locks == 0);
+            const std::string prefix = R"("ts":1000,"vars":{"book":"/session.epub","document":")";
+            const auto& line = f.codec->line;
+            const size_t start = line.find(prefix);
+            assert(start != std::string::npos);
+            emitted = line.substr(start + prefix.size(), 32);
+            assert(
+                line.substr(start + prefix.size() + 32) ==
+                R"(","start_time":"100","end_time":"110","duration_seconds":"10","start_progress_bp":"123","end_progress_bp":"456","progress_scale":"10000"}})"
+                "\n");
+            document_test::event("emit " + emitted);
+            return line.size();
+          }
+          case XP_PLUGIN_FILE_FLUSH:
+            assert(f.open);
+            return 0;
+          default:
+            std::abort();
+        }
+      }};
 }
 std::string owned(XpAppText text) { return {reinterpret_cast<const char*>(text.data), text.len}; }
 struct Result {
@@ -137,7 +137,6 @@ Result run(bool rust, const std::string& path, uint32_t size, int seek, int shor
     if (xp_app_test_document_id(&leaves, {reinterpret_cast<const uint8_t*>(path.c_str()), path.size()}, output))
       digest.assign(reinterpret_cast<const char*>(output), 32);
   } else {
-    assert(readError == -1);
     digest = KOReaderDocumentId::calculate(path);
   }
   return {digest, trace};
@@ -175,7 +174,8 @@ int main() {
         assert(run(false, path, size, -1, -1, true) == run(true, path, size, -1, -1, true));
         cases += 2;
         ++healthyCases;
-        // Native negative reads access out of bounds (bug 7); never execute that oracle branch.
+        // Negative SD reads must abort the native digest as well.
+        if (size > 0) assert(run(false, path, size, -1, -1, false, 0).digest.empty());
         for (int sample = 0; sample < 12; ++sample)
           for (int fault = 0; fault < 4; ++fault) {
             const auto result = run(true, path, size, fault == 0 ? sample : -1, fault == 1 ? sample : -1, false,
@@ -236,7 +236,10 @@ int main() {
                                      {reinterpret_cast<const uint8_t*>(sessionPath.c_str()), sessionPath.size()},
                                      worthy, false);
         std::vector<std::string> trace{"lock", "unlock"};
-        if (worthy) trace.push_back("subscribed");
+        if (worthy) {
+          trace.push_back("history");
+          trace.push_back("subscribed");
+        }
         if (worthy && subscriber) {
           trace.insert(trace.end(), expected.trace.begin(), expected.trace.end());
           if (!failOpen) {
@@ -265,6 +268,7 @@ int main() {
     xp_app_test_document_session(&leaves, &runtime, &resources,
                                  {reinterpret_cast<const uint8_t*>(sessionPath.c_str()), sessionPath.size()}, true,
                                  true);
+    assert(std::count(document_test::trace.begin(), document_test::trace.end(), "history") == 1);
     assert(book_fixture::opened == before + 1 && book_fixture::closed == book_fixture::opened);
     assert(book_fixture::liveFiles == 0 && book_fixture::cacheLocks == 0);
     assert(liveCodecs == 0 && liveEventFiles == 0);

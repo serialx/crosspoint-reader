@@ -30,7 +30,7 @@ if not (a.json_include/'ArduinoJson.h').is_file():
 a.build.mkdir(parents=True, exist_ok=True)
 cmd = ['c++', '-std=c++20', '-DXP_SD_FONT_CATALOG', '-O2', '-I'+str(HERE/'stubs'), '-I'+str(a.source/'src'), '-I'+str(ROOT/'src'), '-I'+str(ROOT/'rust/crates/xp-ffi/include'), '-I'+str(a.json_include), str(HERE/('contract.cpp' if a.contract else 'token_paths.cpp' if a.token_paths else 'oracle.cpp'))]
 if a.token_paths:
-    cmd.append('-finstrument-functions')
+    cmd += ['-finstrument-functions', '-DXP_FFI_HOST_FAULT_INJECTION']
 if a.token_lifetime:
     cmd += ['-DPLUGIN_TOKEN_LIFETIME', str(HERE/'allocation_probe.cpp')]
 if a.asan:
@@ -53,6 +53,9 @@ if a.contract:
 if a.encoding or a.metadata:
     subprocess.run([str(a.build / 'oracle'), '50' if a.encoding else '49'], check=True)
     raise SystemExit(0)
+if not (a.json_faults or a.token_lifetime or a.record):
+    for scenario in range(52, 57):
+        subprocess.run([str(a.build / 'oracle'), str(scenario)], check=True)
 cases = [(i, 0) for i in range(48)]
 if a.json_faults:
     subprocess.run([str(a.build / "oracle"), "51"], check=True)
@@ -74,7 +77,7 @@ if a.token_lifetime:
     memory = b''.join(metrics).decode()
     print(memory, end='')
     if not a.record:
-        assert int(re.search(r'toast_large=(\d+)', memory)[1]) == 4, 'duplicate token retained through toast'
+        assert int(re.search(r'toast_large=(\d+)', memory)[1]) == 3, 'duplicate token retained through toast'
     if a.memory_baseline:
         assert actual == (a.memory_baseline/'actual.txt').read_bytes(), 'token/retry/toast bytes changed'
         before = (a.memory_baseline/'memory.txt').read_text()
@@ -85,7 +88,17 @@ if a.token_lifetime:
 elif a.record:
     golden.write_bytes(gzip.compress(actual,mtime=0))
 else:
-    expected = gzip.decompress(golden.read_bytes())
+    # The upstream atomic token writer keeps the old file on failed saves.
+    # Overlay only those cases, preserving the historical DOM fault reference.
+    pattern = rb'^CASE (\d+) FAULT 0\n(.*?)(?=^CASE |\Z)'
+    baseline = {}
+    for filename in ('golden.txt.gz', 'network-changes.txt.gz'):
+        data = gzip.decompress((HERE / filename).read_bytes())
+        baseline.update({int(i): body for i, body in re.findall(pattern, data, re.M | re.S)})
+    assert set(baseline) == set(range(48))
+    expected = b''.join(f"CASE {i} FAULT {fault}\n".encode() + baseline[i] for i, fault in cases)
+    if a.json_faults:
+        assert all(b'json_attempts=0 ' in row for row in metrics)
     if expected != actual:
         print(''.join(difflib.unified_diff(expected.decode().splitlines(True),actual.decode().splitlines(True)))[:16000])
         raise SystemExit('plugin oracle differs')

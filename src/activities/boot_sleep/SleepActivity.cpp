@@ -25,9 +25,19 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "SleepCoverCache.h"
+#include "SleepFrame.h"
+#include "SleepOverlayPixels.h"
+#include "activities/reader/ReaderSleepPage.h"
 #include "activities/reader/ReaderUtils.h"
+#include "activities/util/ViewerImagePresentation.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+
+struct SleepCover {
+  const Bitmap& bitmap;
+  const std::string& path;  // cppcheck-suppress unusedStructMember // UC8253 prepareCover reopens this path.
+  const Bitmap* gray = nullptr;
+};
 
 namespace {
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
@@ -54,10 +64,8 @@ HalDisplay::GrayscaleMode sleepGrayscaleMode(const GfxRenderer& renderer) {
              : HalDisplay::GrayscaleMode::Absolute;
 }
 
-// SSD absolute images use the new thresholds; other panels retain legacy tuning.
 bool useOriginalCoverThresholds(const GfxRenderer& renderer) {
   return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-         display.getController() == HalDisplay::Controller::SSD1677 &&
          SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
 }
 
@@ -117,6 +125,32 @@ BitmapPlacement calculateBitmapPlacement(const int bitmapWidth, const int bitmap
                         SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP);
   return {placement.x, placement.y, placement.crop_x, placement.crop_y};
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] bool showSleepBitmapBands(GfxRenderer& renderer, const Bitmap& original, const char* path,
+                                            bool dither, bool thresholds) {
+  const auto position = calculateBitmapPlacement(original.getWidth(), original.getHeight(), renderer);
+  const int width = original.getWidth(), height = original.getHeight();
+  const PlacedSleepBitmap place(original, renderer, position.x, position.y, position.cropX, position.cropY);
+  const bool mapped = width != place.width || height != place.height || position.cropX != 0 || position.cropY != 0;
+  const auto filter = SETTINGS.sleepScreenCoverFilter;
+  auto page =
+      makeUniqueNoThrow<ViewerImagePresentation>(renderer, place.x, place.y, place.width, place.height,
+                                                 original.hasGreyscale() && filter == CrossPointSettings::NO_FILTER);
+  if (!page || !page->allocate()) return false;
+  {
+    // Keep the stock bitmap and its ditherer at the first row until admission succeeds.
+    HalFile input;
+    if (!Storage.openFileForRead("SLP", path, input)) return false;
+    Bitmap bitmap(input, dither, thresholds);
+    if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getWidth() != original.getWidth() ||
+        bitmap.getHeight() != original.getHeight() || bitmap.getBpp() != original.getBpp() ||
+        !(mapped ? page->readPlacedBitmap(bitmap, place) : page->readBitmap(bitmap)))
+      return false;
+  }
+  return page->showSleep(filter == CrossPointSettings::INVERTED_BLACK_AND_WHITE);
+}
+#endif
 
 bool parseOverlayBmpHeader(HalFile& file, OverlayBmpInfo& info, const bool logErrors) {
   if (!file) return false;
@@ -187,8 +221,9 @@ uint8_t quantizeOverlayLum(const uint8_t lum) {
   return lum >> 6;
 }
 
-bool renderTransparentOverlayPass(HalFile& file, const OverlayBmpInfo& info, const BitmapPlacement& placement,
-                                  const GfxRenderer& renderer, uint8_t* row, const TransparentOverlayPass pass) {
+template <typename PutPixel>
+bool readTransparentOverlay(HalFile& file, const OverlayBmpInfo& info, const BitmapPlacement& placement,
+                            const GfxRenderer& renderer, uint8_t* row, PutPixel putPixel) {
   if (!file.seek(info.dataOffset)) {
     LOG_ERR("SLP", "Failed to seek transparent overlay pixel data");
     return false;
@@ -242,26 +277,23 @@ bool renderTransparentOverlayPass(HalFile& file, const OverlayBmpInfo& info, con
       if (alpha < MIN_VISIBLE_ALPHA || alpha <= bayerThreshold4x4(screenX, screenY)) continue;
 
       const uint8_t lum = (77u * pixel[2] + 150u * pixel[1] + 29u * pixel[0]) >> 8;
-      const uint8_t level = quantizeOverlayLum(lum);
-
-      switch (pass) {
-        case TransparentOverlayPass::BW:
-          // Same first pass as custom bitmap sleep: all non-white levels are painted black.
-          // Transparent overlay's only difference is that opaque white explicitly erases underlying text.
-          renderer.drawPixel(screenX, screenY, level < 3);
-          break;
-        case TransparentOverlayPass::GrayscaleLsb:
-        case TransparentOverlayPass::GrayscaleMsb: {
-          const auto planePixel =
-              grayPlanePixel(level, pass == TransparentOverlayPass::GrayscaleMsb, renderer.grayPlanesAreAbsolute());
-          if (planePixel.write) renderer.drawPixel(screenX, screenY, planePixel.black);
-          break;
-        }
-      }
+      putPixel(screenX, screenY, quantizeOverlayLum(lum));
     }
   }
-
   return true;
+}
+
+bool renderTransparentOverlayPass(HalFile& file, const OverlayBmpInfo& info, const BitmapPlacement& placement,
+                                  const GfxRenderer& renderer, uint8_t* row, const TransparentOverlayPass pass) {
+  return readTransparentOverlay(file, info, placement, renderer, row, [&](int x, int y, uint8_t level) {
+    if (pass == TransparentOverlayPass::BW) {
+      renderer.drawPixel(x, y, level < 3);
+    } else {
+      const auto planePixel =
+          grayPlanePixel(level, pass == TransparentOverlayPass::GrayscaleMsb, renderer.grayPlanesAreAbsolute());
+      if (planePixel.write) renderer.drawPixel(x, y, planePixel.black);
+    }
+  });
 }
 
 // Starts a gray plane under an overlay. Absolute planes keep the B/W base; other gray planes carry only
@@ -331,8 +363,98 @@ AlphaScanResult scanForUsefulAlpha(HalFile& file, const OverlayBmpInfo& info, ui
   return AlphaScanResult::NotUseful;
 }
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+struct PngOverlay {
+  const std::string& path;
+  const RenderConfig& config;
+  const int sourceHeight;
+};
+
+[[gnu::noinline]] std::unique_ptr<ViewerImagePresentation> prepareCover(GfxRenderer& renderer, const SleepCover& cover,
+                                                                        bool gray, const PngOverlay* png = nullptr) {
+  const int width = renderer.getScreenWidth(), height = renderer.getScreenHeight();
+  const int coverWidth = cover.bitmap.getWidth(), coverHeight = cover.bitmap.getHeight();
+  const auto placement = calculateBitmapPlacement(coverWidth, coverHeight, renderer);
+  const PlacedSleepBitmap place(cover.bitmap, renderer, placement.x, placement.y, placement.cropX, placement.cropY);
+  auto frame = makeUniqueNoThrow<ViewerImagePresentation>(renderer, 0, 0, width, height, gray);
+  if (!frame) return nullptr;
+  HalFile file;
+  if (!Storage.openFileForRead("SLP", cover.path, file)) return nullptr;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getWidth() != coverWidth ||
+      bitmap.getHeight() != coverHeight || bitmap.getBpp() != cover.bitmap.getBpp())
+    return nullptr;
+  const auto filter = SETTINGS.sleepScreenCoverFilter;
+  auto read = [&](int first, int end) {
+    if (!frame->readCoverRows(bitmap, place, first, end)) return false;
+    if (filter != CrossPointSettings::NO_FILTER || !cover.gray)
+      frame->flattenCover(filter == CrossPointSettings::INVERTED_BLACK_AND_WHITE, first, end);
+    return true;
+  };
+  if (png) {
+    // Keep only the cover rows behind the PNG while its inflate window is live.
+    const int first = png->config.y;
+    const int end =
+        std::min(height, first + (png->config.useExactDimensions ? png->config.maxHeight : png->sourceHeight));
+    if (!read(first, end) || !frame->overlayPng(png->path, png->config) || !read(0, first) || !read(end, height))
+      return nullptr;
+  } else if (!read(0, height)) {
+    return nullptr;
+  }
+  frame->complete = true;
+  return frame;
+}
+
+[[gnu::noinline]] bool showRegularCoverBands(GfxRenderer& renderer, const SleepCover& cover, const Bitmap& overlay,
+                                             const char* path, bool gray) {
+  const auto pos = calculateBitmapPlacement(overlay.getWidth(), overlay.getHeight(), renderer);
+  const PlacedSleepBitmap place(overlay, renderer, pos.x, pos.y, pos.cropX, pos.cropY);
+  auto frame = prepareCover(renderer, cover, gray);
+  if (!frame || !place.readOverlay(path, overlay, frame.get(), [](void* ctx, int x, int y, uint8_t level) {
+        static_cast<ViewerImagePresentation*>(ctx)->setPackedPixel(x, y, level);
+      }))
+    return false;
+  if (!frame->showSleep(false)) return false;
+  LOG_INF("SLP", "Cover and regular BMP admitted");
+  return true;
+}
+
+[[gnu::noinline]] bool showPngCoverBands(GfxRenderer& renderer, const SleepCover& cover, const PngOverlay& overlay) {
+  auto frame = prepareCover(renderer, cover, true, &overlay);
+  if (!frame || !frame->showSleep(false)) return false;
+  LOG_INF("SLP", "Cover and PNG admitted");
+  return true;
+}
+
+[[gnu::noinline]] bool showSleepOverlayBitmap(GfxRenderer& renderer, const SleepCover* cover, DetachedRows* background,
+                                              bool invert, const char* path, const Bitmap& bitmap) {
+  if (cover) return showRegularCoverBands(renderer, *cover, bitmap, path, cover->gray || bitmap.hasGreyscale());
+  if (!background) return false;
+  const auto placement = calculateBitmapPlacement(bitmap.getWidth(), bitmap.getHeight(), renderer);
+  const PlacedSleepBitmap place(bitmap, renderer, placement.x, placement.y, placement.cropX, placement.cropY);
+  auto artwork = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, invert);
+  return artwork && place.readOverlay(path, bitmap, artwork.get(), [](void* ctx, int x, int y, uint8_t level) {
+    static_cast<SleepOverlayPixels*>(ctx)->pixel(x, y, level);
+  }) && artwork->show(bitmap.hasGreyscale());
+}
+
+[[gnu::noinline]] bool showAlphaCoverBands(GfxRenderer& renderer, const SleepCover& cover, HalFile& overlay,
+                                           const OverlayBmpInfo& info, const BitmapPlacement& placement, uint8_t* row) {
+  auto frame = prepareCover(renderer, cover, true);
+  if (!frame) return false;
+  if (!readTransparentOverlay(overlay, info, placement, renderer, row,
+                              [&](int x, int y, uint8_t level) { frame->setPackedPixel(x, y, level); }))
+    return false;
+  if (!frame->showSleep(false)) return false;
+  LOG_INF("SLP", "Cover and alpha BMP admitted");
+  return true;
+}
+#endif
+
 AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& renderer, const char* pathForLog,
-                                                  const Bitmap* grayCover) {
+                                                  bool banded, const SleepCover* cover, DetachedRows* background,
+                                                  bool invert) {
+  const Bitmap* grayCover = cover ? cover->gray : nullptr;
   OverlayBmpInfo info;
   if (!parseOverlayBmpHeader(file, info, false)) return AlphaOverlayResult::NotAlphaOverlay;
 
@@ -349,6 +471,22 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
 
   LOG_DBG("SLP", "Rendering transparent overlay: %s (%dx%d)", pathForLog, info.width, info.height);
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (banded && background && !cover) {
+    auto art = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, invert);
+    if (art &&
+        readTransparentOverlay(file, info, placement, renderer, row.get(),
+                               [&](int x, int y, uint8_t level) { art->pixel(x, y, level); }) &&
+        art->show(true))
+      return AlphaOverlayResult::Rendered;
+  }
+  if (banded && cover && display.usesBandPath() &&
+      showAlphaCoverBands(renderer, *cover, file, info, placement, row.get()))
+    return AlphaOverlayResult::Rendered;
+  if (banded) return AlphaOverlayResult::Error;
+#else
+  (void)banded;
+#endif
   if (!renderTransparentOverlayPass(file, info, placement, renderer, row.get(), TransparentOverlayPass::BW))
     return AlphaOverlayResult::Error;
   const bool absolute = renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
@@ -388,7 +526,7 @@ AlphaOverlayResult tryRenderTransparentOverlayBmp(HalFile& file, GfxRenderer& re
 
 enum class SleepRecentKind : uint8_t { Standard, Overlay };
 
-bool findNextValidSleepImage(HalFile& dir, const SleepRecentKind recentKind, char* name) {
+HalFile findNextSleepCandidate(HalFile& dir, const SleepRecentKind recentKind, char* name) {
   for (auto dirFile = dir.openNextFile(); dirFile; dirFile = dir.openNextFile()) {
     if (dirFile.isDirectory()) continue;
 
@@ -402,22 +540,29 @@ bool findNextValidSleepImage(HalFile& dir, const SleepRecentKind recentKind, cha
       continue;
     }
 
-    const bool isValid = isBmp ? [&dirFile]() {
-      Bitmap bitmap(dirFile);
-      return bitmap.parseHeaders() == BmpReaderError::Ok;
-    }()
-                               : isValidPngHeader(dirFile);
-    if (!isValid) {
-      LOG_DBG("SLP", "Skipping invalid sleep image: %s", name);
-      continue;
-    }
-    return true;
+    return dirFile;
   }
-  return false;
+  return {};
+}
+
+bool isValidSleepCandidate(HalFile& file, const char* name) {
+  if (FsHelpers::hasPngExtension(std::string_view{name})) return isValidPngHeader(file);
+  Bitmap bitmap(file);
+  return bitmap.parseHeaders() == BmpReaderError::Ok;
+}
+
+HalFile openSleepCandidate(const char* dirPath, uint16_t localIndex, SleepRecentKind recentKind, char* name) {
+  auto dir = Storage.open(dirPath);
+  if (!dir || !dir.isDirectory()) return {};
+  for (uint16_t index = 0; index < localIndex; ++index) {
+    if (!findNextSleepCandidate(dir, recentKind, name)) return {};
+  }
+  return findNextSleepCandidate(dir, recentKind, name);
 }
 
 bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, const SleepRecentKind recentKind,
                            std::string& selectedPath) {
+  selectedPath.clear();
   auto name = makeUniqueNoThrow<char[]>(MAX_SLEEP_FILE_NAME_LEN);
   if (!name) {
     LOG_ERR("SLP", "OOM: sleep filename buffer");
@@ -433,7 +578,7 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
     if (!dir || !dir.isDirectory()) continue;
 
     const auto remainingCapacity = static_cast<uint16_t>(UINT16_MAX - fileCount);
-    while (directoryCounts[i] < remainingCapacity && findNextValidSleepImage(dir, recentKind, name.get())) {
+    while (directoryCounts[i] < remainingCapacity && findNextSleepCandidate(dir, recentKind, name.get())) {
       directoryCounts[i]++;
     }
     fileCount = static_cast<uint16_t>(fileCount + directoryCounts[i]);
@@ -443,33 +588,101 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
 
   auto& cycle = recentKind == SleepRecentKind::Overlay ? APP_STATE.overlayCycle : APP_STATE.sleepCycle;
   auto nextCycle = cycle;
-  const uint16_t randomFileIndex = nextCycle.next(fileCount);
+  const uint16_t lastShown = (cycle.count & 0xffff) == fileCount ? cycle.state & 0xffff : UINT16_MAX;
+  uint16_t index = nextCycle.next(fileCount);
+  bool wrapped = false;
+  std::unique_ptr<uint8_t[]> validCandidates;
+  const auto candidateBit = [](uint32_t index) { return 1u << (index % 8); };
+  for (uint16_t attempted = 0; attempted < fileCount; ++attempted) {
+    if (!validCandidates || (validCandidates[index / 8] & candidateBit(index))) {
+      const size_t directoryIndex = index < directoryCounts[0] ? 0 : 1;
+      const uint16_t localIndex = directoryIndex == 0 ? index : index - directoryCounts[0];
+      const char* dirPath = dirPaths[directoryIndex];
+      auto file = openSleepCandidate(dirPath, localIndex, recentKind, name.get());
+      if (!file) return !selectedPath.empty();
 
-  size_t directoryIndex = 0;
-  uint16_t localIndex = randomFileIndex;
-  if (randomFileIndex >= directoryCounts[0]) {
-    directoryIndex = 1;
-    localIndex = static_cast<uint16_t>(randomFileIndex - directoryCounts[0]);
-  }
+      if (validCandidates || isValidSleepCandidate(file, name.get())) {
+        const bool deferredLast = !selectedPath.empty();
+        selectedPath.reserve(strlen(dirPath) + 1 + strlen(name.get()));
+        selectedPath = dirPath;
+        selectedPath += '/';
+        selectedPath += name.get();
+        // Repeat the last image only if this search finds no other valid candidate.
+        if (index != lastShown) {
+          if (wrapped || deferredLast) nextCycle.restartAtCurrent(wrapped);
+          cycle = nextCycle;
+          APP_STATE.saveToFile();
+          return true;
+        }
+      } else {
+        // Validate in directory order once, then retry in shuffle order using one bit per candidate.
+        file.close();
+        const size_t bitmapBytes = (static_cast<size_t>(fileCount) + 7) / 8;
+        validCandidates = makeUniqueNoThrow<uint8_t[]>(bitmapBytes);
+        if (!validCandidates) {
+          LOG_ERR("SLP", "OOM: sleep candidate map (%zu bytes)", bitmapBytes);
+          return !selectedPath.empty();
+        }
+        uint32_t candidateIndex = 0;
+        for (size_t i = 0; i < DIRECTORY_COUNT; ++i) {
+          if (directoryCounts[i] == 0) continue;
+          auto dir = Storage.open(dirPaths[i]);
+          if (!dir || !dir.isDirectory()) return !selectedPath.empty();
+          for (uint16_t entry = 0; entry < directoryCounts[i]; ++entry, ++candidateIndex) {
+            auto candidate = findNextSleepCandidate(dir, recentKind, name.get());
+            if (!candidate) return !selectedPath.empty();
+            if (candidateIndex != index && isValidSleepCandidate(candidate, name.get())) {
+              validCandidates[candidateIndex / 8] |= candidateBit(candidateIndex);
+            }
+          }
+        }
+      }
+    }
 
-  auto dir = Storage.open(dirPaths[directoryIndex]);
-  if (!dir || !dir.isDirectory()) {
-    LOG_ERR("SLP", "Failed to open selected sleep image directory: %s", dirPaths[directoryIndex]);
-    return false;
+    if (attempted + 1 == fileCount) break;
+    if ((nextCycle.count >> 16) == 0) {
+      // Walk the same permutation past its boundary until a valid file is found.
+      nextCycle.count |= static_cast<uint32_t>(fileCount) << 16;
+      wrapped = true;
+    }
+    index = nextCycle.next(fileCount);
   }
-  for (uint16_t index = 0; index <= localIndex; ++index) {
-    if (!findNextValidSleepImage(dir, recentKind, name.get())) return false;
-  }
-
-  const char* selectedDirPath = dirPaths[directoryIndex];
-  selectedPath.reserve(strlen(selectedDirPath) + 1 + strlen(name.get()));
-  selectedPath = selectedDirPath;
-  selectedPath += "/";
-  selectedPath += name.get();
-  cycle = nextCycle;
-  APP_STATE.saveToFile();
-  return true;
+  return !selectedPath.empty();
 }
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+struct SleepBackground {
+  DetachedRows& page;
+  bool invert;
+
+  void copy(uint8_t* dest, const uint8_t* source, size_t n) const {
+    if (invert) {
+      for (size_t i = 0; i < n; ++i) dest[i] = ~source[i];
+    } else {
+      if (dest != source) memcpy(dest, source, n);
+    }
+  }
+
+  bool present(GfxRenderer& renderer) {
+    auto frame = makeUniqueNoThrow<ListBandPresentation>(renderer, XpUiScene{});
+    return frame &&
+           frame->prepareRaster(
+               [](void* ctx, const XpGlyphTarget& strip) {
+                 const auto& old = *static_cast<SleepBackground*>(ctx);
+                 if (old.page) {
+                   const auto* data = old.page.band(strip.originY, strip.rows);
+                   if (!data) return false;
+                   old.copy(strip.buffer, data, strip.bufferLen);
+                 } else {
+                   memset(strip.buffer, 0xff, strip.bufferLen);
+                 }
+                 return true;
+               },
+               this, nullptr, page.redrawScratch()) &&
+           frame->presentMessage(tr(STR_ENTERING_SLEEP));
+  }
+};
+#endif
 
 bool drawSleepPopupPreservingFrame(GfxRenderer& renderer) {
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -499,47 +712,153 @@ bool drawSleepPopupPreservingFrame(GfxRenderer& renderer) {
   return true;
 }
 
-void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
+void releaseSleepFontCaches(const GfxRenderer& renderer) {
   if (auto* fcm = renderer.getFontCacheManager()) {
     LOG_DBG("SLP", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
     fcm->releaseSdFontCaches();
-    LOG_DBG("SLP", "Free heap before sleep image decode: %d bytes", ESP.getFreeHeap());
+    LOG_DBG("SLP", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
 }
 
 }  // namespace
 
-void SleepActivity::onEnter() {
-  Activity::onEnter();
-  sleepPlan = xp_ui_sleep_plan(
+const Bitmap* SleepActivity::grayCover() {
+  const auto* cover = drawing().cover;
+  return cover ? cover->gray : nullptr;
+}
+
+XpUiSleepPlan SleepActivity::planForEntry() const {
+  return xp_ui_sleep_plan(
       SETTINGS.sleepScreen, fromTimeout,
       SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT,
       APP_STATE.lastSleepFromReader, display.isInverted());
-  if (sleepPlan.normalize_polarity) display.setInverted(false);
-  if (sleepPlan.invert_frame) renderer.invertScreen();
-  if (sleepPlan.route != XP_UI_SLEEP_QUICK) {
+}
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+namespace {
+// Activity teardown can submit a replacement after the old model has been frozen.
+bool replaySleepUnderlay(void* owner, PresentationSource::Use use, void* context, DetachedRows*, bool) {
+  auto* rows = static_cast<DetachedRows*>(owner);
+  if (!rows || !use || !rows->prepare()) return false;
+  PresentationSource::deliver(*rows, use, context, nullptr);
+  return true;
+}
+
+bool captureSleepUnderlay(GfxRenderer& renderer, DetachedRows& rows, bool repeat) {
+  rows.forSleep = true;
+  if (const auto* source = renderer.displayedSource()) return source->captureDetachedRows(rows, repeat);
+  return false;
+}
+}  // namespace
+
+void SleepActivity::prepareForSleep() {
+  if (!display.usesBandPath()) return;
+  auto* entry = std::get_if<Entering>(&state);
+  if (!entry) return;
+  const auto plan = planForEntry();
+  entry->previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
+  if (captureSleepUnderlay(renderer, entry->previous, plan.preserve_frame)) {
+    renderer.publishPresentation(&entry->previous, replaySleepUnderlay);
+  }
+  endReaderSleepPage();
+}
+#endif
+
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+[[gnu::noinline]] void SleepActivity::refreshSleepSource(const XpUiSleepPlan& plan, DetachedRows& previous) {
+  RenderLock lock(RenderLock::Mode::Try);
+  const auto* latest = lock.ownsLock() ? renderer.displayedSource() : nullptr;
+  const bool frozen = latest && latest->owner == &previous && latest->replay == replaySleepUnderlay;
+  renderer.endSleepUnderlay(previous);
+  if (frozen) return;
+  // An activity exit can replace the captured page, for example with the viewer's white screen.
+  previous.reset();
+  previous.allowChangedSource = plan.route == XP_UI_SLEEP_QUICK;
+  if (lock.ownsLock()) captureSleepUnderlay(renderer, previous, plan.preserve_frame);
+}
+
+[[gnu::noinline]] void SleepActivity::showQuickSleep(DetachedRows& previous) {
+  const bool shown = previous.prepare() && paintBootView(XP_UI_BOOT_MOON, XP_UI_NONE, {.underlay = &previous});
+  previous.reset();
+  if (shown) return;
+  if (Storage.exists(SLEEP_FRAME_FILE)) Storage.remove(SLEEP_FRAME_FILE);
+  display.setInverted(false);
+  SleepStandby standby;
+  if (reserveSleepScreen(standby, true)) {
+    display.swapIdleResidentSource(standby.parked);
+    renderer.displayBuffer(kSleepClean);
+  }
+}
+
+[[gnu::noinline]] void SleepActivity::prepareSleepArtwork(const XpUiSleepPlan& plan, SleepStandby& standby,
+                                                          DetachedRows& previous, DetachedRows& background) {
+  const auto orientation = renderer.getOrientation();
+  if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Portrait);
+  reserveSleepScreen(standby, plan.dark_default);
+  renderer.setOrientation(orientation);
+  if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+  if (standby.parked) {
+    previous.prepare();
+    SleepBackground underlay{previous, plan.invert_frame != 0};
+    underlay.present(renderer);
+  }
+  if (plan.preserve_frame && previous.releasePixels()) background.swap(previous);
+  previous.reset();
+  if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Portrait);
+  if (gpio.isUsbConnected()) display.refreshVcom();
+}
+#endif
+
+void SleepActivity::onEnter() {
+  Activity::onEnter();
+  const auto plan = planForEntry();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    auto& previous = std::get<Entering>(state).previous;
+    refreshSleepSource(plan, previous);
+    if (plan.route == XP_UI_SLEEP_QUICK) return showQuickSleep(previous);
+    if (plan.normalize_polarity) display.setInverted(false);
+    SleepStandby standby;
+    DetachedRows background;
+    prepareSleepArtwork(plan, standby, previous, background);
+    state.emplace<Drawing>(Drawing{plan});
+    renderSleepRoute(plan.route, &background);
+    // A transparent overlay can rebuild the reader status from SD glyphs during transfer.
+    if (plan.release_fonts) releaseSleepFontCaches(renderer);
+    if (standby.parked && drawing().plan.route == XP_UI_SLEEP_DEFAULT) {
+      display.swapIdleResidentSource(standby.parked);
+      renderer.displayBuffer(kSleepClean);
+    }
+    return;
+  }
+#endif
+  if (plan.normalize_polarity) display.setInverted(false);
+  if (plan.invert_frame) renderer.invertScreen();
+  if (plan.route != XP_UI_SLEEP_QUICK) {
     if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-    if (sleepPlan.preserve_frame)
+    if (plan.preserve_frame)
       drawSleepPopupPreservingFrame(renderer);
     else
       GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
     if (APP_STATE.lastSleepFromReader) renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-    if (sleepPlan.release_fonts) releaseSdFontCachesForDecode(renderer);
+    if (gpio.isUsbConnected()) display.refreshVcom();
+    if (plan.release_fonts) releaseSleepFontCaches(renderer);
   }
-  renderSleepRoute(sleepPlan.route);
+  state.emplace<Drawing>(Drawing{plan});
+  renderSleepRoute(plan.route);
 }
 
-void SleepActivity::renderSleepRoute(const uint8_t route) {
+void SleepActivity::renderSleepRoute(const uint8_t route, DetachedRows* background) {
   switch (static_cast<XpUiSleepRoute>(route)) {
     case XP_UI_SLEEP_DEFAULT:
       return renderDefaultSleepScreen();
     case XP_UI_SLEEP_CUSTOM:
       return renderCustomSleepScreen();
     case XP_UI_SLEEP_COVER:
-      if (renderCoverSleepScreen()) return;
-      return renderSleepRoute(sleepPlan.fallback);
+      if (renderCoverSleepScreen(background)) return;
+      return renderSleepRoute(drawing().plan.fallback, background);
     case XP_UI_SLEEP_OVERLAY:
-      return renderTransparentCustomSleepScreen();
+      return renderTransparentCustomSleepScreen(background);
     case XP_UI_SLEEP_BLANK:
       return renderBlankSleepScreen();
     case XP_UI_SLEEP_QUICK:
@@ -548,29 +867,47 @@ void SleepActivity::renderSleepRoute(const uint8_t route) {
   LOG_ERR("RUI", "Invalid sleep route: %u", route);
 }
 
-SleepActivity::BmpProbe SleepActivity::renderScreenReadyBmp(HalFile& file) {
+SleepActivity::BmpProbe SleepActivity::renderScreenReadyBmp(HalFile& file, const char* path, bool& nativePalette) {
   Bitmap source(file);
   if (source.parseHeaders() != BmpReaderError::Ok) return BmpProbe::Invalid;
+  nativePalette = source.hasNativePalette();
   if (source.getWidth() != renderer.getScreenWidth() || source.getHeight() != renderer.getScreenHeight() ||
-      source.getBpp() > 2)
+      !nativePalette)
     return BmpProbe::NeedsConversion;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    renderBlankSleepScreen();
+    return showSleepBitmapBands(renderer, source, path, false, false) ? BmpProbe::Rendered : BmpProbe::Refused;
+  }
+#endif
   renderBitmapSleepScreen(source);
   return BmpProbe::Rendered;
 }
 
-bool SleepActivity::renderBmpFile(HalFile& file, const BmpSource source, const bool originalThresholds) {
+SleepActivity::BmpProbe SleepActivity::renderBmpFile(HalFile& file, const char* path, const BmpSource source,
+                                                     const bool originalThresholds) {
   Bitmap bitmap(file, source == BmpSource::Original, originalThresholds);
-  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
-  if (source == BmpSource::Cache && !bitmap.hasCompletePixelData()) return false;
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) return BmpProbe::Invalid;
+  if (source == BmpSource::Cache && !bitmap.hasCompletePixelData()) return BmpProbe::Invalid;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    renderBlankSleepScreen();
+    return showSleepBitmapBands(renderer, bitmap, path, source == BmpSource::Original, originalThresholds)
+               ? BmpProbe::Rendered
+               : BmpProbe::Refused;
+  }
+#endif
   renderBitmapSleepScreen(bitmap);
-  return true;
+  return BmpProbe::Rendered;
 }
 
 bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
   HalFile file;
   if (!Storage.openFileForRead("SLP", path, file)) return false;
   LOG_DBG("SLP", "Loading: %s", path.c_str());
-  switch (renderScreenReadyBmp(file)) {
+  bool nativePalette = false;
+  switch (renderScreenReadyBmp(file, path.c_str(), nativePalette)) {
+    case BmpProbe::Refused:
     case BmpProbe::Invalid:
       return false;
     case BmpProbe::Rendered:
@@ -586,7 +923,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
     // Same-sized BMPs share a byte count, so the key also needs the modification time.
     SleepCoverCache::Paths paths;
     if (SleepCoverCache::makePaths(paths, path, file.size(), file.modificationTime(), renderer.getScreenWidth(),
-                                   renderer.getScreenHeight(), crop, thresholds)) {
+                                   renderer.getScreenHeight(), crop, thresholds, nativePalette, panelGrayLevelsTag())) {
       if (!Storage.exists(paths.final)) {
         HalFile out;
         bool ok = Storage.openFileForWrite("SLP", paths.temp, out) &&
@@ -597,7 +934,9 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
       }
       HalFile cached;
       if (Storage.openFileForRead("SLP", paths.final, cached)) {
-        if (renderBmpFile(cached, BmpSource::Cache)) return true;
+        const auto result = renderBmpFile(cached, paths.final, BmpSource::Cache);
+        if (result == BmpProbe::Rendered) return true;
+        if (result == BmpProbe::Refused) return false;
         cached.close();
         Storage.remove(paths.final);
       }
@@ -605,7 +944,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) {
     LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
   }
 
-  return renderBmpFile(file, BmpSource::Original, thresholds);
+  return renderBmpFile(file, path.c_str(), BmpSource::Original, thresholds) == BmpProbe::Rendered;
 }
 
 void SleepActivity::renderCustomSleepScreen() {
@@ -622,13 +961,16 @@ void SleepActivity::renderCustomSleepScreen() {
   renderDefaultSleepScreen();
 }
 
-// Sleep screens paint with a single HALF refresh (stock parity): the OEM X4
-// firmware's only clean refresh in normal operation is the single-pass 0xD7
-// sequence, used once for the sleep image. It never runs the multi-flash GC
-// waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
 void SleepActivity::renderDefaultSleepScreen() {
+  if (!drawing().plan.preserve_frame) renderBlankSleepScreen();
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    drawing().plan.route = XP_UI_SLEEP_DEFAULT;
+    return;
+  }
+#endif
   if (!paintBootView(XP_UI_BOOT_SLEEP, XP_UI_NONE, ViewData{tr(STR_SLEEPING)})) return;
-  if (sleepPlan.dark_default) renderer.invertScreen();
+  if (drawing().plan.dark_default) renderer.invertScreen();
   renderer.displayBuffer(kSleepClean);
 }
 
@@ -643,9 +985,13 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
-  if (!preserveBackground) renderer.clearScreen();
+  const bool cleanFirst = !preserveBackground && SETTINGS.sleepScreen != CrossPointSettings::COVER_TRANSPARENT;
+  if (cleanFirst) renderBlankSleepScreen();
+  if (!preserveBackground) {
+    renderer.clearScreen();
+  }
 
-  const bool hasGreyscale = (bitmap.hasGreyscale() || (preserveBackground && overlayGrayCover)) &&
+  const bool hasGreyscale = (bitmap.hasGreyscale() || (preserveBackground && grayCover())) &&
                             (preserveBackground || SETTINGS.sleepScreenCoverFilter ==
                                                        CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
 
@@ -660,12 +1006,13 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   }
 
   // Cover + Transparent: the B/W cover is the overlay's background; the overlay renderers redraw its gray planes.
-  if (overlayCover == &bitmap) {
+  if (drawing().cover && &drawing().cover->bitmap == &bitmap) {
+    auto& cover = *drawing().cover;
     if (hasGreyscale && renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported()) {
-      overlayGrayCover = &bitmap;
+      cover.gray = &bitmap;
     }
     renderTransparentCustomSleepScreen();
-    overlayGrayCover = nullptr;
+    cover.gray = nullptr;
     return;
   }
 
@@ -676,7 +1023,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     return;
   }
   if (absolute) {
-    cleanBeforeAbsoluteGray(renderer);
+    if (!cleanFirst) cleanBeforeAbsoluteGray(renderer);
     if (!renderer.displayGrayscaleBase(sleepGrayscaleMode(renderer))) return;
   } else if (hasGreyscale) {
     // OEM grayscale pipeline base. Must stay HALF: the gray nudge LUT is
@@ -696,7 +1043,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
         break;
       }
       if (preserveBackground) {
-        if (!beginOverlayGrayPlane(renderer, overlayGrayCover, plane, absolute)) {
+        if (!beginOverlayGrayPlane(renderer, grayCover(), plane, absolute)) {
           ready = false;
           break;
         }
@@ -721,11 +1068,18 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   }
 }
 
-bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog) {
-  const auto alphaResult = tryRenderTransparentOverlayBmp(file, renderer, pathForLog, overlayGrayCover);
+bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog, DetachedRows* background) {
+  const bool banded = display.usesBandPath();
+  const auto alphaResult = tryRenderTransparentOverlayBmp(file, renderer, pathForLog, banded, drawing().cover,
+                                                          background, drawing().plan.invert_frame);
   if (alphaResult == AlphaOverlayResult::Rendered) return true;
   if (alphaResult == AlphaOverlayResult::Error) return false;
+  return renderRegularSleepOverlay(file, pathForLog, background);
+}
 
+// The earlier alpha decoder never needs the ordinary BMP parser on its stack.
+[[gnu::noinline]] bool SleepActivity::renderRegularSleepOverlay(HalFile& file, const char* pathForLog,
+                                                                DetachedRows* background) {
   Bitmap bitmap(file);
   const auto parseResult = bitmap.parseHeaders();
   if (parseResult != BmpReaderError::Ok) {
@@ -736,11 +1090,16 @@ bool SleepActivity::renderSleepOverlayFile(HalFile& file, const char* pathForLog
   LOG_DBG("SLP", "Rendering regular BMP sleep overlay: %s (%dx%d)", pathForLog, bitmap.getWidth(), bitmap.getHeight());
   // drawBitmap leaves white pixels untouched; skipping the initial clear makes
   // them transparent while retaining the existing grayscale pipeline.
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath())
+    return showSleepOverlayBitmap(renderer, drawing().cover, background, drawing().plan.invert_frame, pathForLog,
+                                  bitmap);
+#endif
   renderBitmapSleepScreen(bitmap, true);
   return true;
 }
 
-bool SleepActivity::renderTransparentOverlayPng(const std::string& path) {
+bool SleepActivity::renderTransparentOverlayPng(const std::string& path, DetachedRows* background) {
   ImageDimensions dimensions;
   if (!PngToFramebufferConverter::getDimensionsStatic(path, dimensions)) return false;
 
@@ -759,6 +1118,14 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) {
   PngToFramebufferConverter converter;
   LOG_DBG("SLP", "Rendering transparent PNG overlay: %s (%dx%d)", path.c_str(), dimensions.width, dimensions.height);
 
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    if (drawing().cover) return showPngCoverBands(renderer, *drawing().cover, {path, config, dimensions.height});
+    if (!background) return false;
+    auto art = makeUniqueNoThrow<SleepOverlayPixels>(renderer, *background, drawing().plan.invert_frame);
+    return art && art->readPng(path, config) && art->show(true);
+  }
+#endif
   if (!converter.decodeToFramebuffer(path, renderer, config)) return false;
   const bool absolute = renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
   const BwFrameKeeper bwFrame(renderer, !absolute);
@@ -768,21 +1135,21 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) {
   }
   if (absolute) {
     // The cover replaces the previous screen, so clean it like the BMP paths do.
-    if (overlayCover) cleanBeforeAbsoluteGray(renderer);
+    if (drawing().cover) cleanBeforeAbsoluteGray(renderer);
     if (!renderer.displayGrayscaleBase(sleepGrayscaleMode(renderer))) return false;
   } else {
     renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
   }
 
   // Absolute planes retain B/W background bits; each visible overlay pixel is rewritten in both passes.
-  if (!beginOverlayGrayPlane(renderer, overlayGrayCover, GfxRenderer::GRAYSCALE_LSB, absolute) ||
+  if (!beginOverlayGrayPlane(renderer, grayCover(), GfxRenderer::GRAYSCALE_LSB, absolute) ||
       !converter.decodeToFramebuffer(path, renderer, config)) {
     renderer.setRenderMode(GfxRenderer::BW);
     return true;
   }
   renderer.copyGrayscaleLsbBuffers();
 
-  if (!beginOverlayGrayPlane(renderer, overlayGrayCover, GfxRenderer::GRAYSCALE_MSB, absolute) ||
+  if (!beginOverlayGrayPlane(renderer, grayCover(), GfxRenderer::GRAYSCALE_MSB, absolute) ||
       !converter.decodeToFramebuffer(path, renderer, config)) {
     renderer.setRenderMode(GfxRenderer::BW);
     return true;
@@ -794,29 +1161,36 @@ bool SleepActivity::renderTransparentOverlayPng(const std::string& path) {
   return true;
 }
 
-bool SleepActivity::renderSleepOverlayPath(const std::string& path) {
+bool SleepActivity::renderSleepOverlayPath(const std::string& path, DetachedRows* background) {
   if (FsHelpers::hasPngExtension(path)) {
-    return Storage.exists(path.c_str()) && renderTransparentOverlayPng(path);
+    return Storage.exists(path.c_str()) && renderTransparentOverlayPng(path, background);
   }
 
   HalFile file;
-  return Storage.openFileForRead("SLP", path, file) && renderSleepOverlayFile(file, path.c_str());
+  return Storage.openFileForRead("SLP", path, file) && renderSleepOverlayFile(file, path.c_str(), background);
 }
 
-void SleepActivity::renderTransparentCustomSleepScreen() {
-  if (renderSleepOverlayPath(TRANSPARENT_SLEEP_ROOT_BMP)) return;
-  if (renderSleepOverlayPath(TRANSPARENT_SLEEP_ROOT_PNG)) return;
+void SleepActivity::renderTransparentCustomSleepScreen(DetachedRows* background) {
+  if (renderSleepOverlayPath(TRANSPARENT_SLEEP_ROOT_BMP, background)) return;
+  if (renderSleepOverlayPath(TRANSPARENT_SLEEP_ROOT_PNG, background)) return;
 
   std::string selectedPath;
   selectRandomSleepFile(TRANSPARENT_SLEEP_DIR, TRANSPARENT_SLEEP_LEGACY_DIR, SleepRecentKind::Overlay, selectedPath);
 
-  if (!selectedPath.empty() && renderSleepOverlayPath(selectedPath)) return;
+  if (!selectedPath.empty() && renderSleepOverlayPath(selectedPath, background)) return;
 
   LOG_ERR("SLP", "No valid transparent sleep overlay found");
-  if (overlayCover) {
+  if (drawing().cover) {
     // Show the plain cover.
-    const Bitmap& cover = *overlayCover;
-    overlayCover = nullptr;
+    const Bitmap& cover = drawing().cover->bitmap;
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+    if (display.usesBandPath()) {
+      if (!showSleepBitmapBands(renderer, cover, drawing().cover->path.c_str(), false, false))
+        renderDefaultSleepScreen();
+      return;
+    }
+#endif
+    drawing().cover = nullptr;
     if (cover.rewindToData() == BmpReaderError::Ok) return renderBitmapSleepScreen(cover);
   }
   renderDefaultSleepScreen();
@@ -869,20 +1243,39 @@ namespace {
 }  // namespace
 
 // An overlay can save state during drawing. Keep book decoding and bitmap drawing in separate stack frames.
-bool SleepActivity::renderCoverSleepScreen() {
-  std::string coverBmpPath;
-  return findBookCover(coverBmpPath, useOriginalCoverThresholds(renderer)) && renderBookCoverFile(coverBmpPath);
+bool SleepActivity::renderCoverSleepScreen(DetachedRows* background) {
+  BookCoverInput input{{}, background};
+  return findBookCover(input.path, useOriginalCoverThresholds(renderer)) && renderBookCoverFile(input);
 }
 
-[[gnu::noinline]] bool SleepActivity::renderBookCoverFile(const std::string& coverBmpPath) {
+[[gnu::noinline]] bool SleepActivity::renderBookCoverFile(const BookCoverInput& input) {
+  const auto& coverBmpPath = input.path;
   HalFile file;
   if (Storage.openFileForRead("SLP", coverBmpPath, file)) {
     Bitmap bitmap(file);
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Rendering sleep cover: %s", coverBmpPath.c_str());
-      if (sleepPlan.overlay_cover) overlayCover = &bitmap;
+      SleepCover cover{bitmap, coverBmpPath};
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+      if (display.usesBandPath()) {
+        if (!drawing().plan.overlay_cover) {
+          renderBlankSleepScreen();
+          return showSleepBitmapBands(renderer, bitmap, coverBmpPath.c_str(), false, false);
+        }
+        // A valid opaque cover replaces the page even when its overlay is missing.
+        if (input.background) input.background->reset();
+        if (bitmap.hasGreyscale() && SETTINGS.sleepScreenCoverFilter == CrossPointSettings::NO_FILTER &&
+            renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported())
+          cover.gray = &bitmap;
+        drawing().cover = &cover;
+        renderTransparentCustomSleepScreen();
+        drawing().cover = nullptr;
+        return true;
+      }
+#endif
+      if (drawing().plan.overlay_cover) drawing().cover = &cover;
       renderBitmapSleepScreen(bitmap);
-      overlayCover = nullptr;
+      drawing().cover = nullptr;
       return true;
     }
   }
@@ -899,5 +1292,12 @@ void SleepActivity::renderLastScreenSleepScreen() {
 }
 
 void SleepActivity::renderBlankSleepScreen() {
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
+  if (display.usesBandPath()) {
+    if (!paintBootView(XP_UI_BOOT_BLANK, XP_UI_HALF) && drawing().plan.route == XP_UI_SLEEP_BLANK)
+      drawing().plan.route = XP_UI_SLEEP_DEFAULT;
+    return;
+  }
+#endif
   if (paintBootView(XP_UI_BOOT_BLANK, XP_UI_NONE)) renderer.displayBuffer(kSleepClean);
 }

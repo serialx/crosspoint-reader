@@ -39,7 +39,13 @@ def record_home(mutation=False):
             body = method(header, f"static {result} {name}(")
             source += body.replace(f"static {result} {name}", f"{result} HomeActivity::{name}", 1)
         source += method(home, "int HomeActivity::getMenuItemCount()")
-        source += method(home, "void HomeActivity::loop()")
+        loop = method(home, "void HomeActivity::loop()")
+        # Apply fcb990c2 to the frozen menu API. A press alone no longer repaints.
+        for row in ("coverTouch", "menuTouch"):
+            begin = loop.index(f"if ({row} == MappedInputManager::RowTouch::Down)")
+            end = loop.index("} else {", begin) + len("} else {")
+            loop = loop[:begin] + f"if ({row} != MappedInputManager::RowTouch::Down) {{" + loop[end:]
+        source += loop
         for name in ["rowTouch", "colTouch"]:
             source += method(mapped, f"MappedInputManager::RowTouch MappedInputManager::{name}(")
         source += original("src/util/ButtonNavigator.cpp").replace('#include "ButtonNavigator.h"', '')

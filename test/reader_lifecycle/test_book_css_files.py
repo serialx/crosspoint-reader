@@ -8,8 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
+from evidence_directory import evidence_directory
 from book_items_composition import compose
 from test_popup_resource import definition, replace_once
 
@@ -62,14 +62,12 @@ static_assert([]{{auto values=sorted();for(unsigned i=0;i<values.size();++i)if(v
     return 0
 
 
-def main():
+def main(output):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--target-order', action='store_true')
     mode.add_argument('--require-target-order', action='store_true')
     args = parser.parse_args()
-    output = Path(os.environ.get('XP_BOOK_CSS_FILES_EVIDENCE_DIR') or tempfile.mkdtemp(prefix='book-css-files-'))
-    output.mkdir(parents=True, exist_ok=True)
     if args.target_order or args.require_target_order:
         return target_checks(output, args.require_target_order)
     stubs = output / 'stubs'; stubs.mkdir()
@@ -79,8 +77,6 @@ def main():
     common = (HERE / 'book_items_oracle.cpp').read_text().split('extern "C" int64_t xp_epub_test_items')[0]
     common = replace_once(common, 'static void* itemAllocate(size_t length) {',
                           'static void* itemAllocate(size_t length) {\n  if (failDedup(length)) return nullptr;')
-    common = replace_once(common, 'bool readItemContentsToStream(const std::string&, Print&, size_t, bool) const;',
-                          'bool readItemContentsToStream(const std::string&, Print&, size_t, bool = false) const;')
     common = replace_once(common, '  struct ItemContext;', '''  std::string cachePath, contentBasePath;
   std::vector<std::string> cssFiles;
   std::unique_ptr<CssParser> cssParser;
@@ -191,4 +187,6 @@ def main():
     print('Tied-key order matches the recorded C3/S3 order.')
 
 
-if __name__ == '__main__': sys.exit(main())
+if __name__ == '__main__':
+    with evidence_directory('XP_BOOK_CSS_FILES_EVIDENCE_DIR', 'book-css-files-') as output:
+        sys.exit(main(output))

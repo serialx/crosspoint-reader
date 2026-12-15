@@ -27,7 +27,7 @@ void HomeButtonSettingsActivity::activateIndex(int index) {
 }
 
 void HomeButtonSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processOver(renderer, mappedInput, this)) return;
   SettingsUiActivity::render(std::move(lock));
 }
 

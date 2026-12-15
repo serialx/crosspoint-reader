@@ -17,6 +17,7 @@ enum class DictionaryPrepare : uint8_t {
   Clear = XP_DICTIONARY_PREPARE_CLEAR,
   Open = XP_DICTIONARY_PREPARE_OPEN,
   Stem = XP_DICTIONARY_PREPARE_STEM,
+  Lower = XP_DICTIONARY_PREPARE_LOWER,
 };
 enum class DictionaryView : uint8_t {
   Cleaned = XP_DICTIONARY_VIEW_CLEANED,

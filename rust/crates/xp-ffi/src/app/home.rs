@@ -1,9 +1,7 @@
 extern crate alloc;
 
 use super::{
-    abi,
-    cover_cache::CoverCache,
-    home_books,
+    abi, home_books,
     home_text::{PreparedTexts, Texts},
     resources::{Bitmap, Buffer, Identity, Text},
     sync::ModelCell,
@@ -23,9 +21,26 @@ use xp_ui::{
     scene::{Arena, Command, Error, Kind, Rect, Refresh},
 };
 
+#[cfg(all(feature = "display-uc8253", target_os = "none"))]
+mod bands;
+
+#[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+mod masks;
+
+// Only the render task accesses this across Home visits.
+#[derive(Default)]
+pub(super) struct RenderCache {
+    pub(super) widths: view::Widths,
+    #[cfg(feature = "vector-fonts")]
+    failed_grid_covers: Vec<Text>,
+}
+
 pub struct Home {
     identities: UnsafeCell<Vec<Identity>>,
     model: ModelCell<Model>,
+    // Native HomeReceipt lives until the next render, even when every command is used.
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    receipt: UnsafeCell<core::mem::MaybeUninit<[Command; 2]>>,
     render: UnsafeCell<Frame>,
     services: &'static abi::Resources,
     runtime: &'static abi::Runtime,
@@ -35,16 +50,20 @@ pub struct Home {
 }
 
 struct Frame {
+    #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+    history: super::column_damage::History,
     commands: Vec<Command>,
     paint: PaintState,
 }
 
 struct PaintState {
+    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+    masks: masks::Masks,
     covers: Vec<Text>,
     grid_paths: [Text; 7],
-    grid_cache: Option<CoverCache>,
+    #[cfg(not(all(feature = "band-only", target_os = "none")))]
+    grid_cache: Option<super::cover_cache::CoverCache>,
     grid_height: i32,
-    progress: i32,
     texts: PreparedTexts,
     layout: view::Layout,
     snapshot: HomeState,
@@ -53,6 +72,7 @@ struct PaintState {
     restore_rect: Rect,
     cover_rendered: bool,
     buffer_stored: bool,
+    inverted: bool,
 }
 
 #[cfg(test)]
@@ -60,11 +80,11 @@ impl Default for PaintState {
     fn default() -> Self {
         Self {
             covers: Vec::new(),
+            masks: masks::Masks::default(),
             grid_paths: core::array::from_fn(|_| Text::default()),
             grid_cache: None,
             grid_height: 0,
-            progress: -1,
-            texts: PreparedTexts::new(-1, false),
+            texts: PreparedTexts::new(-1),
             layout: view::Layout::default(),
             snapshot: HomeState::default(),
             buffer: None,
@@ -72,6 +92,42 @@ impl Default for PaintState {
             restore_rect: Rect::default(),
             cover_rendered: false,
             buffer_stored: false,
+            inverted: false,
+        }
+    }
+}
+
+impl RenderCache {
+    fn grid_cover(
+        &mut self,
+        services: &'static abi::Resources,
+        identity: &Identity,
+        cover: &mut Text,
+        height: i32,
+        popup: &mut Option<Rect>,
+    ) {
+        #[cfg(feature = "vector-fonts")]
+        if self
+            .failed_grid_covers
+            .iter()
+            .any(|path| path.bytes() == identity.path.bytes())
+        {
+            cover.clear();
+            return;
+        }
+        if home_books::grid_cover(services, identity, cover, height, popup) {
+            return;
+        }
+        cover.clear();
+        // Cover Grid is available only on PSRAM boards. Forget failures at reboot.
+        #[cfg(feature = "vector-fonts")]
+        {
+            let mut path = Text::default();
+            if self.failed_grid_covers.try_reserve(1).is_ok()
+                && path.assign(identity.path.bytes()).is_ok()
+            {
+                self.failed_grid_covers.push(path);
+            }
         }
     }
 }
@@ -95,6 +151,11 @@ impl Home {
         });
         let frame = addr_of_mut!((*out).render).cast::<Frame>();
         addr_of_mut!((*frame).commands).write(Vec::new());
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        {
+            addr_of_mut!((*frame).history).write(super::column_damage::History::default());
+            addr_of_mut!((*out).receipt).write(UnsafeCell::new(core::mem::MaybeUninit::uninit()));
+        }
         PaintState::initialize(addr_of_mut!((*frame).paint));
         addr_of_mut!((*out).services).write(services);
         addr_of_mut!((*out).runtime).write(runtime);
@@ -137,7 +198,7 @@ impl Home {
         } else {
             usize::from(theme.columns).min(7)
         };
-        let loaded = home_books::load(self.services, settings, limit);
+        let loaded = home_books::load(self.services, settings, limit, theme.theme == 1);
         let mut state = HomeState::new(
             0,
             settings.grid != 0,
@@ -147,18 +208,24 @@ impl Home {
         );
         // The render task cannot borrow these fields until complete_entry publishes readiness.
         let frame = unsafe { &mut *self.render.get() };
+        if let Some(clear) = frame.commands.first_mut() {
+            clear.generation = 0;
+        }
         if let Some(loaded) = loaded {
             state.books = loaded.identities.len() as u8;
             state.continuing = loaded.continuing;
             unsafe { *self.identities.get() = loaded.identities };
             frame.paint.covers = loaded.covers;
-            frame.paint.progress = loaded.progress;
+            frame.paint.texts = PreparedTexts::new(loaded.progress);
         } else {
             unsafe { (self.runtime.diagnostic)(2, 0, 0) };
         }
-        frame.paint.texts = PreparedTexts::new(frame.paint.progress, settings.grid != 0);
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         if settings.grid != 0 && state.books != 0 {
-            frame.paint.grid_cache = Some(CoverCache::new(self.services, theme.screen));
+            frame.paint.grid_cache = Some(super::cover_cache::CoverCache::new(
+                self.services,
+                theme.screen,
+            ));
         }
         state.initial_selection(self.initial_menu.into());
         self.model.with(|model| {
@@ -167,7 +234,21 @@ impl Home {
         (self.request_update)();
     }
 
-    pub fn exit(&self) {
+    // Both sleep preparation and exit hold the render lock.
+    pub fn release_masks(&self) {
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        unsafe {
+            (*self.render.get()).paint.masks = masks::Masks::default()
+        };
+    }
+
+    pub fn exit(&self, _widths: &view::Widths) {
+        self.release_masks();
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        {
+            unsafe { (*self.render.get()).history = super::column_damage::History::default() };
+            bands::handoff(self, _widths);
+        }
         unsafe { (self.runtime.diagnostic)(1, 0, 0) };
     }
 
@@ -197,16 +278,24 @@ impl Home {
 
     /// The render task holds the lifetime lock. None defers an early notification;
     /// Some records a render attempt, matching the native painted-visit counter.
-    pub unsafe fn render(&self, widths: &mut view::Widths) -> Option<bool> {
+    pub unsafe fn render(&self, cache: &mut RenderCache) -> Option<bool> {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if self.model.with(Model::take_cover_retry) {
+            self.release_masks();
+            self.load_covers(unsafe { &*self.identities.get() });
+            return Some(true);
+        }
         let snapshot = self.model.with(Model::begin_render)?;
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        bands::forget(self);
         let identities = unsafe { &*self.identities.get() };
         let frame = unsafe { &mut *self.render.get() };
         frame.paint.snapshot = snapshot;
-        let Some(after) = self.paint_frame(frame, identities, widths) else {
+        let Some(after) = self.paint_frame(frame, identities, cache) else {
             return Some(false);
         };
         if after == xp_ui::home::AfterPaint::LoadCovers {
-            self.load_covers(frame, identities);
+            self.load_covers(identities);
         }
         Some(true)
     }
@@ -219,17 +308,31 @@ impl Home {
         identities: &[Identity],
         widths: &mut view::Widths,
         prepared_geometry: &mut Geometry,
-    ) -> Option<usize> {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))] mut fits: Option<&mut Command>,
+    ) -> Option<(u16, bool)> {
         let snapshot = frame.paint.snapshot;
         let theme = self.theme();
         frame.paint.texts.body_bold = theme.body_bold != 0;
         let prepared = if !snapshot.grid {
+            // A saved tile contains pixels for the previous panel polarity.
+            if frame.paint.inverted != (theme.inverted != 0) {
+                frame.paint.inverted = theme.inverted != 0;
+                frame.paint.buffer = None;
+                frame.paint.buffer_stored = false;
+                frame.paint.cover_rendered = false;
+            }
             frame.paint.layout = standard_layout(theme);
-            let available = unsafe { (self.runtime.display_geometry)() }.frame_available != 0;
-            frame.paint.prepare_covers(self.services, widths, available)
+            let display = unsafe { (self.runtime.display_geometry)() };
+            let redraw =
+                cfg!(all(feature = "display-uc8253", target_os = "none")) && display.uc8253 != 0;
+            frame
+                .paint
+                .prepare_covers(self.services, widths, display, redraw)
         } else {
             view::Prepared::default()
         };
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let mut prepared = prepared;
         let (keys, count) = snapshot.menu_keys(frame.paint.layout.continue_in_menu != 0);
         frame.paint.texts.keys = keys;
         frame.paint.texts.count = count;
@@ -254,12 +357,14 @@ impl Home {
                 }
             };
             let mut texts = Texts {
+                #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                fits: fits.as_deref_mut(),
                 identities,
                 prepared: &mut frame.paint.texts,
                 services: self.services,
             };
             let geometry = if snapshot.grid {
-                let layout = grid_layout(theme, frame.paint.progress, self.services);
+                let layout = grid_layout(theme, texts.prepared.reading_progress, self.services);
                 (|| {
                     arena.push(Command {
                         kind: Kind::Clear as u8,
@@ -286,7 +391,19 @@ impl Home {
             };
             match geometry {
                 Ok(geometry) => match arena.finish(Refresh::None, 1) {
-                    Ok(scene) => break (geometry, scene.commands.len()),
+                    Ok(scene) => {
+                        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                        if prepared.redraw_cover
+                            && frame
+                                .paint
+                                .masks
+                                .reserve(scene.commands, &mut prepared.covers)
+                        {
+                            // The same view places the normal no-cover placeholder. Only the scene is rebuilt.
+                            continue;
+                        }
+                        break (geometry, scene.commands.len());
+                    }
                     Err(_) => {
                         self.reject();
                         return None;
@@ -302,7 +419,7 @@ impl Home {
             }
         };
         *prepared_geometry = geometry;
-        Some(command_count)
+        Some((command_count as u16, prepared.redraw_cover))
     }
 
     #[inline(never)]
@@ -310,21 +427,51 @@ impl Home {
         &self,
         frame: &mut Frame,
         identities: &[Identity],
-        widths: &mut view::Widths,
+        cache: &mut RenderCache,
     ) -> Option<xp_ui::home::AfterPaint> {
         let mut geometry = Geometry::Unpublished;
-        let command_count = self.prepare_scene(frame, identities, widths, &mut geometry)?;
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let metrics = bands::Metrics::begin(self);
+        // The identities are immutable for one visit. Entry invalidates all fits.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let mut cut = metrics
+            .as_ref()
+            .filter(|_| !identities.is_empty())
+            .map(|m| m.previous(&frame.commands));
+        let (command_count, _redraw_cover) = self.prepare_scene(
+            frame,
+            identities,
+            &mut cache.widths,
+            &mut geometry,
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            cut.as_mut(),
+        )?;
         let snapshot = frame.paint.snapshot;
-        let mut changed = false;
         if let Geometry::Grid(geometry) = geometry {
-            let display = unsafe { (self.runtime.display_geometry)() };
-            if let Some(cache) = &mut frame.paint.grid_cache {
-                cache.prepare(display.orientation);
+            let height = i32::from(geometry.thumb_height).max(1);
+            let changed = frame.paint.grid_height != height;
+            #[cfg(not(all(feature = "band-only", target_os = "none")))]
+            if let Some(tiles) = &mut frame.paint.grid_cache {
+                tiles.prepare(unsafe { (self.runtime.display_geometry)() }.orientation);
+                if changed {
+                    tiles.invalidate();
+                }
             }
-            changed = geometry.thumb_height > 0
-                && frame.paint.grid_height != i32::from(geometry.thumb_height);
-            if changed {
-                frame.paint.grid_height = geometry.thumb_height.into();
+            // The scene holds indices. Resolve their paths before painting any tiles.
+            if changed || !snapshot.covers_loaded {
+                frame.paint.grid_height = height;
+                let mut popup = None;
+                for (index, (identity, cover)) in
+                    identities.iter().zip(&mut frame.paint.covers).enumerate()
+                {
+                    cache.grid_cover(self.services, identity, cover, height, &mut popup);
+                    if let Some(rect) = popup {
+                        unsafe {
+                            self.services
+                                .popup_progress(rect, ((index + 1) * 100 / identities.len()) as i32)
+                        };
+                    }
+                }
                 frame.paint.refresh_paths(self.services);
             }
         }
@@ -333,7 +480,7 @@ impl Home {
             text: core::ptr::null(),
             interactions: core::ptr::null(),
             generation: 1,
-            command_count: command_count as u16,
+            command_count,
             text_len: 0,
             interaction_count: 0,
             refresh: 0,
@@ -351,7 +498,38 @@ impl Home {
             resource_valid: Some(PaintContext::valid),
             resource: Some(PaintContext::paint),
         };
-        if unsafe { crate::app::scene::paint(self.services, &scene, &resources) } == 0 {
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let band = if _redraw_cover {
+            let receipt = self.receipt.get().cast();
+            let slot = cut
+                .as_mut()
+                .map_or(core::ptr::null_mut(), core::ptr::from_mut);
+            let Some(band) = (unsafe {
+                bands::prepare(&scene, &resources, self, receipt, &mut frame.history, slot)
+            }) else {
+                self.reject();
+                return None;
+            };
+            if let Some(cut) = cut {
+                let clear = &mut frame.commands[0];
+                clear.resource = cut.resource;
+                clear.max_lines = cut.max_lines;
+                clear.align = cut.align;
+                clear.font = cut.font;
+                clear.style = cut.style;
+                clear.text_start = cut.text_start;
+                clear.text_len = cut.text_len;
+                clear.generation = cut.generation;
+            }
+            Some(band)
+        } else {
+            None
+        };
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        let buffered = band.is_none();
+        #[cfg(not(all(feature = "display-uc8253", target_os = "none")))]
+        let buffered = true;
+        if buffered && unsafe { crate::app::scene::paint(self.services, &scene, &resources) } == 0 {
             self.reject();
             return None;
         }
@@ -364,55 +542,64 @@ impl Home {
             Refresh::Fast
         };
         unsafe { (self.services.refresh)(refresh as u8) };
-        if changed {
-            // Paths already match this geometry; invalidate the first paint's snapshots.
-            if let Some(cache) = &mut frame.paint.grid_cache {
-                cache.invalidate();
-            }
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        if band.is_some() {
+            drop(band);
+            frame.paint.buffer = None;
+            frame.paint.buffer_stored = false;
+            frame.paint.cover_rendered = false;
         }
-        let after = self.model.with(|model| model.painted(changed));
-        if after == xp_ui::home::AfterPaint::Repaint {
-            (self.request_update)();
-        }
-        Some(after)
+        Some(self.model.with(Model::painted))
     }
 
     #[inline(never)]
-    fn load_covers(&self, frame: &mut Frame, identities: &[Identity]) {
-        let snapshot = frame.paint.snapshot;
-        let height = if snapshot.grid {
-            if frame.paint.grid_height > 0 {
-                frame.paint.grid_height
-            } else {
-                400
-            }
-        } else {
-            view::thumbnail_height(frame.paint.layout)
+    fn load_covers(&self, identities: &[Identity]) {
+        // Cover identities may change without changing their scene handles.
+        #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+        unsafe {
+            (*self.render.get()).history = super::column_damage::History::default()
         };
-        let rendered = &mut frame.paint.cover_rendered;
-        let buffer = &mut frame.paint.buffer;
-        let stored = &mut frame.paint.buffer_stored;
-        home_books::load_covers(
-            self.services,
-            identities,
-            &mut frame.paint.covers,
-            height,
-            snapshot.grid,
-            || {
-                // Generation invalidates this backup before the next paint.
-                *buffer = None;
-                *stored = false;
-            },
-            || {
-                *rendered = false;
-                (self.request_update)();
-            },
-        );
-        self.model.with(Model::loaded);
-        if snapshot.grid {
-            frame.paint.refresh_paths(self.services);
-            (self.request_update)();
+        // A progress popup can synchronously replay the committed Home scene.
+        // Release all borrows of that scene before invoking a book service.
+        let (height, count) = {
+            let paint = unsafe { &(*self.render.get()).paint };
+            (view::thumbnail_height(paint.layout), paint.covers.len())
+        };
+        let mut popup = None;
+        for (index, identity) in identities.iter().take(count).enumerate() {
+            let mut cover =
+                core::mem::take(&mut unsafe { &mut *self.render.get() }.paint.covers[index]);
+            let complete = home_books::load_cover(
+                self.services,
+                identity,
+                &mut cover,
+                height,
+                index,
+                identities.len(),
+                &mut popup,
+                || {
+                    let paint = unsafe { &mut (*self.render.get()).paint };
+                    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                    {
+                        paint.masks = masks::Masks::default();
+                    }
+                    paint.buffer = None;
+                    paint.buffer_stored = false;
+                },
+                || {
+                    unsafe { &mut (*self.render.get()).paint }.cover_rendered = false;
+                    (self.request_update)();
+                },
+            );
+            unsafe { &mut (*self.render.get()).paint }.covers[index] = cover;
+            if !complete {
+                self.model.with(Model::wait_for_cover_input);
+                #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+                bands::restore_cover_underlay(self);
+                return;
+            }
         }
+        self.model.with(Model::loaded);
     }
 }
 
@@ -423,14 +610,16 @@ impl PaintState {
     unsafe fn initialize(out: *mut Self) {
         use core::ptr::addr_of_mut;
         addr_of_mut!((*out).covers).write(Vec::new());
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        addr_of_mut!((*out).masks).write(masks::Masks::default());
         let paths = addr_of_mut!((*out).grid_paths).cast::<Text>();
         for index in 0..7 {
             paths.add(index).write(Text::default());
         }
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         addr_of_mut!((*out).grid_cache).write(None);
         addr_of_mut!((*out).grid_height).write(0);
-        addr_of_mut!((*out).progress).write(-1);
-        addr_of_mut!((*out).texts).write(PreparedTexts::new(-1, false));
+        addr_of_mut!((*out).texts).write(PreparedTexts::new(-1));
         addr_of_mut!((*out).layout).write(view::Layout::default());
         addr_of_mut!((*out).snapshot).write(HomeState::default());
         addr_of_mut!((*out).buffer).write(None);
@@ -438,11 +627,13 @@ impl PaintState {
         addr_of_mut!((*out).restore_rect).write(Rect::default());
         addr_of_mut!((*out).cover_rendered).write(false);
         addr_of_mut!((*out).buffer_stored).write(false);
+        addr_of_mut!((*out).inverted).write(false);
     }
 }
 
 impl PaintState {
     fn refresh_paths(&mut self, services: &'static abi::Resources) {
+        #[cfg(not(all(feature = "band-only", target_os = "none")))]
         if let Some(cache) = &mut self.grid_cache {
             cache.invalidate();
         }
@@ -459,16 +650,22 @@ impl PaintState {
         &mut self,
         services: &'static abi::Resources,
         widths: &mut view::Widths,
-        frame_available: bool,
+        display: abi::DisplayGeometry,
+        redraw_cover: bool,
     ) -> view::Prepared {
         self.restore_rect = self.cover_rect;
-        let restore_bytes = unsafe { (services.region_size)(self.cover_rect) };
+        let restore_bytes = if redraw_cover {
+            0
+        } else {
+            unsafe { (services.region_size)(self.cover_rect) }
+        };
         let mut prepared = view::Prepared {
-            rendered: u8::from(self.cover_rendered),
+            redraw_cover,
+            rendered: u8::from(!redraw_cover && self.cover_rendered),
             restored: u8::from(
                 self.cover_rendered
                     && self.buffer_stored
-                    && frame_available
+                    && display.frame_available != 0
                     && restore_bytes > 0
                     && self
                         .buffer
@@ -484,15 +681,31 @@ impl PaintState {
             h: self.layout.tile_height,
         };
         let height = view::thumbnail_height(self.layout);
-        if !self.cover_rendered || self.layout.theme == 0 {
+        #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+        if redraw_cover {
+            self.masks.prepare(
+                self.layout.screen,
+                self.layout.theme,
+                display.orientation as u8,
+            );
+        }
+        if redraw_cover || !self.cover_rendered || self.layout.theme == 0 {
             for (index, cover) in self.covers.iter().take(3).enumerate() {
                 if cover.is_empty() {
                     continue;
                 }
                 prepared.covers[index].status = 1;
                 let Some(path) = home_books::thumbnail(services, cover, height) else {
+                    prepared.covers[index].status = 0;
                     continue;
                 };
+                #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                if redraw_cover {
+                    if let Some(info) = self.masks.info(index, &path) {
+                        prepared.covers[index] = info;
+                        continue;
+                    }
+                }
                 if let Some(bitmap) = Bitmap::open(services, &path) {
                     let info = bitmap.info();
                     prepared.covers[index] = view::Cover {
@@ -500,11 +713,18 @@ impl PaintState {
                         height: info.height,
                         status: if info.valid != 0 { 2 } else { 0 },
                     };
+                    #[cfg(any(test, all(feature = "display-uc8253", target_os = "none")))]
+                    if redraw_cover && info.valid != 0 {
+                        self.masks.identify(index, path, prepared.covers[index]);
+                    }
+                } else if redraw_cover {
+                    prepared.covers[index].status = 0;
                 }
             }
         }
         widths.prepare(self.snapshot, self.layout, &mut prepared);
-        if !self.cover_rendered
+        if !redraw_cover
+            && !self.cover_rendered
             && !self.covers.is_empty()
             && (self.layout.theme != 0 || prepared.covers[0].status == 2)
         {
@@ -527,8 +747,29 @@ struct PaintContext<'a> {
 }
 
 impl PaintContext<'_> {
+    fn footer_labels(&self) -> [abi::Text; 4] {
+        let tr = |id| unsafe { self.services.translate(id) };
+        let state = self.state.snapshot;
+        [
+            if state.continuing {
+                tr(STR_RESUME)
+            } else {
+                abi::Text::from_terminated(b"\0")
+            },
+            tr(STR_SELECT),
+            tr(if state.grid { STR_DIR_LEFT } else { STR_DIR_UP }),
+            tr(if state.grid {
+                STR_DIR_RIGHT
+            } else {
+                STR_DIR_DOWN
+            }),
+        ]
+    }
+
     fn text(&mut self, handle: TextResource) -> Option<abi::Text> {
         Texts {
+            #[cfg(all(feature = "display-uc8253", target_os = "none"))]
+            fits: None,
             identities: self.identities,
             prepared: &mut self.state.texts,
             services: self.services,
@@ -574,6 +815,7 @@ impl PaintContext<'_> {
         }
         let rect = command.rect;
         if this.state.snapshot.grid {
+            #[cfg(not(all(feature = "band-only", target_os = "none")))]
             if let Resource::GridCover(index) = resource {
                 let index = usize::from(index);
                 if let Some(cache) = &mut this.state.grid_cache {
@@ -626,27 +868,7 @@ impl PaintContext<'_> {
                 };
             }
             Resource::Footer => {
-                let translate = |id| unsafe { this.services.translate(id) };
-                let labels = {
-                    [
-                        if this.state.snapshot.continuing {
-                            translate(STR_RESUME)
-                        } else {
-                            abi::Text::from_bytes(&b"\0"[..0])
-                        },
-                        translate(STR_SELECT),
-                        translate(if this.state.snapshot.grid {
-                            STR_DIR_LEFT
-                        } else {
-                            STR_DIR_UP
-                        }),
-                        translate(if this.state.snapshot.grid {
-                            STR_DIR_RIGHT
-                        } else {
-                            STR_DIR_DOWN
-                        }),
-                    ]
-                };
+                let labels = this.footer_labels();
                 unsafe { (this.services.footer_draw)(labels.as_ptr()) };
             }
             Resource::Restore => {
@@ -847,6 +1069,7 @@ mod tests {
             height: 800,
             orientation: 0,
             frame_available: 0,
+            uc8253: 0,
         }
     }
     unsafe extern "C" fn settings() -> abi::HomeSettings {
@@ -897,7 +1120,7 @@ mod tests {
         let empty = abi::Text::from_bytes(b"");
         for path in [b"/one".as_slice(), b"/two", b"/three"] {
             if let Some(home) = unsafe { ENTERING.load(Ordering::Relaxed).as_ref() } {
-                assert_eq!(unsafe { home.render(&mut view::Widths::default()) }, None);
+                assert_eq!(unsafe { home.render(&mut RenderCache::default()) }, None);
             }
             let book = abi::Book {
                 path: abi::Text::from_bytes(path),
@@ -1030,7 +1253,7 @@ mod tests {
                 assert!(paint.grid_paths.iter().all(Text::is_empty));
                 assert!(paint.grid_cache.is_none());
                 assert_eq!(paint.grid_height, 0);
-                assert_eq!(paint.progress, -1);
+                assert_eq!(paint.texts.reading_progress, -1);
                 assert!(paint.buffer.is_none());
                 assert_eq!(paint.cover_rect, Rect::default());
                 assert_eq!(paint.restore_rect, Rect::default());
@@ -1068,7 +1291,7 @@ mod tests {
                 ENTERING.store((&*home as *const Home).cast_mut(), Ordering::Relaxed);
                 home.enter();
                 ENTERING.store(core::ptr::null_mut(), Ordering::Relaxed);
-                let mut widths = view::Widths::default();
+                let mut widths = RenderCache::default();
                 let mut updates = 0;
                 let mut effects = 0;
                 let dispatch = |input, updates: &mut u32, effects: &mut u32| {
@@ -1163,7 +1386,7 @@ mod tests {
             .with(|model| model.complete_entry(HomeState::new(0, true, false, false, false)));
         GRID_PAINT.store(true, Ordering::Relaxed);
         assert_eq!(
-            unsafe { home.render(&mut view::Widths::default()) },
+            unsafe { home.render(&mut RenderCache::default()) },
             Some(true)
         );
         GRID_PAINT.store(false, Ordering::Relaxed);
@@ -1209,7 +1432,11 @@ mod backup_lifetime_tests {
         }
     }
     unsafe extern "C" fn load(_: *mut c_void, _: u8, _: u8) -> u8 {
-        u8::from(MODE.load(Relaxed) != 2)
+        u8::from(!matches!(MODE.load(Relaxed), 2 | 5))
+    }
+    unsafe extern "C" fn source(book: *mut c_void, height: i32) -> u8 {
+        assert_eq!(MODE.load(Relaxed), 5);
+        unsafe { generate(book, height) }
     }
     unsafe extern "C" fn generate(_: *mut c_void, _: i32) -> u8 {
         assert!(RELEASED.load(Relaxed));
@@ -1228,8 +1455,20 @@ mod backup_lifetime_tests {
     unsafe extern "C" fn progress(_: Rect, _: i32) {
         assert!(!RELEASED.load(Relaxed));
     }
+    unsafe extern "C" fn migrated_cover(
+        _: *mut c_void,
+        _: i32,
+        sink: abi::TextSink,
+        context: *mut c_void,
+    ) -> u8 {
+        unsafe { sink(context, abi::Text::from_bytes(b"new/cover")) }
+    }
     unsafe extern "C" fn recent(book: *const abi::Book) {
         assert!(GENERATED.load(Relaxed));
+        if MODE.load(Relaxed) != 3 {
+            assert_eq!(unsafe { (*book).cover.bytes() }, Some(&b"new/cover"[..]));
+            return;
+        }
         assert_eq!(unsafe { (*book).cover.bytes() }, Some(&b""[..]));
         RECENT_CLEARED.store(true, Relaxed);
     }
@@ -1247,7 +1486,9 @@ mod backup_lifetime_tests {
         services.thumbnail_path = thumbnail;
         services.book_open = open;
         services.book_load = load;
+        services.book_thumb_path = migrated_cover;
         services.book_generate_thumb = generate;
+        services.book_generate_thumb_from_source = source;
         services.book_close = close;
         services.translate = translate;
         services.popup_draw = popup;
@@ -1262,7 +1503,7 @@ mod backup_lifetime_tests {
         runtime.model_unlock = noop;
         let runtime_owner = StableOwner::from(Box::new(runtime));
         let runtime = unsafe { runtime_owner.pointer().as_ref() };
-        for mode in 0..5 {
+        for mode in 0..6 {
             MODE.store(mode, Relaxed);
             RELEASED.store(false, Relaxed);
             GENERATED.store(false, Relaxed);
@@ -1279,18 +1520,46 @@ mod backup_lifetime_tests {
                 title: Text::default(),
                 author: Text::default(),
             }];
-            let mut frame = Frame {
-                commands: Vec::new(),
-                paint: PaintState {
-                    covers: vec![Text::copy(b"cover").unwrap()],
-                    buffer: Buffer::allocate(services, abi::MEMORY_DEFAULT, 14694),
-                    buffer_stored: true,
-                    cover_rendered: true,
-                    ..PaintState::default()
-                },
+            unsafe {
+                *home.render.get() = Frame {
+                    commands: Vec::new(),
+                    paint: PaintState {
+                        covers: vec![Text::copy(b"cover").unwrap()],
+                        buffer: Buffer::allocate(services, abi::MEMORY_DEFAULT, 14694),
+                        buffer_stored: true,
+                        cover_rendered: true,
+                        ..PaintState::default()
+                    },
+                };
+            }
+            let thumbnail = || Text::copy(b"cover.bmp").unwrap();
+            let rect = Rect {
+                w: 8,
+                h: 8,
+                ..Rect::default()
             };
-            home.load_covers(&mut frame, &identities);
+            let info = view::Cover {
+                width: 8,
+                height: 8,
+                status: 2,
+            };
+            let masks = &mut unsafe { &mut *home.render.get() }.paint.masks;
+            masks.prepare(rect, 0, 0);
+            masks.identify(0, thumbnail(), info);
+            masks.reserve(
+                &[Command {
+                    resource: Resource::Cover(0).encode(),
+                    rect,
+                    ..Command::default()
+                }],
+                &mut [info; 3],
+            );
+            masks.save(0, rect, rect, rect, &[1; 8]);
+            home.load_covers(&identities);
+            let frame = unsafe { &*home.render.get() };
             let generated = mode >= 3;
+            assert_eq!(frame.paint.masks.get(0, rect, rect).is_none(), generated);
+            assert_eq!(frame.paint.masks.info(0, &thumbnail()).is_none(), generated);
             assert_eq!(GENERATED.load(Relaxed), generated);
             assert_eq!(RELEASED.load(Relaxed), generated);
             assert_eq!(UPDATED.load(Relaxed), generated);
@@ -1299,6 +1568,9 @@ mod backup_lifetime_tests {
             assert_eq!(frame.paint.cover_rendered, !generated);
             assert_eq!(frame.paint.covers[0].is_empty(), mode == 3);
             assert_eq!(RECENT_CLEARED.load(Relaxed), mode == 3);
+            if mode > 3 {
+                assert_eq!(frame.paint.covers[0].bytes(), b"new/cover");
+            }
             GENERATED.store(false, Relaxed);
         }
     }

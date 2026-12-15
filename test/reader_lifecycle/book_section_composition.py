@@ -67,7 +67,7 @@ def section_fixture(work, images=False):
     for row in rows:
         offsets.append(position)
         position += len(row)
-    (cache / 'book.bin').write_bytes(struct.pack('<BIHH', 10, table, 2, 1) + metadata +
+    (cache / 'book.bin').write_bytes(struct.pack('<BIHH', 11, table, 2, 1) + metadata +
                                    struct.pack('<III', *offsets) + b''.join(rows))
     with zipfile.ZipFile(work / 'source.epub', 'w', compression=zipfile.ZIP_STORED) as archive:
         archive.writestr('a.xhtml', html)
@@ -96,7 +96,7 @@ def section_owner_source(root):
 #include <Epub/hyphenation/Hyphenator.h>
 const XpParaAllocator* paragraphAllocator();
 struct DriverRenderer : GfxRenderer {
-  bool hasFrameBuffer() const { return loanDepth == 0; }
+  bool canDrawReaderUi() const { return loanDepth == 0; }
   void releaseFrameBufferForBuild() { assert(loanDepth == 0); ++loanDepth; }
   bool restoreFrameBufferAfterBuild() { assert(loanDepth == 1); --loanDepth; return true; }
 };

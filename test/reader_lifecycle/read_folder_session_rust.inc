@@ -315,10 +315,6 @@ struct Owner {
   void* value;
   Owner() : value(xp_epub_test_read_folder_create(&leaves, &runtime, &resources)) {
     assert(value);
-    static const XpEpubLegacyReadFolder legacy{[](XpAppText from, XpAppText to) -> uint8_t {
-      leaf(); return ClippingStore::moveBook(nativeText(from), nativeText(to));
-    }};
-    xp_epub_test_legacy_read_folder(value, &legacy);
     leaf();
   }
   ~Owner() {

@@ -5,11 +5,11 @@ use crate::{
     utility::{OK, SLIDER, STEP},
 };
 
-/// The dialog has one chrome guard, one slider and three buttons. Build separately
+/// The dialog has one chrome guard, up to twelve keys. Build separately
 /// and copy into the model critical section only after the complete frame paints.
 #[derive(Clone, Copy, Default)]
 pub struct Controls {
-    hits: [Interaction; 5],
+    hits: [Interaction; 13],
     count: u8,
 }
 
@@ -53,8 +53,18 @@ impl Update {
     }
 }
 
+pub const KEYS: [i32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, -1, 0, -2];
+
+#[derive(Clone, Copy, Default)]
+pub struct Keypad {
+    pub focus: Option<u8>,
+    typed: bool,
+    suppress_release: bool,
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
+    keypad: Option<Keypad>,
     value: i32,
     last_repeat: u32,
     active: i16,
@@ -68,6 +78,7 @@ pub struct State {
 impl State {
     pub fn new(value: i32) -> Self {
         Self {
+            keypad: None,
             value,
             last_repeat: 0,
             active: -1,
@@ -81,6 +92,78 @@ impl State {
 
     pub fn value(&self) -> i32 {
         self.value
+    }
+
+    pub fn enable_touch(&mut self) {
+        self.keypad.get_or_insert_with(Keypad::default);
+    }
+
+    pub fn keypad(&self) -> Option<Keypad> {
+        self.keypad
+    }
+
+    fn key(&mut self, value: i32, touch: bool) -> Update {
+        let Some(pad) = self.keypad.as_mut() else {
+            return Update::new(Outcome::None);
+        };
+        if value == -2 {
+            return Update::new(Outcome::Confirm(self.value));
+        }
+        let changed = touch && pad.focus.take().is_some();
+        let next = match value {
+            -1 => self.value / 10,
+            0..=9 if pad.typed => self.value * 10 + value,
+            0..=9 => value,
+            _ => return Update::new(Outcome::None),
+        };
+        if next <= 100 {
+            self.value = next;
+            pad.typed = true;
+        } else if !changed {
+            return Update::new(Outcome::None);
+        }
+        Update {
+            outcome: Outcome::Redraw,
+            feedback: touch,
+        }
+    }
+
+    fn key_input(&mut self, input: Input) -> Update {
+        let Some(pad) = self.keypad.as_mut() else {
+            return Update::new(Outcome::None);
+        };
+        if input.released & model::CONFIRM != 0 {
+            if core::mem::take(&mut pad.suppress_release) {
+                return Update::new(Outcome::None);
+            }
+            let value = pad.focus.map_or(-2, |i| KEYS[i as usize]);
+            return self.key(value, false);
+        }
+        for (key, row, col) in [
+            (model::SCREEN_LEFT, 0, 2),
+            (model::SCREEN_RIGHT, 0, 1),
+            (model::SCREEN_UP, 3, 0),
+            (model::SCREEN_DOWN, 1, 0),
+        ] {
+            if (input.pressed | input.released) & key != 0 {
+                self.last_repeat = 0;
+            }
+            if input.pressed & key != 0
+                || (input.held & key != 0
+                    && input.held_ms > 500
+                    && input.now_ms.wrapping_sub(self.last_repeat) > 500)
+            {
+                if input.pressed & key == 0 {
+                    self.last_repeat = input.now_ms;
+                }
+                pad.focus = Some(
+                    pad.focus
+                        .map_or(0, |i| ((i / 3 + row) % 4) * 3 + (i % 3 + col) % 3),
+                );
+                return Update::new(Outcome::Redraw);
+            }
+        }
+        Update::new(Outcome::None)
     }
 
     fn step(&mut self, delta: i32) {
@@ -199,6 +282,9 @@ impl State {
             .and_then(|hits| self.route(input, hits))
         {
             let (action, value, position) = event;
+            if action == crate::utility::KEYPAD {
+                return self.key(value, true);
+            }
             if position.is_some() {
                 self.dragging = true;
             }
@@ -241,6 +327,17 @@ impl State {
         }
         if input.released & model::BACK != 0 {
             return Update::new(Outcome::Cancel);
+        }
+        if self.keypad.is_some() {
+            return self.key_input(input);
+        }
+        if input.held & model::CONFIRM != 0 && input.held_ms >= 500 {
+            self.keypad = Some(Keypad {
+                focus: Some(0),
+                typed: false,
+                suppress_release: true,
+            });
+            return Update::new(Outcome::Redraw);
         }
         match input.swipe {
             model::SWIPE_RIGHT => {
@@ -291,5 +388,54 @@ fn permille(hit: &Interaction, x: i16) -> i32 {
         0
     } else {
         ((i32::from(x) - i32::from(hit.rect.x)) * 1000 / (i32::from(hit.rect.w) - 1)).clamp(0, 1000)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn held_confirm_opens_without_typing_and_focus_wraps() {
+        let mut state = State::new(73);
+        let release = Input {
+            released: model::CONFIRM,
+            ..Default::default()
+        };
+        let press = Input {
+            held: model::CONFIRM,
+            held_ms: 500,
+            ..Default::default()
+        };
+        assert_eq!(state.update(press, None, false).outcome, Outcome::Redraw);
+        assert_eq!(state.update(release, None, false).outcome, Outcome::None);
+        assert_eq!(state.value(), 73);
+        for key in [model::SCREEN_UP, model::SCREEN_LEFT] {
+            state.update(
+                Input {
+                    pressed: key,
+                    ..Default::default()
+                },
+                None,
+                false,
+            );
+        }
+        assert_eq!(
+            state.update(release, None, false).outcome,
+            Outcome::Confirm(73)
+        );
+    }
+    #[test]
+    fn keypad_replaces_then_appends_at_most_one_hundred() {
+        let mut s = State::new(60);
+        s.enable_touch();
+        assert!(s.keypad().unwrap().focus.is_none());
+        for key in [1, 0, 0, 1] {
+            s.key(key, true);
+        }
+        assert_eq!(s.value(), 100);
+        s.key(-1, true);
+        assert_eq!(s.value(), 10);
+        s.key(9, true);
+        assert_eq!(s.key(-2, true).outcome, Outcome::Confirm(10));
     }
 }

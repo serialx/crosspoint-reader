@@ -4,6 +4,9 @@
 //! streams and any SD prewarming; no measurement function retains a borrow.
 use crate::text::{combining, small_caps_upper};
 
+pub mod shaping;
+use shaping::Pending;
+
 pub const FONT_RASTER_DPI: u32 = 150;
 
 pub const SUP: u8 = 16;
@@ -25,7 +28,7 @@ pub struct Glyph {
 pub trait FontFace {
     /// Optional bitmap metadata for the most recent glyph query. The pointer
     /// expires at the next face/owner operation; consumers must finish synchronously.
-    fn glyph_pointer(&self, _cp: u32) -> *const crate::font::raw::Glyph {
+    fn glyph_pointer(&self, _cp: u32) -> *const core::ffi::c_void {
         core::ptr::null()
     }
 
@@ -67,6 +70,7 @@ pub fn resolve_font_id(registry: &impl FontRegistry, id: i32, logical: &[u32], s
     }
     resolve_stream(registry, id, logical.iter().copied(), style)
 }
+#[optimize(speed)]
 pub fn resolve_stream(
     registry: &impl FontRegistry,
     id: i32,
@@ -102,11 +106,25 @@ pub enum MeasureMode {
 pub fn to_pixel(fp: i32) -> i32 {
     fp.wrapping_add(8) >> 4
 }
+#[optimize(speed)]
 pub fn tracking_between(left: u32, right: u32, tracking: i8) -> i32 {
-    if left == 0 || matches!(left, 32 | 0xa0 | 0x3000) || matches!(right, 32 | 0xa0 | 0x3000) {
+    if (shaping::glyph(left).is_some() && shaping::glyph(right).is_some())
+        || left == 0
+        || matches!(left, 32 | 0xa0 | 0x3000)
+        || matches!(right, 32 | 0xa0 | 0x3000)
+    {
         0
     } else {
         i32::from(tracking)
+    }
+}
+#[inline(always)]
+#[optimize(speed)]
+fn pair_kern(face: &mut impl FontFace, left: u32, right: u32, style: u8) -> i32 {
+    if shaping::glyph(left).is_some() || shaping::glyph(right).is_some() {
+        0
+    } else {
+        i32::from(face.kerning(left, right, style))
     }
 }
 fn scaled(advance: i32, style: u8, small: bool) -> i32 {
@@ -124,6 +142,7 @@ fn solid(cp: u32) -> bool {
 
 /// Like getGlyphMetrics: synthesize a solid only when the font lacks it.
 /// The optional M lookup has the same miss/cache side effects as glyph().
+#[optimize(speed)]
 pub fn glyph_metrics(face: &mut impl FontFace, cp: u32, style: u8) -> Option<Glyph> {
     if !solid(cp) || face.has_codepoint(cp, style) {
         return face.glyph(cp, style);
@@ -144,6 +163,7 @@ pub fn glyph_metrics(face: &mut impl FontFace, cp: u32, style: u8) -> Option<Gly
 }
 
 #[inline(always)]
+#[optimize(speed)]
 fn apply_ligatures(
     face: &impl FontFace,
     mut cp: u32,
@@ -187,23 +207,39 @@ pub fn text_advance_x(
         transparent,
     )
 }
+#[optimize(speed)]
 pub fn advance_stream(
     face: &mut impl FontFace,
+    visual: impl Iterator<Item = u32> + Clone,
+    style: u8,
+    tracking: i8,
+    mode: MeasureMode,
+    transparent: impl Fn(u32) -> bool,
+) -> i32 {
+    advance_pair(face, None, visual, style, tracking, mode, transparent)
+}
+
+#[inline(never)]
+#[optimize(speed)]
+fn advance_pair<F: FontFace>(
+    primary: &mut F,
+    mut companion: Option<&mut F>,
     mut visual: impl Iterator<Item = u32> + Clone,
     style: u8,
     tracking: i8,
     mode: MeasureMode,
     transparent: impl Fn(u32) -> bool,
 ) -> i32 {
+    let mut pending = Pending::default();
     let mut prev = 0;
-    if mode == MeasureMode::Layout && face.has_advance_table() {
-        let resolved = face.resolve_style(style);
+    if mode == MeasureMode::Layout && primary.has_advance_table() {
+        let resolved = primary.resolve_style(style);
         let mut width = 0i32;
         for cp in visual {
             if cp == 0 {
                 break;
             }
-            if transparent(cp) || (cp >= 0x300 && combining(cp)) {
+            if pending.consume(cp) || transparent(cp) || (cp >= 0x300 && combining(cp)) {
                 continue;
             }
             let mapped = if style & SMALL_CAPS != 0 {
@@ -211,24 +247,40 @@ pub fn advance_stream(
             } else {
                 cp
             };
-            let mut advance = i32::from(face.advance(mapped, resolved));
-            if advance == 0 || (solid(mapped) && !face.has_codepoint(mapped, style)) {
-                advance = glyph_metrics(face, mapped, style).map_or(0, |g| i32::from(g.advance));
-            }
+            let alternate = mapped != cp && companion.is_some();
+            let face = if alternate {
+                companion.as_deref_mut().unwrap()
+            } else {
+                &mut *primary
+            };
+            let resolved = if alternate {
+                face.resolve_style(style)
+            } else {
+                resolved
+            };
+            let advance = pending.advance.take().unwrap_or_else(|| {
+                let mut advance = i32::from(face.advance(mapped, resolved));
+                if advance == 0 || (solid(mapped) && !face.has_codepoint(mapped, style)) {
+                    advance =
+                        glyph_metrics(face, mapped, style).map_or(0, |g| i32::from(g.advance));
+                }
+                advance
+            });
             width = width
                 .wrapping_add(tracking_between(prev, mapped, tracking))
-                .wrapping_add(to_pixel(scaled(advance, style, mapped != cp)));
+                .wrapping_add(to_pixel(scaled(advance, style, mapped != cp && !alternate)));
             prev = mapped;
         }
         return width;
     }
     let mut width = 0i32;
     let mut previous_advance = 0;
+    let mut previous_small = false;
     while let Some(cp) = visual.next() {
         if cp == 0 {
             break;
         }
-        if transparent(cp) || (cp >= 0x300 && combining(cp)) {
+        if pending.consume(cp) || transparent(cp) || (cp >= 0x300 && combining(cp)) {
             continue;
         }
         let small = if style & SMALL_CAPS != 0 {
@@ -236,24 +288,38 @@ pub fn advance_stream(
         } else {
             cp
         };
+        let alternate = small != cp && companion.is_some();
+        let face = if alternate {
+            companion.as_deref_mut().unwrap()
+        } else {
+            &mut *primary
+        };
         let mapped = if style & SMALL_CAPS != 0 {
             small
         } else {
             apply_ligatures(face, cp, &mut visual, style)
         };
         if prev != 0 {
-            let kern = i32::from(face.kerning(prev, mapped, style));
+            let kern = if previous_small == alternate {
+                pair_kern(face, prev, mapped, style)
+            } else {
+                0
+            };
             width = width
                 .wrapping_add(to_pixel(previous_advance + kern))
                 .wrapping_add(tracking_between(prev, mapped, tracking));
         }
-        let advance = glyph_metrics(face, mapped, style).map_or(0, |g| i32::from(g.advance));
-        previous_advance = scaled(advance, style, small != cp);
+        let advance = pending.advance.take().unwrap_or_else(|| {
+            glyph_metrics(face, mapped, style).map_or(0, |g| i32::from(g.advance))
+        });
+        previous_advance = scaled(advance, style, small != cp && !alternate);
+        previous_small = alternate;
         prev = mapped;
     }
     width.wrapping_add(to_pixel(previous_advance))
 }
 
+#[cfg_attr(target_os = "none", link_section = ".text.xp_line")]
 fn space_fp(face: &mut impl FontFace, style: u8) -> i32 {
     let resolved = face.resolve_style(style);
     let advance = face.advance(32, resolved);
@@ -305,11 +371,24 @@ pub fn compressed_line_height(face: &impl FontFace, compression: f32) -> i32 {
 pub fn text_dimensions(face: &mut impl FontFace, visual: &[u32], style: u8) -> (i32, i32) {
     dimensions_stream(face, visual.iter().copied(), style)
 }
+#[optimize(speed)]
 pub fn dimensions_stream(
     face: &mut impl FontFace,
-    mut visual: impl Iterator<Item = u32> + Clone,
+    visual: impl Iterator<Item = u32> + Clone,
     style: u8,
 ) -> (i32, i32) {
+    dimensions_until(face, visual, style, i32::MAX, None)
+}
+#[inline(always)]
+#[optimize(speed)]
+fn dimensions_until<I: Iterator<Item = u32> + Clone>(
+    face: &mut impl FontFace,
+    mut visual: I,
+    style: u8,
+    limit: i32,
+    remaining: Option<&mut I>,
+) -> (i32, i32) {
+    let mut pending = Pending::default();
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (0i32, 0i32, 0i32, 0i32);
     let (mut x, mut left, mut width, mut top, mut advance, mut prev) =
         (0i32, 0i32, 0i32, 0i32, 0i32, 0u32);
@@ -317,6 +396,10 @@ pub fn dimensions_stream(
         if cp == 0 {
             break;
         }
+        if pending.consume(cp) {
+            continue;
+        }
+        let position = core::mem::take(&mut pending);
         let mark = cp >= 0x300 && combining(cp);
         let cp = if mark {
             cp
@@ -341,23 +424,30 @@ pub fn dimensions_stream(
             0
         };
         if !mark && prev != 0 {
-            x = x.wrapping_add(to_pixel(advance + i32::from(face.kerning(prev, cp, style))));
+            x = x.wrapping_add(to_pixel(advance + pair_kern(face, prev, cp, style)));
         }
         let glyph_x = if mark {
             x.wrapping_add(left + width / 2 - i32::from(g.width) / 2 - i32::from(g.left))
         } else {
             x
         };
-        let gx = glyph_x.wrapping_add(i32::from(g.left));
+        let gx = glyph_x.wrapping_add(i32::from(g.left) + position.dx);
         min_x = min_x.min(gx);
         max_x = max_x.max(gx.wrapping_add(i32::from(g.width)));
-        min_y = min_y.min(-raise + i32::from(g.top) - i32::from(g.height));
-        max_y = max_y.max(-raise + i32::from(g.top));
+        // Further ink can only expand these bounds.
+        if max_x.wrapping_sub(min_x) > limit {
+            if let Some(out) = remaining {
+                *out = visual;
+            }
+            break;
+        }
+        min_y = min_y.min(-raise - position.dy + i32::from(g.top) - i32::from(g.height));
+        max_y = max_y.max(-raise - position.dy + i32::from(g.top));
         if !mark {
             left = i32::from(g.left);
             width = i32::from(g.width);
             top = i32::from(g.top);
-            advance = i32::from(g.advance);
+            advance = position.advance.unwrap_or(i32::from(g.advance));
             prev = cp;
         }
     }

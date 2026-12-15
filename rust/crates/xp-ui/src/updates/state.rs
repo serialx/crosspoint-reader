@@ -243,11 +243,10 @@ impl State {
         self.kind != SD || self.phase == sd::PROGRESS
     }
     pub fn percent(&self) -> u32 {
-        if self.kind == Kind::Sd as u8 {
-            self.processed
-                .wrapping_mul(100)
-                .checked_div(self.total)
-                .unwrap_or(0)
+        if matches!(self.kind, OTA | SD) {
+            (u64::from(self.processed) * 100)
+                .checked_div(u64::from(self.total))
+                .unwrap_or(0) as u32
         } else if self.total != 0 {
             (self.processed as f32 / self.total as f32 * 100.0) as i32 as u32
         } else {

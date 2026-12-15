@@ -42,14 +42,15 @@ std::string Txt::findCompanionCoverImage(const std::string& filepath) {
 }
 
 bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string& destBmpPath, int thumbHeight,
-                                 bool cropped, bool originalThresholds) {
+                                 bool cropped, bool originalThresholds, bool* outOfMemory) {
   using Action = XpBookTxtConvertAction;
   struct Context {
     const std::string& source;
     const std::string& destination;
     bool cropped, thresholds;
+    bool* outOfMemory;
     HalFile src, dst;
-  } context{imagePath, destBmpPath, cropped, originalThresholds, {}, {}};
+  } context{imagePath, destBmpPath, cropped, originalThresholds, outOfMemory, {}, {}};
   const XpBookTxtFileServices services{
       &context,
       [](void* opaque, uint32_t action, int32_t width, int32_t height) {
@@ -65,9 +66,10 @@ bool Txt::convertCoverImageToBmp(const std::string& imagePath, const std::string
           case Action::Png:
             return PngToBmpConverter::pngFileToBmpStream(ctx.src, ctx.dst, ctx.cropped, ctx.thresholds);
           case Action::JpegThumb:
-            return JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(ctx.src, ctx.dst, width, height);
+            return JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(ctx.src, ctx.dst, width, height,
+                                                                       ctx.outOfMemory);
           case Action::PngThumb:
-            return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(ctx.src, ctx.dst, width, height);
+            return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(ctx.src, ctx.dst, width, height, ctx.outOfMemory);
           case Action::Close:
             ctx.src.close();
             ctx.dst.close();

@@ -22,7 +22,7 @@ typedef struct {
   int64_t anchor_epoch, start_epoch;
   uint32_t duration;
   uint16_t anchor_progress, start_progress, end_progress;
-  uint8_t has_anchor, pending_forward;
+  uint8_t has_anchor, pending_forward, anchor_chip, start_chip;
 } XpUiReaderSession;
 void xp_ui_reader_session_note(XpUiReaderSession*, uint8_t forward, uint8_t succeeded);
 void xp_ui_reader_session_render(XpUiReaderSession*, uint32_t now_ms, int64_t epoch, int32_t progress);

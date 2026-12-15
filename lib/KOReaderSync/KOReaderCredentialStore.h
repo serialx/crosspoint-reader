@@ -1,5 +1,4 @@
 #pragma once
-#include <ArduinoJson.h>
 #include <HttpHeader.h>
 #include <PersistableStore.h>
 
@@ -46,6 +45,7 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   DocumentMatchMethod matchMethod = DocumentMatchMethod::FILENAME;  // Default to filename for compatibility
   bool sendMetadata = true;                                         // Send document metadata with progress sync
   bool syncClippings = false;                                       // Opt-in crosspoint-sync extension
+  bool syncOnSleep = false;
   KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
   KOReaderServerType serverType = KOReaderServerType::CROSSPOINT;
 
@@ -63,8 +63,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   static constexpr size_t MAX_CUSTOM_HEADERS = KOREADER_MAX_CUSTOM_HEADERS;
 
   static const char* getFilePath() { return "/.crosspoint/koreader.json"; }
-  void toJson(JsonDocument& doc) const;
-  bool fromJson(JsonVariantConst doc);
+  void toJson(const XpStoreJsonOps& doc) const;
+  bool fromJson(const XpStoreJsonOps& doc);
 
   // Credential management
   void setCredentials(const std::string& user, const std::string& pass);
@@ -73,6 +73,9 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
 
   // Get MD5 hash of password for API authentication
   std::string getMd5Password() const;
+
+  // HTTP Basic Authorization header value for servers that check Basic auth
+  std::string getBasicAuthorization() const;
 
   // Check if credentials are set
   bool hasCredentials() const;
@@ -103,6 +106,9 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
 
   void setSyncClippings(bool enabled) { syncClippings = enabled; }
   bool getSyncClippings() const { return syncClippings; }
+
+  void setSyncOnSleep(bool enabled) { syncOnSleep = enabled; }
+  bool getSyncOnSleep() const { return syncOnSleep; }
 
   // Sync behavior
   void setSyncBehavior(KOReaderSyncBehavior behavior);

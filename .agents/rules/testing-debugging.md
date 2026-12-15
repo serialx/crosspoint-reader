@@ -4,6 +4,9 @@
 
 Use the [existing environment](environment.md#build-in-an-existing-environment).
 Run the selected `pio run -e <environment>` target; `pio run` selects `default`.
+Export `RUSTC_BOOTSTRAP=1` for host Cargo and CMake/CTest in this project
+([Rust setup](../../docs/contributing/rust.md#toolchain-and-offline-setup)).
+The default suite includes `python3 scripts/rust_speed.py --check`.
 Host suites use `pio run -t unit-tests` or their existing CMake/CTest commands.
 
 ### Compact build output

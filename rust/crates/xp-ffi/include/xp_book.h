@@ -381,6 +381,7 @@ typedef struct XpBookCacheServices {
   uint8_t* (*field)(void*, uint32_t field, size_t size);
   void (*diagnostic)(void*, uint32_t event, uint32_t argument);
 } XpBookCacheServices;
+uint8_t xp_book_metadata_progress(const XpBookCacheServices* services, uint16_t spine, uint32_t output[4]);
 uint8_t xp_book_metadata_load(const XpBookCacheServices* services);
 uint32_t xp_book_metadata_cumulative(const XpBookCacheServices* services, int32_t index);
 int32_t xp_book_metadata_spine(const XpBookCacheServices* services, uint32_t size);

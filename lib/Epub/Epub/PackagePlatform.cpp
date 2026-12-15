@@ -517,6 +517,37 @@ bool BookMetadataCache::cleanupTmpFiles() const {
 
 /* ============= READING / LOADING FUNCTIONS ================ */
 
+bool BookMetadataCache::readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before,
+                                          uint32_t& through, uint32_t& total, uint32_t& first) {
+  HalFile file;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return false;
+  const XpBookCacheServices io{&file,
+                               [](void* ctx, uint32_t op, uint32_t arg) -> uint32_t {
+                                 auto& input = *static_cast<HalFile*>(ctx);
+                                 switch (op) {
+                                   case XP_BOOK_CACHE_SIZE:
+                                     return input.size();
+                                   case XP_BOOK_CACHE_POSITION:
+                                     return input.position();
+                                   case XP_BOOK_CACHE_SEEK:
+                                     return input.seek(arg);
+                                   default:
+                                     return 0;
+                                 }
+                               },
+                               [](void* ctx, uint32_t, uint8_t* bytes, size_t len) -> size_t {
+                                 return static_cast<HalFile*>(ctx)->read(bytes, len);
+                               },
+                               [](void*, uint32_t, size_t) -> uint8_t* { return nullptr; }, nullptr};
+  uint32_t sizes[4];
+  if (!xp_book_metadata_progress(&io, spine, sizes)) return false;
+  before = sizes[0];
+  through = sizes[1];
+  total = sizes[2];
+  first = sizes[3];
+  return true;
+}
+
 bool BookMetadataCache::load() {
   ReadContext context{*this};
   const auto io = context.services();

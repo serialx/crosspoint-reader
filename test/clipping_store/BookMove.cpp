@@ -159,9 +159,16 @@ void upgrade(Upgrade mode) {
   snapshots.clear();
   updates = 0;
   const auto legacy = "/.crosspoint/epub_" + hash(source);
-  fake::add(legacy + "/progress.bin", "position");
+  fake::add(legacy + "/progress.bin", "");
   fake::add(legacy + "/sections/1", "stale");
   auto saved = fake::files.at(legacy + "/progress.bin");
+  saved->bytes.resize(10);
+  assert(xp_ui_reader_progress_encode(1, 2, 4, 1, 627, saved->bytes.data()) == 10);
+  const auto verifyPosition = [&saved] {
+    XpUiReaderProgress decoded{};
+    assert(xp_ui_reader_progress_decode(saved->bytes.data(), saved->bytes.size(), &decoded) == 1);
+    assert(decoded.spine == 1 && decoded.page == 2 && decoded.has_offset && decoded.offset == 627);
+  };
   if (mode != Upgrade::Missing) fake::add(source, source);
   if (mode == Upgrade::Collision) fake::add(cache(source) + "/progress.bin", "other");
   if (mode == Upgrade::Failure || mode == Upgrade::LocalFailure) fake::failRename = 0;
@@ -169,6 +176,7 @@ void upgrade(Upgrade mode) {
     fake::add(cache(target) + "/progress.bin", "other");
     const auto before = fake::files;
     assert(!moveBook(Route::Local) && operations.empty() && fake::files == before);
+    verifyPosition();
     return;
   }
   if (mode == Upgrade::Local || mode == Upgrade::LocalFailure) {
@@ -176,6 +184,7 @@ void upgrade(Upgrade mode) {
     assert(moved == (mode == Upgrade::Local));
     assert(fake::files.at((moved ? cache(target) : legacy) + "/progress.bin") == saved);
     assert(!fake::files.count(cache(target) + "/sections"));
+    verifyPosition();
     return;
   }
   const auto selected = lookup();
@@ -190,6 +199,7 @@ void upgrade(Upgrade mode) {
     } else
       assert(selected == legacy);
   }
+  verifyPosition();
 }
 }  // namespace
 

@@ -104,6 +104,8 @@ class BookMetadataCache {
   bool buildBookBin(const std::string& epubPath, const BookMetadata& metadata);
 
   // Reading phase (read mode)
+  static bool readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before, uint32_t& through,
+                                uint32_t& total, uint32_t& first);
   bool load();
   // Shared with the Rust reader cache while native book consumers remain.
   static void lockReadCursor();

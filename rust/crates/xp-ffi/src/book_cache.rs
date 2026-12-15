@@ -397,3 +397,80 @@ pub unsafe extern "C" fn xp_book_metadata_cleanup(services: *const Services) -> 
     }
     1
 }
+
+fn progress_sizes(s: &Services, spine: u32) -> Option<[u32; 4]> {
+    let size = s.get(Op::Size);
+    let mut header = [0; 9];
+    if !s.read(0, &mut header) || header[0] != 11 {
+        return None;
+    }
+    let lut = u32::from_le_bytes(header[1..5].try_into().ok()?);
+    let count = u32::from(u16::from_le_bytes([header[5], header[6]]));
+    let entries = count + u32::from(u16::from_le_bytes([header[7], header[8]]));
+    let start = lut.checked_add(entries * 4)?;
+    if count == 0 || spine > count || start > size {
+        return None;
+    }
+    for _ in 0..5 {
+        if !s.skip_string(lut) {
+            return None;
+        }
+    }
+    if s.get(Op::Position) != lut {
+        return None;
+    }
+    let word = |pos| {
+        let mut bytes = [0; 4];
+        (s.call(Op::Seek, pos) != 0 && s.read(0, &mut bytes)).then(|| u32::from_le_bytes(bytes))
+    };
+    let cumulative = |index: u32| {
+        let slot = lut + index * 4;
+        let pos = word(slot)?;
+        if pos < start || (index == 0 && pos != start) {
+            return None;
+        }
+        // Each spine stores an href length, href bytes, cumulative size and TOC index.
+        let end = pos.checked_add(10)?.checked_add(word(pos)?)?;
+        let next = if index + 1 < entries {
+            word(slot + 4)?
+        } else {
+            size
+        };
+        if end != next || end > size {
+            return None;
+        }
+        word(end - 6)
+    };
+    let first = cumulative(0)?;
+    let total = cumulative(count - 1)?;
+    if total == 0 || first > total {
+        return None;
+    }
+    if spine == count {
+        return Some([total, total, total, first]);
+    }
+    let before = if spine == 0 {
+        0
+    } else {
+        cumulative(spine - 1)?
+    };
+    let through = cumulative(spine)?;
+    (before <= through && through <= total && (spine == 0 || first <= before))
+        .then_some([before, through, total, first])
+}
+
+/// # Safety
+/// The caller lends an open book.bin and four writable output words for this call.
+#[no_mangle]
+pub unsafe extern "C" fn xp_book_metadata_progress(
+    services: *const Services,
+    spine: u16,
+    output: *mut [u32; 4],
+) -> u8 {
+    let Some(s) = services.as_ref() else { return 0 };
+    let Some(sizes) = progress_sizes(s, spine.into()) else {
+        return 0;
+    };
+    output.write(sizes);
+    1
+}

@@ -5,10 +5,24 @@ from unittest.mock import patch
 
 import linked
 import lto
+import overlay_rebind
 import settings_rows
 
 
 class NativeProof(unittest.TestCase):
+    def test_aligned_png_table(self):
+        block = """422e1d90: 3c51d6b7 lui a3,0x3c51d
+422e1d94: 00068693 mv a3,a3
+422e1d98: 12c8 addi a0,sp,356
+422e1d9a: 010c addi a1,sp,128
+422e1d9c: 03b0 addi a2,sp,456
+422e1d9e: 22cd jal 422e1f80 <xp_ffi::png::decode_rows>"""
+        self.assertEqual(overlay_rebind.png_callback_address(block), 0x3C51D000)
+        for old, new in (("3c51d6b7", "3c51c6b7"), ("00068693", "00168693"), ("d94:", "d96:"),
+                         ("a1,sp", "a3,sp"), ("decode_rows", "other")):
+            with self.assertRaises(AssertionError):
+                overlay_rebind.png_callback_address(block.replace(old, new))
+
     def test_vector_target_and_helper(self):
         first = dict(caller="a", callee=dict(name="vector::_M_check_len(int)"))
         last = dict(caller=first["callee"]["name"], callee=dict(name="throw"))

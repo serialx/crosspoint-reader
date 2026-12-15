@@ -7,6 +7,33 @@ import subprocess
 import linked
 
 
+def png_callback_address(block):
+    """Resolve the fourth argument of decode_rows, including an aligned callback table."""
+    tables = {
+        int(addr, 16)
+        for addr in re.findall(
+            r"addi\s+a3,a3,-?\d+ # ([0-9a-f]+)[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*<xp_ffi::png::decode_rows>",
+            block,
+        )
+    }
+    # An ADDI with a zero low part prints as mv without an address annotation.
+    lines = block.splitlines()
+    for i, line in enumerate(lines):
+        high = re.fullmatch(r"\s*([0-9a-f]+):\s+([0-9a-f]{5})6b7\s+lui\s+a3,0x([0-9a-f]+)", line)
+        if not high or i + 5 >= len(lines):
+            continue
+        if not re.fullmatch(r"\s*[0-9a-f]+:\s+00068693\s+mv\s+a3,a3", lines[i + 1]):
+            continue
+        assert int(high[2], 16) == int(high[3], 16)
+        assert int(lines[i + 1].split(":")[0], 16) == int(high[1], 16) + 4
+        if all(re.search(rf"\baddi\s+a{n},sp,\d+$", lines[i + 2 + n]) for n in range(3)) and re.search(
+            r"\bjal\s+[0-9a-f]+ <xp_ffi::png::decode_rows>$", lines[i + 5]
+        ):
+            tables.add(int(high[2], 16) << 12)
+    assert len(tables) == 1, tables
+    return tables.pop()
+
+
 def inline_binding(bind, stream):
     """Prove the stream value jumps past the null case to the owner/stream stores."""
     line = r"([0-9a-f]+):\s+[0-9a-f]+\s+"
@@ -118,15 +145,7 @@ def rebind_overlays(spec, by_name, blocks, att, attestations, proof, instruction
         callback = "xp_ffi::png::render::<xp_ffi::png::Services>::{closure#0}"
         scanline = "<xp_core::image::Pipeline>::row::<xp_ffi::png::Services>"
         gaps = "<xp_core::image::Pipeline>::gaps::<xp_ffi::png::Services>"
-        # The fourth argument is the vtable of the caller-specific scanline closure.
-        tables = set(
-            re.findall(
-                r"addi\s+a3,a3,-?\d+ # ([0-9a-f]+)[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*<xp_ffi::png::decode_rows>",
-                blocks["xp_png_render"],
-            )
-        )
-        assert len(tables) == 1, tables
-        address = int(tables.pop(), 16)
+        address = png_callback_address(blocks["xp_png_render"])
         if address == int(by_name[callback]["address"], 16):
             load = re.search(r"sw\s+a3,(\d+)\(sp\)", blocks[decoder])
             assert load

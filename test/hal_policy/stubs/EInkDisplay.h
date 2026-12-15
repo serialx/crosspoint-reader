@@ -29,6 +29,7 @@ struct EInkDisplay {
   void skipInitialResync() { puts("skip resync"); }
   void requestResync(int n = 0) { printf("resync %d\n", n); }
   void displayBuffer(RefreshMode mode, bool off) { printf("buffer %d %u\n", mode, off); }
+  void displayWindow(uint16_t, uint16_t, uint16_t, uint16_t, bool) {}
   void displayBufferAsyncNoShadow(RefreshMode mode) { printf("async %d\n", mode); }
   void refreshDisplay(RefreshMode mode, bool off) { printf("refresh %d %u\n", mode, off); }
   bool displayGrayscaleBase(freeink::GrayscaleMode mode, RefreshMode fallback, bool off) {

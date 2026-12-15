@@ -27,6 +27,14 @@ def method(family, name):
 
 code = r'''
 #include "RustActivityAdapter.h"
+struct {unsigned visit() const {return 1;}} activityManager;
+struct UITheme {
+ static UITheme getInstance(){return {};}
+ UITheme getMetrics()const{return {};}
+ int topPadding=0,headerHeight=20,tabBarHeight=20,verticalSpacing=5;
+};
+constexpr int UI_10_FONT_ID=0,UI_12_FONT_ID=1;
+
 #include "wifi_legacy.h"
 #include <cassert>
 #include <cstdio>
@@ -62,6 +70,7 @@ struct WifiSelectionActivity:Base {
 };
 struct CalibreConnectActivity:Base {
  using Base::Base;XpUiCalibreState model{},renderingState{};
+ unsigned serverScreenVisit=0;
  std::string paintingUploadLabel;
  void render(RenderLock&&)override;
  // CALIBRE_CURRENT

@@ -7,10 +7,15 @@
 #define LOG_ERR(...) ((void)0)
 struct RenderLock {};
 struct HalDisplay {enum {FAST_REFRESH};};
+struct Margin {short top=0,bottom=0;};
+Margin catalogContentMargin(){return {};}
+struct {unsigned visit() const {return 1;}} activityManager;
 struct CatalogUiActivity;
 struct ResourceLock {std::unique_lock<std::recursive_mutex> lock;explicit ResourceLock(CatalogUiActivity&);};
 struct ModelLock {std::unique_lock<std::mutex> lock;explicit ModelLock(CatalogUiActivity&);};
 struct CatalogUiActivity {
+ unsigned downloadVisit=0;
+ bool drawProgressWindow(XpUiScene& scene,const int& paint,XpUiRect){return renderer.drawUiScene(scene,&paint);}
  std::recursive_mutex resources;std::mutex model;
  XpUiCatalogState ui{},paintState{};XpUiCatalogHits publishedHits{},nextHits{};
  XpUiListState next{};int32_t consumedScroll=0;
@@ -20,7 +25,10 @@ struct CatalogUiActivity {
  struct Renderer {
   bool pause=true;std::promise<void> painting,panel;std::shared_future<void> painted,refreshed;
   bool drawUiScene(XpUiScene&,const int*){if(pause){painting.set_value();painted.wait();}return true;}
-  void displayBuffer(int){if(pause){panel.set_value();refreshed.wait();}}
+  int getScreenWidth()const{return 600;}
+ int getScreenHeight()const{return 800;}
+ void displayWindow(int,int,int,int){displayBuffer(0);}
+ void displayBuffer(int){if(pause){panel.set_value();refreshed.wait();}}
  } renderer;
  CatalogUiActivity(){xp_ui_catalog_init(&ui,XP_UI_CATALOG_PLUGINS,-1,0);ui.mode=XP_UI_CATALOG_PLUGIN_PICKER;}
  int listCount(){return 1;}bool hasSearch(){return false;}uint8_t pageLinks(){return 0;}

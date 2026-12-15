@@ -21,7 +21,20 @@ auto makeUniqueNoThrow(size_t count) {
   if (failAllocation) return std::unique_ptr<T>{};
   return std::unique_ptr<T>(new (std::nothrow) std::remove_extent_t<T>[count]);
 }
+struct UITheme {
+  static UITheme getInstance() { return {}; }
+  UITheme getMetrics() const { return {}; }
+  int verticalSpacing = 5;
+};
+struct BaseTheme {
+  static constexpr int PROGRESS_LABEL_GAP = 15;
+};
+constexpr int UI_10_FONT_ID = 0;
 struct Renderer {
+  int getScreenHeight() const { return 800; }
+  int getScreenWidth() const { return 600; }
+  int getLineHeight(int) const { return 20; }
+  void displayWindow(int, int, int, int) { displayBuffer(0); }
   bool reject = false;
   bool drawUiScene(const XpUiScene&, const XpUiPaint*) { return !reject; }
   void displayBuffer(int) {}
@@ -47,6 +60,9 @@ class RustActivityAdapter {
   XpUiSceneGate gate{};
   uint32_t lastHeld = 0;
   bool lastContact = false;
+  bool drawProgressWindow(const XpUiScene& scene, const XpUiPaint& paint, XpUiRect) {
+    return renderer.drawUiScene(scene, &paint);
+  }
   bool paintRustScene(const XpUiScene&, bool publish = true);
   void finishPaintedScene(const XpUiScene&, bool publish);
   void rejectRustScene();

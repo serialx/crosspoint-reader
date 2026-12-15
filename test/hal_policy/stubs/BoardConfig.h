@@ -2,7 +2,7 @@
 #include <cstdio>
 namespace BoardConfig {
 enum class Board { XteinkX3, XteinkX3Uc8279, XteinkX4, XteinkX4Pro, XteinkX4Classic, Other };
-enum class DisplayController { UC8253, UC8279 };
+enum class DisplayController { UC8253, UC8279, UC8179 };
 enum class InputStyle { XteinkAdcLadder };
 struct Config {
   InputStyle inputStyle = InputStyle::XteinkAdcLadder;
@@ -27,6 +27,9 @@ inline void selectDevice(Board b) {
 inline bool hasHomeKey() { return false; }
 inline bool isPaperMono() { return false; }
 inline bool isM5PaperV11() { return false; }
+inline bool isX4Pro() { return ACTIVE.board == Board::XteinkX4Pro; }
+inline bool isX4Classic() { return ACTIVE.board == Board::XteinkX4Classic; }
+inline bool isEegoA4() { return false; }
 inline bool isSticky() { return false; }
 inline bool isMetalioEInk4() { return false; }
 inline bool usesDetectedBandPath() { return false; }

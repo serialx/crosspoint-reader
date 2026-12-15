@@ -241,9 +241,7 @@ with tempfile.TemporaryDirectory() as directory:
         (out / name).write_bytes((ROOT / 'src/activities' / name).read_bytes())
     stub = (ROOT / 'test/ui_runtime/stubs/Activity.h').read_text()
     stub = stub.replace('class GfxRenderer {', 'struct EpdFontFamily {enum Style {REGULAR};};\nclass GfxRenderer {')
-    stub = stub.replace('  bool paintOk = true;', '''  int getScreenWidth()const{return 600;}
-  int getScreenHeight()const{return 800;}
-  int getTextWidth(int,const char*,EpdFontFamily::Style)const{return 40;}
+    stub = stub.replace('  bool paintOk = true;', '''  int getTextWidth(int,const char*,EpdFontFamily::Style)const{return 40;}
   void drawUiText(const XpUiCommand&,XpUiRect,const char*){}
   bool paintOk = true;''')
     stub = stub.replace('  SwipeDir swipe', '''  bool hasTouch()const{return touchFlags;}

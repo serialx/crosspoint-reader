@@ -7,6 +7,16 @@
 
 #include "RustActivityAdapter.h"
 struct {
+  unsigned visit() const { return 1; }
+} activityManager;
+struct UITheme {
+  static UITheme getInstance() { return {}; }
+  UITheme getMetrics() const { return {}; }
+  int topPadding = 0, headerHeight = 20, tabBarHeight = 20, verticalSpacing = 5;
+};
+constexpr int UI_10_FONT_ID = 0, UI_12_FONT_ID = 1;
+
+struct {
   const char* uiFontFamilyName = "";
 } SETTINGS;
 struct {

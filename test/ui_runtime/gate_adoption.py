@@ -172,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix='gate-adoption-') as tmp:
         (p/name).write_text((SOURCE/'src/activities'/name).read_text())
     stub=(ROOT/'test/ui_runtime/stubs/Activity.h').read_text()
     stub=stub.replace('bool wasPressed(Button b)', 'bool hasTouch()const{return true;} bool wasScreenLongPress(int&,int&)const{return false;} bool wasPressed(Button b)')
-    stub=stub.replace('XpNativeProvider textProvider()', 'int getScreenWidth()const{return 480;} int getScreenHeight()const{return 800;} XpNativeProvider textProvider()')
+    stub=stub.replace('getScreenWidth() const { return 600;', 'getScreenWidth() const { return 480;')
     (p/'Activity.h').write_text(stub)
     if section_recovery:
         code = code.replace(' puts("gate adoption passed");', ' checkSectionRecovery(); puts("section initial arena, growth, and paint recovery passed");')

@@ -24,11 +24,11 @@ parts += ['struct Rect {int x,y,width,height;};',
           '''struct BaseTheme {
             static Rect popupBounds(const GfxRenderer&,const char*);
             static void paintPopup(const GfxRenderer&,const char*,const Rect&);
-            static void paintPopupProgress(const GfxRenderer&,const Rect&,int);
+            static Rect paintPopupProgress(const GfxRenderer&,const Rect&,int);
             Rect drawPopup(const GfxRenderer&,const char*)const; void fillPopupProgress(const GfxRenderer&,const Rect&,int)const;};''',
           definition(source, 'Rect BaseTheme::popupBounds('),
           definition(source, 'void BaseTheme::paintPopup('),
-          definition(source, 'void BaseTheme::paintPopupProgress('),
+          definition(source, 'Rect BaseTheme::paintPopupProgress('),
           definition(source, 'Rect BaseTheme::drawPopup('),
           definition(source, 'void BaseTheme::fillPopupProgress('),
           'static auto readFacts = '+native_leaf((root/'src/activities/RustAppResources.cpp').read_text(),'popup_facts')+';']

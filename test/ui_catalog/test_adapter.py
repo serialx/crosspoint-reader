@@ -190,8 +190,13 @@ int main(){
 #include <vector>
 #define LOG_ERR(...) ((void)0)
 struct XpUiScene {};
+struct XpUiRect {short x,y,w,h;};
+constexpr int XP_UI_CATALOG_DOWNLOADING=1;
 struct RenderLock {};
 struct HalDisplay {enum {FAST_REFRESH};};
+struct Margin {short top=0,bottom=0;};
+Margin catalogContentMargin(){return {};}
+struct {unsigned visit() const {return 1;}} activityManager;
 struct CatalogUiActivity;
 struct ResourceLock {std::unique_lock<std::recursive_mutex> lock;ResourceLock(CatalogUiActivity&);};
 struct ModelLock {explicit ModelLock(CatalogUiActivity&) {}};
@@ -202,9 +207,15 @@ struct Renderer {
  bool drawUiScene(XpUiScene&,const int*) {
   painting.set_value(); painted.wait(); assert(std::string(text)==std::string(4096,'a')); return true;
  }
+ int getScreenWidth()const{return 600;}
+ int getScreenHeight()const{return 800;}
+ void displayWindow(int,int,int,int){displayBuffer(0);}
  void displayBuffer(int) {panel.set_value();refreshed.wait();}
 };
 struct CatalogUiActivity {
+ struct {int mode=0;} paintState;
+ unsigned downloadVisit=0;
+ bool drawProgressWindow(XpUiScene& scene,const int& paint,XpUiRect){return renderer.drawUiScene(scene,&paint);}
  std::recursive_mutex resources;
  Renderer renderer;
  std::vector<std::string> rows{std::string(4096,'a')};

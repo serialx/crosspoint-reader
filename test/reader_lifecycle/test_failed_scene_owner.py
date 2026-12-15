@@ -63,8 +63,6 @@ def write_stubs(root, out):
     stub = once(stub, 'return 20;', 'return fontHeight;')
     stub = once(stub, '  bool paintOk = true;', '''  int fontHeight=20;
   int getTextWidth(int, const char*, int) const {return 24;}
-  std::array<int,4> getClipRect() const {return {};}
-  void setClipRect(int,int,int,int) {}
   void drawUiText(const XpUiCommand&,XpUiRect,const char*) {}
   bool paintOk = true;''')
     (out / 'Activity.h').write_text(stub)

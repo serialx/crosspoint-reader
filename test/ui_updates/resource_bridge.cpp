@@ -59,7 +59,20 @@ static bool pauseRows = true, pausePanel = true;
 static std::recursive_mutex resourceMutex;
 static std::atomic<bool> resourceBlocked = false;
 struct UpdateUiActivity;
+struct UITheme {
+  static UITheme getInstance() { return {}; }
+  UITheme getMetrics() const { return {}; }
+  int verticalSpacing = 5;
+};
+struct BaseTheme {
+  static constexpr int PROGRESS_LABEL_GAP = 15;
+};
+constexpr int UI_10_FONT_ID = 0;
 struct Renderer {
+  int getScreenHeight() const { return 800; }
+  int getScreenWidth() const { return 600; }
+  int getLineHeight(int) const { return 20; }
+  void displayWindow(int, int, int, int) { displayBuffer(0); }
   UpdateUiActivity* owner;
   bool drawUiScene(const XpUiScene&, const XpUiPaint*);
   void displayBuffer(int) {
@@ -115,6 +128,9 @@ struct UpdateUiActivity {
   bool rustSceneRejected() const { return false; }
   void requestUpdate() {}
   void render(RenderLock&&);
+  bool drawProgressWindow(const XpUiScene& scene, const XpUiPaint& paint, XpUiRect) {
+    return renderer.drawUiScene(scene, &paint);
+  }
   bool paintRustScene(const XpUiScene&);
   void rustPublished();
   void rejectRustScene() {

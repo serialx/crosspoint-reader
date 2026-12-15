@@ -43,6 +43,9 @@ class RustActivityAdapter : public Activity {
   // Builders return failure without invoking this callback.
   // Applies to Settings/KOReaderSettings, KOReader, Update and Catalog overrides too.
   virtual void rustSceneFailed() {}
+#if !FREEINK_BAND_ONLY
+  bool drawProgressWindow(XpUiScene scene, const XpUiPaint& paint, XpUiRect region) const;
+#endif
   virtual XpUiPaint rustResources() { return {}; }
   virtual XpUiInterest rustInterest(uint32_t nowMs) const { return {}; }
   virtual XpUiEffect updateRust(const XpUiInput&) { return {}; }

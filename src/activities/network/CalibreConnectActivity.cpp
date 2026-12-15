@@ -381,6 +381,9 @@ bool CalibreConnectActivity::replay(void* raw, PresentationSource::Use use, void
 }
 #endif
 void CalibreConnectActivity::render(RenderLock&&) {
+#if !FREEINK_BAND_ONLY
+  XpUiRect region{};
+#endif
   bool painted = false;
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
@@ -427,13 +430,37 @@ void CalibreConnectActivity::render(RenderLock&&) {
         painted = true;
       } else
 #endif
+      {
+#if !FREEINK_BAND_ONLY
+        const auto visit = renderingState.phase == XP_UI_CALIBRE_RUNNING ? activityManager.visit() : 0;
+        if (visit && visit == serverScreenVisit) {
+          const auto& m = UITheme::getInstance().getMetrics();
+          const int y = m.topPadding + m.headerHeight + m.tabBarHeight + 12 * m.verticalSpacing +
+                        2 * renderer.getTextHeight(UI_12_FONT_ID) + 3 * renderer.getLineHeight(UI_10_FONT_ID);
+          region = {0, int16_t(y), int16_t(renderer.getScreenWidth()), int16_t(renderer.getScreenHeight() - y)};
+        }
+        painted = drawProgressWindow(scene, rustResources(), region);
+        serverScreenVisit = painted ? visit : 0;
+        if (painted)
+          publishRustScene(scene);
+        else
+          rejectRustScene();
+#else
         painted = paintRustScene(scene);
+#endif
+      }
     } else {
       rejectRustScene();
     }
     std::string().swap(paintingUploadLabel);
   }
-  if (painted) renderer.displayBuffer();
+#if !FREEINK_BAND_ONLY
+  if (painted && region.h)
+    renderer.displayWindow(region.x, region.y, region.w, region.h);
+  else
+#endif
+      if (painted)
+    renderer.displayBuffer();
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (bands) {
     bands->publishRecord();

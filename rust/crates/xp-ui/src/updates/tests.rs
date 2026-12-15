@@ -172,20 +172,20 @@ fn interest_wrap() {
     }));
 }
 #[test]
-fn original_progress_rounding() {
+fn firmware_uses_wide_integer_percent_and_fonts_keep_float_rounding() {
     let source = include_str!("../../../../../test/ui_updates/percent.golden");
     for line in source.lines() {
         let mut fields = line.split_whitespace().map(|v| v.parse::<u32>().unwrap());
         let processed = fields.next().unwrap();
         let total = fields.next().unwrap();
         let float = fields.next().unwrap();
-        let integer = fields.next().unwrap();
+        let integer = (u64::from(processed) * 100 / u64::from(total)) as u32;
         for kind in [0, 1, 2] {
             let mut state = State::new(kind, 0);
             state.service(Event::Progress, processed, total);
             assert_eq!(
                 state.percent(),
-                if kind == 1 { integer } else { float },
+                if kind == FONTS { float } else { integer },
                 "{line} kind={kind}"
             );
         }

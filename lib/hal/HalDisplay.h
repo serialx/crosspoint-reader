@@ -41,6 +41,9 @@ class HalDisplay {
   void setOverlayFullTone(bool fullTone) { einkDisplay.setOverlayFullTone(fullTone); }
   void imageGrayLevels(uint8_t levels[4]) const { einkDisplay.imageGrayLevels(levels); }
   void refreshVcom() { einkDisplay.refreshVcom(); }
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
+#endif
   bool displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool restore) {
     return einkDisplay.displayRetainedGrayscaleOverlay(x, y, w, h, restore);
   }
@@ -84,6 +87,7 @@ class HalDisplay {
   // until waitRefreshComplete(), and the caller must rebuild the differential
   // baseline before the next differential update (the tiled grayscale cleanup
   // does). Panels without deferral fall back to a blocking refresh.
+  void displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen);
   void displayBufferAsync(RefreshMode mode = RefreshMode::FAST_REFRESH);
   // Block until a pending deferred refresh completes (no-op when none is).
   void waitRefreshComplete();

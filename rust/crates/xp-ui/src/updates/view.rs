@@ -298,14 +298,9 @@ impl View<'_, '_> {
 pub fn keeps_frame(state: &State) -> bool {
     match (state.kind, state.phase) {
         (OTA, ota::PROGRESS) => {
-            let bucket = if state.total == 0 {
-                0
-            } else {
-                (state.processed as f32 / state.total as f32 * 50.0) as i32 as u32
-            };
-            bucket == state.last_percent / 2
+            state.last_percent <= 100 && state.percent() / 2 == state.last_percent / 2
         }
-        (SD, sd::PROGRESS) => state.percent() == state.last_percent,
+        (SD, sd::PROGRESS) => state.last_percent <= 100 && state.percent() == state.last_percent,
         (CACHE, cache::WARNING) => state.popup_active == 0,
         _ => false,
     }

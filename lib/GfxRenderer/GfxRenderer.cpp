@@ -1804,12 +1804,17 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
 }
 
 void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
+#if FREEINK_BAND_ONLY
+  // SYNC-45: an UltraChip window needs a committed generation and a replayable OLD plane.
+  displayBuffer(HalDisplay::FAST_REFRESH);
+#else
   if (promotedRefreshPending_) {
     displayBuffer();
     return;
   }
   const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
   if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
+#endif
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {

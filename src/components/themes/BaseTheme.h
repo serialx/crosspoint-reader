@@ -248,6 +248,7 @@ class BaseTheme {
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
+  static constexpr int PROGRESS_LABEL_GAP = 15;
   static void logProgressBar(size_t current, size_t total);
   static void paintProgressBar(const GfxRenderer&, Rect, size_t current, size_t total);
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
@@ -303,7 +304,7 @@ class BaseTheme {
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int count = 3);
   static Rect popupBounds(const GfxRenderer& renderer, const char* message);
   static void paintPopup(const GfxRenderer& renderer, const char* message, const Rect& bounds);
-  static void paintPopupProgress(const GfxRenderer& renderer, const Rect& bounds, int progress);
+  static Rect paintPopupProgress(const GfxRenderer& renderer, const Rect& bounds, int progress);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   static bool drawPopupFrom(const GfxRenderer&, const struct PresentationSource&, const char*, const Rect&, int);
 #endif

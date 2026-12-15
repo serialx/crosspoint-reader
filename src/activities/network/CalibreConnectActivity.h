@@ -11,6 +11,9 @@
 #include "network/CrossPointWebServer.h"
 class CalibreConnectActivity final : public RustActivityAdapter {
   XpUiCalibreState model{}, renderingState{};
+#if !FREEINK_BAND_ONLY
+  uint32_t serverScreenVisit = 0;
+#endif
   using Commands = XpUiCommand[14];
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   struct Presented {

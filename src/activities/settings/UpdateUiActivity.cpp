@@ -94,6 +94,9 @@ bool UpdateUiActivity::replay(void* p, PresentationSource::Use use, void* contex
 }
 #endif
 void UpdateUiActivity::render(RenderLock&&) {
+#if !FREEINK_BAND_ONLY
+  XpUiRect region{};
+#endif
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   ListBandPresentation::Receipt receipt{};
@@ -120,10 +123,39 @@ void UpdateUiActivity::render(RenderLock&&) {
     {
 #if !FREEINK_BAND_ONLY
       const auto paint = rustResources();
+      if (scene.refresh == XP_UI_NONE) {
+        releaseText();
+        return;
+      }
+      const bool font = painting.kind == XP_UI_UPDATE_FONTS;
+      const bool repeat = font ? painting.processed > 0 : painting.last_percent <= 100;
+      for (unsigned i = 0; repeat && i < scene.command_count; ++i) {
+        const auto& c = scene.commands[i];
+        if (c.resource != 0x80000003u) continue;
+        const auto& m = UITheme::getInstance().getMetrics();
+        int h = renderer.getScreenHeight() - c.rect.y;
+        if (painting.kind != XP_UI_UPDATE_OTA)
+          h = c.rect.h + renderer.getLineHeight(UI_10_FONT_ID) +
+              (font ? BaseTheme::PROGRESS_LABEL_GAP : 2 * m.verticalSpacing);
+        region = {0, c.rect.y, int16_t(renderer.getScreenWidth()), int16_t(h)};
+        break;
+      }
+#if FREEINK_DEVICE_EEGO_A4
+      if (!font && painting.kind != XP_UI_UPDATE_CACHE && painting.last_percent <= 100) {
+        if (region.h && next.last_percent / 10 == painting.last_percent / 10) {
+          releaseText();
+          return;
+        }
+        if (!region.h && painting.last_percent >= 10) {
+          scene.refresh = XP_UI_FULL;
+          next.last_percent = 101;
+        }
+      }
+#endif
 #if FREEINK_UC8253_RESIDENT_ONLY
-      if (display.usesBandPath() || !renderer.drawUiScene(scene, &paint))
+      if (display.usesBandPath() || !drawProgressWindow(scene, paint, region))
 #else
-      if (!renderer.drawUiScene(scene, &paint))
+      if (!drawProgressWindow(scene, paint, region))
 #endif
 #endif
       {
@@ -141,6 +173,12 @@ void UpdateUiActivity::render(RenderLock&&) {
     case XP_UI_NONE:
       break;
     case XP_UI_FAST:
+#if !FREEINK_BAND_ONLY
+      if (region.h) {
+        renderer.displayWindow(region.x, region.y, region.w, region.h);
+        break;
+      }
+#endif
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       break;
     case XP_UI_HALF:

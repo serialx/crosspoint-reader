@@ -32,6 +32,9 @@ class CatalogUiActivity : public RustActivityAdapter {
     ResourceLock& operator=(const ResourceLock&) = delete;
   };
   XpUiCatalogState ui{}, paintState{};
+#if !FREEINK_BAND_ONLY
+  uint32_t downloadVisit = 0;
+#endif
   virtual int listCount() const = 0;
   virtual bool rowAt(int, XpUiCatalogRow&) const = 0;
   virtual void prepareRows() {}

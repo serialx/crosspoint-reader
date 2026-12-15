@@ -226,7 +226,7 @@ void BaseTheme::paintProgressBar(const GfxRenderer& renderer, Rect rect, size_t 
 
   // Draw percentage text centered below bar
   const std::string percentText = std::to_string(percent) + "%";
-  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + 15, percentText.c_str());
+  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + PROGRESS_LABEL_GAP, percentText.c_str());
 }
 
 // Centre hint labels by text height, wrapping to at most two lines.
@@ -718,11 +718,11 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
     return;
   }
 #endif
-  paintPopupProgress(renderer, layout, progress);
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  const auto bar = paintPopupProgress(renderer, layout, progress);
+  if (bar.width > 0 && bar.height > 0) renderer.displayWindow(bar.x, bar.y, bar.width, bar.height);
 }
 
-void BaseTheme::paintPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) {
+Rect BaseTheme::paintPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int barHeight = metrics.popupProgressBarHeight;
   const int barWidth =
@@ -730,7 +730,7 @@ void BaseTheme::paintPopupProgress(const GfxRenderer& renderer, const Rect& layo
   const int barX = layout.x + (layout.width - barWidth) / 2;
   const int barY = layout.y + layout.height - metrics.popupMarginY / 2 - barHeight / 2 - 1;
   if (barWidth <= 0 || barHeight <= 0) {
-    return;
+    return Rect{};
   }
 
   const int scaledProgress = metrics.popupProgressClampPercent ? std::clamp(progress, 0, 100) : progress;
@@ -742,6 +742,7 @@ void BaseTheme::paintPopupProgress(const GfxRenderer& renderer, const Rect& layo
   if (fillWidth > 0) {
     renderer.fillRect(barX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
   }
+  return Rect{barX, barY, barWidth, barHeight};
 }
 
 namespace {

@@ -27,6 +27,23 @@ XpUiMetrics RustActivityAdapter::rustMetrics() const {
       [](void* context, int32_t font) -> int32_t { return static_cast<GfxRenderer*>(context)->getLineHeight(font); }};
 }
 
+#if !FREEINK_BAND_ONLY
+bool RustActivityAdapter::drawProgressWindow(XpUiScene scene, const XpUiPaint& paint, XpUiRect region) const {
+  if (!region.h) return renderer.drawUiScene(scene, &paint);
+  // Clear bypasses clipping, so replace the full-plane clear with a bounded fill.
+  if (scene.command_count && scene.commands[0].kind == XP_UI_CLEAR) {
+    ++scene.commands;
+    --scene.command_count;
+  }
+  const auto saved = renderer.getClipRect();
+  renderer.setClipRect(region.x, region.y, region.w, region.h);
+  renderer.fillRect(region.x, region.y, region.w, region.h, false);
+  const bool ok = renderer.drawUiScene(scene, &paint);
+  renderer.setClipRect(saved[0], saved[1], saved[2], saved[3]);
+  return ok;
+}
+#endif
+
 bool RustActivityAdapter::paintRustScene(const XpUiScene& scene, bool publish) {
 #if FREEINK_UC8253_RESIDENT_ONLY
   if (display.usesBandPath()) {

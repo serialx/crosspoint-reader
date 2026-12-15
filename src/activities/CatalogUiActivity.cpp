@@ -379,6 +379,9 @@ bool CatalogUiActivity::replay(void* owner, PresentationSource::Use use, void* c
 }
 #endif
 void CatalogUiActivity::render(RenderLock&&) {
+#if !FREEINK_BAND_ONLY
+  XpUiRect region{};
+#endif
   XpUiScene scene{};
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (display.usesBandPath() && renderCatalogPopup()) return;
@@ -466,16 +469,35 @@ void CatalogUiActivity::render(RenderLock&&) {
       return;
     }
 #endif
+#endif
+#if !FREEINK_BAND_ONLY
+#if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
     if (!bands)
 #endif
-      if (!renderer.drawUiScene(scene, &paint)) {
+    {
+      const auto visit = paintState.mode == XP_UI_CATALOG_DOWNLOADING ? activityManager.visit() : 0;
+      if (visit && downloadVisit == visit) {
+        const auto margin = catalogContentMargin();
+        region = {0, margin.top, int16_t(renderer.getScreenWidth()),
+                  int16_t(renderer.getScreenHeight() - margin.top - margin.bottom)};
+      }
+      downloadVisit = 0;
+      if (!drawProgressWindow(scene, paint, region)) {
         rejectRustScene();
         LOG_ERR("RUI", "Invalid scene in %s", name.c_str());
         return;
       }
+      downloadVisit = visit;
+    }
+#endif
     publishRustScene(scene);
   }
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+#if !FREEINK_BAND_ONLY
+  if (region.h)
+    renderer.displayWindow(region.x, region.y, region.w, region.h);
+  else
+#endif
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 #if FREEINK_DRIVER_UC8253_X3 && CONFIG_IDF_TARGET_ESP32C3
   if (bands) {
     for (unsigned i = 0; i < scene.command_count; ++i) {

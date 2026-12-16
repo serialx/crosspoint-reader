@@ -614,7 +614,9 @@ impl<'a> Surface<'a> {
             .patterned_fill::<CHECKER, PRESERVE>(x, y, width, height);
         }
         let t = self.target;
-        if width <= 0 || height <= 0 || t.scanning != 0 {
+        // Overlay gray planes mark set bits as gray ink: the pattern's white cells
+        // would turn the whole box gray, so the dither lives in the BW and absolute passes.
+        if width <= 0 || height <= 0 || t.scanning != 0 || (t.plane != 0 && t.absolute == 0) {
             return;
         }
         let (sw, sh) = if t.orientation & 1 == 0 {
